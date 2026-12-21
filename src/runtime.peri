@@ -6,6 +6,7 @@
 //   text:  uses, length in bytes, then the bytes
 //   list:  uses, length, room, then the items
 //   shape: uses, then the fields
+//   table: uses, length, list of keys, list of values, index, size of the index
 //   body:  uses, alive, size, serial, orbit, next in orbit, cleanup code,
 //          then the fields, then one list of links for each signal
 //   orbit: first message, last message, first body, outer orbit
@@ -15,7 +16,7 @@
 //   4 builder room, 5 waiting output, 6 current orbit, 7 bodies launched,
 //   8 input position, 9 input end, 10 screen is live, 11 dice, 12 last parsed number,
 //   13 and 14 short-lived results from the system, 15 names of files,
-//   16 on: free blocks by size, 256 on: output, then input
+//   16 on: free blocks by size, 200 what went wrong, 256 on: output, then input
 
 // ---- memory ----
 
@@ -491,7 +492,14 @@ fn rt_sort(start: whole, count: whole) {
 
 fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
   mark = raw_load(raw_global(3))
-  rt_put(raw_addr("Problem: \""))
+  rt_put(raw_addr("Problem: "))
+  rt_put_file_problem(path, problem, deed)
+  rt_put(place)
+  rt_stop_with(rt_take(mark))
+}
+
+fn rt_put_file_problem(path: whole, problem: whole, deed: whole) {
+  rt_put_byte(34)
   rt_put(path)
   rt_put(deed)
   if problem == -2 {
@@ -508,12 +516,18 @@ fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
     rt_put(raw_addr("it isn't text"))
   } else if problem == -1001 {
     rt_put(raw_addr("its name isn't allowed"))
+  } else if problem == -17 {
+    rt_put(raw_addr("it exists already"))
   } else if problem == -1002 {
     rt_put(raw_addr("it isn't a picture"))
   } else if problem == -1003 {
     rt_put(raw_addr("too many files are in use already"))
   } else if problem == -1004 {
-    rt_put(raw_addr("it isn't in the app; build with --with and its folder"))
+    rt_put(raw_addr("it isn't packed in; use --with and its folder"))
+  } else if problem == -1005 {
+    rt_put(raw_addr("only WAV sounds work on computers"))
+  } else if problem == -1006 {
+    rt_put(raw_addr("only PNG pictures work on computers, and not interlaced ones"))
   } else {
     rt_put(raw_addr("the system gave error "))
     if problem < -100000 {
@@ -522,8 +536,105 @@ fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
       rt_put_whole(-problem)
     }
   }
+}
+
+// Take back what went wrong, now that the program deals with it.
+fn rt_said() -> whole {
+  t = raw_load(raw_global(200))
+  raw_store(raw_global(200), 0)
+  return t
+}
+
+fn rt_unsay() {
+  t = rt_said()
+  raw_store(t, raw_load(t) - 1)
+  if raw_load(t) == 0 {
+    rt_text_free(t)
+  }
+}
+
+// Nobody deals with it, so stop after all.
+fn rt_failed(place: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: "))
+  rt_put(rt_said())
   rt_put(place)
   rt_stop_with(rt_take(mark))
+}
+
+// Keep what went wrong for the program itself, instead of stopping.
+fn rt_say(t: whole) {
+  raw_store(raw_global(200), t)
+}
+
+fn rt_say_file(path: whole, problem: whole, deed: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_file_problem(path, problem, deed)
+  rt_say(rt_take(mark))
+}
+
+fn rt_say_text(t: whole, rest: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_byte(34)
+  rt_put(t)
+  rt_put(rest)
+  rt_say(rt_take(mark))
+}
+
+fn rt_say_index(i: whole, length: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_no_item(i, length)
+  rt_say(rt_take(mark))
+}
+
+fn rt_say_key_text(key: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_no_key_text(key)
+  rt_say(rt_take(mark))
+}
+
+fn rt_say_key_whole(key: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_no_key_whole(key)
+  rt_say(rt_take(mark))
+}
+
+fn rt_put_no_key_text(key: whole) {
+  rt_put(raw_addr("there is nothing for "))
+  rt_put_quoted(key)
+  rt_put(raw_addr(" in this table"))
+}
+
+fn rt_put_no_key_whole(key: whole) {
+  rt_put(raw_addr("there is nothing for "))
+  rt_put_whole(key)
+  rt_put(raw_addr(" in this table"))
+}
+
+fn rt_bad_key_text(key: whole, place: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: "))
+  rt_put_no_key_text(key)
+  rt_put(place)
+  rt_stop_with(rt_take(mark))
+}
+
+fn rt_bad_key_whole(key: whole, place: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: "))
+  rt_put_no_key_whole(key)
+  rt_put(place)
+  rt_stop_with(rt_take(mark))
+}
+
+fn rt_put_no_item(i: whole, length: whole) {
+  rt_put(raw_addr("there is no item "))
+  rt_put_whole(i)
+  if length == 0 {
+    rt_put(raw_addr(", because this list is empty"))
+  } else {
+    rt_put(raw_addr(" in this list"))
+  }
 }
 
 // ---- problems ----
@@ -531,19 +642,16 @@ fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
 fn rt_stop_with(t: whole) {
   rt_flush()
   rt_write(2, t + 16, raw_load(t + 8))
+  os_show_problem(t)
   os_exit(1)
 }
 
 fn rt_bad_index(i: whole, length: whole, place: whole) {
   mark = raw_load(raw_global(3))
-  rt_put(raw_addr("Problem: there is no item "))
-  rt_put_whole(i)
-  if length == 0 {
-    rt_put(raw_addr(", because this list is empty"))
-    rt_put(place)
-  } else {
-    rt_put(raw_addr(" in this list"))
-    rt_put(place)
+  rt_put(raw_addr("Problem: "))
+  rt_put_no_item(i, length)
+  rt_put(place)
+  if length > 0 {
     rt_put(raw_addr("\nTry: it has "))
     rt_put_whole(length)
     if length == 1 {
@@ -601,6 +709,116 @@ fn rt_text_length(t: whole) -> whole {
     }
   }
   return count
+}
+
+// The number of a text's first letter, or 0 if it has none.
+fn rt_code(t: whole) -> whole {
+  if raw_load(t + 8) == 0 {
+    return 0
+  }
+  p = t + 16
+  a = raw_byte(p)
+  if a < 128 {
+    return a
+  }
+  if a < 224 {
+    return raw_and(a, 31) * 64 + raw_and(raw_byte(p + 1), 63)
+  }
+  two = raw_and(raw_byte(p + 1), 63) * 64 + raw_and(raw_byte(p + 2), 63)
+  if a < 240 {
+    return raw_and(a, 15) * 4096 + two
+  }
+  return raw_and(a, 7) * 262144 + two * 64 + raw_and(raw_byte(p + 3), 63)
+}
+
+fn rt_letter(code: whole) -> whole {
+  n = code
+  if n < 0 or n > 1114111 or n >= 55296 and n < 57344 {
+    set n = 65533
+  }
+  p = raw_global(201)
+  size = 1
+  if n < 128 {
+    raw_set_byte(p, n)
+  } else if n < 2048 {
+    raw_set_byte(p, 192 + raw_shr(n, 6))
+    set size = 2
+  } else if n < 65536 {
+    raw_set_byte(p, 224 + raw_shr(n, 12))
+    set size = 3
+  } else {
+    raw_set_byte(p, 240 + raw_shr(n, 18))
+    set size = 4
+  }
+  for i in 1 to size - 1 {
+    raw_set_byte(p + i, 128 + raw_and(raw_shr(n, (size - 1 - i) * 6), 63))
+  }
+  return rt_text(p, size)
+}
+
+// Where a part is, counted in letters, or -1.
+fn rt_find_letters(t: whole, what: whole) -> whole {
+  at = rt_find(t, what, 0)
+  count = 0
+  for i in 0 to at - 1 {
+    if raw_and(raw_byte(t + 16 + i), 192) != 128 {
+      set count = count + 1
+    }
+  }
+  if at < 0 {
+    return -1
+  }
+  return count
+}
+
+fn rt_starts(t: whole, what: whole) -> truth {
+  size = raw_load(what + 8)
+  return size <= raw_load(t + 8) and rt_same_bytes(t + 16, what + 16, size)
+}
+
+fn rt_ends(t: whole, what: whole) -> truth {
+  size = raw_load(what + 8)
+  gap = raw_load(t + 8) - size
+  return gap >= 0 and rt_same_bytes(t + 16 + gap, what + 16, size)
+}
+
+fn rt_trim(t: whole) -> whole {
+  start = rt_trim_start(t)
+  return rt_text(start, max(0, rt_trim_end(t, start) - start))
+}
+
+// Some letters from the middle. What is outside the text is left out.
+fn rt_part(t: whole, start: whole, count: whole) -> whole {
+  p = t + 16
+  end = p + raw_load(t + 8)
+  left = max(0, start)
+  more = max(0, count)
+  if start < 0 {
+    set more = max(0, more + start)
+  }
+  while p < end and left > 0 {
+    set p = p + rt_letter_size(raw_byte(p))
+    set left = left - 1
+  }
+  q = p
+  while q < end and more > 0 {
+    set q = q + rt_letter_size(raw_byte(q))
+    set more = more - 1
+  }
+  return rt_text(p, q - p)
+}
+
+fn rt_letter_size(first: whole) -> whole {
+  if first < 128 {
+    return 1
+  }
+  if first < 224 {
+    return 2
+  }
+  if first < 240 {
+    return 3
+  }
+  return 4
 }
 
 fn rt_letters(t: whole) -> whole {
@@ -1317,6 +1535,179 @@ fn rt_list_grow(p: whole) -> whole {
   raw_store(q + 16, room)
   rt_list_free(p)
   return q
+}
+
+// Put an item at the end of the list in this slot, which nothing else uses.
+fn rt_push(slot: whole, item: whole) {
+  p = raw_load(slot)
+  count = raw_load(p + 8)
+  if count == raw_load(p + 16) {
+    set p = rt_list_grow(p)
+    raw_store(slot, p)
+  }
+  raw_store(p + 24 + count * 8, item)
+  raw_store(p + 8, count + 1)
+}
+
+// Close the gap where an item was.
+fn rt_close(p: whole, n: whole) {
+  last = raw_load(p + 8) - 1
+  for i in n to last - 1 {
+    raw_store(p + 24 + i * 8, raw_load(p + 32 + i * 8))
+  }
+  raw_store(p + 8, last)
+}
+
+// ---- tables ----
+//
+// A table has a list of keys and a list of values, in the order they were
+// added. Once there are more than 8, an index says where each key is: the
+// place to start looking comes from the key's bits, and holds its position
+// plus 1. The index is made when it is first needed, and dropped if it no
+// longer fits.
+
+fn rt_table() -> whole {
+  p = rt_alloc(48)
+  raw_store(p, 1)
+  raw_store(p + 8, 0)
+  raw_store(p + 16, rt_list(0))
+  raw_store(p + 24, rt_list(0))
+  raw_store(p + 32, 0)
+  raw_store(p + 40, 0)
+  return p
+}
+
+// The copy shares both lists until one of the tables changes.
+fn rt_table_copy(p: whole) -> whole {
+  q = rt_alloc(48)
+  raw_copy(q, p, 48)
+  raw_store(q, 1)
+  raw_store(q + 32, 0)
+  raw_store(q + 40, 0)
+  rt_keep(raw_load(p + 16))
+  rt_keep(raw_load(p + 24))
+  raw_store(p, raw_load(p) - 1)
+  return q
+}
+
+fn rt_keys(p: whole) -> whole {
+  keys = raw_load(p + 16)
+  rt_keep(keys)
+  return keys
+}
+
+fn rt_index_free(p: whole) {
+  if raw_load(p + 32) != 0 {
+    rt_free(raw_load(p + 32), raw_load(p + 40) * 8)
+    raw_store(p + 32, 0)
+  }
+}
+
+fn rt_hash_whole(key: whole) -> whole {
+  n = key * 7046029254386353131
+  return raw_xor(n, raw_shr(n, 32))
+}
+
+fn rt_hash_text(t: whole) -> whole {
+  n = raw_load(t + 8)
+  for i in 0 to n - 1 {
+    set n = raw_xor(n, raw_byte(t + 16 + i)) * 1099511628211
+  }
+  return raw_xor(n, raw_shr(n, 32))
+}
+
+fn rt_index_put(index: whole, size: whole, hash: whole, n: whole) {
+  at = raw_and(hash, size - 1)
+  while raw_load(index + at * 8) != 0 {
+    set at = raw_and(at + 1, size - 1)
+  }
+  raw_store(index + at * 8, n + 1)
+}
+
+fn rt_index_new(p: whole) -> whole {
+  size = 32
+  while size < raw_load(p + 8) * 4 {
+    set size = size * 2
+  }
+  index = rt_alloc(size * 8)
+  for i in 0 to size - 1 {
+    raw_store(index + i * 8, 0)
+  }
+  raw_store(p + 32, index)
+  raw_store(p + 40, size)
+  return index
+}
+
+// A key was added at the end, so put it in the index too.
+fn rt_index_add(p: whole, hash: whole) {
+  if raw_load(p + 32) != 0 {
+    if raw_load(p + 8) * 2 > raw_load(p + 40) {
+      rt_index_free(p)
+    } else {
+      rt_index_put(raw_load(p + 32), raw_load(p + 40), hash, raw_load(p + 8) - 1)
+    }
+  }
+}
+
+// The position of a key, or -1.
+fn rt_find_whole(p: whole, key: whole) -> whole {
+  count = raw_load(p + 8)
+  keys = raw_load(p + 16) + 24
+  if count <= 8 {
+    for i in 0 to count - 1 {
+      if raw_load(keys + i * 8) == key {
+        return i
+      }
+    }
+    return -1
+  }
+  index = raw_load(p + 32)
+  if index == 0 {
+    set index = rt_index_new(p)
+    for i in 0 to count - 1 {
+      rt_index_put(index, raw_load(p + 40), rt_hash_whole(raw_load(keys + i * 8)), i)
+    }
+  }
+  last = raw_load(p + 40) - 1
+  at = raw_and(rt_hash_whole(key), last)
+  while true {
+    n = raw_load(index + at * 8) - 1
+    if n < 0 or raw_load(keys + n * 8) == key {
+      return n
+    }
+    set at = raw_and(at + 1, last)
+  }
+  return -1
+}
+
+fn rt_find_text(p: whole, key: whole) -> whole {
+  count = raw_load(p + 8)
+  keys = raw_load(p + 16) + 24
+  if count <= 8 {
+    for i in 0 to count - 1 {
+      if rt_text_same(raw_load(keys + i * 8), key) {
+        return i
+      }
+    }
+    return -1
+  }
+  index = raw_load(p + 32)
+  if index == 0 {
+    set index = rt_index_new(p)
+    for i in 0 to count - 1 {
+      rt_index_put(index, raw_load(p + 40), rt_hash_text(raw_load(keys + i * 8)), i)
+    }
+  }
+  last = raw_load(p + 40) - 1
+  at = raw_and(rt_hash_text(key), last)
+  while true {
+    n = raw_load(index + at * 8) - 1
+    if n < 0 or rt_text_same(raw_load(keys + n * 8), key) {
+      return n
+    }
+    set at = raw_and(at + 1, last)
+  }
+  return -1
 }
 
 fn rt_shape(size: whole) -> whole {

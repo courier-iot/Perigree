@@ -17,6 +17,8 @@ pub enum Type {
     Truth,
     Nothing,
     List(Box<Type>),
+    /// The types of its keys and of what they lead to.
+    Table(Box<Type>, Box<Type>),
     Shape(usize),
     Body(usize),
 }
@@ -25,6 +27,18 @@ pub enum Type {
 pub enum Builtin {
     Length, Letters, Split, Join, IsWhole, IsNumber, TextToWhole, TextToReal, RealToWhole,
     WholeToReal, Round, Sqrt, AbsWhole, AbsReal, MinWhole, MinReal, MaxWhole, MaxReal, Sin, Cos,
+    /// Whether a list or table holds something.
+    Has,
+    Keys,
+    /// The number of a letter, and the other way around.
+    Code,
+    Letter,
+    /// Where a text is in another, in letters, or -1.
+    Find,
+    Trim,
+    Starts,
+    Ends,
+    Part,
     /// Direct memory and system access, for runtime.peri only.
     Raw(&'static str),
 }
@@ -35,6 +49,10 @@ pub enum Dock {
     ScreenWrite,
     KeyboardAsk,
     ClockNow,
+    /// The time by the clocks where we are.
+    ClockLocal,
+    FilesFolder,
+    FilesMove,
     FilesExists,
     FilesRead,
     FilesSave,
@@ -54,6 +72,8 @@ impl Dock {
             Dock::FilesRead => "read",
             Dock::FilesRemove => "removed",
             Dock::FilesList => "listed",
+            Dock::FilesFolder => "made",
+            Dock::FilesMove => "moved",
             Dock::Phone(..) => "used",
             _ => "saved",
         }
@@ -85,11 +105,17 @@ pub enum Ex {
     RealCmp(BinOp, Box<Ex>, Box<Ex>),
     /// Equal (true) or different (false), for every other type.
     Same(bool, Box<Ex>, Box<Ex>),
-    Call(usize, Vec<Ex>, Pos),
+    /// Whether the function may fail comes last.
+    Call(usize, Vec<Ex>, Pos, bool),
     Builtin(Builtin, Vec<Ex>, Pos),
     Dock(Dock, Vec<Ex>, Pos),
     Member(Box<Ex>, usize),
+    /// An item of a list, or what a key leads to in a table.
     Index(Box<Ex>, Box<Ex>, Pos),
+    /// The types of keys and values, then each key and value.
+    Table(Type, Type, Vec<(Ex, Ex)>),
+    /// Something that can fail, and the value to use if it does.
+    Else(Box<Ex>, Box<Ex>),
     /// Only made by inline.rs: work out one of two values, by a condition.
     Choose(Box<Ex>, Box<Ex>, Box<Ex>),
     /// Only made by inline.rs: fill some variables, then work out a value.
@@ -98,7 +124,7 @@ pub enum Ex {
 
 /// Whether values of a type count how many uses they have.
 pub fn counted(t: &Type) -> bool {
-    matches!(t, Type::Text | Type::List(_) | Type::Shape(_) | Type::Body(_))
+    matches!(t, Type::Text | Type::List(_) | Type::Table(..) | Type::Shape(_) | Type::Body(_))
 }
 
 macro_rules! visit_parts {
@@ -106,7 +132,7 @@ macro_rules! visit_parts {
         match $e {
             Ex::Whole(_) | Ex::Real(_) | Ex::Truth(_) | Ex::Text(_) => {}
             Ex::Local(_) | Ex::Field(_) | Ex::SelfBody => {}
-            Ex::Join(es) | Ex::List(_, es) | Ex::Call(_, es, _) | Ex::Builtin(_, es, _) | Ex::Dock(_, es, _) => {
+            Ex::Join(es) | Ex::List(_, es) | Ex::Call(_, es, ..) | Ex::Builtin(_, es, _) | Ex::Dock(_, es, _) => {
                 es.$iter().for_each($f)
             }
             Ex::Shape(_, fs) | Ex::Launch(_, fs) => {
@@ -120,6 +146,16 @@ macro_rules! visit_parts {
                 $f(b);
             }
             Ex::WholeOp(_, a, b, _) | Ex::RealOp(_, a, b, _) | Ex::WholeCmp(_, a, b) | Ex::RealCmp(_, a, b) => {
+                $f(a);
+                $f(b);
+            }
+            Ex::Table(_, _, all) => {
+                for (k, v) in all {
+                    $f(k);
+                    $f(v);
+                }
+            }
+            Ex::Else(a, b) => {
                 $f(a);
                 $f(b);
             }
@@ -139,6 +175,22 @@ macro_rules! visit_parts {
 }
 
 impl Ex {
+    /// Whether this is something that can go wrong while running, in a way a
+    /// program can deal with using 'else'.
+    pub fn can_fail(&self) -> bool {
+        match self {
+            Ex::Index(..) | Ex::Call(.., true) => true,
+            Ex::Member(x, _) => x.can_fail(),
+            Ex::Builtin(b, ..) => matches!(b, Builtin::TextToWhole | Builtin::TextToReal),
+            Ex::Dock(d, ..) => match d {
+                Dock::Phone(name, file) => *file || *name == "wb_read",
+                Dock::ScreenShow | Dock::ScreenWrite | Dock::ClockNow | Dock::ClockLocal | Dock::FilesExists | Dock::DiceRoll => false,
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+
     /// Look at each value directly inside this one.
     pub fn parts(&self, f: &mut dyn FnMut(&Ex)) {
         visit_parts!(self, f, iter)
@@ -181,6 +233,11 @@ pub enum St {
     Create(usize, Ex),
     Set(Place, Ex),
     Add(Place, Ex),
+    /// Take an item out of a list, or a key out of a table.
+    Remove(Place),
+    /// Try something. If it works, keep the value in the first slot; if not,
+    /// put what went wrong in the second and run the steps.
+    Rescue(Option<usize>, Ex, Option<usize>, Code),
     If(Vec<(Ex, Code)>, Code),
     While(Ex, Code),
     /// The slots made inside (from, up to), then the steps.
@@ -188,6 +245,8 @@ pub enum St {
     ForRange(usize, Ex, Ex, Code),
     ForEach(usize, Ex, Code),
     Return(Option<Ex>),
+    /// Leave a function because something went wrong. Outside one, stop.
+    Fail(Ex, Pos, bool),
     Stop,
     Skip,
     Link(Ex, usize, Target, Pos),
@@ -243,8 +302,11 @@ pub struct Program {
     pub mission: Routine,
     /// Whether it uses the canvas dock.
     pub canvas: bool,
-    /// The docks it uses that only phones have.
+    /// The docks it uses that need more than a terminal: canvas, sound, music
+    /// and phone.
     pub phone: Vec<&'static str>,
+    /// Whether it has to be compiled, because the interpreter can't do it all.
+    pub native: bool,
 }
 
 // ---- readable listing ----
@@ -258,13 +320,14 @@ impl Program {
             Type::Truth => "truth".into(),
             Type::Nothing => "nothing".into(),
             Type::List(i) => format!("list of {}", self.type_name(i)),
+            Type::Table(k, v) => format!("table of {} to {}", self.type_name(k), self.type_name(v)),
             Type::Shape(i) => self.shapes[*i].name.clone(),
             Type::Body(i) => self.bodies[*i].name.clone(),
         }
     }
 
     pub fn listing(&self) -> String {
-        let mut o = String::from("perigee-core 2\n");
+        let mut o = String::from("perigee-core 3\n");
         for (i, s) in self.shapes.iter().enumerate() {
             o += &format!("\nshape #{i} {}\n", s.name);
             for (n, (name, t)) in s.fields.iter().enumerate() {
@@ -318,6 +381,12 @@ impl Program {
             St::Create(n, e) => *o += &format!("create ${n} {}\n", self.ex(e)),
             St::Set(p, e) => *o += &format!("set {} {}\n", self.place(p), self.ex(e)),
             St::Add(p, e) => *o += &format!("add {} {}\n", self.place(p), self.ex(e)),
+            St::Remove(p) => *o += &format!("remove {}\n", self.place(p)),
+            St::Rescue(slot, e, problem, code) => {
+                let name = |s: &Option<usize>| s.map_or("_".into(), |n| format!("${n}"));
+                *o += &format!("try {} {} else {}\n", name(slot), self.ex(e), name(problem));
+                self.code(o, code, d + 1);
+            }
             St::If(arms, last) => {
                 for (i, (c, code)) in arms.iter().enumerate() {
                     if i > 0 {
@@ -349,6 +418,7 @@ impl Program {
             }
             St::Return(None) => *o += "return\n",
             St::Return(Some(e)) => *o += &format!("return {}\n", self.ex(e)),
+            St::Fail(e, ..) => *o += &format!("fail {}\n", self.ex(e)),
             St::Stop => *o += "stop\n",
             St::Skip => *o += "skip\n",
             St::Link(e, sig, Target::Handler(t, h), _) => {
@@ -406,11 +476,16 @@ impl Program {
             Ex::WholeOp(op, a, b, _) | Ex::WholeCmp(op, a, b) => two(&format!("whole.{}", op.word()), a, b),
             Ex::RealOp(op, a, b, _) | Ex::RealCmp(op, a, b) => two(&format!("real.{}", op.word()), a, b),
             Ex::Same(yes, a, b) => two(if *yes { "same" } else { "differs" }, a, b),
-            Ex::Call(i, args, _) => format!("(call #{i}{})", self.all(args)),
+            Ex::Call(i, args, ..) => format!("(call #{i}{})", self.all(args)),
             Ex::Builtin(b, args, _) => format!("({b:?}{})", self.all(args)),
             Ex::Dock(k, args, _) => format!("(dock.{k:?}{})", self.all(args)),
             Ex::Member(x, n) => format!("(member {} {n})", self.ex(x)),
             Ex::Index(x, i, _) => two("index", x, i),
+            Ex::Else(a, b) => two("else", a, b),
+            Ex::Table(k, v, all) => {
+                let all: String = all.iter().map(|(k, v)| format!(" {} {}", self.ex(k), self.ex(v))).collect();
+                format!("(table of {} to {}{all})", self.type_name(k), self.type_name(v))
+            }
             Ex::Choose(..) | Ex::With(..) => unreachable!("made after this"),
         }
     }

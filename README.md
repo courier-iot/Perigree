@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.10.0)**
+**What it does now (v0.12.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -21,9 +21,13 @@ mission {
 - Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
-- Reads, saves and lists files
-- Draws shapes, glows, letters and pictures and follows touch in Android apps
-- Makes sounds, plays the music on your phone, and shakes it
+- Reads, saves and lists files, and deals with problems where they happen
+- Splits programs over several files, and finds things by name in tables
+- Saves and reads whole shapes, lists and tables, as JSON
+- Uses the web, on phones and computers, while the program goes on
+- Draws shapes, glows, letters and pictures, on a phone or in a window on Linux and Windows,
+  and follows fingers, the mouse, keys and typing. The same file works on all of them
+- Makes sounds everywhere, and on phones also plays your music
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
@@ -33,10 +37,11 @@ mission {
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
 - Run on ESP32 or the web
-- Draw or play sound on Linux or Windows
+- Play music, or JPEG pictures and sounds other than WAV, on Linux or Windows
 - Go on to the next song while an app is out of sight for long, or show media buttons
 - Show letters like Japanese or emoji on the canvas
-- Use the network
+- Show notifications, work in the background, or let people pick a file
+- Encrypt things, take photos, or talk directly to another phone
 
 **The space terms**
 
@@ -62,6 +67,7 @@ perigee build --for android <file>   make an app to install on a phone
 perigee build --open <file>          the same, with the source packed inside
 perigee decompile <program>          get the source back from an open build
 perigee check <file>                 look for mistakes without running
+perigee run --with pictures <file>   pack in a folder of pictures and sounds
 perigee format <file>                tidy a file in place
 perigee core <file>                  show the program's Core
 perigee check --json <file>          get problems as JSON
@@ -84,7 +90,7 @@ been released yet, GitHub Actions also publishes both programs as a release.
 
 ## How it works
 
-source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and then either:
+source → `lexer.rs` → `parser.rs` → `load.rs`, which adds the other files → `check.rs` → Core (`core.rs`), and then either:
 
 - `run.rs` runs the Core directly, or
 - `inline.rs` writes small functions out where they are used, and `native.rs` turns the
@@ -96,7 +102,15 @@ source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and t
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
 which system they run on, and `arm.peri` adds what ARM chips lack. All are written in
 Perigee and compiled by our own compiler. So are `android.peri` and `canvas.peri`, which draw
-everything in an app, and `services.peri`, which reaches Android's sound and music.
+everything, and `services.peri`, which reaches Android's sound and music.
+
+`library.peri` holds functions like `sort` and `read_json`, written in ordinary Perigee. Programs
+get only the ones they use. `web.peri` keeps track of requests, `curl.peri` and `process.peri` make them on
+computers and `fetch.peri` on Android.
+
+A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
+Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,
+so programs need no libraries at all. `png.peri` reads pictures.
 
 On 64-bit Linux and Windows, the tests run programs both ways and require identical results.
 
@@ -110,7 +124,7 @@ PERIGEE_FOR=windows PERIGEE_RUNNER=wine cargo test
 
 GitHub Actions runs the ARM tests this way, and checks an app with Android's own signing tool.
 To see an app run on a PC, in a pretend Android that takes pictures, use `tests/phone/run.sh`.
- Releases hold Perigee itself for x86-64 Linux and
+Releases hold Perigee itself for x86-64 Linux and
 Windows; to use Perigee on an ARM computer, build it there with the steps above.
 
 Windows may warn about programs you build, because they are new and not signed.
@@ -132,11 +146,13 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **v0.11.0** music that keeps going in the background, with media buttons
-- **Later** ESP32, then a compiler written in Perigee
+- **v0.13.0** music and other work in the background, media buttons, notifications and picking files
+- **v0.14.0** encryption, photos, and phones that talk to each other
+- **Then** rebuild complete apps in Perigee, starting with a music player
+- **Later** ESP32, a compiler written in Perigee, and an operating system
 
 ## Made with
 
 Signing Android apps uses the open-source Rust libraries `p256`, `sha2` and `getrandom`. The
-letters in apps come from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under
-the license in `font/OFL.txt`, which is also included in every app.
+letters in apps and windows come from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under
+the license in `font/OFL.txt`, which is also included in every program that draws.

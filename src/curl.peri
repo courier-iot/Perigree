@@ -1,0 +1,113 @@
+// Asking the web on a computer, through the program 'curl', which comes with
+// Windows and most Linux systems. It knows about certificates, and gets fixed
+// along with the rest of the system. It reads what to do from its input, so that
+// passwords in headers can't be seen by other programs.
+//
+// process.peri and windows.peri run it: os_curl(r, orders) starts it, and
+// os_curl_read(r) gives 0 for nothing yet, more than 0 for how many bytes were
+// added, and less than 0 when it has ended.
+
+fn wc_put(name: whole, value: whole) {
+  rt_put(name)
+  rt_put(raw_addr(" = \""))
+  for i in 0 to raw_load(value + 8) - 1 {
+    byte = raw_byte(value + 16 + i)
+    if byte == 34 or byte == 92 {
+      rt_put_byte(92)
+      rt_put_byte(byte)
+    } else if byte == 10 {
+      rt_put(raw_addr("\\n"))
+    } else if byte == 13 {
+      rt_put(raw_addr("\\r"))
+    } else if byte == 9 {
+      rt_put(raw_addr("\\t"))
+    } else if byte != 0 {
+      rt_put_byte(byte)
+    }
+  }
+  rt_put(raw_addr("\"\n"))
+}
+
+fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: whole, path: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("silent\nlocation\nconnect-timeout = 20\nproto = \"=http,https\"\n"))
+  rt_put(os_curl_more())
+  // At the end, it writes the site's answer as a number, and any problem.
+  rt_put(raw_addr("write-out = \"\\n%\{http_code\} %\{errormsg\}\"\n"))
+  wc_put(raw_addr("url"), address)
+  ours = true
+  if headers != 0 {
+    for i in 0 to raw_load(headers + 8) - 1 {
+      key = raw_load(raw_load(headers + 16) + 24 + i * 8)
+      value = raw_load(raw_load(headers + 24) + 24 + i * 8)
+      inner = raw_load(raw_global(3))
+      rt_put(key)
+      rt_put(raw_addr(": "))
+      rt_put(value)
+      line = rt_take(inner)
+      wc_put(raw_addr("header"), line)
+      rt_text_free(line)
+      if raw_load(key + 8) == 10 and rt_ends(key, raw_addr("gent")) {
+        set ours = false
+      }
+    }
+  }
+  if ours {
+    rt_put(raw_addr("user-agent = \"Perigee\"\n"))
+  }
+  if content != 0 and raw_load(content + 8) > 0 {
+    wc_put(raw_addr("data-raw"), content)
+  }
+  if not rt_text_same(how, raw_addr("GET")) or content != 0 and raw_load(content + 8) > 0 {
+    wc_put(raw_addr("request"), how)
+  }
+  if path != 0 {
+    rt_put(raw_addr("fail\n"))
+    wc_put(raw_addr("output"), path)
+  }
+  orders = rt_take(mark)
+  os_curl(r, orders)
+  rt_text_free(orders)
+}
+
+fn os_web_look(r: whole) -> truth {
+  if raw_load(r) == 2 {
+    return true
+  }
+  got = 1
+  while got > 0 {
+    set got = os_curl_read(r)
+  }
+  if got == 0 {
+    return false
+  }
+  // Take the last line off.
+  came = raw_load(r + 24)
+  end = raw_load(r + 32)
+  at = end - 1
+  while at >= 0 and raw_byte(came + at) != 10 {
+    set at = at - 1
+  }
+  if at < 0 or end - at < 4 {
+    wb_wrong(r, raw_addr("the request was cut short"))
+    return true
+  }
+  code = 0
+  for i in 1 to 3 {
+    set code = code * 10 + raw_byte(came + at + i) - 48
+  }
+  raw_store(r + 16, code)
+  raw_store(r + 32, at)
+  raw_store(r, 2)
+  if code == 0 or end - at > 5 and code < 300 {
+    start = min(end, at + 5)
+    if start == end {
+      wb_wrong(r, raw_addr("the site can't be reached"))
+    } else if rt_is_text(came + start, came + end) {
+      why = rt_text(came + start, end - start)
+      wb_wrong(r, why)
+      raw_store(why, raw_load(why) - 1)
+    }
+  }
+  return true
+}

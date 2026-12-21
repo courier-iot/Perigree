@@ -30,6 +30,40 @@ pub fn improve(p: &Program) -> Program {
     out
 }
 
+/// Empty the functions that are never called, so they take no room.
+pub fn only_used(p: &Program) -> Program {
+    let mut out = p.clone();
+    let mut used = vec![false; p.fns.len()];
+    let mut todo = vec![];
+    let mut look = |code: &mut Code, todo: &mut Vec<usize>| {
+        each_value(code, &mut |e| calls(e, &mut |f| if !std::mem::replace(&mut used[f], true) { todo.push(f) }))
+    };
+    look(&mut out.mission.code, &mut todo);
+    for b in &mut out.bodies {
+        for f in &mut b.fields {
+            look(&mut vec![St::Do(f.start.clone())], &mut todo);
+        }
+        b.handlers.iter_mut().for_each(|h| look(&mut h.code, &mut todo));
+    }
+    while let Some(f) = todo.pop() {
+        look(&mut out.fns[f].code, &mut todo);
+    }
+    for (f, used) in out.fns.iter_mut().zip(used) {
+        if !used {
+            f.code = vec![];
+            f.slots.truncate(f.params.len());
+        }
+    }
+    out
+}
+
+fn calls(e: &Ex, found: &mut dyn FnMut(usize)) {
+    if let Ex::Call(f, ..) = e {
+        found(*f);
+    }
+    e.parts(&mut |x| calls(x, found));
+}
+
 /// A function as one calculation.
 struct Ready {
     params: usize,
@@ -94,7 +128,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn expand(&mut self, e: &mut Ex) {
         e.parts_mut(&mut |x| self.expand(x));
-        let Ex::Call(f, args, _) = e else { return };
+        let Ex::Call(f, args, ..) = e else { return };
         let f = *f;
         let Some(ready) = &self.ready[f] else { return };
         let levels = self.inside.iter().filter(|i| **i == f).count();
@@ -157,7 +191,18 @@ fn rename(e: &mut Ex, now: &[Ex]) {
 fn each_value(code: &mut Code, f: &mut dyn FnMut(&mut Ex)) {
     for s in code {
         match s {
-            St::Create(_, e) | St::Do(e) | St::Return(Some(e)) => f(e),
+            St::Create(_, e) | St::Do(e) | St::Return(Some(e)) | St::Fail(e, ..) => f(e),
+            St::Remove(p) => {
+                for step in &mut p.path {
+                    if let Step::Index(e, _) = step {
+                        f(e);
+                    }
+                }
+            }
+            St::Rescue(_, e, _, code) => {
+                f(e);
+                each_value(code, f);
+            }
             St::Set(p, e) | St::Add(p, e) => {
                 f(e);
                 for step in &mut p.path {

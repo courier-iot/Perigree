@@ -4,7 +4,7 @@ use crate::ast::BinOp;
 use crate::core::*;
 use crate::error::{err, err_hint, Pos, Res};
 use crate::format::{escape, real_text};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::rc::Rc;
 
@@ -22,7 +22,89 @@ enum Value {
     // Lists and shapes are shared until someone changes one, then copied.
     List(Rc<Vec<Value>>),
     Shape(usize, Rc<Vec<Value>>),
+    Table(Rc<Table>),
     Body(Handle),
+}
+
+/// Keys keep the order they were added in.
+#[derive(Clone, Debug, Default)]
+struct Table {
+    items: Vec<(Value, Value)>,
+    places: HashMap<Key, usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Whole(i64),
+    Text(Rc<str>),
+}
+
+impl Key {
+    fn of(v: &Value) -> Key {
+        match v {
+            Value::Whole(n) => Key::Whole(*n),
+            Value::Text(t) => Key::Text(t.clone()),
+            _ => unreachable!("checked: a key"),
+        }
+    }
+}
+
+impl Table {
+    fn find(&self, key: &Value) -> Option<usize> {
+        self.places.get(&Key::of(key)).copied()
+    }
+
+    fn put(&mut self, key: Value, value: Value) {
+        match self.find(&key) {
+            Some(n) => self.items[n].1 = value,
+            None => {
+                self.places.insert(Key::of(&key), self.items.len());
+                self.items.push((key, value));
+            }
+        }
+    }
+
+    fn remove(&mut self, key: &Value) {
+        if let Some(n) = self.find(key) {
+            self.items.remove(n);
+            self.places = self.items.iter().enumerate().map(|(n, i)| (Key::of(&i.0), n)).collect();
+        }
+    }
+}
+
+/// Tables are the same if they lead from the same keys to the same values.
+impl PartialEq for Table {
+    fn eq(&self, other: &Table) -> bool {
+        self.items.len() == other.items.len()
+            && self.items.iter().all(|(k, v)| other.find(k).is_some_and(|n| other.items[n].1 == *v))
+    }
+}
+
+fn no_key<T>(key: &Value, pos: Pos) -> Res<T> {
+    let key = match key {
+        Value::Text(t) => format!("\"{}\"", escape(t)),
+        v => whole(v.clone()).to_string(),
+    };
+    err_hint(pos, format!("there is nothing for {key} in this table"), "check first with has(...), or add: else ...")
+}
+
+/// An item of a list, or what a key leads to in a table.
+fn item(from: &Value, i: &Value, pos: Pos) -> Res<Value> {
+    match from {
+        Value::Table(t) => match t.find(i) {
+            Some(n) => Ok(t.items[n].1.clone()),
+            None => no_key(i, pos),
+        },
+        Value::List(l) => Ok(l[position(whole(i.clone()), l.len(), pos)?].clone()),
+        _ => unreachable!("checked: list or table"),
+    }
+}
+
+/// What to do at a place in a variable.
+enum Change {
+    Set(Value),
+    Add(Value),
+    Remove,
 }
 
 /// Which body, and which launch of it: spots are reused after an orbit ends.
@@ -38,6 +120,7 @@ enum Flow {
     Stop,
     Skip,
     Return(Value),
+    Fail(Rc<str>),
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +162,8 @@ struct Machine<'p> {
     out: io::BufWriter<io::Stdout>,
     live_screen: bool,
     dice: i64,
+    /// Why the function that just ended failed, if it did.
+    failed: Option<Rc<str>>,
 }
 
 pub fn run(program: &Program) -> Res<()> {
@@ -98,6 +183,7 @@ pub fn run(program: &Program) -> Res<()> {
         out: io::BufWriter::new(io::stdout()),
         live_screen: io::stdout().is_terminal(),
         dice: 0,
+        failed: None,
     };
     let result = m.main();
     let _ = m.out.flush();
@@ -256,6 +342,10 @@ impl<'p> Machine<'p> {
         self.calls -= 1;
         match flow? {
             Flow::Return(v) => Ok(v),
+            Flow::Fail(why) => {
+                self.failed = Some(why);
+                Ok(Value::Nothing)
+            }
             _ => Ok(Value::Nothing),
         }
     }
@@ -287,15 +377,28 @@ impl<'p> Machine<'p> {
             }
             St::Set(place, e) => {
                 let v = self.ex(e)?;
-                self.change(place, |spot| *spot = v)?;
+                self.change(place, Change::Set(v))?;
             }
             St::Add(place, e) => {
                 let v = self.ex(e)?;
-                self.change(place, |spot| {
-                    if let Value::List(l) = spot {
-                        Rc::make_mut(l).push(v);
+                self.change(place, Change::Add(v))?;
+            }
+            St::Remove(place) => self.change(place, Change::Remove)?,
+            St::Rescue(slot, e, problem, code) => {
+                let base = self.base;
+                match self.attempt(e)? {
+                    Ok(v) => {
+                        if let Some(slot) = slot {
+                            self.stack[base + slot] = v;
+                        }
                     }
-                })?;
+                    Err(message) => {
+                        if let Some(slot) = problem {
+                            self.stack[base + slot] = Value::Text(message.into());
+                        }
+                        return self.code(code);
+                    }
+                }
             }
             St::If(arms, last) => {
                 for (c, code) in arms {
@@ -309,7 +412,7 @@ impl<'p> Machine<'p> {
                 while self.truth(c)? {
                     match self.code(code)? {
                         Flow::Stop => break,
-                        r @ Flow::Return(_) => return Ok(r),
+                        r @ (Flow::Return(_) | Flow::Fail(_)) => return Ok(r),
                         _ => {}
                     }
                 }
@@ -322,7 +425,7 @@ impl<'p> Machine<'p> {
                     self.stack[base + slot] = Value::Whole(n);
                     match self.code(code)? {
                         Flow::Stop => break,
-                        r @ Flow::Return(_) => return Ok(r),
+                        r @ (Flow::Return(_) | Flow::Fail(_)) => return Ok(r),
                         _ => {}
                     }
                 }
@@ -334,13 +437,17 @@ impl<'p> Machine<'p> {
                     self.stack[base + slot] = v.clone();
                     match self.code(code)? {
                         Flow::Stop => break,
-                        r @ Flow::Return(_) => return Ok(r),
+                        r @ (Flow::Return(_) | Flow::Fail(_)) => return Ok(r),
                         _ => {}
                     }
                 }
             }
             St::Return(None) => return Ok(Flow::Return(Value::Nothing)),
             St::Return(Some(e)) => return Ok(Flow::Return(self.ex(e)?)),
+            St::Fail(e, pos, in_function) => {
+                let why = text(self.ex(e)?);
+                return if *in_function { Ok(Flow::Fail(why)) } else { err(*pos, &*why) };
+            }
             St::Stop => return Ok(Flow::Stop),
             St::Skip => return Ok(Flow::Skip),
             St::Orbit(from, to, code) => return self.orbit(*from, *to, code),
@@ -385,32 +492,96 @@ impl<'p> Machine<'p> {
         Ok(Flow::Next)
     }
 
-    fn change(&mut self, place: &'p Place, f: impl FnOnce(&mut Value)) -> Res<()> {
+    fn change(&mut self, place: &'p Place, change: Change) -> Res<()> {
         enum At {
             Member(usize),
-            Item(i64, Pos),
+            Item(Value, Pos),
         }
         let mut path = Vec::with_capacity(place.path.len());
         for s in &place.path {
             path.push(match s {
                 Step::Member(i) => At::Member(*i),
-                Step::Index(e, pos) => At::Item(self.whole(e)?, *pos),
+                Step::Index(e, pos) => At::Item(self.ex(e)?, *pos),
             });
         }
         let mut spot = match place.root {
             Root::Local(n) => &mut self.stack[self.base + n],
             Root::Field(n) => &mut self.bodies[self.current].fields[n],
         };
+        // The last step may do more than find something that is there already.
+        let last = path.pop();
         for at in path {
-            let (Value::List(l) | Value::Shape(_, l)) = spot else { unreachable!("checked: has parts") };
-            let i = match at {
-                At::Member(i) => i,
-                At::Item(i, pos) => position(i, l.len(), pos)?,
-            };
-            spot = &mut Rc::make_mut(l)[i];
+            spot = part(spot, at)?;
         }
-        f(spot);
-        Ok(())
+        match (last, change) {
+            (Some(At::Item(key, _)), Change::Set(v)) if matches!(spot, Value::Table(_)) => {
+                let Value::Table(t) = spot else { unreachable!() };
+                Rc::make_mut(t).put(key, v);
+            }
+            (Some(At::Item(i, pos)), Change::Remove) => match spot {
+                Value::Table(t) => Rc::make_mut(t).remove(&i),
+                Value::List(l) => {
+                    let i = position(whole(i), l.len(), pos)?;
+                    Rc::make_mut(l).remove(i);
+                }
+                _ => unreachable!("checked: list or table"),
+            },
+            (last, change) => {
+                if let Some(at) = last {
+                    spot = part(spot, at)?;
+                }
+                match (change, spot) {
+                    (Change::Set(v), spot) => *spot = v,
+                    (Change::Add(v), Value::List(l)) => Rc::make_mut(l).push(v),
+                    _ => unreachable!("checked"),
+                }
+            }
+        }
+        return Ok(());
+
+        fn part(spot: &mut Value, at: At) -> Res<&mut Value> {
+            Ok(match (spot, at) {
+                (Value::Shape(_, l), At::Member(i)) => &mut Rc::make_mut(l)[i],
+                (Value::List(l), At::Item(i, pos)) => {
+                    let i = position(whole(i), l.len(), pos)?;
+                    &mut Rc::make_mut(l)[i]
+                }
+                (Value::Table(t), At::Item(key, pos)) => match t.find(&key) {
+                    Some(n) => &mut Rc::make_mut(t).items[n].1,
+                    None => return no_key(&key, pos),
+                },
+                _ => unreachable!("checked: has parts"),
+            })
+        }
+    }
+
+    /// Work out something that can fail: its value, or what went wrong. Problems
+    /// in the values it uses still stop the program.
+    fn attempt(&mut self, e: &'p Ex) -> Res<Result<Value, String>> {
+        let done = match e {
+            Ex::Index(x, i, pos) => {
+                let from = if x.can_fail() { self.attempt(x)? } else { Ok(self.ex(x)?) };
+                let from = match from {
+                    Ok(v) => v,
+                    problem => return Ok(problem),
+                };
+                let i = self.ex(i)?;
+                item(&from, &i, *pos)
+            }
+            Ex::Call(f, args, pos, _) => {
+                let v = self.call(*f, args, *pos)?;
+                return Ok(self.failed.take().map_or(Ok(v), |why| Err(why.to_string())));
+            }
+            Ex::Member(x, n) => return Ok(self.attempt(x)?.map(|v| items(v)[*n].clone())),
+            Ex::Builtin(b, args, pos) => builtin(*b, self.all(args)?, *pos),
+            Ex::Dock(Dock::KeyboardAsk, args, pos) => {
+                let args = self.all(args)?;
+                self.ask(args, *pos)
+            }
+            Ex::Dock(kind, args, pos) => files(*kind, self.all(args)?, *pos),
+            _ => unreachable!("checked: can fail"),
+        };
+        Ok(done.map_err(|e| e.message))
     }
 
     fn handle(&self, spot: usize) -> Value {
@@ -494,6 +665,15 @@ impl<'p> Machine<'p> {
         })
     }
 
+    fn call(&mut self, f: usize, args: &'p [Ex], pos: Pos) -> Res<Value> {
+        let base = self.stack.len();
+        for a in args {
+            let v = self.ex(a)?;
+            self.stack.push(v);
+        }
+        self.enter(&self.program.fns[f], base, pos)
+    }
+
     fn ex(&mut self, e: &'p Ex) -> Res<Value> {
         Ok(match e {
             Ex::Whole(n) => Value::Whole(*n),
@@ -513,15 +693,26 @@ impl<'p> Machine<'p> {
                     _ => a % b,
                 })
             }
-            Ex::Call(f, args, pos) => {
-                let base = self.stack.len();
-                for a in args {
-                    let v = self.ex(a)?;
-                    self.stack.push(v);
+            Ex::Call(f, args, pos, _) => {
+                let v = self.call(*f, args, *pos)?;
+                if let Some(why) = self.failed.take() {
+                    return err(*pos, &*why);
                 }
-                return self.enter(&self.program.fns[*f], base, *pos);
+                v
             }
             Ex::Choose(..) | Ex::With(..) => unreachable!("only for compiled programs"),
+            Ex::Else(x, other) => match self.attempt(x)? {
+                Ok(v) => v,
+                Err(_) => return self.ex(other),
+            },
+            Ex::Table(_, _, all) => {
+                let mut t = Table::default();
+                for (k, v) in all {
+                    let k = self.ex(k)?;
+                    t.put(k, self.ex(v)?);
+                }
+                Value::Table(Rc::new(t))
+            }
             Ex::Real(n) => Value::Real(*n),
             Ex::Truth(b) => Value::Truth(*b),
             Ex::Text(s) => Value::Text(s.clone()),
@@ -554,9 +745,9 @@ impl<'p> Machine<'p> {
             }
             Ex::Member(x, i) => items(self.ex(x)?)[*i].clone(),
             Ex::Index(x, i, pos) => {
-                let list = items(self.ex(x)?);
-                let i = self.whole(i)?;
-                list[position(i, list.len(), *pos)?].clone()
+                let from = self.ex(x)?;
+                let i = self.ex(i)?;
+                return item(&from, &i, *pos);
             }
             Ex::Builtin(b, args, pos) => {
                 let args = self.all(args)?;
@@ -578,7 +769,10 @@ impl<'p> Machine<'p> {
                     | Dock::FilesSave
                     | Dock::FilesAppend
                     | Dock::FilesRemove
+                    | Dock::FilesFolder
+                    | Dock::FilesMove
                     | Dock::FilesList => return files(*kind, args, *pos),
+                    Dock::ClockLocal => unreachable!("programs with it are compiled"),
                     Dock::ScreenShow | Dock::ScreenWrite => {
                         self.print(&args[0], *kind == Dock::ScreenShow);
                         Value::Nothing
@@ -587,19 +781,21 @@ impl<'p> Machine<'p> {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
                         Value::Whole(now.map(|d| d.as_millis() as i64).unwrap_or(0))
                     }
-                    Dock::KeyboardAsk => {
-                        self.print(&args[0], false);
-                        let _ = self.out.flush();
-                        let mut line = String::new();
-                        match io::stdin().lock().read_line(&mut line) {
-                            Ok(0) => return err(*pos, "the keyboard input ended before an answer came"),
-                            Ok(_) => Value::Text(line.trim_end_matches(['\n', '\r']).into()),
-                            Err(e) => return err(*pos, format!("the keyboard could not be read: {e}")),
-                        }
-                    }
+                    Dock::KeyboardAsk => return self.ask(args, *pos),
                 }
             }
         })
+    }
+
+    fn ask(&mut self, args: Vec<Value>, pos: Pos) -> Res<Value> {
+        self.print(&args[0], false);
+        let _ = self.out.flush();
+        let mut line = String::new();
+        match io::stdin().lock().read_line(&mut line) {
+            Ok(0) => err(pos, "the keyboard input ended before an answer came"),
+            Ok(_) => Ok(Value::Text(line.trim_end_matches(['\n', '\r']).into())),
+            Err(e) => err(pos, format!("the keyboard could not be read: {e}")),
+        }
     }
 
     /// See rt_roll in runtime.peri.
@@ -654,6 +850,18 @@ impl<'p> Machine<'p> {
                 }
                 s.push(']');
             }
+            Value::Table(t) => {
+                s.push('[');
+                for (i, (k, v)) in t.items.iter().enumerate() {
+                    if i > 0 {
+                        *s += ", ";
+                    }
+                    self.write(s, k, true);
+                    *s += " to ";
+                    self.write(s, v, true);
+                }
+                s.push(']');
+            }
             Value::Shape(id, l) => {
                 let shape = &self.program.shapes[*id];
                 *s += &format!("{} {{ ", shape.name);
@@ -687,6 +895,8 @@ fn files(kind: Dock, args: Vec<Value>, pos: Pos) -> Res<Value> {
             .and_then(|mut f| f.write_all(texts[1].as_bytes()))
             .map(|_| Value::Nothing),
         Dock::FilesRemove => std::fs::remove_file(path).map(|_| Value::Nothing),
+        Dock::FilesFolder => std::fs::create_dir(path).map(|_| Value::Nothing),
+        Dock::FilesMove => std::fs::rename(path, &*texts[1]).map(|_| Value::Nothing),
         _ => list_folder(path),
     };
     done.or_else(|e| {
@@ -696,6 +906,7 @@ fn files(kind: Dock, args: Vec<Value>, pos: Pos) -> Res<Value> {
             io::ErrorKind::PermissionDenied => "permission was denied".into(),
             io::ErrorKind::IsADirectory => "it is a folder".into(),
             io::ErrorKind::NotADirectory => "it isn't in a folder, or isn't one".into(),
+            io::ErrorKind::AlreadyExists => "it exists already".into(),
             io::ErrorKind::StorageFull => "the disk is full".into(),
             io::ErrorKind::InvalidData => "it isn't text".into(),
             io::ErrorKind::InvalidInput if e.raw_os_error().is_none() => "its name isn't allowed".into(),
@@ -790,8 +1001,40 @@ fn builtin(b: Builtin, args: Vec<Value>, pos: Pos) -> Res<Value> {
     Ok(match b {
         Builtin::Length => Value::Whole(match a {
             Value::Text(s) => s.chars().count() as i64,
+            Value::Table(t) => t.items.len() as i64,
             v => items(v).len() as i64,
         }),
+        Builtin::Has => {
+            let what = second();
+            Value::Truth(match a {
+                Value::Table(t) => t.find(&what).is_some(),
+                v => items(v).contains(&what),
+            })
+        }
+        Builtin::Keys => match a {
+            Value::Table(t) => Value::List(Rc::new(t.items.iter().map(|i| i.0.clone()).collect())),
+            _ => unreachable!("checked: table"),
+        },
+        Builtin::Code => Value::Whole(text(a).chars().next().map_or(0, |c| c as i64)),
+        Builtin::Letter => {
+            let c = u32::try_from(whole(a)).ok().and_then(char::from_u32).unwrap_or('\u{FFFD}');
+            Value::Text(c.to_string().into())
+        }
+        Builtin::Find => {
+            let (a, b) = (text(a), text(second()));
+            Value::Whole(a.find(&*b).map_or(-1, |at| a[..at].chars().count() as i64))
+        }
+        Builtin::Trim => Value::Text(text(a).trim().into()),
+        Builtin::Starts => Value::Truth(text(a).starts_with(&*text(second()))),
+        Builtin::Ends => Value::Truth(text(a).ends_with(&*text(second()))),
+        Builtin::Part => {
+            let (start, count) = (whole(second()), whole(args.next().unwrap()));
+            // Whatever is outside the text is left out.
+            let end = start.saturating_add(count.max(0)).max(0) as usize;
+            let start = start.max(0) as usize;
+            let t: String = text(a).chars().take(end).skip(start).collect();
+            Value::Text(t.into())
+        }
         Builtin::Letters => texts(text(a).chars().map(String::from).collect()),
         Builtin::Split => {
             let sep = text(second());

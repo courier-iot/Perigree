@@ -9,7 +9,7 @@
 //   thread knows it), 89 sounds, 90 number of the picture to show, 91 waiting
 //   for an answer about music, 92 the app was paused, 93 the program wants the
 //   back button, 94 out of sight (as the program knows it), 95 last look at the
-//   player, 96 to 105 links of all signals, 106 the player, 107 what it does:
+//   player, 106 the player, 107 what it does:
 //   0 nothing, 1 playing, 2 paused, 3 ended; 108 loudness, 109 songs, 110 how
 //   many, 111 last song asked about, 112 covers made so far, 113 sounds played,
 //   114 player of short files, 115 Android's version, 116 repeating,
@@ -345,34 +345,6 @@ fn sd_start(place: whole, volume: real) {
   jv_call(63, raw_load(place + 32), raw_addr("play"), raw_addr("()V"))
 }
 
-// Work out the sound itself. It starts softly and fades away, without clicks.
-fn sd_draw(waves: whole, count: whole, kind: whole, from: real, until: real) {
-  low = max(20.0, min(16000.0, from))
-  high = max(20.0, min(16000.0, until))
-  turn = 0.0
-  noise = 88172645463325252
-  for i in 0 to count - 1 {
-    along = to_real(i) / to_real(count)
-    loud = min(1.0, to_real(i) / 200.0) * (1.0 - along) * (1.0 - along * 0.5)
-    level = 0.0
-    if kind == 1 {
-      set level = rt_sin(turn) * 0.8 + rt_sin(turn * 2.0) * 0.2
-      set turn = turn + (low + (high - low) * along) * 360.0 / 44100.0
-      if turn > 360.0 {
-        set turn = turn - 360.0
-      }
-    } else {
-      set noise = raw_xor(noise, raw_shl(noise, 13))
-      set noise = raw_xor(noise, raw_shr(noise, 7))
-      set noise = raw_xor(noise, raw_shl(noise, 17))
-      set level = to_real(raw_and(noise, 65535) - 32768) / 32768.0
-    }
-    n = raw_trunc(level * loud * 30000.0)
-    raw_set_byte(waves + i * 2, raw_and(n, 255))
-    raw_set_byte(waves + i * 2 + 1, raw_and(raw_shr(n, 8), 255))
-  }
-}
-
 // Play a short sound that was packed into the app.
 fn sd_play(name: whole, volume: real) -> whole {
   first = sd_room() + 576
@@ -445,7 +417,7 @@ fn mu_allowed() -> truth {
 
 fn mu_ask() {
   if mu_allowed() {
-    cv_emit6(1, ui_get(102))
+    cv_emit6(1, ui_get(206))
     return
   }
   jv_begin()
@@ -770,34 +742,14 @@ fn mu_check() -> truth {
     return false
   }
   ui_set(107, 3)
-  cv_emit5(ui_get(101))
+  cv_emit5(ui_get(205))
   return true
 }
 
-// ---- pictures ----
-//
-// A picture is kept in several sizes, each half the one before, so that small
-// ones look smooth too: how many sizes, then dots, width and height of each.
-// Slot 86 holds 16 covers of 3 numbers (picture number, song, picture), and
-// then the files, of 2 numbers each: name and picture.
-
-fn pc_room() -> whole {
-  if ui_get(86) == 0 {
-    ui_set(86, os_map(16384))
-  }
-  return ui_get(86)
-}
-
 fn cv_load(name: whole) -> whole {
-  p = pc_room() + 384
-  count = ui_get(117)
-  for i in 0 to count - 1 {
-    if rt_text_same(raw_load(p + i * 16), name) {
-      return i + 1
-    }
-  }
-  if count == 900 {
-    return -1003
+  known = pc_known(name)
+  if known > 0 {
+    return known
   }
   mark = raw_load(raw_global(3))
   rt_put(raw_addr("files/"))
@@ -808,24 +760,38 @@ fn cv_load(name: whole) -> whole {
   if file == 0 {
     return -1004
   }
-  size = ndk_AAsset_getLength(file)
-  picture = 0
-  jv_begin()
-  data = jv_checked(jv_do(176, size, 0, 0, 0))
-  if data != 0 {
-    jv_do(208, data, 0, size, ndk_AAsset_getBuffer(file))
-    set picture = pc_decode(data, 2048)
-  }
-  jv_end()
+  picture = pc_unpack_bytes(ndk_AAsset_getBuffer(file), ndk_AAsset_getLength(file))
   ndk_AAsset_close(file)
   if picture == 0 {
     return -1002
   }
-  rt_keep(name)
-  raw_store(p + count * 16, name)
-  raw_store(p + count * 16 + 8, picture)
-  ui_set(117, count + 1)
-  return count + 1
+  return pc_add(name, picture)
+}
+
+fn pc_unpack_bytes(p: whole, size: whole) -> whole {
+  picture = 0
+  jv_begin()
+  data = jv_checked(jv_do(176, size, 0, 0, 0))
+  if data != 0 {
+    jv_do(208, data, 0, size, p)
+    set picture = pc_decode(data, 2048)
+  }
+  jv_end()
+  return picture
+}
+
+// A picture that the program saved.
+fn cv_open_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return size
+  }
+  picture = pc_unpack_bytes(ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  if picture == 0 {
+    return -1002
+  }
+  return pc_add(0, picture)
 }
 
 // The picture on a song's album, or 0 if it has none.
@@ -860,18 +826,6 @@ fn mu_cover(song: whole) -> whole {
   raw_store(place + 8, song)
   raw_store(place + 16, picture)
   return number
-}
-
-fn pc_find(number: whole) -> whole {
-  if number >= 1000000 {
-    place = pc_room() + (number - 1000001) mod 16 * 24
-    if raw_load(place) == number {
-      return raw_load(place + 16)
-    }
-  } else if number >= 1 and number <= ui_get(117) {
-    return raw_load(pc_room() + 384 + number * 16 - 8)
-  }
-  return 0
 }
 
 fn pc_field(class: whole, name: whole, kind: whole) -> whole {
@@ -942,193 +896,138 @@ fn pc_unpack(factory: whole, data: whole, size: whole, options: whole) -> whole 
   return jv_static(116, factory, raw_addr("decodeByteArray"), raw_addr("([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"))
 }
 
-// Make the smaller sizes.
-fn pc_sizes(dots: whole, wide: whole, high: whole) -> whole {
-  picture = rt_alloc(400)
-  raw_store(picture, 1)
-  raw_store(picture + 8, dots)
-  raw_store(picture + 16, wide)
-  raw_store(picture + 24, high)
-  from = dots
-  across = wide
-  down = high
-  while min(across, down) >= 16 {
-    half = across / 2
-    into = rt_alloc(half * (down / 2) * 4)
-    for y in 0 to down / 2 - 1 {
-      p = from + y * 2 * across * 4
-      q = into + y * half * 4
-      for x in 1 to half {
-        one = pc_spread(raw_four(p)) + pc_spread(raw_four(p + 4))
-        two = pc_spread(raw_four(p + across * 4)) + pc_spread(raw_four(p + across * 4 + 4))
-        raw_set_four(q, pc_pack(raw_and(raw_shr(one + two, 2), 71777214294589695)))
-        set p = p + 8
-        set q = q + 4
-      }
-    }
-    set from = into
-    set across = half
-    set down = down / 2
-    n = raw_load(picture)
-    raw_store(picture + 8 + n * 24, from)
-    raw_store(picture + 16 + n * 24, across)
-    raw_store(picture + 24 + n * 24, down)
-    raw_store(picture, n + 1)
+// ---- the canvas on Android ----
+//
+// The program's thread hands its picture to Android's thread, which shows it.
+
+// Wait some milliseconds, or until a message comes if 'listen' is true. Says
+// whether one came.
+fn cv_wait(time: whole, listen: truth) -> truth {
+  p = ui_get(75) + 64
+  raw_store(p, ui_get(31) + 4294967296)
+  raw_store(p + 8, 0)
+  raw_store(p + 16, time * 1000000)
+  count = 0
+  if listen {
+    set count = 1
   }
-  return picture
+  return raw_syscall(sys_ppoll(), p, count, p + 8, 0, 0, 0) > 0
 }
 
-fn pc_drop(picture: whole) {
+fn cv_window(width: real, height: real) { }
+
+fn os_sleep(nanoseconds: whole) {
+  if ui_get(75) == 0 {
+    ui_set(75, os_map(4096))
+  }
+  cv_wait(max(1, nanoseconds / 1000000), false)
+}
+
+fn cv_typing(yes: truth) {
+  if yes {
+    os_tell(250)
+  } else {
+    os_tell(249)
+  }
+}
+
+fn os_local() -> whole {
+  now = os_now()
+  if ui_get(183) == 0 or now - ui_get(183) > 600000 or now < ui_get(183) {
+    ui_set(183, now)
+    jv_begin()
+    zone = jv_static(116, jv_class(raw_addr("java/util/TimeZone")), raw_addr("getDefault"), raw_addr("()Ljava/util/TimeZone;"))
+    jv_put(0, now)
+    ui_set(184, jv_call(51, zone, raw_addr("getOffset"), raw_addr("(J)I")))
+    jv_end()
+  }
+  return now + ui_get(184)
+}
+
+// Show an address in the browser, or the app that wants it.
+fn ph_open(address: whole) {
+  if rt_starts(address, raw_addr("https://")) or rt_starts(address, raw_addr("http://")) {
+    jv_begin()
+    jv_put(0, jv_text(address))
+    place = jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+    what = jv_text(raw_addr("android.intent.action.VIEW"))
+    jv_put(0, what)
+    jv_put(1, place)
+    wish = jv_new(raw_addr("android/content/Intent"), raw_addr("(Ljava/lang/String;Landroid/net/Uri;)V"))
+    jv_put(0, wish)
+    jv_call(63, ui_get(84), raw_addr("startActivity"), raw_addr("(Landroid/content/Intent;)V"))
+    jv_end()
+  }
+}
+
+fn os_canvas() {
+  os_tell(251)
+}
+
+fn os_present(number: whole) {
+  os_tell(252)
+}
+
+// Wait for a message, or for some milliseconds. Says whether one came.
+fn os_next(p: whole, time: whole) -> truth {
+  if time >= 0 and not cv_wait(time, true) {
+    return false
+  }
+  os_get(ui_get(31), p, 24)
+  return true
+}
+
+fn cv_nanoseconds() -> whole {
+  raw_syscall(sys_clock(), 1, raw_global(13), 0, 0, 0, 0)
+  return raw_load(raw_global(13)) * 1000000000 + raw_load(raw_global(14))
+}
+
+fn ui_message(kind: whole, a: whole, b: whole) {
+  p = raw_global(16692)
+  raw_store(p, kind)
+  raw_store(p + 8, a)
+  raw_store(p + 16, b)
+  // This never waits: if the program is far behind, a movement gets lost.
+  raw_syscall(sys_write(), ui_get(32), p, 24, 0, 0, 0)
+}
+
+fn ui_tell_size() {
+  wide = ui_get(19) - ui_get(17)
+  high = ui_keyboard_top() - ui_get(18)
+  if ui_get(77) != 0 and wide > 0 and high > 0 and (wide != ui_get(66) or high != ui_get(67)) {
+    ui_set(66, wide)
+    ui_set(67, high)
+    ui_message(5, wide, high)
+  }
+}
+
+// Put the program's picture on the screen, with the color of its corner around it.
+fn ui_show_picture() {
+  picture = ui_get(64)
   if picture != 0 {
-    for n in 0 to raw_load(picture) - 1 {
-      p = picture + 8 + n * 24
-      rt_free(raw_load(p), raw_load(p + 8) * raw_load(p + 16) * 4)
+    dots = raw_load(picture)
+    wide = raw_load(picture + 8)
+    left = ui_get(17)
+    top = ui_get(18)
+    across = min(wide, ui_get(23) - left)
+    down = min(raw_load(picture + 16), ui_keyboard_top() - top)
+    paper = raw_four(dots)
+    ui_fill(0, 0, ui_get(23), top, paper)
+    ui_fill(0, top + down, ui_get(23), ui_get(24) - top - down, paper)
+    ui_fill(0, top, left, down, paper)
+    ui_fill(left + across, top, ui_get(23) - left - across, down, paper)
+    for y in 0 to down - 1 {
+      raw_copy(ui_get(21) + ((top + y) * ui_get(22) + left) * 4, dots + y * wide * 4, across * 4)
     }
-    rt_free(picture, 400)
+  } else {
+    ui_fill(0, 0, ui_get(23), ui_get(24), ui_background())
   }
-}
-
-// Give the four parts of a dot two bytes each, to work on all of them at once.
-fn pc_spread(dot: whole) -> whole {
-  return raw_and(dot, 16711935) + raw_shl(raw_and(dot, 4278255360), 24)
-}
-
-fn pc_pack(parts: whole) -> whole {
-  return raw_and(parts, 16711935) + raw_and(raw_shr(parts, 24), 4278255360)
-}
-
-// The smallest size that is still as large as what will be drawn.
-fn pc_fitting(picture: whole, wide: real, high: real) -> whole {
-  n = 0
-  while n + 1 < raw_load(picture) and to_real(raw_load(picture + 40 + n * 24)) >= wide and to_real(raw_load(picture + 48 + n * 24)) >= high {
-    set n = n + 1
+  if ui_get(11) != 0 {
+    ui_keyboard()
   }
-  return picture + 8 + n * 24
-}
-
-// Draw a row of dots taken from a picture, blending the four nearest. Places
-// in the picture count 65536 for each dot.
-fn pc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole, much: whole) {
-  dots = raw_load(from)
-  step = raw_load(from + 8) * 4
-  at = p
-  stop_at = p + count * 4
-  across = u
-  along = v
-  while at < stop_at {
-    q = dots + raw_shr(along, 16) * step + raw_shr(across, 16) * 4
-    a = raw_and(raw_shr(across, 8), 255)
-    b = raw_and(raw_shr(along, 8), 255)
-    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
-    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
-    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
-    if dot >= 4278190080 and much == 256 {
-      raw_set_four(at, dot)
-    } else {
-      cv_dot(at, dot, raw_shr(cv_strength(dot) * much, 8))
-    }
-    set at = at + 4
-    set across = across + right
-    set along = along + down
-  }
-}
-
-fn cv_picture(number: whole, x: real, y: real, width: real, height: real) {
-  picture = pc_find(number)
-  left = cv_floor(cv_dots(x) + 0.5)
-  top = cv_floor(cv_dots(y) + 0.5)
-  wide = cv_floor(cv_dots(x + width) + 0.5) - left
-  high = cv_floor(cv_dots(y + height) + 0.5) - top
-  if picture == 0 or wide < 1 or high < 1 {
-    return
-  }
-  from = pc_fitting(picture, to_real(wide), to_real(high))
-  right = (raw_load(from + 8) - 1) * 65536 / wide
-  down = (raw_load(from + 16) - 1) * 65536 / high
-  ours = ui_get(64)
-  first = max(0, -left)
-  last = min(wide, raw_load(ours + 8) - left)
-  if first < last {
-    for row in max(0, -top) to min(high, raw_load(ours + 16) - top) - 1 {
-      pc_row(cv_line_at(top + row) + (left + first) * 4, last - first, from, first * right + right / 2, row * down + down / 2, right, 0, 256)
-    }
-  }
-  ui_set(68, 1)
-}
-
-// A round piece from the middle of a picture, turned by some degrees.
-fn cv_disc(number: whole, x: real, y: real, radius: real, degrees: real) {
-  picture = pc_find(number)
-  size = cv_dots(radius)
-  if picture == 0 or size < 1.0 {
-    return
-  }
-  cx = cv_dots(x)
-  cy = cv_dots(y)
-  from = pc_fitting(picture, size * 2.0, size * 2.0)
-  side = to_real(min(raw_load(from + 8), raw_load(from + 16)))
-  // Stay a dot away from the edge, where there is nothing left to blend.
-  scale = (side / 2.0 - 1.0) / (size + 1.0) * 65536.0
-  right = rt_cos(degrees) * scale
-  down = -(rt_sin(degrees) * scale)
-  middle = to_real(raw_load(from + 8) - 1) * 32768.0
-  center = to_real(raw_load(from + 16) - 1) * 32768.0
-  ours = ui_get(64)
-  for line in max(0, cv_floor(cy - size)) to min(raw_load(ours + 16) - 1, cv_floor(cy + size)) {
-    up = to_real(line) + 0.5 - cy
-    reach = size * size - up * up
-    if reach <= 0.0 {
-      skip
-    }
-    set reach = sqrt(reach)
-    first = max(0, cv_floor(cx - reach))
-    last = min(raw_load(ours + 8) - 1, cv_floor(cx + reach))
-    if first > last {
-      skip
-    }
-    across = to_real(first) + 0.5 - cx
-    u = raw_trunc(middle + across * right - up * down)
-    v = raw_trunc(center + across * down + up * right)
-    go = raw_trunc(right * 256.0)
-    sink = raw_trunc(down * 256.0)
-    p = cv_line_at(line)
-    // Soften the first and last dot.
-    start = max(0.0, min(1.0, to_real(first + 1) - (cx - reach)))
-    pc_row(p + first * 4, 1, from, u, v, 0, 0, raw_trunc(start * 256.0))
-    if last > first {
-      n = last - first
-      if n > 1 {
-        pc_disc_row(p + first * 4 + 4, n - 1, from, u * 256 + go, v * 256 + sink, go, sink)
-      }
-      end = max(0.0, min(1.0, cx + reach - to_real(last)))
-      pc_row(p + last * 4, 1, from, u + n * go / 256, v + n * sink / 256, 0, 0, raw_trunc(end * 256.0))
-    }
-  }
-  ui_set(68, 1)
-}
-
-// Like pc_row, but counting 256 times finer, for long rows at an angle.
-fn pc_disc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole) {
-  dots = raw_load(from)
-  step = raw_load(from + 8) * 4
-  at = p
-  stop_at = p + count * 4
-  across = u
-  along = v
-  while at < stop_at {
-    q = dots + raw_shr(along, 24) * step + raw_shr(across, 24) * 4
-    a = raw_and(raw_shr(across, 16), 255)
-    b = raw_and(raw_shr(along, 16), 255)
-    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
-    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
-    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
-    if dot >= 4278190080 {
-      raw_set_four(at, dot)
-    } else {
-      cv_dot(at, dot, cv_strength(dot))
-    }
-    set at = at + 4
-    set across = across + right
-    set along = along + down
+  ndk_ANativeWindow_unlockAndPost(ui_get(0))
+  if ui_get(63) != 0 {
+    ui_set(63, 0)
+    ui_message(6, ui_get(90), 0)
   }
 }

@@ -1,0 +1,75 @@
+dock screen, files
+
+shape Item {
+  name: text
+  count: whole
+}
+
+shape Save {
+  hero: text
+  gold: real
+  alive: truth
+  items: list of Item
+  seen: table of text to whole
+  spots: table of whole to list of real
+}
+
+fn half(n: whole) -> whole {
+  if n mod 2 != 0 {
+    fail "{n} is odd"
+  }
+  return n / 2
+}
+
+fn quarter(n: whole) -> whole {
+  a = half(n) else problem {
+    fail "no quarter: {problem}"
+  }
+  return half(a) else -1
+}
+
+fn check_name(t: text) {
+  if t == "" {
+    fail "a name is needed"
+  }
+}
+
+mission {
+  screen.show("{half(8)} {half(7) else -7} {quarter(12)} {quarter(6)} {quarter(5) else -5}")
+  check_name("ok")
+  check_name("") else why {
+    screen.show(why)
+  }
+  s = Save {
+    hero = "Zoë \"Q\"\n\{x\}",
+    gold = 12.5,
+    alive = true,
+    items = [Item { name = "rope", count = 2 }, Item { name = "lamp\\", count = -1 }],
+    seen = ["a b" to 1, "é" to 2],
+    spots = [7 to [1.5, 2.0], -3 to [] of real],
+  }
+  t = to_json(s)
+  screen.show(t)
+  back = read Save from t
+  screen.show(back == s)
+  screen.show(back)
+  screen.show(read Save from "\{\"gold\": 3, \"items\":[\{\"name\":\"x\"\}]\}")
+  e = read Save from "\{\"items\":[\{\"name\":5\}]\}" else problem {
+    screen.show(problem)
+    skip_it = to_json([1, 2, 3])
+    screen.show("{skip_it} {to_json(["k" to true])} {read list of whole from skip_it}")
+    j = read_json("\{\"data\": \{\"list\": [1, \{\"t\": \"A\\u00e9\\ud83d\\ude80\\n\", \"n\": 2.50e1, \"no\": null\}, false]\}\}")
+    screen.show(json_text(j, "data.list.1.t"))
+    screen.show("{json_number(j, "data.list.1.n")} {json_whole(j, "data.list.0")} {length(json_list(j, "data.list"))} {json_truth(j, "data.list.2")} {json_text(j, "data.x.y") else "none"}")
+    screen.show(write_json(j))
+    for bad in ["", "\{", "[1,]", "[1 2]", "\{\"a\" 1\}", "tru", "[1] x", "\"abc", "01x", "\{\"a\":1,\}"] {
+      k = read_json(bad) else problem2 {
+        screen.show(problem2)
+        skip
+      }
+      screen.show("fine? {k}")
+    }
+    return
+  }
+  screen.show(e)
+}

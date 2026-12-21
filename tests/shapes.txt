@@ -1,0 +1,22 @@
+4 -7 3 -1 -5
+a name is needed
+{"hero":"Zoë \"Q\"\n{x}","gold":12.5,"alive":true,"items":[{"name":"rope","count":2},{"name":"lamp\\","count":-1}],"seen":{"a b":1,"é":2},"spots":{"7":[1.5,2.0],"-3":[]}}
+true
+Save { hero = "Zoë \"Q\"\n\{x\}", gold = 12.5, alive = true, items = [Item { name = "rope", count = 2 }, Item { name = "lamp\\", count = -1 }], seen = ["a b" to 1, "é" to 2], spots = [7 to [1.5, 2.0], -3 to []] }
+Save { hero = "", gold = 3.0, alive = false, items = [Item { name = "x", count = 0 }], seen = [], spots = [] }
+'items': item 0: 'name': this isn't a text but a number
+[1,2,3] {"k":true} [1, 2, 3]
+Aé🚀
+
+25.0 1 3 false none
+{"data":{"list":[1,{"t":"Aé🚀\n","n":2.50e1,"no":null},false]}}
+this isn't JSON: it ends too early
+this isn't JSON: I expected a text at letter 1
+this isn't JSON: I don't understand '' at letter 3
+this isn't JSON: I expected ',' or ']' at letter 3
+this isn't JSON: I expected ':' at letter 5
+this isn't JSON: I don't understand 'tru' at letter 0
+this isn't JSON: there is more after the end, at letter 4
+this isn't JSON: the text from letter 0 never ends
+this isn't JSON: I don't understand '01x' at letter 0
+this isn't JSON: I expected a text at letter 7

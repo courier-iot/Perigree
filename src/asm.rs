@@ -252,6 +252,15 @@ impl Asm {
         self.address_of(Goal::Global(offset));
     }
 
+    /// Say where in the table of addresses each imported function went.
+    pub fn move_imports(&mut self, places: &[usize]) {
+        for (_, goal) in &mut self.fixes {
+            if let Goal::Import(n) = goal {
+                *n = places[*n];
+            }
+        }
+    }
+
     /// Fill in every address, now that it's known where the parts will be.
     /// Gives false if a jump can't reach; then the program needs 'far' jumps.
     #[must_use]

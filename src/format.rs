@@ -9,7 +9,7 @@ pub fn format(items: &[Item]) -> String {
     let mut last: Option<&Item> = None;
     for item in items {
         // Blocks always get a blank line around them; notes and docks keep yours.
-        let big = |k: &ItemKind| !matches!(k, ItemKind::Comment(_) | ItemKind::Dock(_));
+        let big = |k: &ItemKind| !matches!(k, ItemKind::Comment(_) | ItemKind::Dock(_) | ItemKind::Use(_));
         if let Some(prev) = last {
             let after_note = matches!(prev.kind, ItemKind::Comment(_));
             if item.blank_before || big(&prev.kind) || (big(&item.kind) && !after_note) {
@@ -30,6 +30,7 @@ pub fn type_text(t: &TypeName) -> String {
     match &t.kind {
         TypeKind::Named(n) => n.clone(),
         TypeKind::List(inner) => format!("list of {}", type_text(inner)),
+        TypeKind::Table(key, value) => format!("table of {} to {}", type_text(key), type_text(value)),
     }
 }
 
@@ -63,6 +64,8 @@ pub fn real_text(n: f64) -> String {
 
 fn level(e: &Expr) -> u8 {
     match &e.kind {
+        ExprKind::Else(..) => 0,
+        ExprKind::Read(..) => 8,
         ExprKind::Binary(op, ..) => op.level(),
         ExprKind::Not(_) => 3,
         ExprKind::Neg(_) => 7,
@@ -95,6 +98,7 @@ impl Fmt {
                 let all: Vec<&str> = names.iter().map(|n| n.0.as_str()).collect();
                 self.line(&format!("dock {}", all.join(", ")), t);
             }
+            ItemKind::Use(name) => self.line(&format!("use \"{}\"", escape(name)), t),
             ItemKind::Shape(name, ms) => self.members(&format!("shape {name}"), ms, t),
             ItemKind::Body(name, ms) => self.members(&format!("body {name}"), ms, t),
             ItemKind::Fn(name, ps, ret, block) => {
@@ -156,13 +160,25 @@ impl Fmt {
     fn stmt(&mut self, s: &Stmt) {
         let t = &s.trailing;
         let text = match &s.kind {
+            StmtKind::Rescue(step, name, block) => {
+                let head = match &**step {
+                    StmtKind::Create(n, e) => format!("{n} = {}", self.value(e)),
+                    StmtKind::Set(p, e) => format!("set {} = {}", self.value(p), self.value(e)),
+                    StmtKind::Expr(e) => self.value(e),
+                    _ => unreachable!("only these can have an else"),
+                };
+                let name = name.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
+                return self.block(&format!("{head} else{name}"), block, t);
+            }
+            StmtKind::Remove(p) => format!("remove {}", self.value(p)),
+            StmtKind::Fail(e) => format!("fail {}", self.value(e)),
             StmtKind::Comment(c) => comment(c),
             StmtKind::Create(n, e) => format!("{n} = {}", self.value(e)),
             StmtKind::Set(p, e) => format!("set {} = {}", self.value(p), self.value(e)),
             StmtKind::Add(e, p) => format!("add {} to {}", self.value(e), self.value(p)),
             StmtKind::If(arms, last) => {
                 for (i, (cond, block)) in arms.iter().enumerate() {
-                    let c = self.value(cond);
+                    let c = self.head(cond);
                     self.line(&format!("{}if {c} {{", if i > 0 { "} else " } else { "" }), &None);
                     self.stmts(block);
                 }
@@ -173,16 +189,16 @@ impl Fmt {
                 "}".into()
             }
             StmtKind::While(c, b) => {
-                let head = format!("while {}", self.value(c));
+                let head = format!("while {}", self.head(c));
                 return self.block(&head, b, t);
             }
             StmtKind::Orbit(b) => return self.block("orbit", b, t),
             StmtKind::ForRange(n, a, z, b) => {
-                let head = format!("for {n} in {} to {}", self.value(a), self.value(z));
+                let head = format!("for {n} in {} to {}", self.head(a), self.head(z));
                 return self.block(&head, b, t);
             }
             StmtKind::ForEach(n, e, b) => {
-                let head = format!("for {n} in {}", self.value(e));
+                let head = format!("for {n} in {}", self.head(e));
                 return self.block(&head, b, t);
             }
             StmtKind::Return(None) => "return".into(),
@@ -195,6 +211,12 @@ impl Fmt {
             StmtKind::Expr(e) => self.value(e),
         };
         self.line(&text, t);
+    }
+
+    /// A value with a '{' after it, where an 'else' needs brackets.
+    fn head(&self, e: &Expr) -> String {
+        let s = self.value(e);
+        if level(e) == 0 { format!("({s})") } else { s }
     }
 
     fn value(&self, e: &Expr) -> String {
@@ -258,6 +280,14 @@ fn expr(e: &Expr, wrap: Option<usize>) -> String {
             let parts = es.iter().map(|e| expr(e, wrap.map(|d| d + 1))).collect();
             group("[", "]", parts, wrap, "")
         }
+        ExprKind::Table(all) => {
+            let deeper = wrap.map(|d| d + 1);
+            let parts = all.iter().map(|(k, v)| format!("{} to {}", wrapped(k, 1, deeper), expr(v, deeper))).collect();
+            group("[", "]", parts, wrap, "")
+        }
+        ExprKind::EmptyTable(k, v) => format!("table of {} to {}", type_text(k), type_text(v)),
+        ExprKind::Read(t, x) => format!("read {} from {}", type_text(t), wrapped(x, 9, wrap)),
+        ExprKind::Else(a, b) => format!("{} else {}", wrapped(a, 1, wrap), expr(b, wrap)),
         ExprKind::EmptyList(t) => format!("[] of {}", type_text(t)),
         ExprKind::Shape(n, fs) => inits(n, fs, wrap),
         ExprKind::Launch(n, fs) if fs.is_empty() => format!("launch {n}"),

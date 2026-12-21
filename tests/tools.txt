@@ -1,0 +1,14 @@
+STRAßE ÉЯ Ω Ő hello àяω ő [a b] 6 -1 true true false
+[éll] [ab] [c] [] [🚀] true a+b+c
+65 233 128640 0 🚀A��
+["", "B", "a", "aa", "b", "é"]
+[-1, 0, 3, 3, 5, 9]
+[-1.0, 2.0, 2.5]
+2 -3 -2 267.86354623470237 0.125
+0 30000000 45000000 90000000 135000000 200000000 270000000 359000000 60.0
+Date { year = 1970, month = 1, day = 1, weekday = 4, hour = 0, minute = 0, second = 0 } 0
+Date { year = 2025, month = 12, day = 21, weekday = 7, hour = 6, minute = 53, second = 20 } 1766300000000
+Date { year = 1969, month = 12, day = 31, weekday = 3, hour = 23, minute = 59, second = 59 } -1000
+Date { year = 2000, month = 2, day = 29, weekday = 2, hour = 0, minute = 0, second = 0 } 951782400000
+Date { year = 2100, month = 3, day = 1, weekday = 1, hour = 0, minute = 0, second = 0 } 4107542400000
+Date { year = 1, month = 1, day = 1, weekday = 1, hour = 0, minute = 0, second = 0 } -62135596800000

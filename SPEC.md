@@ -1,4 +1,4 @@
-# Perigee language reference, v0.10.0
+# Perigee language reference, v0.11.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -6,11 +6,18 @@ Source files end in `.peri`.
 
 ## A program
 
-The top level can contain `dock`, `shape`, `fn` and `body`, plus exactly one `mission`, in
+The top level can contain `dock`, `use`, `shape`, `fn` and `body`, plus exactly one `mission`, in
 any order. The program starts at the mission. Write one statement per line, without semicolons.
 Comments start with `//` and sit on their own line or at the end of a line.
 
 Names of shapes and bodies start with a capital letter. All other names must not.
+
+### Several files
+
+`use "parts/stars.peri"` brings in everything from another file: its docks, shapes, functions
+and bodies. The path starts from the folder of the file that says it. Each file comes in once,
+however often it is used, and only the program's own file has a mission. All names are shared,
+so two files can't both define `Star`.
 
 ## Types
 
@@ -21,6 +28,7 @@ Names of shapes and bodies start with a capital letter. All other names must not
 | `text` | text | `"hull at {hull}"` |
 | `truth` | true or false | `true` |
 | `list of T` | items of one type | `[1, 2]`, `[] of whole` |
+| `table of K to V` | values found by a key | `["Ana" to 31]`, `table of text to whole` |
 | a shape's name | a group of named values | `Planet { name = "Mars" }` |
 | a body's name | a launched body | `launch Probe` |
 
@@ -28,10 +36,10 @@ Types are fixed and checked before running. A variable's type
 comes from its first value. Parameters and shape fields must state their type. There are no
 automatic conversions.
 
-Lists and shapes are copied when stored or sent, so changing one never affects another.
+Lists, tables and shapes are copied when stored or sent, so changing one never affects another.
 Bodies are not copied.
 
-`{ }` inside text inserts a value. Quotes can't appear inside the braces.
+`{ }` inside text inserts a value, which may have text of its own: `"{ages["Ana"]}"`.
 Escapes: `\n \t \r \" \\ \{ \}`.
 
 ## Statements
@@ -40,6 +48,7 @@ Escapes: `\n \t \r \" \\ \{ \}`.
 speed = 5                    // create a variable
 set speed = speed + 1        // change one (also: set a[0] = 1, set p.name = "x")
 add 7 to numbers             // put an item at the end of a list
+remove numbers[0]            // take an item out; the ones after it move up
 
 if speed > 3 {
 } else if speed == 3 {
@@ -67,7 +76,66 @@ A variable lasts until the end of its `{ }` block. Loop variables can't be chang
 - `whole / whole` drops the remainder: `7 / 2` is `3` and `-7 / 2` is `-3`.
   `mod` takes the sign of the left side.
 - Whole numbers that get too large, and dividing by zero, stop the program.
-- `==` compares lists and shapes by their contents, and bodies by which one they are.
+- `==` compares lists, tables and shapes by their contents, and bodies by which one they are.
+
+## Tables
+
+A table leads from keys to values. Keys are `text` or `whole`, and each one is there once.
+
+```
+ages = ["Ana" to 31, "Bo" to 7]        // or empty: ages = table of text to whole
+set ages["Cy"] = 50                    // adds a key, or replaces what it leads to
+remove ages["Bo"]                      // does nothing if the key isn't there
+
+screen.show(ages["Ana"])
+for name in keys(ages) {
+  screen.show("{name} is {ages[name]}")
+}
+```
+
+`has(ages, "Ana")` says whether a key is there, `length(ages)` how many there are, and
+`keys(ages)` lists them in the order they were added. Asking for a key that isn't there stops
+the program, unless an `else` says what to do. Finding a key is fast, however large the table.
+Tables are the same if the same keys lead to the same values, in any order.
+
+## When something goes wrong
+
+Most mistakes stop the program with an explanation. Where a problem is to be expected, `else`
+says what to do instead. It works right after something that can fail: a list position or table
+key, `to_whole(...)`, `to_real(...)`, `read ... from`, `web.read(...)`, `keyboard.ask(...)`,
+actions that use files, and your own functions that use `fail`.
+
+```
+age = ages["Zoe"] else 0                       // another value
+best = to_whole(files.read("best.txt") else "0") else 0
+
+story = files.read(path) else problem {        // or steps; 'problem' is a text that says why
+  screen.show("Sorry, {problem}")
+  return
+}
+files.save("log.txt", story) else { }          // or nothing at all
+```
+
+- When the value is needed afterwards, the steps must end with `return`, `stop` or `skip`.
+- In a longer calculation, put brackets around the part: `(ages["Zoe"] else 0) + 1`.
+- For `a[1].name[2] else ...`, a problem at any step counts. Problems in the positions or in
+  the values given to a function don't: those still stop the program.
+
+A function says that it can't do its work with `fail` and the reason:
+
+```
+fn half(n: whole) -> whole {
+  if n mod 2 != 0 {
+    fail "{n} is odd"
+  }
+  return n / 2
+}
+
+mission {
+  a = half(7) else 0
+  b = half(9)                     // without 'else', the program stops here: 9 is odd
+}
+```
 
 ## Shapes and functions
 
@@ -82,8 +150,23 @@ fn farther(a: Planet, b: Planet) -> truth {
 }
 ```
 
-Making a shape needs every field. Leave out `->` when a function returns nothing.
+Change a field with `set earth.distance = 1.0`. Making a shape needs every field. Leave out `->` when a function returns nothing.
 Functions can use docks but can't `launch`, `link`, `send` or `emit`.
+
+### Saving shapes
+
+`to_json(value)` turns a shape, list or table into a text, and `read` turns it back:
+
+```
+files.save("planets.json", to_json(planets))
+planets = read list of Planet from files.read("planets.json") else [] of Planet
+```
+
+- The text is JSON, which most other programs and websites can read too.
+- Fields that are missing in the text get 0, `""`, `false` or nothing in them, so files that
+  were saved by an older version of a program still work. Unknown fields are left out.
+- A field of the wrong type is a problem, which says where it is.
+- Lists and tables inside other lists and tables need a shape around them.
 
 ## Bodies and signals
 
@@ -153,11 +236,12 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole` |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of` |
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
+| `web` | see The web |
 
 | Files action | What it does |
 |---|---|
@@ -167,22 +251,26 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `files.append(path, text)` | adds to the end of a file, making it if needed |
 | `files.remove(path)` | deletes a file for good |
 | `files.list(path)` | gives the names in a folder, sorted, as `list of text` |
+| `files.make_folder(path)` | makes a folder |
+| `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
 
 Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
-a line should end. If an action fails, the program stops and says why. Only `files.exists`
-never stops the program, so use it first when a file might be missing.
+a line should end. If an action fails, the program stops and says why, unless an `else`
+follows; see When something goes wrong.
 
 ## The canvas
 
-`dock canvas` gives a program a screen to draw on. For now it only works in Android apps, and
-not together with `keyboard`. What `screen` shows is only seen if the program stops with a
-problem.
+`dock canvas` gives a program something to draw on: the whole screen of a phone, or a window on
+Linux and Windows. It doesn't work together with `keyboard`. What `screen` shows still goes to
+the terminal on a computer; in an app it is only seen if the program stops with a problem.
 
-Places and sizes are `real`, in points: 160 to an inch on every phone. The top left is 0, 0,
+Places and sizes are `real`, in points: 160 to an inch on every phone, and 96 to an inch on a
+computer. The top left is 0, 0,
 and down is larger. Later drawings cover earlier ones, and stay until something covers them.
 
 | Canvas action | What it does |
 |---|---|
+| `canvas.window(width, height)` | gives the window this size; does nothing on a phone |
 | `canvas.width()`, `canvas.height()` | the size, as `real` |
 | `canvas.color(red, green, blue)` | gives a color; each part is a `whole` from 0 to 255 |
 | `canvas.see_through(color, amount)` | gives a color that covers partly, from 0.0 to 1.0 |
@@ -194,15 +282,21 @@ and down is larger. Later drawings cover earlier ones, and stay until something 
 | `canvas.line(x1, y1, x2, y2, thickness, color)` | a line with round ends |
 | `canvas.glow(x, y, radius, color)` | soft light that fades to nothing at the radius |
 | `canvas.write(text, x, y, size, color)` | one row of letters from its top left corner |
+| `canvas.triangle(x1, y1, x2, y2, x3, y3, color)` | a filled triangle |
 | `canvas.text_width(text, size)` | how wide those letters are, as `real` |
+| `canvas.only(x, y, width, height)` | from now on, only draws inside this part |
+| `canvas.everywhere()` | draws everywhere again |
+| `canvas.typing(truth)` | on a phone, shows or hides the keyboard; does nothing on a computer |
 
-Pictures are PNG, JPEG or WebP files from the folder given to `--with` when building:
+Pictures are PNG files, or on phones also JPEG and WebP, from the folder given to `--with` when building:
 
 | Canvas action | What it does |
 |---|---|
 | `canvas.load(name)` | gives a picture, as a `whole`; loading it again costs nothing |
 | `canvas.picture(picture, x, y, width, height)` | draws it, from its top left corner |
 | `canvas.disc(picture, x, y, radius, degrees)` | draws a round piece from its middle, turned |
+| `canvas.open(path)` | gives a picture from a file, such as one that `web.save` made; can fail |
+| `canvas.forget(picture)` | frees the memory of a picture; don't use it afterwards |
 
 The canvas also sends signals, which are linked like a body's:
 
@@ -213,6 +307,18 @@ The canvas also sends signals, which are linked like a body's:
 | `canvas.moved(x: real, y: real)` | it moves |
 | `canvas.released(x: real, y: real)` | it goes up |
 | `canvas.sized(width: real, height: real)` | the size changed, for example because the phone was turned |
+| `canvas.pressed(key: text)` | a key of a computer's keyboard went down |
+| `canvas.lifted(key: text)` | it came up |
+| `canvas.scrolled(amount: real)` | the mouse wheel turned; positive moves down a page |
+| `canvas.typed(letter: text)` | a letter was typed, with capitals and accents as on the keyboard |
+
+On a computer, the left mouse button counts as a finger. Keys are called by what is on them, in
+small letters, like `"a"` and `"7"`, or by name: `left`, `right`, `up`, `down`, `space`, `enter`,
+`escape`, `backspace`, `tab`, `shift` and `control`.
+
+To let people type, call `canvas.typing(true)`, add each `canvas.typed` to a text, and watch
+`canvas.pressed` for `"backspace"` and `"enter"`. A phone's keyboard sends these two as well. While it
+is there, the canvas is less high, and `canvas.sized` says so. `examples/release_radar.peri` does all this.
 
 ```
 dock canvas
@@ -232,12 +338,14 @@ mission {
 ```
 
 A drawing appears once every waiting signal has been handled, so half-finished ones are never
-seen. The program keeps running while a living body is linked to the canvas. Link `frame` only
+seen. The program keeps running while a living body is linked to the canvas, and its window or
+screen stays until someone closes it. Link `frame` only
 when something moves by itself, because it keeps the phone busy.
 
 ## Sound, music and the phone
 
-These docks only work in Android apps for now. Loudness goes from 0.0 to 1.0. Names are of
+`music` only works in Android apps for now. On a computer, `sound`, `phone.open()` and
+`phone.close()` work, and the other actions of `phone` do nothing. Loudness goes from 0.0 to 1.0. Names are of
 files from the folder given to `--with`; using one that isn't there stops the program.
 
 | Action | What it does |
@@ -245,7 +353,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `sound.tone(pitch, seconds, loudness)` | a note that fades away; 440.0 is an A |
 | `sound.slide(from, to, seconds, loudness)` | the same, but the pitch moves |
 | `sound.noise(seconds, loudness)` | a hiss, for crashes and wind |
-| `sound.play(name, loudness)` | a short sound file |
+| `sound.play(name, loudness)` | a short sound file; computers only play WAV |
 | `music.ask()` | asks to see the phone's music; the answer comes as `music.allowed` |
 | `music.allowed()` | whether that is allowed, as `truth` |
 | `music.songs()` | every song by title, as `list of whole`; empty if not allowed |
@@ -260,6 +368,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.volume(loudness)`, `music.repeat(truth)` | also for what is played later |
 | `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
 | `phone.stay_awake(truth)` | keeps the screen on while the app is open |
+| `phone.open(address)` | shows a page in the browser; also works on computers |
 | `phone.close()` | closes the app |
 
 Tones last at most 5 seconds. The first use of a sound can take a moment.
@@ -270,31 +379,117 @@ Programs that also use the canvas can link these signals:
 |---|---|
 | `music.allowed(yes: truth)` | after `music.ask()` |
 | `music.finished()` | the music ended, or could not be played |
-| `phone.hidden()`, `phone.shown()` | the app went out of sight, or came back |
-| `phone.back()` | the back button; without a link it closes the app |
+| `phone.hidden()`, `phone.shown()` | the app or window went out of sight, or came back |
+| `phone.back()` | the back button, which closes an app without this link, or Escape |
 
 No frames are sent while the app is out of sight. Music plays on, but Android may stop the
 program itself after a while, so the next song may not start until the app is back.
+
+## The web
+
+| Web action | What it does |
+|---|---|
+| `web.get(name, address)` | asks for a page or data |
+| `web.ask(name, method, address, headers, content)` | the same, with a method like `"POST"`, a `table of text to text` and a text to send |
+| `web.save(name, address, path)` | puts what comes back into a file |
+| `web.read(address)` | waits for the answer and gives it as `text`; can fail |
+
+The first three return at once. The answer comes later, as one of these signals, with the
+name you gave. The program keeps running until every answer is there.
+
+| Signal | When |
+|---|---|
+| `web.answered(name: text, answer: text)` | it worked; `answer` is empty after `web.save` |
+| `web.failed(name: text, problem: text)` | there is no connection, or the site refused: `the site answered 404: ...` |
+
+```
+dock screen, web
+
+body Weather {
+  on answered(name: text, answer: text) {
+    data = read_json(answer) else {
+      return
+    }
+    screen.show("{name}: {json_number(data, "current.temperature_2m")} degrees")
+  }
+}
+
+mission {
+  weather = launch Weather
+  link web.answered -> weather.answered
+  web.get("Oslo", "https://api.open-meteo.com/v1/forecast?latitude=59.9&longitude=10.7&current=temperature_2m")
+}
+```
+
+- Use `web.read` only in programs without a canvas, because nothing else happens while it waits.
+- Up to 64 requests run at once. Answers can arrive in any order.
+- Answers must be text. For pictures and other files, use `web.save`.
+- Android can't use the method `"PATCH"`.
+- On a computer, this runs the program `curl`. Windows 10 and later have it, and so do most Linux
+  systems; if not, install it. Headers and content are never visible to other programs.
+- Never put a password or key into a program that you give to others.
+
+### JSON
+
+`read_json(text)` gives a `Json`, and can fail. Then find things by their path, with dots and
+positions, as in `"items.0.name"`:
+
+| Function | Gives |
+|---|---|
+| `json_text(data, path)`, `json_number`, `json_whole`, `json_truth` | the value there; can fail |
+| `json_list(data, path)` | a `list of Json`; can fail |
+| `json_at(data, path)` | any piece, as a `Json`; can fail |
+| `write_json(data)` | the text again |
+| `json_quote(text)` | a text as JSON, with its quotes, to build a request |
+
+When you know what is coming, `read Shape from text` is shorter; see Saving shapes.
 
 ## Built-in functions
 
 | Function | Gives |
 |---|---|
-| `length(list or text)` | `whole` |
+| `length(list, table or text)` | `whole` |
+| `has(table, key)`, `has(list, item)` | `truth`: is it there? |
+| `keys(table)` | its keys, as a list |
 | `letters(text)`, `split(text, separator)` | `list of text` |
 | `join(list of text, separator)` | `text` |
+| `part(text, start, count)` | `text`: some of its letters, counted from 0 |
+| `find(text, piece)` | `whole`: where the piece starts, or -1 |
+| `has(text, piece)`, `starts(text, piece)`, `ends(text, piece)` | `truth` |
+| `replace(text, piece, new)`, `trim(text)` | `text`; `trim` removes spaces and lines around it |
+| `upper(text)`, `lower(text)` | `text`, for Latin, Greek and Cyrillic letters |
+| `code(text)`, `letter(whole)` | the number of its first letter, and back |
+| `sort(list)` | the list in order; for `text`, `whole` or `real` |
 | `is_whole(text)`, `is_number(text)` | `truth` |
-| `to_whole(real or text)` | `whole`; drops decimals; stops the program on bad text |
+| `to_whole(real or text)` | `whole`; drops decimals; bad text is a problem |
 | `to_real(whole or text)` | `real` |
 | `round(real)` | `whole`; halves go away from zero |
-| `sqrt(real)` | `real` |
+| `floor(real)` | `whole`, rounding down |
+| `sqrt(real)`, `power(real, whole)` | `real` |
 | `sin(degrees)`, `cos(degrees)` | `real` from `real` |
+| `angle(x, y)` | `real`: the direction of a point, in degrees from 0.0 to 360.0 |
 | `abs(n)`, `min(a, b)`, `max(a, b)` | same number type as given |
+
+### Dates
+
+`date_of(time)` gives a `Date` with `year`, `month`, `day`, `weekday` (1 is Monday), `hour`,
+`minute` and `second`. `time_of(date)` goes back to milliseconds since 1970. `read_time("2026-12-20T18:05:00Z")`
+understands times the way websites write them, and can fail.
+
+```
+now = date_of(clock.local())
+screen.show("{now.day}.{now.month}.{now.year}")
+```
+
+`Date`, `Json` and the functions from `floor` to `write_json` that you don't use take no space, and
+your own functions and shapes can have those names instead.
 
 ## Reserved words
 
 `dock shape fn body emits on mission launch link send emit set add to if else while for
 in return stop skip true false and or not mod list of self orbit`
+
+`use`, `table`, `remove`, `fail` and `read` are only special where they start something.
 
 ## Commands
 
@@ -313,6 +508,12 @@ another, add one of these. Any of them can build for the others.
 
 The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigee run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
+
+### Programs with a window
+
+`--name "My Game"` sets the window's title and `--with folder` packs in pictures and sounds, for
+`run` as well as `build`. On Linux, a window needs an X server, which almost every desktop has,
+also with Wayland. Sound needs PulseAudio or PipeWire; without them the program runs silently.
 
 ### Android apps
 
@@ -348,11 +549,11 @@ Builds are sealed unless you ask for an open one:
 
 ```
 {
-  "perigee": "0.10.0",
+  "perigee": "0.11.0",
   "file": "file.peri",
   "ok": false,
   "problems": [
-    {"kind": "name", "line": 4, "column": 15, "message": "there is nothing called 'hul' here", "hint": "did you mean 'hull'?", "source": "  screen.show(hul)"}
+    {"kind": "name", "line": 4, "column": 15, "message": "there is nothing called 'hul' here", "hint": "did you mean 'hull'?", "source": "  screen.show(hul)", "file": "file.peri"}
   ]
 }
 ```

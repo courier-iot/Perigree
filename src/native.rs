@@ -16,7 +16,7 @@ use crate::ast::BinOp;
 use crate::check::{check_runtime, phone_result, DOCK_SIGNALS};
 use crate::core::*;
 use crate::error::{err_hint, err, location, Error, Pos, Res};
-use crate::inline::improve;
+use crate::inline::{improve, only_used};
 use crate::parser::parse;
 use crate::run::bad_roll;
 use crate::asm::*;
@@ -58,27 +58,44 @@ impl System {
         }
     }
 }
-/// Globals, the output and input buffers, then more globals for Android's
-/// screen; see runtime.peri and android.peri.
-const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 128 * 8;
-/// The first global that holds links from docks; see services.peri.
-const DOCK_LINKS: usize = 16640 + 96;
+/// Globals, the output and input buffers, then more globals for apps and
+/// windows; see runtime.peri and canvas.peri.
+const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 256 * 8;
+/// The first global that holds links from docks; see canvas.peri.
+const DOCK_LINKS: usize = 16640 + 200;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
 const BODY: i32 = 56;
 
+/// What goes with a program that has a window or makes sounds.
+#[derive(Default)]
+pub struct Extras {
+    /// What the window's title says.
+    pub title: String,
+    /// Names and contents of files packed in. Android apps have them elsewhere.
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
 /// `shown` is the file name and source to use in messages about problems.
 /// Without it, nothing from the source goes in except what the program needs.
-pub fn build(program: &Program, system: System, shown: Option<(&str, &str)>) -> Vec<u8> {
-    let program = &improve(program);
-    let made = attempt(program, system, shown, false).or_else(|| attempt(program, system, shown, true));
+pub fn build(program: &Program, system: System, shown: Option<(&str, &str)>, extras: &Extras) -> Vec<u8> {
+    let program = &improve(&only_used(program));
+    let made = attempt(program, system, shown, extras, false).or_else(|| attempt(program, system, shown, extras, true));
     made.expect("far jumps always reach")
 }
 
-fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: bool) -> Option<Vec<u8>> {
+fn attempt(
+    program: &Program,
+    system: System,
+    shown: Option<(&str, &str)>,
+    extras: &Extras,
+    far: bool,
+) -> Option<Vec<u8>> {
     let mut g = Gen {
         font: 0,
+        packed: 0,
+        title: 0,
         system,
         p: program,
         shown,
@@ -87,6 +104,8 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
         texts: HashMap::new(),
         types: vec![],
         visible: vec![],
+        tools: vec![],
+        tell: false,
         on_screen: vec![],
         extra: String::new(),
         body: None,
@@ -100,8 +119,16 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
         stubs: vec![],
         in_runtime: false,
     };
-    if system == System::Android {
+    // Windows, touch, pictures and sounds. An app always has a screen of its own.
+    let rich = system == System::Android || program.native;
+    if rich {
         g.a.data.extend(include_bytes!("font.bin"));
+        g.title = g.text(&extras.title);
+        if system != System::Android {
+            // The letters' license has to come along. In apps it is a file.
+            g.a.data.extend(include_bytes!("../font/OFL.txt"));
+        }
+        g.packed = g.pack_files(if system == System::Android { &[] } else { &extras.files });
     }
     let start = g.start();
     for (i, f) in program.fns.iter().enumerate() {
@@ -117,7 +144,7 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
     for b in 0..program.bodies.len() {
         g.body_helpers(b);
     }
-    if system == System::Android {
+    if rich {
         for (n, (_, _, params)) in DOCK_SIGNALS.iter().enumerate() {
             g.emitter(&format!("cv_emit{n}"), params, false);
         }
@@ -125,11 +152,25 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
     g.type_helpers();
 
     let linux = include_str!("linux.peri");
-    let os = match system {
-        System::Linux | System::LinuxArm => [linux, include_str!("terminal.peri")].join("\n"),
-        System::Windows => include_str!("windows.peri").into(),
-        System::Android => [linux, include_str!("android.peri"), include_str!("canvas.peri"), include_str!("services.peri")].join("\n"),
+    let mut os = match system {
+        System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
+        System::Windows => vec![include_str!("windows.peri")],
+        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri")],
     };
+    if rich {
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri")]);
+    }
+    if rich && system != System::Android {
+        os.extend([include_str!("window.peri"), include_str!("png.peri"), include_str!("curl.peri")]);
+        if system == System::Windows {
+            os.push(include_str!("user32.peri"));
+        } else {
+            os.extend([include_str!("process.peri"), include_str!("x11.peri")]);
+        }
+    } else {
+        os.push("fn os_show_problem(t: whole) { }");
+    }
+    let os = os.join("\n");
     let arm = if system.chip() == Chip::Arm64 { include_str!("arm.peri") } else { "" };
     let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
@@ -142,7 +183,7 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
     let Gen { a, .. } = g;
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
-        System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64)),
+        System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), GLOBAL_BYTES),
     }
 }
@@ -165,6 +206,10 @@ enum Stub {
     Text(usize),
     /// Position in SECOND, list in VALUE.
     Index(usize),
+    /// How far up the stack the key is, and whether it is a text.
+    Key(usize, bool, usize),
+    /// A function failed; the message is in global 200.
+    Failed(usize),
     /// The unreadable text is on top of the stack.
     Read(usize),
     /// The problem is in VALUE, and the path this far up the stack.
@@ -174,6 +219,9 @@ enum Stub {
 struct Gen<'p> {
     /// Where the font is in the data, for apps.
     font: usize,
+    /// Where packed files and the title are.
+    packed: usize,
+    title: usize,
     system: System,
     p: &'p Program,
     shown: Option<(&'p str, &'p str)>,
@@ -184,6 +232,10 @@ struct Gen<'p> {
     types: Vec<Type>,
     /// Which of those are ever shown. Only they bring their names along.
     visible: Vec<usize>,
+    /// Extra helper functions for some of those types.
+    tools: Vec<(usize, &'static str)>,
+    /// Whether to say what went wrong when something fails.
+    tell: bool,
     /// Signals linked to the screen somewhere: body, signal.
     on_screen: Vec<(usize, usize)>,
     /// Helper functions, written as Perigee source.
@@ -209,7 +261,7 @@ fn loops(code: &Code) -> usize {
     code.iter()
         .map(|s| match s {
             St::If(arms, last) => arms.iter().map(|a| loops(&a.1)).sum::<usize>() + loops(last),
-            St::While(_, c) | St::Orbit(_, _, c) => loops(c),
+            St::While(_, c) | St::Orbit(_, _, c) | St::Rescue(_, _, _, c) => loops(c),
             St::ForRange(_, _, _, c) | St::ForEach(_, _, c) => 2 + loops(c),
             _ => 0,
         })
@@ -231,9 +283,18 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_openat" => (257, 56),
         "sys_faccessat" => (269, 48),
         "sys_unlinkat" => (263, 35),
+        "sys_mkdirat" => (258, 34),
+        "sys_renameat" => (264, 38),
+        "sys_clone" => (56, 220),
+        "sys_sigaction" => (13, 134),
+        "sys_dup3" => (292, 24),
+        "sys_execve" => (59, 221),
+        "sys_wait4" => (61, 260),
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
         "sys_ppoll" => (271, 73),
+        "sys_socket" => (41, 198),
+        "sys_connect" => (42, 203),
         "sys_fcntl" => (72, 25),
         // Not a call, but the flag that says to open only folders.
         "sys_folder" => (0x10000, 0x4000),
@@ -279,6 +340,18 @@ impl Uses {
                     }
                     self.ex(e, times);
                 }
+                St::Remove(p) => {
+                    for s in &p.path {
+                        if let Step::Index(e, _) = s {
+                            self.ex(e, times);
+                        }
+                    }
+                }
+                St::Rescue(slot, e, _, code) => {
+                    slot.iter().for_each(|n| self.slot(*n, times));
+                    self.ex(e, times);
+                    self.code(code, times);
+                }
                 St::If(arms, last) => {
                     for (c, code) in arms {
                         self.ex(c, times);
@@ -302,7 +375,7 @@ impl Uses {
                     self.ex(e, times);
                     self.code(code, inner);
                 }
-                St::Return(Some(e)) | St::Do(e) => self.ex(e, times),
+                St::Return(Some(e)) | St::Do(e) | St::Fail(e, ..) => self.ex(e, times),
                 St::Return(None) | St::Stop | St::Skip => {}
                 St::Link(e, _, to, _) => {
                     self.ex(e, times);
@@ -337,6 +410,11 @@ fn divide_by(d: i64) -> (i64, u8) {
             return (if d < 0 { m.wrapping_neg() } else { m }, (p - 64) as u8);
         }
     }
+}
+
+/// The function that finds a key in a table.
+fn find_key(key: &Type) -> &'static str {
+    if *key == Type::Text { "rt_find_text" } else { "rt_find_whole" }
 }
 
 /// The processor's condition for whole numbers, and its opposite.
@@ -380,6 +458,26 @@ impl<'p> Gen<'p> {
         d.extend((s.len() as i64).to_le_bytes());
         d.extend(s.as_bytes());
         self.texts.insert(s.into(), at);
+        at
+    }
+
+    /// Put files in the program; window.peri says how. Gives where they start.
+    fn pack_files(&mut self, files: &[(String, Vec<u8>)]) -> usize {
+        let mut list = (files.len() as i64).to_le_bytes().to_vec();
+        let mut all: Vec<u8> = vec![];
+        let from = 8 + files.len() * 32;
+        for (name, data) in files {
+            for part in [name.as_bytes(), data] {
+                list.extend(((from + all.len()) as i64).to_le_bytes());
+                list.extend((part.len() as i64).to_le_bytes());
+                all.extend(part);
+            }
+        }
+        let d = &mut self.a.data;
+        d.resize(d.len().next_multiple_of(8), 0);
+        let at = d.len();
+        d.extend(list);
+        d.extend(all);
         at
     }
 
@@ -434,16 +532,22 @@ impl<'p> Gen<'p> {
         match t {
             Type::Real => format!("raw_real({a}) == raw_real({b})"),
             Type::Text => format!("rt_text_same({a}, {b})"),
-            Type::List(_) | Type::Shape(_) => format!("t{}_same({a}, {b})", self.type_id(t)),
+            Type::List(_) | Type::Table(..) | Type::Shape(_) => format!("t{}_same({a}, {b})", self.type_id(t)),
             _ => format!("{a} == {b}"),
         }
     }
 
     /// Write the helper functions for every type in use.
     fn type_helpers(&mut self) {
-        let (mut i, mut v) = (0, 0);
+        let (mut i, mut v, mut n) = (0, 0, 0);
         // Writing one helper can call for another.
-        while i < self.types.len() || v < self.visible.len() {
+        while i < self.types.len() || v < self.visible.len() || n < self.tools.len() {
+            if i == self.types.len() && n < self.tools.len() {
+                let (id, name) = self.tools[n];
+                self.tool_helper(id, name);
+                n += 1;
+                continue;
+            }
             if i == self.types.len() {
                 self.show_helper(self.visible[v]);
                 v += 1;
@@ -463,6 +567,17 @@ impl<'p> Gen<'p> {
                     copy += "return rt_list_copy(p)\n";
                     let eq = self.same_source(inner, "raw_load(p + 24 + i * 8)", "raw_load(q + 24 + i * 8)");
                     same = format!("if raw_load(p + 8) != raw_load(q + 8) {{\nreturn false\n}}\n{each}\nif not ({eq}) {{\nreturn false\n}}\n}}\nreturn true\n");
+                }
+                Type::Table(key, value) => {
+                    let (keys, values) = (Type::List(key.clone()), Type::List(value.clone()));
+                    free = "keys = raw_load(p + 16)\nvalues = raw_load(p + 24)\n".into();
+                    free += &self.drop_source(&keys, "keys");
+                    free += &self.drop_source(&values, "values");
+                    free += "rt_index_free(p)\nrt_free(p, 48)\n";
+                    copy = "return rt_table_copy(p)\n".into();
+                    let find = find_key(key);
+                    let eq = self.same_source(value, "raw_load(values + i * 8)", "raw_load(raw_load(q + 24) + 24 + n * 8)");
+                    same = format!("if raw_load(p + 8) != raw_load(q + 8) {{\nreturn false\n}}\nkeys = raw_load(p + 16) + 24\nvalues = raw_load(p + 24) + 24\nfor i in 0 to raw_load(p + 8) - 1 {{\nn = {find}(q, raw_load(keys + i * 8))\nif n < 0 {{\nreturn false\n}}\nif not ({eq}) {{\nreturn false\n}}\n}}\nreturn true\n");
                 }
                 Type::Shape(id) => {
                     let shape = &self.p.shapes[*id];
@@ -493,11 +608,108 @@ impl<'p> Gen<'p> {
         }
     }
 
+    /// The name of a helper that only some programs need.
+    fn tool(&mut self, t: &Type, name: &'static str) -> String {
+        let id = self.type_id(t);
+        if !self.tools.contains(&(id, name)) {
+            self.tools.push((id, name));
+        }
+        format!("t{id}_{name}")
+    }
+
+    fn tool_helper(&mut self, id: usize, name: &str) {
+        let source = match (name, self.types[id].clone()) {
+            // Make sure nothing else uses the list in this slot, and give it.
+            ("ours", _) => format!("(slot: whole) -> whole {{
+p = raw_load(slot)
+if raw_load(p) > 1 {{
+q = t{id}_copy(p)
+raw_store(slot, q)
+return q
+}}
+return p
+}}"),
+            ("has", Type::List(inner)) => {
+                let eq = self.same_source(&inner, "raw_load(p + 24 + i * 8)", "what");
+                format!("(p: whole, what: whole) -> truth {{
+for i in 0 to raw_load(p + 8) - 1 {{
+if {eq} {{
+return true
+}}
+}}
+return false
+}}")
+            }
+            ("cut", Type::List(inner)) => {
+                let drop = self.drop_source(&inner, "old");
+                format!("(p: whole, n: whole) {{
+old = raw_load(p + 24 + n * 8)
+{drop}rt_close(p, n)
+}}")
+            }
+            (_, Type::Table(key, value)) => {
+                let find = find_key(&key);
+                let keys = self.tool(&Type::List(key.clone()), "ours");
+                let values = self.tool(&Type::List(value.clone()), "ours");
+                let drop_key = self.drop_source(&key, "key");
+                let drop_old = self.drop_source(&value, "old");
+                let hash = if *key == Type::Text { "rt_hash_text" } else { "rt_hash_whole" };
+                match name {
+                    // The key and value are given away.
+                    "put" => format!("(p: whole, key: whole, value: whole) {{
+n = {find}(p, key)
+values = {values}(p + 24)
+if n >= 0 {{
+old = raw_load(values + 24 + n * 8)
+raw_store(values + 24 + n * 8, value)
+{drop_old}{drop_key}return
+}}
+{keys}(p + 16)
+rt_push(p + 16, key)
+rt_push(p + 24, value)
+raw_store(p + 8, raw_load(p + 8) + 1)
+rt_index_add(p, {hash}(key))
+}}"),
+                    "spot" => format!("(p: whole, key: whole) -> whole {{
+n = {find}(p, key)
+if n < 0 {{
+return 0
+}}
+return {values}(p + 24) + 24 + n * 8
+}}"),
+                    _ => {
+                        let drop_key = self.drop_source(&key, "old_key");
+                        format!("(p: whole, key: whole) {{
+n = {find}(p, key)
+if n < 0 {{
+return
+}}
+keys = {keys}(p + 16)
+values = {values}(p + 24)
+old_key = raw_load(keys + 24 + n * 8)
+old = raw_load(values + 24 + n * 8)
+{drop_key}{drop_old}rt_close(keys, n)
+rt_close(values, n)
+raw_store(p + 8, raw_load(p + 8) - 1)
+rt_index_free(p)
+}}")
+                    }
+                }
+            }
+            _ => unreachable!("no such helper"),
+        };
+        self.extra += &format!("fn t{id}_{name}{source}\n");
+    }
+
     fn show_helper(&mut self, id: usize) {
         let show = match self.types[id].clone() {
             Type::List(inner) => {
                 let one = self.show_name(&inner, true);
                 format!("rt_put_byte(91)\nfor i in 0 to raw_load(p + 8) - 1 {{\nif i > 0 {{\nrt_put(raw_addr(\", \"))\n}}\n{one}(raw_load(p + 24 + i * 8))\n}}\nrt_put_byte(93)\n")
+            }
+            Type::Table(key, value) => {
+                let (one, two) = (self.show_name(&key, true), self.show_name(&value, true));
+                format!("rt_put_byte(91)\nfor i in 0 to raw_load(p + 8) - 1 {{\nif i > 0 {{\nrt_put(raw_addr(\", \"))\n}}\n{one}(raw_load(raw_load(p + 16) + 24 + i * 8))\nrt_put(raw_addr(\" to \"))\n{two}(raw_load(raw_load(p + 24) + 24 + i * 8))\n}}\nrt_put_byte(93)\n")
             }
             Type::Shape(s) => {
                 let shape = &self.p.shapes[s];
@@ -595,13 +807,22 @@ set i = i + 2
         }
         self.a.set(SELF, 0);
         self.call("rt_start", 0);
-        let canvas = self.p.canvas && self.system == System::Android;
+        let canvas = self.p.canvas;
         if canvas {
             self.call("cv_open", 0);
         }
         self.call("mission", 0);
         if canvas {
             self.call("cv_run", 0);
+            if self.system != System::Android {
+                self.call("wn_stay", 0);
+            }
+        }
+        if !canvas && self.p.phone.contains(&"web") {
+            self.call("wb_run", 0);
+        }
+        if self.system != System::Android && !self.p.phone.is_empty() {
+            self.call("sd_wait", 0);
         }
         self.call("rt_finish", 0);
         start
@@ -609,6 +830,7 @@ set i = i + 2
 
     /// Make the functions that Android calls. Gives the first one it calls.
     fn android_entries(&mut self, runtime: &Program) -> Label {
+        let web = runtime.fns.iter().any(|f| f.name == "wk_main");
         let mut entry = |name: &str| {
             let l = self.name(&format!("entry_{name}"));
             let function = self.name(name);
@@ -619,6 +841,9 @@ set i = i + 2
         };
         for name in ["destroy", "window", "redraw", "no_window", "queue", "no_queue", "space", "output", "input", "start", "stop", "pause", "resume"] {
             entry(&format!("ui_{name}"));
+        }
+        if web {
+            entry("wk_main");
         }
         entry("ui_create")
     }
@@ -739,6 +964,17 @@ set i = i + 2
                     self.a.push(VALUE);
                     self.call("rt_bad_index", 3);
                 }
+                Stub::Failed(at) => {
+                    self.a.data_address(at);
+                    self.a.push(VALUE);
+                    self.call("rt_failed", 1);
+                }
+                Stub::Key(up, text, at) => {
+                    self.a.push_mem(TOP, up as i32 * 8);
+                    self.a.data_address(at);
+                    self.a.push(VALUE);
+                    self.call(if text { "rt_bad_key_text" } else { "rt_bad_key_whole" }, 2);
+                }
                 Stub::File(path, deed, place) => {
                     self.a.push_mem(TOP, path);
                     self.a.push(VALUE);
@@ -812,7 +1048,10 @@ set i = i + 2
         match self.shown {
             Some((file, source)) => location(pos, file, source),
             None if pos.line == 0 => "\n".into(),
-            None => format!("\n  at line {}, column {}\n", pos.line, pos.col),
+            None => {
+                let of = if pos.file > 0 { format!(" of file {}", pos.file + 1) } else { String::new() };
+                format!("\n  at line {}, column {}{of}\n", pos.line, pos.col)
+            }
         }
     }
 
@@ -892,13 +1131,19 @@ set i = i + 2
                 _ => unreachable!("checked: shape"),
             },
             Ex::Index(x, ..) => match self.type_of(x) {
-                Type::List(t) => *t,
-                _ => unreachable!("checked: list"),
+                Type::List(t) | Type::Table(_, t) => *t,
+                _ => unreachable!("checked: list or table"),
+            },
+            Ex::Table(k, v, _) => Type::Table(Box::new(k.clone()), Box::new(v.clone())),
+            Ex::Else(_, x) => self.type_of(x),
+            Ex::Builtin(Keys, args, _) => match self.type_of(&args[0]) {
+                Type::Table(k, _) => Type::List(k),
+                _ => unreachable!("checked: table"),
             },
             Ex::Builtin(b, ..) => match b {
                 Letters | Split => Type::List(Box::new(Type::Text)),
-                Join => Type::Text,
-                IsWhole | IsNumber => Type::Truth,
+                Join | Letter | Trim | Part => Type::Text,
+                IsWhole | IsNumber | Has | Starts | Ends => Type::Truth,
                 TextToReal | WholeToReal | Sin | Cos | Sqrt | AbsReal | MinReal | MaxReal => Type::Real,
                 _ => Type::Whole,
             },
@@ -906,7 +1151,7 @@ set i = i + 2
             Ex::With(_, x) => self.type_of_in(x, rt),
             Ex::Dock(d, ..) => match d {
                 Dock::KeyboardAsk => Type::Text,
-                Dock::ClockNow => Type::Whole,
+                Dock::ClockNow | Dock::ClockLocal => Type::Whole,
                 Dock::DiceRoll => Type::Whole,
                 Dock::Phone(name, _) => phone_result(name),
                 Dock::FilesExists => Type::Truth,
@@ -1077,8 +1322,9 @@ set i = i + 2
                 false
             }
             Ex::Index(x, i, pos) if self.steady(x) => {
+                let from = self.type_of(x);
                 self.look(x, rt);
-                self.item(i, *pos, rt);
+                self.item(&from, i, *pos, rt);
                 false
             }
             _ => {
@@ -1097,8 +1343,22 @@ set i = i + 2
         }
     }
 
-    /// VALUE = item of the list in VALUE.
-    fn item(&mut self, i: &Ex, pos: Pos, rt: Option<&Program>) {
+    /// VALUE = item of the list or table in VALUE.
+    fn item(&mut self, from: &Type, i: &Ex, pos: Pos, rt: Option<&Program>) {
+        if let Type::Table(key, _) = from {
+            self.a.push(VALUE);
+            let owned = self.look(i, rt);
+            self.a.push(VALUE);
+            self.call(find_key(key), 0);
+            let bad = self.bad_key(0, key, pos);
+            self.a.test(VALUE);
+            self.a.jump_if(S, bad);
+            if owned { self.drop_top(key) } else { self.a.discard(1) }
+            self.a.move_reg(SECOND, VALUE);
+            self.a.pop(VALUE);
+            self.a.load(VALUE, VALUE, 24);
+            return self.a.load_item(LIST);
+        }
         if let Some(s) = self.simple(i) {
             self.set_simple(SECOND, s);
         } else {
@@ -1109,6 +1369,14 @@ set i = i + 2
         }
         self.check_index(pos);
         self.a.load_item(LIST);
+    }
+
+    /// Somewhere to jump to when a table doesn't have the key that is this far up.
+    fn bad_key(&mut self, up: usize, key: &Type, pos: Pos) -> Label {
+        let place = self.place(pos);
+        let hint = "\nTry: check first with has(...), or add: else ...\n";
+        let at = self.text(&format!("{place}{hint}"));
+        self.stub(Stub::Key(up, *key == Type::Text, at))
     }
 
     /// Stop unless SECOND is a position in the list in VALUE.
@@ -1188,7 +1456,7 @@ set i = i + 2
                 self.ex(x, rt);
                 self.a.push(VALUE);
                 match e {
-                    Ex::Index(_, i, pos) => self.item(i, *pos, rt),
+                    Ex::Index(_, i, pos) => self.item(&whole, i, *pos, rt),
                     Ex::Member(_, n) => self.a.load(VALUE, VALUE, 8 + *n as i32 * 8),
                     _ => unreachable!(),
                 }
@@ -1272,6 +1540,28 @@ set i = i + 2
                 }
                 self.a.real_math(*op);
             }
+            Ex::Table(_, _, all) => {
+                let put = (!all.is_empty()).then(|| self.tool(&self.type_of(e), "put"));
+                self.call("rt_table", 0);
+                self.a.push(VALUE);
+                for (k, v) in all {
+                    self.a.push_mem(TOP, 0);
+                    self.push_value(k, rt);
+                    self.push_value(v, rt);
+                    self.call(put.as_ref().unwrap(), 3);
+                }
+                self.a.pop(VALUE);
+            }
+            Ex::Else(x, other) => {
+                let (failed, end) = (self.a.label(), self.a.label());
+                let tell = std::mem::replace(&mut self.tell, false);
+                self.attempt(x, failed);
+                self.tell = tell;
+                self.a.jump(end);
+                self.a.here(failed);
+                self.ex(other, rt);
+                self.a.here(end);
+            }
             Ex::Choose(c, a, b) => {
                 let (other, end) = (self.a.label(), self.a.label());
                 self.jump_unless(c, other, rt);
@@ -1289,7 +1579,7 @@ set i = i + 2
                 self.ex(x, rt);
             }
             Ex::Same(yes, a, b) => self.same(*yes, a, b, rt),
-            Ex::Call(f, args, pos) => {
+            Ex::Call(f, args, pos, risky) => {
                 for a in args {
                     self.push_value(a, rt);
                 }
@@ -1300,6 +1590,12 @@ set i = i + 2
                         self.a.compare_stack_limit();
                         self.a.jump_if(B, full);
                         self.call(&format!("fn {f}"), args.len());
+                        if *risky {
+                            let place = self.place(*pos);
+                            let at = self.text(&place);
+                            let failed = self.stub(Stub::Failed(at));
+                            self.jump_failed(failed);
+                        }
                     }
                 }
             }
@@ -1309,7 +1605,15 @@ set i = i + 2
                 Dock::ScreenShow => self.print(&args[0], true),
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("os_now", 0),
-                Dock::Phone(name, true) => self.files(name, *d, args, *pos),
+                Dock::ClockLocal => self.call("os_local", 0),
+                Dock::Phone("wb_read", _) => {
+                    self.call_looking("wb_read", args);
+                    let place = self.place(*pos);
+                    let at = self.text(&place);
+                    let failed = self.stub(Stub::Failed(at));
+                    self.jump_failed(failed);
+                }
+                Dock::Phone(_, true) => self.files(*d, args, *pos),
                 Dock::Phone(name, false) => self.call_looking(name, args),
                 Dock::DiceRoll => {
                     self.push_value(&args[0], rt);
@@ -1321,11 +1625,13 @@ set i = i + 2
                     self.call("rt_roll", 2);
                 }
                 Dock::FilesExists => self.call_looking("os_exists", args),
-                Dock::FilesRead => self.files("rt_file_read", *d, args, *pos),
-                Dock::FilesSave => self.files("rt_file_save", *d, args, *pos),
-                Dock::FilesAppend => self.files("rt_file_append", *d, args, *pos),
-                Dock::FilesRemove => self.files("os_remove", *d, args, *pos),
-                Dock::FilesList => self.files("rt_file_list", *d, args, *pos),
+                Dock::FilesRead
+                | Dock::FilesSave
+                | Dock::FilesAppend
+                | Dock::FilesRemove
+                | Dock::FilesFolder
+                | Dock::FilesMove
+                | Dock::FilesList => self.files(*d, args, *pos),
                 Dock::KeyboardAsk => {
                     self.print(&args[0], false);
                     self.call("rt_ask", 0);
@@ -1337,6 +1643,16 @@ set i = i + 2
                 }
             },
         }
+    }
+
+    /// Jump if a function that just ended has failed, leaving VALUE alone.
+    fn jump_failed(&mut self, to: Label) {
+        self.a.push(VALUE);
+        self.a.global_address(200 * 8);
+        self.a.load(VALUE, VALUE, 0);
+        self.a.test(VALUE);
+        self.a.pop(VALUE);
+        self.a.jump_if(NE, to);
     }
 
     fn whole_op(&mut self, op: BinOp, a: &Ex, b: &Ex, pos: Pos, rt: Option<&Program>) {
@@ -1434,7 +1750,7 @@ set i = i + 2
         self.a.push(VALUE);
         match &t {
             Type::Text => self.call("rt_text_same", 0),
-            Type::List(_) | Type::Shape(_) => {
+            Type::List(_) | Type::Table(..) | Type::Shape(_) => {
                 let name = format!("t{}_same", self.type_id(&t));
                 self.call(&name, 0);
             }
@@ -1468,25 +1784,198 @@ set i = i + 2
     }
 
     /// Use a file, stopping with the reason if that fails.
-    fn files(&mut self, name: &str, dock: Dock, args: &[Ex], pos: Pos) {
-        let owned: Vec<bool> = args
-            .iter()
-            .map(|a| {
-                let owned = self.look(a, None);
-                self.a.push(VALUE);
-                owned
-            })
-            .collect();
-        self.call(name, 0);
+    fn files(&mut self, dock: Dock, args: &[Ex], pos: Pos) {
+        let owned = self.file_call(dock, args);
         let deed = self.text(&format!("\" can't be {}: ", dock.deed()));
         let place = self.place(pos);
         let place = self.text(&place);
         let bad = self.stub(Stub::File((args.len() as i32 - 1) * 8, deed, place));
         self.a.test(VALUE);
         self.a.jump_if(S, bad);
-        for (a, owned) in args.iter().zip(owned).rev() {
-            if owned { self.drop_top(&self.type_of(a)) } else { self.a.discard(1) }
+        self.let_go(args, &owned);
+    }
+
+    /// Push the values for a file action and do it. A negative VALUE is a problem.
+    fn file_call(&mut self, dock: Dock, args: &[Ex]) -> Vec<bool> {
+        let name = match dock {
+            Dock::Phone(name, _) => name,
+            Dock::FilesRead => "rt_file_read",
+            Dock::FilesSave => "rt_file_save",
+            Dock::FilesAppend => "rt_file_append",
+            Dock::FilesRemove => "os_remove",
+            Dock::FilesList => "rt_file_list",
+            Dock::FilesFolder => "os_make_folder",
+            Dock::FilesMove => "os_move",
+            _ => unreachable!("not about files"),
+        };
+        let mut owned = vec![];
+        for a in args {
+            owned.push(self.look(a, None));
+            self.a.push(VALUE);
         }
+        self.call(name, 0);
+        owned
+    }
+
+    /// Drop values that were pushed, leaving VALUE alone.
+    fn let_go(&mut self, args: &[Ex], owned: &[bool]) {
+        for (a, owned) in args.iter().zip(owned).rev() {
+            if *owned { self.drop_top(&self.type_of(a)) } else { self.a.discard(1) }
+        }
+    }
+
+    /// Work out something that can fail. If it does, tidy up and jump away,
+    /// leaving a message in global 200 if someone wants to know.
+    fn attempt(&mut self, e: &Ex, failed: Label) {
+        let (bad, end) = (self.a.label(), self.a.label());
+        match e {
+            Ex::Index(x, i, _) => {
+                let from = self.type_of(x);
+                if x.can_fail() { self.attempt(x, failed) } else { self.ex(x, None) }
+                self.a.push(VALUE);
+                let owned = self.look(i, None);
+                self.a.push(VALUE);
+                let (key, found) = match &from {
+                    Type::Table(key, found) => {
+                        self.call(find_key(key), 0);
+                        self.a.test(VALUE);
+                        self.a.jump_if(S, bad);
+                        self.a.move_reg(SECOND, VALUE);
+                        self.a.load(VALUE, TOP, 8);
+                        self.a.load(VALUE, VALUE, 24);
+                        ((**key).clone(), (**found).clone())
+                    }
+                    Type::List(found) => {
+                        self.a.move_reg(SECOND, VALUE);
+                        self.a.load(VALUE, TOP, 8);
+                        self.a.math_mem(Math::Compare, SECOND, VALUE, 8);
+                        self.a.jump_if(AE, bad);
+                        (Type::Nothing, (**found).clone())
+                    }
+                    _ => unreachable!("checked: list or table"),
+                };
+                self.a.load_item(LIST);
+                if counted(&found) {
+                    self.keep_rax();
+                }
+                let tidy = |g: &mut Self| {
+                    if owned && counted(&key) { g.drop_top(&key) } else { g.a.discard(1) }
+                    g.drop_top(&from);
+                };
+                tidy(self);
+                self.a.jump(end);
+                self.a.here(bad);
+                if self.tell {
+                    self.a.push_mem(TOP, 0);
+                    match key {
+                        Type::Text => self.call("rt_say_key_text", 1),
+                        Type::Whole => self.call("rt_say_key_whole", 1),
+                        _ => {
+                            self.a.load(VALUE, TOP, 16);
+                            self.a.push_mem(VALUE, 8);
+                            self.call("rt_say_index", 2);
+                        }
+                    }
+                }
+                tidy(self);
+            }
+            Ex::Member(x, n) => {
+                let (whole, part) = (self.type_of(x), self.type_of(e));
+                self.attempt(x, failed);
+                self.a.push(VALUE);
+                self.a.load(VALUE, VALUE, 8 + *n as i32 * 8);
+                if counted(&part) {
+                    self.keep_rax();
+                }
+                return self.drop_top(&whole);
+            }
+            Ex::Call(f, args, pos, _) => {
+                // The values of the call may have calls of their own.
+                for a in args {
+                    self.push_value(a, None);
+                }
+                let full = self.too_deep(&self.p.fns[*f].name, *pos);
+                self.a.compare_stack_limit();
+                self.a.jump_if(B, full);
+                self.call(&format!("fn {f}"), args.len());
+                self.jump_failed(bad);
+                self.a.jump(end);
+                self.a.here(bad);
+                if !self.tell {
+                    self.call("rt_unsay", 0);
+                }
+            }
+            Ex::Builtin(b, args, _) => {
+                let (read, what) = if *b == Builtin::TextToWhole {
+                    ("rt_read_whole", "\" isn't a whole number")
+                } else {
+                    ("rt_read_real", "\" isn't a number")
+                };
+                let owned = self.look(&args[0], None);
+                self.a.push(VALUE);
+                self.call(read, 0);
+                self.a.test_truth();
+                self.a.jump_if(E, bad);
+                self.a.global_address(12 * 8);
+                self.a.load(VALUE, VALUE, 0);
+                let tidy = |g: &mut Self| if owned { g.drop_top(&Type::Text) } else { g.a.discard(1) };
+                tidy(self);
+                self.a.jump(end);
+                self.a.here(bad);
+                if self.tell {
+                    self.a.push_mem(TOP, 0);
+                    self.push_text(what);
+                    self.call("rt_say_text", 2);
+                }
+                tidy(self);
+            }
+            Ex::Dock(Dock::KeyboardAsk, args, _) => {
+                self.print(&args[0], false);
+                self.call("rt_ask", 0);
+                let odd = self.a.label();
+                self.a.compare_small(VALUE, 1);
+                self.a.jump_if(B, bad);
+                self.a.jump_if(NE, end);
+                self.a.here(odd);
+                if self.tell {
+                    self.push_text("the keyboard could not be read: stream did not contain valid UTF-8");
+                    self.call("rt_say", 1);
+                }
+                self.a.jump(failed);
+                self.a.here(bad);
+                if self.tell {
+                    self.push_text("the keyboard input ended before an answer came");
+                    self.call("rt_say", 1);
+                }
+            }
+            Ex::Dock(Dock::Phone("wb_read", _), args, _) => {
+                self.call_looking("wb_read", args);
+                self.jump_failed(bad);
+                self.a.jump(end);
+                self.a.here(bad);
+                if !self.tell {
+                    self.call("rt_unsay", 0);
+                }
+            }
+            Ex::Dock(d, args, _) => {
+                let owned = self.file_call(*d, args);
+                self.a.test(VALUE);
+                self.a.jump_if(S, bad);
+                self.let_go(args, &owned);
+                self.a.jump(end);
+                self.a.here(bad);
+                if self.tell {
+                    self.a.push_mem(TOP, (args.len() as i32 - 1) * 8);
+                    self.a.push(VALUE);
+                    self.push_text(&format!("\" can't be {}: ", d.deed()));
+                    self.call("rt_say_file", 3);
+                }
+                self.let_go(args, &owned);
+            }
+            _ => unreachable!("checked: can fail"),
+        }
+        self.a.jump(failed);
+        self.a.here(end);
     }
 
     fn builtin(&mut self, b: Builtin, args: &[Ex], pos: Pos, rt: Option<&Program>) {
@@ -1499,6 +1988,25 @@ set i = i + 2
                 self.a.load(VALUE, VALUE, 8);
                 if owned { self.drop_top(&t) } else { self.a.discard(1) }
             }
+            Builtin::Has => match self.type_of(&args[0]) {
+                Type::Table(key, _) => {
+                    self.call_looking(find_key(&key), args);
+                    self.a.compare_small(VALUE, 0);
+                    self.flag(GE);
+                }
+                list => {
+                    let has = self.tool(&list, "has");
+                    self.call_looking(&has, args);
+                }
+            },
+            Builtin::Keys => self.call_looking("rt_keys", args),
+            Builtin::Code => self.call_looking("rt_code", args),
+            Builtin::Letter => self.call_looking("rt_letter", args),
+            Builtin::Find => self.call_looking("rt_find_letters", args),
+            Builtin::Trim => self.call_looking("rt_trim", args),
+            Builtin::Starts => self.call_looking("rt_starts", args),
+            Builtin::Ends => self.call_looking("rt_ends", args),
+            Builtin::Part => self.call_looking("rt_part", args),
             Builtin::Letters => self.call_looking("rt_letters", args),
             Builtin::Split => {
                 let mine = self.look(&args[0], rt);
@@ -1619,6 +2127,10 @@ set i = i + 2
         if name.starts_with("entry_") {
             let l = self.name(name);
             return self.a.code_address(l);
+        }
+        if name == "raw_title" || name == "raw_packed" {
+            let at = if name == "raw_title" { self.title } else { self.packed };
+            return self.a.data_address(at);
         }
         if name == "raw_font" {
             let at = self.font;
@@ -1775,21 +2287,35 @@ set i = i + 2
         self.a.here(ours);
     }
 
-    /// VALUE = address of the place. Its list positions are pushed; so is a value before them.
-    fn find(&mut self, p: &Place, rt: Option<&Program>) -> (Type, usize) {
-        let mut count = 0;
+    /// Follow the first 'steps' steps to a place: VALUE = its address. All its
+    /// positions and keys are pushed, and their types are given.
+    fn find(&mut self, p: &Place, steps: usize, rt: Option<&Program>) -> (Type, Vec<Type>) {
+        let mut keys = vec![];
         for s in &p.path {
             if let Step::Index(e, _) = s {
                 self.push_value(e, rt);
-                count += 1;
+                keys.push(self.type_of_in(e, rt));
             }
         }
+        let count = keys.len();
         let (Simple::Slot(base, at), mut t) = self.root(&p.root) else { unreachable!("has parts") };
         self.a.address(VALUE, base, at);
         let mut n = 0;
-        for s in &p.path {
+        for s in &p.path[..steps] {
             self.make_ours(&t);
             match (s, t) {
+                (Step::Index(_, pos), Type::Table(key, inner)) => {
+                    let up = count - 1 - n;
+                    let spot = self.tool(&Type::Table(key.clone(), inner.clone()), "spot");
+                    self.a.push(VALUE);
+                    self.a.push_mem(TOP, (up as i32 + 1) * 8);
+                    self.call(&spot, 2);
+                    let bad = self.bad_key(up, &key, *pos);
+                    self.a.test(VALUE);
+                    self.a.jump_if(E, bad);
+                    n += 1;
+                    t = *inner;
+                }
                 (Step::Member(i), Type::Shape(id)) => {
                     self.a.address(VALUE, VALUE, 8 + *i as i32 * 8);
                     t = self.p.shapes[id].fields[*i].1.clone();
@@ -1804,7 +2330,31 @@ set i = i + 2
                 _ => unreachable!("checked: has parts"),
             }
         }
-        (t, count)
+        (t, keys)
+    }
+
+    /// Drop the positions and keys that find() pushed, leaving VALUE alone.
+    fn drop_keys(&mut self, keys: &[Type]) {
+        if keys.iter().any(counted) {
+            for key in keys.iter().rev() {
+                if counted(key) { self.drop_top(key) } else { self.a.discard(1) }
+            }
+        } else {
+            self.a.discard(keys.len());
+        }
+    }
+
+    /// The type of the list, table or shape that the last step of a place is in.
+    fn holder(&self, p: &Place) -> Type {
+        let mut t = self.root(&p.root).1;
+        for s in &p.path[..p.path.len() - 1] {
+            t = match (s, t) {
+                (Step::Member(i), Type::Shape(id)) => self.p.shapes[id].fields[*i].1.clone(),
+                (Step::Index(..), Type::List(inner) | Type::Table(_, inner)) => *inner,
+                _ => unreachable!("checked: has parts"),
+            };
+        }
+        t
     }
 
     /// Leave orbits back to the given depth, keeping VALUE.
@@ -1842,10 +2392,57 @@ set i = i + 2
                 let (place, t) = self.root(&p.root);
                 self.replace(place, &t);
             }
+            St::Set(p, e) if matches!(self.holder(p), Type::Table(..)) => {
+                self.push_value(e, rt);
+                let (t, mut keys) = self.find(p, p.path.len() - 1, rt);
+                self.make_ours(&t);
+                let put = self.tool(&t, "put");
+                self.a.push(VALUE);
+                self.a.push_mem(TOP, 8);
+                self.a.push_mem(TOP, (keys.len() as i32 + 2) * 8);
+                self.call(&put, 3);
+                // The table has the last key and the value now.
+                keys.pop();
+                self.a.discard(1);
+                self.drop_keys(&keys);
+                self.a.discard(1);
+            }
+            St::Remove(p) => {
+                let (t, keys) = self.find(p, p.path.len() - 1, rt);
+                self.make_ours(&t);
+                if let (Type::List(_), Some(Step::Index(_, pos))) = (&t, p.path.last()) {
+                    self.a.load(SECOND, TOP, 0);
+                    self.check_index(*pos);
+                }
+                let cut = self.tool(&t, "cut");
+                self.a.push(VALUE);
+                self.a.push_mem(TOP, 8);
+                self.call(&cut, 2);
+                self.drop_keys(&keys);
+            }
+            St::Rescue(slot, e, problem, code) => {
+                let (failed, end) = (self.a.label(), self.a.label());
+                let tell = std::mem::replace(&mut self.tell, problem.is_some());
+                self.attempt(e, failed);
+                self.tell = tell;
+                let t = self.type_of(e);
+                match slot {
+                    Some(n) => self.replace(self.places[*n], &t),
+                    None => self.drop_rax(&t, false),
+                }
+                self.a.jump(end);
+                self.a.here(failed);
+                if let Some(n) = problem {
+                    self.call("rt_said", 0);
+                    self.replace(self.places[*n], &Type::Text);
+                }
+                self.code_in(code, rt);
+                self.a.here(end);
+            }
             St::Set(p, e) => {
                 self.push_value(e, rt);
-                let (t, count) = self.find(p, rt);
-                self.a.discard(count);
+                let (t, keys) = self.find(p, p.path.len(), rt);
+                self.drop_keys(&keys);
                 self.a.pop(SECOND);
                 if counted(&t) {
                     self.a.swap(SECOND, VALUE, 0);
@@ -1857,8 +2454,8 @@ set i = i + 2
             }
             St::Add(p, e) => {
                 self.push_value(e, rt);
-                let (t, count) = self.find(p, rt);
-                self.a.discard(count);
+                let (t, keys) = self.find(p, p.path.len(), rt);
+                self.drop_keys(&keys);
                 self.make_ours(&t);
                 // THIRD still holds the slot's address, which growing needs.
                 let fits = self.a.label();
@@ -1973,6 +2570,22 @@ set i = i + 2
                 self.leave(0);
                 let done = self.done;
                 self.a.jump(done);
+            }
+            St::Fail(e, pos, in_function) => {
+                self.ex(e, rt);
+                self.a.push(VALUE);
+                if *in_function {
+                    self.call("rt_say", 1);
+                    self.leave(0);
+                    self.a.set(VALUE, 0);
+                    let done = self.done;
+                    self.a.jump(done);
+                } else {
+                    self.call("rt_say", 1);
+                    let place = self.place(*pos);
+                    self.push_text(&place);
+                    self.call("rt_failed", 1);
+                }
             }
             St::Stop | St::Skip => {
                 let depth = self.open.iter().rposition(|o| matches!(o, Open::Loop { .. })).unwrap();

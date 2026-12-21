@@ -7,7 +7,12 @@ use crate::lexer::{lex, Part, Tok, Token};
 const MAX_NESTING: u32 = 200;
 
 pub fn parse(source: &str) -> Res<Vec<Item>> {
-    parse_tokens(lex(source, Pos { line: 1, col: 1 })?)
+    parse_file(source, 0)
+}
+
+/// Parse one of the files a program uses, by its number.
+pub fn parse_file(source: &str, file: u32) -> Res<Vec<Item>> {
+    parse_tokens(lex(source, Pos { line: 1, col: 1, file })?)
 }
 
 /// The tokens must finish with Tok::End.
@@ -191,6 +196,17 @@ impl Parser {
                     }
                 }
             }
+            Tok::Name(n) if n == "use" && matches!(self.peek_next(), Tok::Text(_)) => {
+                self.next();
+                let pos = self.pos();
+                match self.next() {
+                    Tok::Text(parts) => match &parts[..] {
+                        [Part::Lit(name)] if !name.is_empty() => Ok(ItemKind::Use(name.clone())),
+                        _ => err_hint(pos, "this isn't the name of a file", "write it like this: use \"stars.peri\""),
+                    },
+                    _ => unreachable!("seen above"),
+                }
+            }
             Tok::Word("shape") => {
                 self.next();
                 let name = self.upper_name("a shape name")?;
@@ -218,7 +234,7 @@ impl Parser {
             _ => err_hint(
                 self.pos(),
                 format!("{} can't stand on its own here", describe(self.peek())),
-                "only dock, shape, fn, body and mission go at the top level; steps go inside 'mission { }'",
+                "only dock, use, shape, fn, body and mission go at the top level; steps go inside 'mission { }'",
             ),
         }
     }
@@ -300,11 +316,27 @@ impl Parser {
         let kind = if self.eat_word("list") {
             self.need_word("of")?;
             TypeKind::List(Box::new(self.type_name()?))
+        } else if self.at_table() {
+            let (key, value) = self.table_type()?;
+            TypeKind::Table(Box::new(key), Box::new(value))
         } else {
             TypeKind::Named(self.name("a type")?)
         };
         self.depth -= 1;
         Ok(TypeName { pos, kind })
+    }
+
+    /// 'table' is only special when 'of' follows.
+    fn at_table(&self) -> bool {
+        matches!(self.peek(), Tok::Name(n) if n == "table") && self.peek_next() == &Tok::Word("of")
+    }
+
+    fn table_type(&mut self) -> Res<(TypeName, TypeName)> {
+        self.next();
+        self.need_word("of")?;
+        let key = self.type_name()?;
+        self.need_word("to")?;
+        Ok((key, self.type_name()?))
     }
 
     fn enter(&mut self) -> Res<()> {
@@ -332,7 +364,15 @@ impl Parser {
                 return err_hint(open, "this '{' is never closed", "add a matching '}'");
             }
             let pos = self.pos();
-            let kind = self.stmt()?;
+            let mut kind = self.stmt()?;
+            if self.at_word("else") {
+                self.next();
+                if !matches!(kind, StmtKind::Create(..) | StmtKind::Set(..) | StmtKind::Expr(_)) {
+                    return err(pos, "this step can't have an 'else' after it");
+                }
+                let name = if self.at_sym("{") { None } else { Some(self.lower_name("a name for the problem")?) };
+                kind = StmtKind::Rescue(Box::new(kind), name, self.block()?);
+            }
             let trailing = self.finish_line()?;
             out.push(Stmt { pos, blank_before: blank && !out.is_empty(), kind, trailing });
         }
@@ -349,6 +389,16 @@ impl Parser {
                 let name = self.lower_name("a variable name")?;
                 self.next();
                 return Ok(StmtKind::Create(name, self.expr()?));
+            }
+            if matches!(self.peek(), Tok::Name(n) if n == "remove") && matches!(self.peek_next(), Tok::Name(_)) {
+                self.next();
+                return Ok(StmtKind::Remove(self.postfix()?));
+            }
+            if matches!(self.peek(), Tok::Name(n) if n == "fail")
+                && matches!(self.peek_next(), Tok::Name(_) | Tok::Text(_))
+            {
+                self.next();
+                return Ok(StmtKind::Fail(self.expr()?));
             }
             let e = self.expr()?;
             if self.at_sym("=") {
@@ -450,7 +500,23 @@ impl Parser {
     // ---- values ----
 
     fn expr(&mut self) -> Res<Expr> {
-        self.binary(1)
+        let e = self.binary(1)?;
+        if !self.at_word("else") || self.rescue_follows() {
+            return Ok(e);
+        }
+        let pos = self.pos();
+        self.next();
+        self.enter()?;
+        let other = self.expr()?;
+        self.depth -= 1;
+        Ok(Expr { pos, kind: ExprKind::Else(Box::new(e), Box::new(other)) })
+    }
+
+    /// Whether this 'else' is followed by steps rather than a value.
+    fn rescue_follows(&self) -> bool {
+        let after = |n: usize| &self.toks[(self.i + n).min(self.toks.len() - 1)].tok;
+        let named = matches!(after(1), Tok::Name(n) if !starts_upper(n)) && after(2) == &Tok::Sym("{");
+        named || after(1) == &Tok::Sym("{")
     }
 
     fn binop(&self) -> Option<BinOp> {
@@ -614,6 +680,19 @@ impl Parser {
             Tok::Word("not") => {
                 return err_hint(pos, "'not' needs brackets here", "write it like this: (not ready) == other")
             }
+            Tok::Name(_) if self.at_table() => {
+                let (key, value) = self.table_type()?;
+                ExprKind::EmptyTable(key, value)
+            }
+            Tok::Name(n) if n == "read" && matches!(self.peek_next(), Tok::Name(_) | Tok::Word("list")) => {
+                self.next();
+                let ty = self.type_name()?;
+                if !matches!(self.peek(), Tok::Name(n) if n == "from") {
+                    return self.unexpected("'from'");
+                }
+                self.next();
+                ExprKind::Read(ty, Box::new(self.postfix()?))
+            }
             Tok::Name(n) => {
                 self.next();
                 if self.eat_sym("(") {
@@ -645,12 +724,19 @@ impl Parser {
                     }
                     ExprKind::EmptyList(self.type_name()?)
                 } else {
-                    let mut out = vec![];
-                    while !self.at_sym("]") {
-                        out.push(self.expr()?);
-                        if !self.eat_sym(",") {
+                    self.skip_lines();
+                    let mut out = vec![self.expr()?];
+                    if self.at_word("to") {
+                        return self.table_after(pos, out.pop().unwrap());
+                    }
+                    self.skip_lines();
+                    while self.eat_sym(",") {
+                        self.skip_lines();
+                        if self.at_sym("]") {
                             break;
                         }
+                        out.push(self.expr()?);
+                        self.skip_lines();
                     }
                     self.need_sym("]")?;
                     ExprKind::List(out)
@@ -659,6 +745,25 @@ impl Parser {
             _ => return self.unexpected("a value"),
         };
         Ok(Expr { pos, kind })
+    }
+
+    /// The rest of a table, once its first key was read.
+    fn table_after(&mut self, pos: Pos, first: Expr) -> Res<Expr> {
+        self.need_word("to")?;
+        let mut out = vec![(first, self.expr()?)];
+        self.skip_lines();
+        while self.eat_sym(",") {
+            self.skip_lines();
+            if self.at_sym("]") {
+                break;
+            }
+            let key = self.expr()?;
+            self.need_word("to")?;
+            out.push((key, self.expr()?));
+            self.skip_lines();
+        }
+        self.need_sym("]")?;
+        Ok(Expr { pos, kind: ExprKind::Table(out) })
     }
 
     fn text_parts(&mut self, parts: Vec<Part>) -> Res<Vec<TextPart>> {

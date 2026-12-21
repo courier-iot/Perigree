@@ -736,10 +736,18 @@ fn canvas_programs() {
     let p = temp(ok);
     let path = p.to_str().unwrap();
     assert_eq!(perigee(&["check", path], "").0, 0);
-    for args in [&["run", path][..], &["build", path]] {
-        let (code, _, errors) = perigee(args, "");
-        assert!(code == 2 && errors.contains("only works in Android apps"), "{errors}");
+    // Windows programs with a window don't get a console too, and need more of Windows.
+    let out = format!("{path}.exe");
+    for (system, starts) in [("linux", &b"\x7fELF"[..]), ("linux-arm", b"\x7fELF"), ("windows", b"MZ")] {
+        let (code, _, errors) = perigee(&["build", "--for", system, "--name", "Zoé", path, "-o", &out], "");
+        assert_eq!(code, 0, "{errors}");
+        let made = std::fs::read(&out).unwrap();
+        assert!(made.starts_with(starts) && String::from_utf8_lossy(&made).contains("Zoé"));
+        if system == "windows" {
+            assert!(made[64 + 24 + 68] == 2 && String::from_utf8_lossy(&made).contains("USER32.dll"));
+        }
     }
+    std::fs::remove_file(out).unwrap();
     std::fs::remove_file(p).unwrap();
     let body = "body B {\non t(x: real) { }\n}\nmission {\nb = launch B\n";
     fails(&format!("dock canvas\n{body}link canvas.touched -> b.t\n}}"), "'canvas.touched' sends (real, real)");
@@ -752,6 +760,87 @@ fn canvas_programs() {
         assert_eq!(perigee(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigee(&["check", &file], "").0, 0);
     }
+}
+
+#[test]
+fn tables() {
+    shows("t = [\"b\" to 1, \"a\" to 2, \"b\" to 3]\nset t[\"c\"] = 4\nu = t\nset u[\"a\"] = 9\nremove u[\"b\"]\nremove u[\"zz\"]\nscreen.show(\"{t} {u} {keys(u)} {length(t)} {has(t, \"a\")} {has(t, \"q\")} {t[\"a\"]}\")", "[\"b\" to 3, \"a\" to 2, \"c\" to 4] [\"a\" to 9, \"c\" to 4] [\"a\", \"c\"] 3 true false 2");
+    shows("t = table of whole to list of text\nset t[5] = [\"x\"]\nadd \"y\" to t[5]\nset t[5][0] = \"z\"\nscreen.show(\"{t} {[1 to 2, 3 to 4] == [3 to 4, 1 to 2]} {[1 to 2] == [1 to 3]} {table of whole to text}\")", "[5 to [\"z\", \"y\"]] true false []");
+    // Many keys, so that the index gets made, grows and is made again.
+    shows("t = table of text to whole\nn = table of whole to whole\nfor i in 1 to 4000 {\nset t[\"k{i mod 1500}\"] = i\nset n[i * i] = i\n}\nfor i in 1 to 700 {\nremove t[\"k{i}\"]\n}\nsum = 0\nfor k in keys(t) {\nset sum = sum + t[k]\n}\nscreen.show([length(t), sum, t[\"k0\"], n[4000 * 4000], n[7] else -1])", "[800, 2530400, 3000, 4000, -1]");
+    shows("l = [1, 2, 3, 4]\nremove l[1]\nremove l[length(l) - 1]\nscreen.show(\"{l} {has(l, 3)} {has(l, 2)} {has([[1], [2]], [2])}\")", "[1, 3] true false true");
+    step_fails("t = [\"a\" to 1]\nx = t[\"b\\n\"]", "there is nothing for \"b\\n\" in this table");
+    step_fails("t = [1 to [1 to 2]]\nset t[2][1] = 5", "there is nothing for 2 in this table");
+    step_fails("l = [1]\nremove l[1]", "there is no item 1 in this list");
+    step_fails("t = [1.5 to 2]", "keys must be text or whole");
+    step_fails("t = [1 to 2, \"a\" to 3]", "every key in this table must be whole");
+    step_fails("for k in [1 to 2] { }", "for name in keys(...)");
+    step_fails("t = [1 to 2]\nadd 5 to t", "to put something in a table");
+    step_fails("t = [1]\nremove t", "takes one thing out");
+}
+
+#[test]
+fn dealing_with_problems() {
+    shows("a = to_whole(\"12\") else 0\nb = to_whole(\"x\") else -1\nc = [1, 2][5] else 7\nd = [\"k\" to [3]][\"k\"][9] else [1][4] else 8\ne = to_real(\"?\") else 0.5\nscreen.show([a, b, c, d])\nscreen.show(e)", "[12, -1, 7, 8]\n0.5");
+    shows("for t in [\"5\", \"six\", \"7\"] {\nn = to_whole(t) else problem {\nscreen.show(problem)\nskip\n}\nscreen.show(n)\n}", "5\n\"six\" isn't a whole number\n7");
+    shows("x = [1]\nset x[0] = to_whole(\"no\") else {\nscreen.show(\"kept {x}\")\nreturn\n}\nscreen.show(\"never\")", "kept [1]");
+    program("dock screen, files, keyboard\nfn f(name: text) -> text {\nt = files.read(name) else problem {\nreturn problem\n}\nreturn t\n}\nmission {\nscreen.show(f(\"not here.txt\"))\nfiles.remove(\"nor this\") else why {\nscreen.show(why)\n}\nname = keyboard.ask(\"\") else \"nobody\"\nscreen.show(name)\n}", "\"not here.txt\" can't be read: it doesn't exist\n\"nor this\" can't be removed: it doesn't exist\nnobody");
+    step_fails("x = 5 else 6", "nothing right before it can fail");
+    step_fails("x = [1][0] + 1 else 6", "nothing right before it can fail");
+    step_fails("x = [1][0] else { }", "there would still be no value to use");
+    step_fails("x = [1][0] else \"a\"", "the value after 'else' must be whole");
+    // Problems in the parts still stop the program.
+    step_fails("x = [1][to_whole(\"z\")] else 6", "\"z\" isn't a whole number");
+}
+
+#[test]
+fn text_inside_braces() {
+    shows("t = [\"a\\}\" to \"b\"]\nscreen.show(\"<{t[\"a\\}\"]}> {join([\"x\", \"{1 + 1}\"], \"-\")} {length(\"\\\"\\{\")}\")", "<b> x-2 2");
+    step_fails("x = \"{length(\"a\")\"", "'{' in text is never closed");
+}
+
+#[test]
+fn several_files() {
+    let folder = std::env::temp_dir().join(format!("perigee-files-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("deep")).unwrap();
+    let save = |name: &str, source: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, source).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    // Files can use each other, in a circle too. Names are from the file that asks.
+    save("a.peri", "use \"deep/b.peri\"\ndock screen\n\nfn one() -> whole {\n  return two() - 1\n}\n");
+    save("deep/b.peri", "use \"../a.peri\"\ndock screen, clock\n\nfn two() -> whole {\n  return 2\n}\n\nfn bad() -> whole {\n  return [1][two()]\n}\n");
+    let main = save("main.peri", "use \"a.peri\"\nuse \"deep/b.peri\"\ndock screen\n\nmission {\n  screen.show(one() + two() + clock.now() / clock.now())\n}\n");
+    let (code, out, errors) = perigee(&["run", &main], "");
+    assert_eq!((code, out.trim()), (0, "4"), "{errors}");
+    if can_build() {
+        sealed_acts_the_same(&main, b"");
+        // An open build gives back one file that does the same.
+        let built = format!("{main}.exe");
+        let back = format!("{main}.back.peri");
+        assert_eq!(perigee(&["build", "--open", &main, "-o", &built], "").0, 0);
+        assert_eq!(perigee(&["decompile", &built, "-o", &back], "").0, 0);
+        assert_eq!(perigee(&["run", &back], "").1.trim(), "4");
+        assert_eq!(perigee(&["format", "--check", &back], "").0, 0);
+    }
+    assert!(perigee(&["check", &save("part.peri", "fn f() { }\n")], "").1.contains("no mission"));
+    let bad = save("bad.peri", "use \"deep/b.peri\"\nmission { x = bad() }\n");
+    let errors = perigee(&["run", &bad], "").2;
+    assert!(errors.contains("b.peri, line 9, column 13") && errors.contains("return [1][two()]"), "{errors}");
+    let twice = save("twice.peri", "mission { }\n");
+    let wrong = save("wrong.peri", "use \"twice.peri\"\nmission { }\n");
+    assert!(perigee(&["check", &wrong], "").2.contains("has a mission, and this one is used"));
+    assert!(perigee(&["check", &save("gone.peri", "use \"nope.peri\"\nmission { }\n")], "").2.contains("I can't read \"nope.peri\""));
+    let _ = twice;
+    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/word_count.peri");
+    let (_, out, errors) = perigee(&["run", example], "");
+    assert!(out.ends_with("star: 3\nsaw: 2\nship: 2\n7 different words\n"), "{out}{errors}");
+    for name in ["word_count", "parts/words"] {
+        let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(perigee(&["format", "--check", &file], "").0, 0);
+    }
+    settle(|| std::fs::remove_dir_all(&folder));
 }
 
 #[test]
@@ -941,4 +1030,169 @@ fn broken_code_never_crashes() {
     }
     let deep = format!("mission {{ x = {}1{} }}", "(".repeat(50_000), ")".repeat(50_000));
     assert_eq!(command("check", &deep).0, 1);
+}
+
+/// The library, saving shapes and functions that fail.
+#[test]
+fn shapes_and_tools() {
+    program(include_str!("shapes.peri"), include_str!("shapes.txt").trim_end());
+    program(include_str!("tools.peri"), include_str!("tools.txt").trim_end());
+    let days = [
+        ("2026-12-20", 1797724800000i64),
+        ("2026-12-20T18:05:09Z", 1797789909000),
+        ("2026-12-20 18:05:09.123+01:30", 1797784509000),
+        ("2026-12-20T18:05-0600", 1797811500000),
+        ("1969-12-31T23:59:59Z", -1000),
+        ("2026-13-01", 7),
+        ("2026-12-20T1x:05:00Z", 7),
+        ("tomorrow", 7),
+    ];
+    for (t, want) in days {
+        shows(&format!("screen.show(read_time(\"{t}\") else 7)"), &want.to_string());
+    }
+}
+
+#[test]
+fn failing() {
+    let half = "fn half(n: whole) -> whole {\nif n mod 2 != 0 { fail \"{n} is odd\" }\nreturn n / 2\n}\n";
+    program(&format!("dock screen\n{half}mission {{ screen.show([half(4), half(3) else 0]) }}"), "[2, 0]");
+    let (code, out, errors) = command("run", &format!("dock screen\n{half}mission {{\nscreen.show(1)\nx = half(5)\n}}\n"));
+    assert!(code == 1 && out == "1\n" && errors.contains("5 is odd") && errors.contains("x = half(5)"), "{errors}");
+    fails("fn f() { n = 3\nfail n }\nmission { }", "text");
+    fails("fn f() -> whole { return 1 }\nmission { x = f() else 2 }", "nothing right before it can fail");
+    fails("dock screen\nshape P { a: whole }\nmission { x = read P from 3 }", "text");
+}
+
+#[test]
+fn folders_and_moving() {
+    let (code, out, errors) = with_files(
+        "dock screen, files
+mission {
+  files.make_folder(\"saves\")
+  files.save(\"saves/one\", \"1\")
+  files.move(\"saves/one\", \"two\")
+  screen.show([files.read(\"two\")])
+  screen.show([files.exists(\"saves/one\"), files.exists(\"saves\")])
+  files.save(\"three\", \"3\")
+  files.move(\"three\", \"two\")
+  screen.show(files.read(\"two\"))
+  files.make_folder(\"saves\") else problem {
+    screen.show(problem)
+  }
+}
+",
+        &|_| {},
+    );
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert!(out.starts_with("[\"1\"]\n[false, true]\n3\n") && out.contains("it exists already"), "{out}");
+}
+
+/// A small site of our own, so that this doesn't need the internet.
+#[test]
+fn web() {
+    use std::io::Read;
+    let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = site.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for line in site.incoming() {
+            let mut line = line.unwrap();
+            std::thread::spawn(move || {
+                let mut asked = Vec::new();
+                let mut some = [0; 4096];
+                let (head, size) = loop {
+                    let n = line.read(&mut some).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    asked.extend(&some[..n]);
+                    if let Some(at) = asked.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&asked[..at]).to_string();
+                        let size = head.to_lowercase().split("content-length: ").nth(1).map_or(0, |t| t.lines().next().unwrap().parse().unwrap());
+                        break (head, at + 4 + size);
+                    }
+                };
+                while asked.len() < size {
+                    let n = line.read(&mut some).unwrap();
+                    asked.extend(&some[..n]);
+                }
+                let at = head.len() + 4;
+                let first = head.lines().next().unwrap().replace(" HTTP/1.1", "");
+                let key = head.lines().find_map(|l| l.strip_prefix("X-Key: ")).unwrap_or("no key");
+                let (code, answer) = match first.as_str() {
+                    "GET /bytes" => ("200 OK", vec![0, 255, 254, 10]),
+                    "GET /none" => ("404 Not Found", b"nothing here".to_vec()),
+                    _ => ("200 OK", [format!("{first}, {key}, ").as_bytes(), &asked[at..size]].concat()),
+                };
+                let start = format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len());
+                line.write_all(&[start.as_bytes(), &answer].concat()).unwrap();
+            });
+        }
+    });
+    let source = "dock screen, web, files
+body Desk {
+  answers = table of text to text
+  shown = false
+  on answered(name: text, answer: text) {
+    set answers[name] = answer
+    send self.count()
+  }
+  on failed(name: text, problem: text) {
+    set answers[name] = \"failed: {problem}\"
+    send self.count()
+  }
+  on count() {
+    if length(answers) == 7 and not shown {
+      set shown = true
+      for name in sort(keys(answers)) {
+        screen.show(\"{name} {answers[name]}\")
+      }
+      web.get(\"after\", \"SITE/after\")
+    } else if length(answers) == 8 {
+      screen.show(\"{answers[\"after\"]} {files.exists(\"b\")} {files.exists(\"c\")} {files.exists(\"b.part\")}\")
+      set answers[\"end\"] = \"\"
+    }
+  }
+}
+mission {
+  desk = launch Desk
+  link web.answered -> desk.answered
+  link web.failed -> desk.failed
+  screen.show(web.read(\"SITE/now\"))
+  screen.show(web.read(\"SITE/none\") else \"none\")
+  web.get(\"a\", \"SITE/first?x=1\")
+  web.save(\"b\", \"SITE/bytes\", \"b\")
+  web.save(\"c\", \"SITE/none\", \"c\")
+  web.get(\"d\", \"SITE/bytes\")
+  web.get(\"e\", \"SITE/none\")
+  web.get(\"f\", \"ftp://x\")
+  web.ask(\"g\", \"PUT\", \"SITE/up\", [\"X-Key\" to \"a \\\"secret\\\"\\\\\"], \"é \\\"line\\\"\\nnext\\t.\")
+}
+"
+    .replace("SITE", &format!("http://127.0.0.1:{port}"));
+    let (code, out, errors) = with_files(&source, &|_| {});
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        "GET /now, no key, \nnone\na GET /first?x=1, no key, \nb \nc failed: the site answered 404\n\
+         d failed: what came back isn't text; use web.save for files\ne failed: the site answered 404: nothing here\n\
+         f failed: an address starts with https:// or http://\ng PUT /up, a \"secret\"\\, é \"line\"\nnext\t.\n\
+         GET /after, no key,  true false false\n"
+    );
+    fails("mission { web.get(\"a\", \"b\") }", "hasn't asked for the web dock");
+    fails("dock web\nmission { web.look() }", "it has: get, ask, save and read");
+    fails("dock web\nbody B { on a(x: text) { } }\nmission {\nb = launch B\nlink web.answered -> b.a\n}", "'web.answered' sends (text, text)");
+}
+
+#[test]
+fn radar_example() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/release_radar.peri");
+    assert_eq!(perigee(&["format", "--check", path], "").0, 0);
+    assert_eq!(perigee(&["check", path], "").0, 0);
+    let p = temp("");
+    let (out, key) = (format!("{}.apk", p.display()), format!("{}.key", p.display()));
+    let (code, _, errors) = perigee(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
+    assert_eq!(code, 0, "{errors}");
+    for f in [p.to_str().unwrap(), &out, &key] {
+        std::fs::remove_file(f).unwrap();
+    }
 }

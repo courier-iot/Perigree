@@ -7,7 +7,8 @@
 //
 // Bytes that can't appear in text carry messages: 255 the program wants
 // something typed, 254 the program is done, 253 what follows is a problem,
-// 252 a picture is ready, 251 the program uses the canvas.
+// 252 a picture is ready, 251 the program uses the canvas, 250 and 249 typing on
+// it begins and ends.
 //
 // Numbers kept by ui_get and ui_set:
 //   0 window, 1 and 2 character width and height, 3 character pictures,
@@ -56,19 +57,6 @@ fn os_exit(code: whole) {
 }
 
 // ---- helpers ----
-
-fn ui_get(n: whole) -> whole {
-  return raw_load(raw_global(16640) + n * 8)
-}
-
-fn ui_set(n: whole, value: whole) {
-  raw_store(raw_global(16640) + n * 8, value)
-}
-
-// Numbers from Android are often only 4 bytes long.
-fn ui_low(n: whole) -> whole {
-  return raw_and(n, 4294967295)
-}
 
 fn ui_color(red: whole, green: whole, blue: whole) -> whole {
   return 4278190080 + blue * 65536 + green * 256 + red
@@ -290,7 +278,7 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
   from = 0
   for i in 0 to got - 1 {
     byte = raw_byte(room + i)
-    if byte >= 251 {
+    if byte >= 249 {
       ui_add(room + from, i - from)
       set from = i + 1
       if byte == 255 {
@@ -305,6 +293,12 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
         ui_set(62, 0)
       } else if byte == 252 {
         ui_set(63, 1)
+      } else if byte <= 250 {
+        // Typing on the canvas begins or ends.
+        ui_set(11, byte - 249)
+        ui_set(13, 0)
+        ui_tell_size()
+        ui_message(11, 0, 0)
       } else {
         ui_set(62, 1)
         if ui_get(88) != 0 {
@@ -334,31 +328,6 @@ fn ui_finish() {
 }
 
 // ---- the text ----
-
-fn ui_size(p: whole, end: whole) -> whole {
-  a = raw_byte(p)
-  size = 1
-  if a >= 240 {
-    set size = 4
-  } else if a >= 224 {
-    set size = 3
-  } else if a >= 192 {
-    set size = 2
-  }
-  return min(size, end - p)
-}
-
-fn ui_code(p: whole, size: whole) -> whole {
-  a = raw_byte(p)
-  if size == 1 {
-    return a
-  }
-  code = raw_and(a, raw_shr(127, size))
-  for i in 1 to size - 1 {
-    set code = code * 64 + raw_and(raw_byte(p + i), 63)
-  }
-  return code
-}
 
 // Work out where rows start, from a row that is already right to the end.
 // Rows break between words when they can.
@@ -495,30 +464,6 @@ fn ui_ink(ink: whole, paper: whole) {
     }
     ui_set(34 + a, 4278190080 + mixed)
   }
-}
-
-// Which picture belongs to a character. The font's last one is for all others.
-fn ui_picture(code: whole) -> whole {
-  font = raw_font()
-  if code >= 32 and code < 127 {
-    return code - 32
-  }
-  low = 0
-  high = raw_four(font) - 1
-  last = high
-  while low <= high {
-    middle = (low + high) / 2
-    found = raw_four(font + 4 + middle * 4)
-    if found == code {
-      return middle
-    }
-    if found < code {
-      set low = middle + 1
-    } else {
-      set high = middle - 1
-    }
-  }
-  return last
 }
 
 fn ui_character(code: whole, left: whole, top: whole) {
@@ -848,6 +793,23 @@ fn ui_keyboard() {
 
 fn ui_touch(action: whole, x: whole, y: whole) {
   if ui_get(62) != 0 {
+    if ui_get(11) != 0 and (action == 0 or action == 5) and y >= ui_keyboard_top() {
+      ui_press_at(x, y)
+      ui_set(182, 1)
+      ui_message(11, 0, 0)
+      return
+    }
+    if ui_get(182) != 0 {
+      // This finger is on the keyboard, until all are lifted.
+      if action == 1 or action == 3 or action == 6 {
+        ui_set(14, -1)
+        ui_message(11, 0, 0)
+        if action != 6 {
+          ui_set(182, 0)
+        }
+      }
+      return
+    }
     // The canvas follows one finger: the first.
     if action <= 3 {
       kind = 3
@@ -896,6 +858,25 @@ fn ui_press_at(x: whole, y: whole) {
 
 fn ui_press(row: whole, key: whole) {
   page = ui_get(13)
+  if ui_get(62) != 0 {
+    // The program itself keeps what is typed on a canvas.
+    typed = ui_sign(row, key)
+    if typed != 0 {
+      ui_message(16, ui_code(typed, ui_size(typed, typed + 4)), 0)
+      if page == 1 and row > 0 and row < 4 {
+        ui_set(13, 0)
+      }
+      return
+    }
+    if row == 3 and key != 0 {
+      ui_message(17, 1, 0)
+      return
+    }
+    if row == 4 and key != 0 {
+      ui_message(17, 2, 0)
+      return
+    }
+  }
   ui_set(10, 0)
   sign = ui_sign(row, key)
   if sign != 0 {

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 const OPEN: &[u8; 8] = b"PERIGEEo";
 const SEALED: &[u8; 8] = b"PERIGEEs";
-const START: Pos = Pos { line: 1, col: 1 };
+const START: Pos = Pos { line: 1, col: 1, file: 0 };
 
 pub enum Found {
     Source(String),

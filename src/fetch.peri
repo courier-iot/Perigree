@@ -1,0 +1,292 @@
+// Asking the web on Android. Its own way of doing that waits until the answer is
+// there, so every request gets a thread. Those threads run the functions here
+// whose names start with 'wk_'. They never touch the program's memory: all they
+// use is the request itself and the room that came with it. The last thing they
+// do is to mark the request as done.
+//
+// Steps of a request: 8 room, 9 where its address is, 10 how to ask, 11 headers,
+// 12 how many, 13 content, 14 how much, 15 path, 16 our way into Java, 17 size of
+// the room, 18 a problem, 19 how long it is.
+// The first 64 KB of the room are for values and names.
+
+fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: whole, path: whole) {
+  size = 131072 + raw_load(address + 8) + raw_load(how + 8)
+  if headers != 0 {
+    for i in 0 to raw_load(headers + 8) - 1 {
+      set size = size + raw_load(raw_load(raw_load(headers + 16) + 24 + i * 8) + 8) + raw_load(raw_load(raw_load(headers + 24) + 24 + i * 8) + 8) + 32
+    }
+  }
+  if content != 0 {
+    set size = size + raw_load(content + 8)
+  }
+  if path != 0 {
+    set size = size + raw_load(path + 8)
+  }
+  room = os_map(size)
+  raw_store(r + 64, room)
+  raw_store(r + 136, size)
+  p = room + 65536
+  raw_store(r + 72, p)
+  set p = jv_join(p, address)
+  raw_store(r + 80, p)
+  set p = jv_join(p, how)
+  raw_store(r + 88, p)
+  if headers != 0 {
+    raw_store(r + 96, raw_load(headers + 8))
+    for i in 0 to raw_load(headers + 8) - 1 {
+      set p = jv_join(p, raw_load(raw_load(headers + 16) + 24 + i * 8))
+      set p = jv_join(p, raw_load(raw_load(headers + 24) + 24 + i * 8))
+    }
+  }
+  if content != 0 {
+    raw_store(r + 104, p)
+    raw_store(r + 112, raw_load(content + 8))
+    set p = jv_join(p, content)
+  }
+  if path != 0 {
+    raw_store(r + 120, p)
+    jv_join(p, path)
+  }
+  ndk_pthread_create(raw_global(205), 0, entry_wk_main(), r)
+}
+
+// Copy a text and a zero byte. Gives where the next one can go.
+fn jv_join(p: whole, t: whole) -> whole {
+  raw_copy(p, t + 16, raw_load(t + 8))
+  raw_set_byte(p + raw_load(t + 8), 0)
+  return p + raw_load(t + 8) + 1
+}
+
+fn os_web_look(r: whole) -> truth {
+  if raw_load(r) != 2 {
+    return false
+  }
+  if raw_load(r + 152) > 0 {
+    why = rt_text(raw_load(r + 144), raw_load(r + 152))
+    wb_wrong(r, why)
+    raw_store(why, raw_load(why) - 1)
+  }
+  if raw_load(r + 64) != 0 {
+    os_unmap(raw_load(r + 64), raw_load(r + 136))
+    raw_store(r + 64, 0)
+  }
+  return true
+}
+
+fn wk_do(r: whole, n: whole, a: whole, b: whole, c: whole, d: whole) -> whole {
+  env = raw_load(r + 128)
+  return raw_call(raw_load(raw_load(env) + n * 8), env, a, b, c, d)
+}
+
+fn wk_put(r: whole, n: whole, value: whole) {
+  raw_store(raw_load(r + 64) + n * 8, value)
+}
+
+fn wk_name(r: whole, t: whole, at: whole) -> whole {
+  p = raw_load(r + 64) + at
+  raw_copy(p, t + 16, raw_load(t + 8))
+  raw_set_byte(p + raw_load(t + 8), 0)
+  return p
+}
+
+fn wk_class(r: whole, name: whole) -> whole {
+  return wk_do(r, 6, wk_name(r, name, 1024), 0, 0, 0)
+}
+
+// Call something of a class. Nothing happens once there is a problem.
+fn wk_call(r: whole, kind: whole, thing: whole, class: whole, name: whole, takes: whole) -> whole {
+  if thing == 0 or raw_load(r + 152) != 0 {
+    return 0
+  }
+  method = wk_do(r, 33, wk_class(r, class), wk_name(r, name, 1024), wk_name(r, takes, 2048), 0)
+  if wk_wrong(r) or method == 0 {
+    return 0
+  }
+  result = wk_do(r, kind, thing, method, raw_load(r + 64), 0)
+  if wk_wrong(r) {
+    return 0
+  }
+  if kind == 51 {
+    return raw_and(result, 4294967295)
+  }
+  return result
+}
+
+// If the last call went wrong, keep what it says about it.
+fn wk_wrong(r: whole) -> truth {
+  if raw_and(wk_do(r, 228, 0, 0, 0, 0), 255) == 0 {
+    return false
+  }
+  problem = wk_do(r, 15, 0, 0, 0, 0)
+  wk_do(r, 17, 0, 0, 0, 0)
+  p = raw_load(r + 64) + 4096
+  size = 0
+  class = wk_class(r, raw_addr("java/lang/Throwable"))
+  method = wk_do(r, 33, class, wk_name(r, raw_addr("getMessage"), 1024), wk_name(r, raw_addr("()Ljava/lang/String;"), 2048), 0)
+  t = wk_do(r, 36, problem, method, raw_load(r + 64), 0)
+  if raw_and(wk_do(r, 228, 0, 0, 0, 0), 255) != 0 {
+    wk_do(r, 17, 0, 0, 0, 0)
+  } else if t != 0 {
+    // Plain letters are enough here.
+    count = min(300, raw_and(wk_do(r, 164, t, 0, 0, 0), 4294967295))
+    wk_do(r, 220, t, 0, count, p + 1024)
+    for i in 0 to count - 1 {
+      letter = raw_byte(p + 1024 + i * 2)
+      if letter >= 32 and letter < 127 and raw_byte(p + 1025 + i * 2) == 0 {
+        raw_set_byte(p + size, letter)
+        set size = size + 1
+      }
+    }
+  }
+  if size == 0 {
+    why = raw_addr("the site can't be reached")
+    set size = raw_load(why + 8)
+    raw_copy(p, why + 16, size)
+  }
+  raw_store(r + 144, p)
+  raw_store(r + 152, size)
+  return true
+}
+
+fn wk_text(r: whole, p: whole) -> whole {
+  return wk_do(r, 167, p, 0, 0, 0)
+}
+
+fn wk_after(p: whole) -> whole {
+  q = p
+  while raw_byte(q) != 0 {
+    set q = q + 1
+  }
+  return q + 1
+}
+
+fn wk_main(r: whole) {
+  java = ui_get(82)
+  raw_call(raw_load(raw_load(java) + 32), java, r + 128, 0)
+  wk_do(r, 19, 128, 0, 0, 0)
+  wk_ask(r)
+  wk_do(r, 20, 0, 0, 0, 0)
+  raw_call(raw_load(raw_load(java) + 40), java)
+  raw_store(r, 2)
+}
+
+fn wk_ask(r: whole) {
+  way = raw_addr("java/net/HttpURLConnection")
+  maker = wk_class(r, raw_addr("java/net/URL"))
+  method = wk_do(r, 33, maker, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("(Ljava/lang/String;)V"), 2048), 0)
+  wk_put(r, 0, wk_text(r, raw_load(r + 72)))
+  place = wk_do(r, 30, maker, method, raw_load(r + 64), 0)
+  if wk_wrong(r) {
+    return
+  }
+  line = wk_call(r, 36, place, raw_addr("java/net/URL"), raw_addr("openConnection"), raw_addr("()Ljava/net/URLConnection;"))
+  wk_put(r, 0, 20000)
+  wk_call(r, 63, line, way, raw_addr("setConnectTimeout"), raw_addr("(I)V"))
+  wk_put(r, 0, 60000)
+  wk_call(r, 63, line, way, raw_addr("setReadTimeout"), raw_addr("(I)V"))
+  wk_put(r, 0, wk_text(r, raw_load(r + 80)))
+  wk_call(r, 63, line, way, raw_addr("setRequestMethod"), raw_addr("(Ljava/lang/String;)V"))
+  agent = raw_load(r + 64) + 3072
+  raw_copy(agent, raw_addr("User-Agent") + 16, 10)
+  raw_copy(agent + 16, raw_addr("Perigee") + 16, 7)
+  wk_put(r, 0, wk_text(r, agent))
+  wk_put(r, 1, wk_text(r, agent + 16))
+  wk_call(r, 63, line, way, raw_addr("setRequestProperty"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)V"))
+  p = raw_load(r + 88)
+  for i in 1 to raw_load(r + 96) {
+    value = wk_after(p)
+    key = wk_text(r, p)
+    wk_put(r, 0, key)
+    text = wk_text(r, value)
+    wk_put(r, 1, text)
+    wk_call(r, 63, line, way, raw_addr("setRequestProperty"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)V"))
+    if raw_load(r + 152) != 0 {
+      return
+    }
+    wk_do(r, 23, key, 0, 0, 0)
+    wk_do(r, 23, text, 0, 0, 0)
+    set p = wk_after(value)
+  }
+  count = raw_load(r + 112)
+  if count > 0 {
+    wk_put(r, 0, 1)
+    wk_call(r, 63, line, way, raw_addr("setDoOutput"), raw_addr("(Z)V"))
+    out = wk_call(r, 36, line, way, raw_addr("getOutputStream"), raw_addr("()Ljava/io/OutputStream;"))
+    if raw_load(r + 152) != 0 {
+      return
+    }
+    data = wk_do(r, 176, count, 0, 0, 0)
+    if wk_wrong(r) {
+      return
+    }
+    wk_do(r, 208, data, 0, count, raw_load(r + 104))
+    wk_put(r, 0, data)
+    wk_call(r, 63, out, raw_addr("java/io/OutputStream"), raw_addr("write"), raw_addr("([B)V"))
+    wk_call(r, 63, out, raw_addr("java/io/OutputStream"), raw_addr("close"), raw_addr("()V"))
+  }
+  code = wk_call(r, 51, line, way, raw_addr("getResponseCode"), raw_addr("()I"))
+  if raw_load(r + 152) != 0 {
+    return
+  }
+  raw_store(r + 16, code)
+  from = raw_addr("getInputStream")
+  if code >= 400 {
+    set from = raw_addr("getErrorStream")
+  }
+  stream = wk_call(r, 36, line, way, from, raw_addr("()Ljava/io/InputStream;"))
+  if stream != 0 and raw_load(r + 152) == 0 {
+    wk_take(r, stream, code)
+  }
+  wk_call(r, 63, line, way, raw_addr("disconnect"), raw_addr("()V"))
+}
+
+// Read all that comes back, into memory or a file.
+fn wk_take(r: whole, stream: whole, code: whole) {
+  data = wk_do(r, 176, 65536, 0, 0, 0)
+  if wk_wrong(r) {
+    return
+  }
+  file = -1
+  spare = os_map(65536)
+  if raw_load(r + 120) != 0 and code >= 200 and code < 300 {
+    set file = raw_syscall(sys_openat(), -100, raw_load(r + 120), 524865, 438, 0, 0)
+    if file < 0 {
+      why = raw_addr("the file can't be made")
+      raw_copy(raw_load(r + 64) + 4096, why + 16, raw_load(why + 8))
+      raw_store(r + 144, raw_load(r + 64) + 4096)
+      raw_store(r + 152, raw_load(why + 8))
+      return
+    }
+  }
+  class = wk_class(r, raw_addr("java/io/InputStream"))
+  read = wk_do(r, 33, class, wk_name(r, raw_addr("read"), 1024), wk_name(r, raw_addr("([B)I"), 2048), 0)
+  got = 1
+  while got > 0 {
+    wk_put(r, 0, data)
+    set got = raw_and(wk_do(r, 51, stream, read, raw_load(r + 64), 0), 4294967295)
+    if wk_wrong(r) or got > 65536 {
+      set got = 0
+    }
+    if got > 0 {
+      if file >= 0 {
+        // Files don't have to fit in memory.
+        wk_do(r, 200, data, 0, got, spare)
+        done = 0
+        while done < got {
+          n = os_put(file, spare + done, got - done)
+          if n <= 0 {
+            set done = got
+          }
+          set done = done + max(0, n)
+        }
+      } else {
+        wk_do(r, 200, data, 0, got, wb_room(r, got))
+        raw_store(r + 32, raw_load(r + 32) + got)
+      }
+    }
+  }
+  if file >= 0 {
+    os_close(file)
+  }
+  os_unmap(spare, 65536)
+}

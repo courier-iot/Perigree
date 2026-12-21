@@ -1,0 +1,37 @@
+dock screen
+
+mission {
+  screen.show("{upper("straße éя ω ő")} {lower("HELLO ÀЯΩ Ő")} [{trim("  a b \n")}] {find("héllo wörld", "wö")} {find("abc", "z")} {starts("abc", "ab")} {ends("abc", "bc")} {ends("a", "abc")}")
+  screen.show("[{part("héllo", 1, 3)}] [{part("abc", -1, 3)}] [{part("abc", 2, 99)}] [{part("abc", 5, 1)}] [{part("🚀🚀x", 1, 1)}] {has("hello", "ell")} {replace("a-b-c", "-", "+")}")
+  screen.show("{code("A")} {code("é")} {code("🚀")} {code("")} {letter(128640)}{letter(65)}{letter(-5)}{letter(55300)}")
+  screen.show(sort(["b", "a", "é", "aa", "B", ""]))
+  screen.show(sort([5, -1, 3, 3, 9, 0]))
+  screen.show(sort([2.5, -1.0, 2.0]))
+  screen.show("{floor(2.7)} {floor(-2.2)} {floor(-2.0)} {power(1.15, 40)} {power(2.0, -3)}")
+  for a in [0, 30, 45, 90, 135, 200, 270, 359] {
+    r = to_real(a)
+    screen.write("{round(angle(cos(r) * 5.0, sin(r) * 5.0) * 1000000.0)} ")
+  }
+  screen.show(angle(1.0, 1.7320508075688772))
+  for t in [0, 1766300000123, -1, 951782400000, 4107542400000, -62135596800000] {
+    d = date_of(t)
+    screen.show("{d} {time_of(d)}")
+  }
+  for y in 1900 to 2101 {
+    for m in 1 to 12 {
+      d = Date {
+        year = y,
+        month = m,
+        day = 28,
+        weekday = 1,
+        hour = 23,
+        minute = 59,
+        second = 58,
+      }
+      e = date_of(time_of(d))
+      if e.year != y or e.month != m or e.day != 28 or e.second != 58 {
+        screen.show("wrong {d} {e}")
+      }
+    }
+  }
+}

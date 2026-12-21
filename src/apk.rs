@@ -28,6 +28,7 @@ pub struct App<'a> {
 pub enum Need {
     Music,
     Buzz,
+    Web,
 }
 
 pub const PLAIN_ICON: &[u8] = include_bytes!("icon.png");
@@ -178,6 +179,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("targetSdkVersion", 0x01010270),
     ("maxSdkVersion", 0x01010271),
     ("extractNativeLibs", 0x010104EA),
+    ("usesCleartextTraffic", 0x010104EC),
 ];
 
 struct Xml {
@@ -292,6 +294,9 @@ fn manifest(app: &App) -> Vec<u8> {
     if app.needs.contains(&Need::Buzz) {
         permission("VIBRATE", None);
     }
+    if app.needs.contains(&Need::Web) {
+        permission("INTERNET", None);
+    }
     x.open(
         "application",
         &[
@@ -299,6 +304,8 @@ fn manifest(app: &App) -> Vec<u8> {
             ("icon", Is::Built(ICON)),
             ("hasCode", Is::Truth(false)),
             ("extractNativeLibs", Is::Truth(true)),
+            // Programs may also talk to things at home, which rarely have certificates.
+            ("usesCleartextTraffic", Is::Truth(app.needs.contains(&Need::Web))),
         ],
     );
     x.open(

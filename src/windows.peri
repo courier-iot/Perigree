@@ -187,6 +187,9 @@ fn os_problem() -> whole {
   if code == 5 {
     return -13
   }
+  if code == 183 or code == 80 {
+    return -17
+  }
   if code == 267 {
     return -20
   }
@@ -337,4 +340,43 @@ fn os_names(path: whole) -> whole {
   rt_free(entry, 600)
   rt_free(name, 1024)
   return result
+}
+
+fn os_make_folder(path: whole) -> whole {
+  p = os_path(path, false)
+  if p < 0 {
+    return p
+  }
+  result = 0
+  if os_low(win_CreateDirectoryW(p, 0)) == 0 {
+    set result = os_problem()
+  }
+  rt_free(p, os_path_room(path))
+  return result
+}
+
+fn os_move(from: whole, into: whole) -> whole {
+  p = os_path(from, false)
+  if p < 0 {
+    return p
+  }
+  q = os_path(into, false)
+  if q < 0 {
+    rt_free(p, os_path_room(from))
+    return q
+  }
+  result = 0
+  if os_low(win_MoveFileExW(p, q, 1)) == 0 {
+    set result = os_problem()
+  }
+  rt_free(p, os_path_room(from))
+  rt_free(q, os_path_room(into))
+  return result
+}
+
+// The clocks here may be ahead of or behind the time in os_now().
+fn os_local() -> whole {
+  win_GetSystemTimeAsFileTime(raw_global(13))
+  win_FileTimeToLocalFileTime(raw_global(13), raw_global(14))
+  return raw_load(raw_global(14)) / 10000 - 11644473600000
 }

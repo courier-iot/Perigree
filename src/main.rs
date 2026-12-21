@@ -9,6 +9,7 @@ mod error;
 mod format;
 mod inline;
 mod lexer;
+mod load;
 mod native;
 mod pack;
 mod parser;
@@ -28,13 +29,14 @@ Usage: perigee <command> <file.peri>
                           add --for and linux, linux-arm, windows or android to choose
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
+                          for apps and programs with a window:
+                          --name <text>     the name people see
+                          --with <folder>   pictures and sounds to pack in
                           for android, these are also possible:
-                          --name <text>     the app's name on the phone
                           --id <id>         its lasting name, like com.example.game
                           --version <1.2.3> its version
                           --key <file>      the key to sign it with
                           --icon <file>     its picture: a square PNG
-                          --with <folder>   pictures and sounds to pack in
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -95,8 +97,11 @@ fn command(args: &[String]) -> ExitCode {
     for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with"].into_iter().enumerate() {
         // 'perigee --version' alone still shows Perigee's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
-        if how.system != System::Android || at + 1 == args.len() {
-            eprintln!("Problem: {flag} needs something after it, and only works with build --for android");
+        // The name and packed files also mean something for a window.
+        let anywhere = ["--name", "--with"].contains(&flag);
+        if at + 1 == args.len() || !anywhere && how.system != System::Android {
+            let only = if anywhere { "" } else { ", and only works with build --for android" };
+            eprintln!("Problem: {flag} needs something after it{only}");
             return ExitCode::from(2);
         }
         how.app[n] = Some(args[at + 1]);
@@ -169,8 +174,8 @@ fn show(file: &str, source: &str, problems: &[Error]) {
 }
 
 fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<Error>> {
-    let items = parser::parse(source).map_err(|e| vec![*e.or_kind("syntax")])?;
     if cmd.starts_with("format") {
+        let items = parser::parse(source).map_err(|e| vec![*e.or_kind("syntax")])?;
         let tidy = format::format(&items);
         if tidy == source {
             println!("{file} is tidy");
@@ -185,18 +190,32 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         }
         return Ok(ExitCode::SUCCESS);
     }
+    let (mut items, own) = load::load(file, source)?;
+    // A file that others use has no mission, but can still be checked.
+    let useful = |i: &ast::Item| {
+        matches!(i.kind, ast::ItemKind::Fn(..) | ast::ItemKind::Shape(..) | ast::ItemKind::Body(..))
+    };
+    let part = cmd == "check"
+        && items.iter().any(useful)
+        && !items.iter().any(|i| matches!(i.kind, ast::ItemKind::Mission(_)));
+    if part {
+        let kind = ast::ItemKind::Mission(vec![]);
+        items.push(ast::Item { pos: error::Pos::default(), blank_before: true, kind, trailing: None });
+    }
     let program = check::check(&items)?;
-    let phone = program.phone.first().filter(|_| cmd == "run" || cmd == "build" && how.system != System::Android);
-    if let Some(dock) = phone {
-        eprintln!("Problem: {file} uses the {dock} dock, which only works in Android apps for now");
+    let app = how.system == System::Android;
+    if (cmd == "run" || cmd == "build" && !app) && program.phone.contains(&"music") {
+        eprintln!("Problem: {file} uses the music dock, which only works in Android apps for now");
         eprintln!("\nTry: perigee build --for android {file}");
         return Ok(ExitCode::from(2));
     }
     match cmd {
         "check" if how.json => print!("{}", error::to_json(file, source, &[])),
+        "check" if part => println!("{file} looks good; it has no mission, so it's for other programs to use"),
         "check" => println!("{file} looks good"),
-        "build" => return Ok(build(&program, &items, file, source, how)),
+        "build" => return Ok(build(&program, &items[..own], file, source, how)),
         "core" => print!("{}", program.listing()),
+        _ if program.native => return Ok(run_built(&program, file, source, how)),
         _ => run::run(&program).map_err(|e| vec![*e.or_kind("running")])?,
     }
     Ok(ExitCode::SUCCESS)
@@ -217,11 +236,18 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         eprintln!("Problem: the program would replace {file}; choose a name with -o");
         return ExitCode::from(2);
     }
-    let mut bytes = native::build(program, how.system, how.open.then_some((file, source)));
+    let extras = match extras(file, how) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Problem: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut bytes = native::build(program, how.system, how.open.then_some((file, source)), &extras);
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
     if how.system == System::Android {
-        bytes = match make_app(program, file, &bytes, how) {
+        bytes = match make_app(program, file, &bytes, &extras.files, how) {
             Ok(apk) => apk,
             Err(e) => {
                 eprintln!("Problem: {e}");
@@ -238,10 +264,51 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     ExitCode::SUCCESS
 }
 
+/// The title and the files to pack in.
+fn extras(file: &str, how: &How) -> Result<native::Extras, String> {
+    let title = how.app[0].map_or_else(|| name_of(file), String::from);
+    let mut files = vec![];
+    if let Some(folder) = how.app[5] {
+        gather(Path::new(folder), "", &mut files)?;
+        files.sort();
+    }
+    Ok(native::Extras { title, files })
+}
+
+/// A file's name without its folder and ending.
+fn name_of(file: &str) -> String {
+    Path::new(file).file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// Run a program with a window or sounds, by building it somewhere out of the way.
+fn run_built(program: &core::Program, file: &str, source: &str, how: &How) -> ExitCode {
+    let done = extras(file, how).and_then(|extras| {
+        let bytes = native::build(program, System::here(), Some((file, source)), &extras);
+        let ending = if cfg!(windows) { ".exe" } else { "" };
+        let out = std::env::temp_dir().join(format!("perigee-{}{ending}", std::process::id()));
+        let done = save_program(&out, &bytes).and_then(|_| std::process::Command::new(&out).status());
+        let _ = std::fs::remove_file(&out);
+        done.map_err(|e| format!("I can't run it: {e}"))
+    });
+    match done {
+        Ok(status) => ExitCode::from(status.code().map_or(3, |c| c as u8)),
+        Err(e) => {
+            eprintln!("Problem: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Wrap a compiled program as an Android app.
-fn make_app(program: &core::Program, file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
-    let stem = Path::new(file).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let [name, id, version, key, icon, with] = how.app;
+fn make_app(
+    program: &core::Program,
+    file: &str,
+    library: &[u8],
+    files: &[(String, Vec<u8>)],
+    how: &How,
+) -> Result<Vec<u8>, String> {
+    let stem = name_of(file);
+    let [name, id, version, key, icon, _] = how.app;
     let id = id.map_or_else(|| default_id(&stem), String::from);
     let part = |p: &str| {
         p.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -267,17 +334,15 @@ fn make_app(program: &core::Program, file: &str, library: &[u8], how: &How) -> R
         }
         None => apk::PLAIN_ICON.to_vec(),
     };
-    let mut files = vec![];
-    if let Some(folder) = with {
-        gather(Path::new(folder), "", &mut files)?;
-        files.sort();
-    }
     let mut needs = vec![];
     if program.phone.contains(&"music") {
         needs.push(apk::Need::Music);
     }
     if program.phone.contains(&"phone") {
         needs.push(apk::Need::Buzz);
+    }
+    if program.phone.contains(&"web") {
+        needs.push(apk::Need::Web);
     }
     let key_path = match key {
         Some(k) => PathBuf::from(k),
@@ -294,7 +359,7 @@ fn make_app(program: &core::Program, file: &str, library: &[u8], how: &How) -> R
         println!("  if it is signed with the same key as before.");
     }
     println!("app {id}, version {}.{}.{}", version.0, version.1, version.2);
-    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files: &files };
+    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files };
     Ok(apk::make(&app, library, &key))
 }
 

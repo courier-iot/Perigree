@@ -1,9 +1,31 @@
 //! Errors, written for people first.
 
+use std::sync::Mutex;
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Pos {
     pub line: u32,
     pub col: u32,
+    /// 0 for the program's own file, or which of the files it uses.
+    pub file: u32,
+}
+
+/// Names and contents of the files a program uses, for showing problems.
+static USED: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+
+/// Remember a file. Gives the number for places in it.
+pub fn remember(name: &str, source: &str) -> u32 {
+    let mut used = USED.lock().unwrap();
+    used.push((name.into(), source.into()));
+    used.len() as u32
+}
+
+/// The file a place is in, given the program's own.
+fn whose(pos: Pos, file: &str, source: &str) -> (String, String) {
+    match pos.file {
+        0 => (file.into(), source.into()),
+        n => USED.lock().unwrap()[n as usize - 1].clone(),
+    }
 }
 
 #[derive(Debug)]
@@ -51,15 +73,17 @@ pub fn to_json(file: &str, source: &str, problems: &[Error]) -> String {
     let list: Vec<String> = problems
         .iter()
         .map(|e| {
+            let (name, source) = whose(e.pos, file, source);
             let line = source.lines().nth((e.pos.line as usize).wrapping_sub(1)).unwrap_or("");
             format!(
-                "\n    {{\"kind\": {}, \"line\": {}, \"column\": {}, \"message\": {}, \"hint\": {}, \"source\": {}}}",
+                "\n    {{\"kind\": {}, \"line\": {}, \"column\": {}, \"message\": {}, \"hint\": {}, \"source\": {}, \"file\": {}}}",
                 json_text(e.kind),
                 e.pos.line,
                 e.pos.col,
                 json_text(&e.message),
                 e.hint.as_deref().map_or("null".into(), json_text),
-                json_text(line)
+                json_text(line),
+                json_text(&name)
             )
         })
         .collect();
@@ -90,6 +114,7 @@ impl Error {
 
 /// Where a problem is, starting with the line break after its message.
 pub fn location(pos: Pos, file: &str, source: &str) -> String {
+    let (file, source) = whose(pos, file, source);
     if pos.line == 0 {
         return format!("\n  in {file}\n");
     }

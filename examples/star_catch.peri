@@ -1,5 +1,5 @@
-// A small game for phones: move the ship with a finger, catch the stars and
-// avoid the red rocks. Build it with: perigee build --for android
+// A small game: catch the stars and avoid the red rocks. Move the ship with a
+// finger, the mouse or the arrow keys. It runs on phones and computers.
 dock canvas, dice, files, phone, sound
 
 shape Thing {
@@ -13,6 +13,8 @@ shape Thing {
 body Game {
   ship = 180.0
   aim = 180.0
+  // Which way an arrow key is steering: -1.0, 0.0 or 1.0.
+  steer = 0.0
   score = 0
   best = 0
   lives = 3
@@ -20,6 +22,7 @@ body Game {
   shake = 0.0
   next_in = 0.5
   notes = [523.3, 587.3, 659.3, 784.0, 880.0, 1046.5]
+  steering = ["left" to -1.0, "right" to 1.0, "a" to -1.0, "d" to 1.0]
   things = [] of Thing
   dust = [] of Thing
 
@@ -27,12 +30,7 @@ body Game {
     set ship = canvas.width() / 2.0
     set aim = ship
     phone.stay_awake(true)
-    if files.exists("best.txt") {
-      saved = files.read("best.txt")
-      if is_whole(saved) {
-        set best = to_whole(saved)
-      }
-    }
+    set best = to_whole(files.read("best.txt") else "0") else 0
     for i in 1 to 60 {
       add Thing {
         x = random(0, 1000) / 1000.0,
@@ -50,6 +48,23 @@ body Game {
 
   on tap(x: real, y: real) {
     set aim = x
+    send self.again()
+  }
+
+  on press(key: text) {
+    set steer = steering[key] else steer
+    if key == "space" or key == "enter" {
+      send self.again()
+    }
+  }
+
+  on lift(key: text) {
+    if (steering[key] else 0.0) == steer {
+      set steer = 0.0
+    }
+  }
+
+  on again() {
     if lives == 0 {
       set lives = 3
       set score = 0
@@ -74,6 +89,7 @@ body Game {
         } to things
       }
     }
+    set aim = max(20.0, min(canvas.width() - 20.0, aim + steer * seconds * 420.0))
     set ship = ship + (aim - ship) * min(1.0, seconds * 14.0)
 
     floor = canvas.height() - 90.0
@@ -90,7 +106,9 @@ body Game {
           sound.noise(0.35, 0.7)
           if lives == 0 {
             sound.slide(500.0, 90.0, 0.9, 0.7)
-            files.save("best.txt", "{best}")
+            files.save("best.txt", "{best}") else {
+              // Then the best score only lasts until the game is closed.
+            }
           }
         } else {
           set score = score + 1
@@ -176,5 +194,7 @@ mission {
   link canvas.frame -> game.frame
   link canvas.touched -> game.tap
   link canvas.moved -> game.point
+  link canvas.pressed -> game.press
+  link canvas.lifted -> game.lift
   send game.begin()
 }

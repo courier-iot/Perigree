@@ -1,0 +1,316 @@
+// ---- pictures ----
+//
+// A picture is kept in several sizes, each half the one before, so that small
+// ones look smooth too: how many sizes, then dots, width and height of each.
+// Slot 86 holds 16 covers of 3 numbers (picture number, song, picture), and
+// then the files, of 2 numbers each: name and picture.
+
+fn pc_room() -> whole {
+  if ui_get(86) == 0 {
+    ui_set(86, os_map(16384))
+  }
+  return ui_get(86)
+}
+
+fn pc_find(number: whole) -> whole {
+  if number >= 1000000 {
+    place = pc_room() + (number - 1000001) mod 16 * 24
+    if raw_load(place) == number {
+      return raw_load(place + 16)
+    }
+  } else if number >= 1 and number <= ui_get(117) {
+    return raw_load(pc_room() + 384 + number * 16 - 8)
+  }
+  return 0
+}
+
+// Make the smaller sizes.
+fn pc_sizes(dots: whole, wide: whole, high: whole) -> whole {
+  picture = rt_alloc(400)
+  raw_store(picture, 1)
+  raw_store(picture + 8, dots)
+  raw_store(picture + 16, wide)
+  raw_store(picture + 24, high)
+  from = dots
+  across = wide
+  down = high
+  while min(across, down) >= 16 {
+    half = across / 2
+    into = rt_alloc(half * (down / 2) * 4)
+    for y in 0 to down / 2 - 1 {
+      p = from + y * 2 * across * 4
+      q = into + y * half * 4
+      for x in 1 to half {
+        one = pc_spread(raw_four(p)) + pc_spread(raw_four(p + 4))
+        two = pc_spread(raw_four(p + across * 4)) + pc_spread(raw_four(p + across * 4 + 4))
+        raw_set_four(q, pc_pack(raw_and(raw_shr(one + two, 2), 71777214294589695)))
+        set p = p + 8
+        set q = q + 4
+      }
+    }
+    set from = into
+    set across = half
+    set down = down / 2
+    n = raw_load(picture)
+    raw_store(picture + 8 + n * 24, from)
+    raw_store(picture + 16 + n * 24, across)
+    raw_store(picture + 24 + n * 24, down)
+    raw_store(picture, n + 1)
+  }
+  return picture
+}
+
+fn pc_drop(picture: whole) {
+  if picture != 0 {
+    for n in 0 to raw_load(picture) - 1 {
+      p = picture + 8 + n * 24
+      rt_free(raw_load(p), raw_load(p + 8) * raw_load(p + 16) * 4)
+    }
+    rt_free(picture, 400)
+  }
+}
+
+// Give the four parts of a dot two bytes each, to work on all of them at once.
+fn pc_spread(dot: whole) -> whole {
+  return raw_and(dot, 16711935) + raw_shl(raw_and(dot, 4278255360), 24)
+}
+
+fn pc_pack(parts: whole) -> whole {
+  return raw_and(parts, 16711935) + raw_and(raw_shr(parts, 24), 4278255360)
+}
+
+// The smallest size that is still as large as what will be drawn.
+fn pc_fitting(picture: whole, wide: real, high: real) -> whole {
+  n = 0
+  while n + 1 < raw_load(picture) and to_real(raw_load(picture + 40 + n * 24)) >= wide and to_real(raw_load(picture + 48 + n * 24)) >= high {
+    set n = n + 1
+  }
+  return picture + 8 + n * 24
+}
+
+// Draw a row of dots taken from a picture, blending the four nearest. Places
+// in the picture count 65536 for each dot.
+fn pc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole, much: whole) {
+  dots = raw_load(from)
+  step = raw_load(from + 8) * 4
+  at = p
+  stop_at = p + count * 4
+  across = u
+  along = v
+  while at < stop_at {
+    q = dots + raw_shr(along, 16) * step + raw_shr(across, 16) * 4
+    a = raw_and(raw_shr(across, 8), 255)
+    b = raw_and(raw_shr(along, 8), 255)
+    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
+    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
+    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
+    if dot >= 4278190080 and much == 256 {
+      raw_set_four(at, dot)
+    } else {
+      cv_dot(at, dot, raw_shr(cv_strength(dot) * much, 8))
+    }
+    set at = at + 4
+    set across = across + right
+    set along = along + down
+  }
+}
+
+fn cv_picture(number: whole, x: real, y: real, width: real, height: real) {
+  picture = pc_find(number)
+  left = cv_floor(cv_dots(x) + 0.5)
+  top = cv_floor(cv_dots(y) + 0.5)
+  wide = cv_floor(cv_dots(x + width) + 0.5) - left
+  high = cv_floor(cv_dots(y + height) + 0.5) - top
+  if picture == 0 or wide < 1 or high < 1 {
+    return
+  }
+  from = pc_fitting(picture, to_real(wide), to_real(high))
+  right = raw_load(from + 8) * 65536 / wide
+  down = raw_load(from + 16) * 65536 / high
+  // The middle of the first dot, and the last place that still has a neighbor.
+  most = (raw_load(from + 8) - 1) * 65536 - 1
+  deepest = (raw_load(from + 16) - 1) * 65536 - 1
+  first = max(0, ui_get(173) - left)
+  last = min(wide, ui_get(175) - left)
+  u = first * right + right / 2 - 32768
+  // At the edges of a small picture made large, the outer dots just go on.
+  early = min(last - first, max(0, (right - 1 - u) / right))
+  late = max(0, last - first - max(early, (most - u) / right + 1))
+  if first < last {
+    for row in max(0, ui_get(174) - top) to min(high, ui_get(176) - top) - 1 {
+      v = max(0, min(deepest, row * down + down / 2 - 32768))
+      p = cv_line_at(top + row) + (left + first) * 4
+      middle = last - first - early - late
+      if early > 0 {
+        pc_row(p, early, from, 0, v, 0, 0, 256)
+      }
+      if middle > 0 {
+        pc_row(p + early * 4, middle, from, u + early * right, v, right, 0, 256)
+      }
+      if late > 0 {
+        pc_row(p + (early + middle) * 4, late, from, most, v, 0, 0, 256)
+      }
+    }
+  }
+  ui_set(68, 1)
+}
+
+// A round piece from the middle of a picture, turned by some degrees.
+fn cv_disc(number: whole, x: real, y: real, radius: real, degrees: real) {
+  picture = pc_find(number)
+  size = cv_dots(radius)
+  if picture == 0 or size < 1.0 {
+    return
+  }
+  cx = cv_dots(x)
+  cy = cv_dots(y)
+  from = pc_fitting(picture, size * 2.0, size * 2.0)
+  side = to_real(min(raw_load(from + 8), raw_load(from + 16)))
+  // Stay a dot away from the edge, where there is nothing left to blend.
+  scale = (side / 2.0 - 1.0) / (size + 1.0) * 65536.0
+  right = rt_cos(degrees) * scale
+  down = -(rt_sin(degrees) * scale)
+  middle = to_real(raw_load(from + 8) - 1) * 32768.0
+  center = to_real(raw_load(from + 16) - 1) * 32768.0
+  for line in max(ui_get(174), cv_floor(cy - size)) to min(ui_get(176) - 1, cv_floor(cy + size)) {
+    up = to_real(line) + 0.5 - cy
+    reach = size * size - up * up
+    if reach <= 0.0 {
+      skip
+    }
+    set reach = sqrt(reach)
+    first = max(ui_get(173), cv_floor(cx - reach))
+    last = min(ui_get(175) - 1, cv_floor(cx + reach))
+    if first > last {
+      skip
+    }
+    across = to_real(first) + 0.5 - cx
+    u = raw_trunc(middle + across * right - up * down)
+    v = raw_trunc(center + across * down + up * right)
+    go = raw_trunc(right * 256.0)
+    sink = raw_trunc(down * 256.0)
+    p = cv_line_at(line)
+    // Soften the first and last dot.
+    start = max(0.0, min(1.0, to_real(first + 1) - (cx - reach)))
+    pc_row(p + first * 4, 1, from, u, v, 0, 0, raw_trunc(start * 256.0))
+    if last > first {
+      n = last - first
+      if n > 1 {
+        pc_disc_row(p + first * 4 + 4, n - 1, from, u * 256 + go, v * 256 + sink, go, sink)
+      }
+      end = max(0.0, min(1.0, cx + reach - to_real(last)))
+      pc_row(p + last * 4, 1, from, u + n * go / 256, v + n * sink / 256, 0, 0, raw_trunc(end * 256.0))
+    }
+  }
+  ui_set(68, 1)
+}
+
+// Like pc_row, but counting 256 times finer, for long rows at an angle.
+fn pc_disc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole) {
+  dots = raw_load(from)
+  step = raw_load(from + 8) * 4
+  at = p
+  stop_at = p + count * 4
+  across = u
+  along = v
+  while at < stop_at {
+    q = dots + raw_shr(along, 24) * step + raw_shr(across, 24) * 4
+    a = raw_and(raw_shr(across, 16), 255)
+    b = raw_and(raw_shr(along, 16), 255)
+    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
+    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
+    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
+    if dot >= 4278190080 {
+      raw_set_four(at, dot)
+    } else {
+      cv_dot(at, dot, cv_strength(dot))
+    }
+    set at = at + 4
+    set across = across + right
+    set along = along + down
+  }
+}
+
+// ---- keeping pictures from files ----
+
+// Find a picture that was loaded by this name. 0 if there is none.
+fn pc_known(name: whole) -> whole {
+  p = pc_room() + 384
+  for i in 0 to ui_get(117) - 1 {
+    t = raw_load(p + i * 16)
+    if t != 0 {
+      if rt_text_same(t, name) {
+        return i + 1
+      }
+    }
+  }
+  return 0
+}
+
+// Give a picture a number. 'name' is 0 for one that can change.
+fn pc_add(name: whole, picture: whole) -> whole {
+  p = pc_room() + 384
+  n = 0
+  while n < 900 and raw_load(p + n * 16 + 8) != 0 {
+    set n = n + 1
+  }
+  if n == 900 {
+    pc_drop(picture)
+    return -1003
+  }
+  if name != 0 {
+    rt_keep(name)
+  }
+  raw_store(p + n * 16, name)
+  raw_store(p + n * 16 + 8, picture)
+  ui_set(117, max(ui_get(117), n + 1))
+  return n + 1
+}
+
+fn cv_forget(number: whole) {
+  if number >= 1 and number <= ui_get(117) {
+    p = pc_room() + 368 + number * 16
+    pc_drop(raw_load(p + 8))
+    raw_store(p + 8, 0)
+    t = raw_load(p)
+    if t != 0 {
+      raw_store(t, raw_load(t) - 1)
+      if raw_load(t) == 0 {
+        rt_text_free(t)
+      }
+      raw_store(p, 0)
+    }
+  }
+}
+
+// Everything in a file: how much there is, or a problem. Slot 185 is where, and
+// 186 how much room that takes.
+fn pc_file(path: whole) -> whole {
+  file = os_open(path, 0)
+  if file < 0 {
+    return file
+  }
+  room = 1048576
+  p = os_map(room)
+  size = 0
+  got = 1
+  while got > 0 {
+    if size == room {
+      q = os_map(room * 2)
+      raw_copy(q, p, size)
+      os_unmap(p, room)
+      set p = q
+      set room = room * 2
+    }
+    set got = os_get(file, p + size, room - size)
+    set size = size + max(0, got)
+  }
+  os_close(file)
+  ui_set(185, p)
+  ui_set(186, room)
+  if got < 0 {
+    os_unmap(p, room)
+    return got
+  }
+  return size
+}

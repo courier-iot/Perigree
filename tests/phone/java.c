@@ -18,14 +18,15 @@ typedef struct{char cls[80],name[64],sig[200];int stat;}mid;
 #define SMASH() __asm__ volatile("mov x1,#-1\nmov x2,#-1\nmov x3,#-1\nmov x4,#-1\nmov x5,#-1\nmov x6,#-1\nmov x7,#-1\nmov x8,#-1\nmov x9,#-1\nmov x10,#-1\nmov x11,#-1\nmov x12,#-1\nmov x13,#-1\nmov x14,#-1\nmov x15,#-1\nmov x16,#-1\nmov x17,#-1\n":::"x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17")
 #define DIE(...) {printf("JAVA: " __VA_ARGS__);puts("");fflush(stdout);abort();}
 #define HI(v) (0xdead00000000L|(uint32_t)(v))
-char apk_files[500]; int sdk=34,answer=1; static int granted,pending; static pthread_t owner; static int attached;
-static obj*locals[5000]; static int nl,frames[100],nf,most; static int tones,effects,buzzes,songs,focus;
+char apk_files[500]; int sdk=34,answer=1; static int granted; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
+static __thread obj*locals[5000]; static __thread int nl,frames[100],nf; static int most,asked,threads; static int tones,effects,buzzes,songs,focus;
 static double now(){struct timespec t;clock_gettime(1,&t);return t.tv_sec+t.tv_nsec/1e9;}
-static void on(){if(!attached||!pthread_equal(pthread_self(),owner))DIE("wrong thread");}
+static void on(){if(!attached)DIE("wrong thread");}
 static void calm(const char*w){on();if(pending)DIE("%s while a problem is waiting",w);}
 static obj*make(const char*cls){obj*o=calloc(1,sizeof*o);o->magic=LIVE;strcpy(o->cls,cls);o->local=1;if(!nf)DIE("no frame");if(nl-frames[nf-1]>=512)DIE("too many local things");locals[nl++]=o;if(nl>most)most=nl;return o;}
 static obj*ok(obj*o,const char*w){if(!o||o->magic!=LIVE)DIE("%s on something dead or missing",w);return o;}
-static void throw_(const char*w){if(getenv("JAVA_LOUD"))printf("throws %s\n",w);pending=1;}
+static void throw_(const char*w){if(getenv("JAVA_LOUD"))printf("throws %s\n",w);snprintf(why,200,"%s",w);pending=1;}
+static J ExceptionOccurred(void*e){on();if(!pending)return 0;obj*o=make("java/lang/Throwable");o->data=strdup(why);SMASH();return(J)o;}
 static J FindClass(void*e,const char*n){calm("FindClass");obj*o=make("java/lang/Class");strcpy((char*)(o->data=calloc(1,100)),n);SMASH();return(J)o;}
 static J ExceptionCheck(void*e){on();SMASH();J r=pending|0xabc00;return r;}
 static J ExceptionClear(void*e){on();pending=0;SMASH();return 0;}
@@ -58,7 +59,22 @@ static J SetField(void*e,obj*o,mid*m,int v){calm("field");*field(o,m)=v;SMASH();
 static float F(J v){float f;memcpy(&f,&v,4);return f;}
 static double at(obj*p){double v=p->pos+(p->a==4?now()-p->t0:0);double len=p->n/1000.0;if(p->c&&len>0)v=fmod(v,len);return v>len?len:v;}
 static const char*TITLES[]={"Blue Orbit","Café at Midnight","Dust & Starlight","東京 Drift 🚀","Echoes of a Very Long Song Title That Keeps Going","Falling Up","Gravity Well","Halo"};
+// ---- the web ----
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+typedef struct{char url[1000],method[20],headers[9000];char*out;long outn;int done,code;char*in;long inn,at,want;}net;
+static int visit(net*w){ // 0 if the site can't be reached
+ if(w->done)return 1;
+ for(int hop=0;hop<5;hop++){int port=80;char path[900]="/",host[100];if(sscanf(w->url,"http://%99[^:/]:%d%899s",host,&port,path)<2)return 0;
+ struct sockaddr_in a={AF_INET,htons(port)};a.sin_addr.s_addr=inet_addr(host);int f=socket(AF_INET,SOCK_STREAM,0);if(connect(f,(void*)&a,sizeof a))return 0;
+ char*q=malloc(10000+w->outn);int n=sprintf(q,"%s %s HTTP/1.0\r\nHost: x\r\n%sContent-Length: %ld\r\n\r\n",w->method,path,w->headers,w->outn);memcpy(q+n,w->out,w->outn);n+=w->outn;for(int k=0;k<n;){int g=write(f,q+k,n-k);if(g<=0)return 0;k+=g;}
+ long cap=1<<20,have=0,g;char*b=malloc(cap+1);while((g=read(f,b+have,cap-have))>0){have+=g;if(have==cap)b=realloc(b,(cap*=2)+1);}close(f);b[have]=0;
+ char*end=strstr(b,"\r\n\r\n");if(!end)return 0;w->code=atoi(b+9);w->in=end+4;w->inn=have-(w->in-b);char*l=strcasestr(b,"content-length: ");w->want=l&&l<end?atol(l+16):w->inn;
+ l=strcasestr(b,"location: ");if(w->code/100==3&&l&&l<end){sscanf(l+10,"%899s",path);if(path[0]=='/')sprintf(w->url,"http://%s:%d%s",host,port,path);else strcpy(w->url,path);continue;}
+ w->done=1;return 1;}return 0;}
 static J call(void*e,obj*o,mid*m,J*v){
+ if(e!=&mine)DIE("another thread's way into Java");
  calm(m->name);ok(o,m->name);J r=0;const char*n=m->name,*c=m->stat==1?m->cls:o->cls;
  if(m->stat==0&&strcmp(o->cls,m->cls))DIE("%s of another class",n);
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
@@ -117,17 +133,39 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/graphics/Bitmap","getWidth"))r=HI(o->a); else if(IS("android/graphics/Bitmap","getHeight"))r=HI(o->b);
  else if(IS("android/graphics/Bitmap","getPixels")){obj*t=ok((obj*)v[0],n);if(t->n<o->a*o->b||(int)v[2]!=o->a||(int)v[5]!=o->a||(int)v[6]!=o->b)DIE("getPixels");memcpy(t->data,o->data,4L*o->a*o->b);}
  else if(IS("android/graphics/Bitmap","recycle"))free(o->data);
+ else if(IS("java/lang/Throwable","getMessage"))r=text(o->data);
+ else if(IS("java/net/URL","openConnection")){obj*k=make("java/net/HttpURLConnection");net*w=k->data=calloc(1,sizeof*w);strcpy(w->url,o->data);strcpy(w->method,"GET");w->out=malloc(1);r=(J)k;asked++;}
+ else if(!strcmp(c,"java/net/HttpURLConnection")){net*w=o->data;
+  if(!strcmp(n,"setConnectTimeout")||!strcmp(n,"setReadTimeout")){if((int)v[0]<1000)DIE("timeout");}
+  else if(!strcmp(n,"setRequestMethod")){char*k=ok((obj*)v[0],n)->data;if(!strstr("GET POST PUT DELETE HEAD OPTIONS TRACE",k))throw_("Invalid HTTP method");else strcpy(w->method,k);}
+  else if(!strcmp(n,"setRequestProperty")){char*k=ok((obj*)v[0],n)->data,*x=ok((obj*)v[1],n)->data;if(strchr(x,'\n')){throw_("Unexpected char in header");return 0;}char t[500];sprintf(t,"%s: ",k);char*was=strstr(w->headers,t);if(was){char*z=strstr(was,"\r\n")+2;memmove(was,z,strlen(z)+1);}sprintf(w->headers+strlen(w->headers),"%s: %s\r\n",k,x);}
+  else if(!strcmp(n,"setDoOutput")){if((v[0]&255)!=1)DIE("output");}
+  else if(!strcmp(n,"getOutputStream")){obj*k=make("java/io/OutputStream");k->data=w;r=(J)k;}
+  else if(!strcmp(n,"getResponseCode")){if(!visit(w))throw_("failed to connect to the pretend site");else r=HI(w->code);}
+  else if(!strcmp(n,"getInputStream")){if(w->code>=400)throw_("FileNotFound");else{obj*k=make("java/io/InputStream");k->data=w;r=(J)k;}}
+  else if(!strcmp(n,"getErrorStream")){if(w->inn){obj*k=make("java/io/InputStream");k->data=w;r=(J)k;}}
+  else if(!strcmp(n,"disconnect"));
+  else DIE("HttpURLConnection.%s",n);}
+ else if(IS("java/io/OutputStream","write")){net*w=o->data;obj*d=ok((obj*)v[0],n);w->out=realloc(w->out,w->outn+d->n+1);memcpy(w->out+w->outn,d->data,d->n);w->outn+=d->n;}
+ else if(IS("java/io/OutputStream","close"));
+ else if(IS("java/io/InputStream","read")){net*w=o->data;obj*d=ok((obj*)v[0],n);long k=w->inn-w->at;if(k>d->n)k=d->n;if(k>7000)k=7000;if(k==0){if(w->inn<w->want)throw_("unexpected end of stream");else r=HI(-1);}else{memcpy(d->data,w->in+w->at,k);w->at+=k;r=HI(k);}}
+ else if(IS("java/util/TimeZone","getDefault"))r=(J)make("java/util/TimeZone");
+ else if(IS("java/util/TimeZone","getOffset")){if(v[0]<1700000000000)DIE("time");r=HI(-3600000*5-1800000);}
+ else if(IS(ACT,"startActivity"))printf("opens %s\n",(char*)ok((obj*)v[0],n)->data);
  else DIE("no %s.%s %s here",c,n,m->sig);
  SMASH();return r;}
 static J NewObject(void*e,obj*c,mid*m,J*v){calm("new");if(strcmp(ok(c,"new")->data,m->cls)||strcmp(m->name,"<init>"))DIE("new");obj*o=make(m->cls);
  if(!strcmp(m->cls,"android/media/AudioTrack")){if((int)v[0]!=3||(int)v[1]!=44100||(int)v[2]!=4||(int)v[3]!=2||(int)v[5])DIE("AudioTrack");o->n=(int)v[4];}
+ if(!strcmp(m->cls,"java/net/URL")){char*u=ok((obj*)v[0],"URL")->data;if(strncmp(u,"http",4)){throw_("no protocol");return 0;}o->data=strdup(u);}
+ if(!strcmp(m->cls,"android/content/Intent")){if(strcmp(ok((obj*)v[0],"Intent")->data,"android.intent.action.VIEW"))DIE("Intent");o->data=strdup(ok((obj*)v[1],"Intent")->data);}
  SMASH();return(J)o;}
 static J none(){DIE("a Java function this test doesn't have");}
-static void*env[240]; static void**envp=env; static void*vm[8]; static void**vmp=vm; void*the_vm=&vmp; static obj win={LIVE,"android/app/NativeActivity",2}; void*the_window=&win;
-static J Attach(void*v,void**e,void*x){if(v!=&vmp||attached)DIE("attach");attached=1;owner=pthread_self();*e=&envp;SMASH();return HI(0);}
-__attribute__((constructor))static void fill(){for(int i=0;i<240;i++)env[i]=none;for(int i=0;i<8;i++)vm[i]=none;vm[4]=Attach;
- env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=GetFieldID;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[171]=GetArrayLength;env[172]=NewObjectArray;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
-void java_report(){printf("songs %d, tones %d, effects %d, buzzes %d, most things %d, open frames %d\n",songs,tones,effects,buzzes,most,nf);}
+static void*env[240]; static void*vm[8]; static void**vmp=vm; void*the_vm=&vmp; static obj win={LIVE,"android/app/NativeActivity",2}; void*the_window=&win;
+static J Attach(void*v,void**e,void*x){if(v!=&vmp||attached)DIE("attach");attached=1;__sync_fetch_and_add(&threads,1);mine=env;*e=&mine;SMASH();return HI(0);}
+static J Detach(void*v){on();if(nf||pending)DIE("left something behind");attached=0;__sync_fetch_and_add(&threads,-1);SMASH();return 0;}
+__attribute__((constructor))static void fill(){for(int i=0;i<240;i++)env[i]=none;for(int i=0;i<8;i++)vm[i]=none;vm[4]=Attach;vm[5]=Detach;env[15]=ExceptionOccurred;
+ env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=GetFieldID;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[171]=GetArrayLength;env[172]=NewObjectArray;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
+void java_report(){printf("songs %d, tones %d, effects %d, buzzes %d, most things %d, threads %d, web %d\n",songs,tones,effects,buzzes,most,threads,asked);}
 // ---- packed files, and the app's window, for native code ----
 typedef struct{char*d;long n;}file;
 J AAssetManager_open(void*m,const char*n,int how){if(m!=(void*)0x1234||how!=3)DIE("assets");char p[800];sprintf(p,"%s/%s",apk_files,n);FILE*f=fopen(p,"rb");if(!f){SMASH();return 0;}file*a=malloc(sizeof*a);fseek(f,0,2);a->n=ftell(f);rewind(f);a->d=malloc(a->n+1);fread(a->d,1,a->n,f);fclose(f);SMASH();return(J)a;}

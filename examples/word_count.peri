@@ -1,0 +1,25 @@
+// Counts words. It shows tables, using another file, and what to do when
+// something goes wrong.
+dock screen, files
+
+use "parts/words.peri"
+
+mission {
+  story = files.read("story.txt") else problem {
+    screen.show("{problem}, so I'll use my own.")
+    spare = "The star saw the ship. The ship saw the star, and the star was glad."
+    show_counts(spare)
+    return
+  }
+  show_counts(story)
+}
+
+fn show_counts(story: text) {
+  counts = count_all(words_in(story))
+  for word in keys(counts) {
+    if counts[word] > 1 {
+      screen.show("{word}: {counts[word]}")
+    }
+  }
+  screen.show("{length(counts)} different words")
+}

@@ -1,0 +1,270 @@
+// Running other programs on Linux.
+//
+// For a request in web.peri: step 8 is the program's number, 9 where its output
+// comes from.
+
+fn os_sleep(nanoseconds: whole) {
+  raw_store(raw_global(201), nanoseconds / 1000000000)
+  raw_store(raw_global(202), nanoseconds mod 1000000000)
+  raw_syscall(sys_ppoll(), 0, 0, raw_global(201), 0, 0, 0)
+}
+
+// ---- the environment ----
+
+// A file whose name ends with a zero byte: how much of it was read into p.
+fn os_slurp(name: whole, p: whole, room: whole) -> whole {
+  file = raw_syscall(sys_openat(), -100, name, 524288, 0, 0, 0)
+  if file < 0 {
+    return 0
+  }
+  size = 0
+  got = 1
+  while got > 0 and size < room {
+    set got = os_get(file, p + size, room - size)
+    set size = size + max(0, got)
+  }
+  os_close(file)
+  return size
+}
+
+// The value of something in the environment, like "HOME=", or 0. It ends with
+// a zero byte.
+fn os_setting(name: whole) -> whole {
+  if ui_get(169) == 0 {
+    ui_set(169, os_map(1048576))
+    raw_copy(ui_get(169) + 1044480, raw_addr("/proc/self/environ") + 16, 18)
+    os_slurp(ui_get(169) + 1044480, ui_get(169), 1040000)
+  }
+  p = ui_get(169)
+  while raw_byte(p) != 0 {
+    if rt_same_bytes(p, name + 16, raw_load(name + 8)) {
+      return p + raw_load(name + 8)
+    }
+    while raw_byte(p) != 0 {
+      set p = p + 1
+    }
+    set p = p + 1
+  }
+  return 0
+}
+
+// Copy text until its zero byte. Gives where the copy ends.
+fn os_join(p: whole, from: whole) -> whole {
+  q = p
+  r = from
+  while raw_byte(r) != 0 {
+    raw_set_byte(q, raw_byte(r))
+    set q = q + 1
+    set r = r + 1
+  }
+  raw_set_byte(q, 0)
+  return q
+}
+
+fn os_join_text(p: whole, t: whole) -> whole {
+  raw_copy(p, t + 16, raw_load(t + 8))
+  raw_set_byte(p + raw_load(t + 8), 0)
+  return p + raw_load(t + 8)
+}
+
+fn os_put_all(socket: whole, p: whole, count: whole) -> truth {
+  done = 0
+  while done < count {
+    n = os_put(socket, p + done, count - done)
+    if n <= 0 {
+      return false
+    }
+    set done = done + n
+  }
+  return true
+}
+
+fn os_ready(socket: whole, time: whole) -> truth {
+  p = raw_global(203)
+  raw_store(p, socket + 4294967296)
+  raw_store(p + 8, time / 1000)
+  raw_store(p + 16, time mod 1000 * 1000000)
+  limit = p + 8
+  if time < 0 {
+    set limit = 0
+  }
+  return raw_syscall(sys_ppoll(), p, 1, limit, 0, 0, 0) > 0
+}
+
+// The program's own environment, for the programs it runs.
+fn os_environment() -> whole {
+  if ui_get(169) == 0 {
+    os_setting(raw_addr("?"))
+  }
+  all = os_map(1048576)
+  p = ui_get(169)
+  n = 0
+  while raw_byte(p) != 0 and n < 100000 {
+    raw_store(all + n * 8, p)
+    set n = n + 1
+    while raw_byte(p) != 0 {
+      set p = p + 1
+    }
+    set p = p + 1
+  }
+  return all
+}
+
+// Find a program in the usual folders. The name with its folder goes to p.
+fn os_find_program(name: whole, p: whole) -> truth {
+  for i in 0 to 2 {
+    folder = raw_addr("/usr/bin/")
+    if i == 1 {
+      set folder = raw_addr("/usr/local/bin/")
+    } else if i == 2 {
+      set folder = raw_addr("/bin/")
+    }
+    os_join_text(os_join_text(p, folder), name)
+    if raw_syscall(sys_faccessat(), -100, p, 1, 0, 0, 0) == 0 {
+      return true
+    }
+  }
+  return false
+}
+
+// Start a program with these values, a list of addresses that ends with 0. What
+// it reads comes from 'input' and what it writes goes to 'output'; -1 for
+// nothing. Gives its number.
+fn os_start(path: whole, values: whole, input: whole, output: whole) -> whole {
+  settings = os_environment()
+  room = os_map(4096)
+  os_join_text(room, raw_addr("/dev/null"))
+  nowhere = raw_syscall(sys_openat(), -100, room, 524290, 0, 0, 0)
+  from = input
+  into = output
+  if input < 0 {
+    set from = nowhere
+  }
+  if output < 0 {
+    set into = nowhere
+  }
+  child = raw_syscall(sys_clone(), 17, 0, 0, 0, 0, 0)
+  if child == 0 {
+    // This is the new program, which so far is a copy of ours.
+    raw_syscall(sys_dup3(), from, 0, 0, 0, 0, 0)
+    raw_syscall(sys_dup3(), into, 1, 0, 0, 0, 0)
+    raw_syscall(sys_dup3(), nowhere, 2, 0, 0, 0, 0)
+    raw_syscall(sys_execve(), path, values, settings, 0, 0, 0)
+    raw_syscall(sys_exit(), 127, 0, 0, 0, 0, 0)
+  }
+  os_close(nowhere)
+  os_unmap(settings, 1048576)
+  os_unmap(room, 4096)
+  return child
+}
+
+// Two ends of a pipe, at p: read from the first, write to the second. New
+// programs don't get them unless they are given.
+fn os_pipe(p: whole) {
+  raw_syscall(sys_pipe(), raw_global(205), 524288, 0, 0, 0, 0)
+  raw_store(p, raw_four(raw_global(205)))
+  raw_store(p + 8, raw_four(raw_global(205) + 4))
+}
+
+fn os_curl_more() -> whole {
+  return raw_addr("compressed\n")
+}
+
+fn os_curl(r: whole, orders: whole) {
+  room = os_map(8192)
+  if not os_find_program(raw_addr("curl"), room) {
+    os_unmap(room, 8192)
+    wb_wrong(r, raw_addr("this needs the program 'curl'; on Mint or Ubuntu, install it with: sudo apt install curl"))
+    return
+  }
+  os_join_text(room + 1024, raw_addr("-K"))
+  os_join_text(room + 1032, raw_addr("-"))
+  raw_store(room + 2048, room)
+  raw_store(room + 2056, room + 1024)
+  raw_store(room + 2064, room + 1032)
+  os_pipe(room + 4096)
+  os_pipe(room + 4112)
+  // If curl ends too early, that shouldn't stop our program as well.
+  raw_store(room + 5000, 1)
+  raw_syscall(sys_sigaction(), 13, room + 5000, 0, 8, 0, 0)
+  child = os_start(room, room + 2048, raw_load(room + 4096), raw_load(room + 4120))
+  os_close(raw_load(room + 4096))
+  os_close(raw_load(room + 4120))
+  if child < 0 {
+    os_close(raw_load(room + 4104))
+    os_close(raw_load(room + 4112))
+    wb_wrong(r, raw_addr("the system wouldn't run curl"))
+  } else {
+    os_put_all(raw_load(room + 4104), orders + 16, raw_load(orders + 8))
+    os_close(raw_load(room + 4104))
+    raw_store(r + 64, child)
+    raw_store(r + 72, raw_load(room + 4112))
+  }
+  os_unmap(room, 8192)
+}
+
+fn os_curl_read(r: whole) -> whole {
+  if not os_ready(raw_load(r + 72), 0) {
+    return 0
+  }
+  got = os_get(raw_load(r + 72), wb_room(r, 65536), 65536)
+  if got > 0 {
+    raw_store(r + 32, raw_load(r + 32) + got)
+    return got
+  }
+  os_close(raw_load(r + 72))
+  raw_syscall(sys_wait4(), raw_load(r + 64), 0, 0, 0, 0, 0)
+  return -1
+}
+
+// Show an address in the browser.
+fn ph_open(address: whole) {
+  if not (rt_starts(address, raw_addr("https://")) or rt_starts(address, raw_addr("http://"))) {
+    return
+  }
+  size = raw_load(address + 8) + 8192
+  room = os_map(size)
+  if os_find_program(raw_addr("xdg-open"), room) {
+    os_join_text(room + 4096, address)
+    raw_store(room + 2048, room)
+    raw_store(room + 2056, room + 4096)
+    child = os_start(room, room + 2048, -1, -1)
+    raw_syscall(sys_wait4(), child, 0, 0, 0, 0, 0)
+  }
+  os_unmap(room, size)
+}
+
+// The clocks here may be ahead of or behind the time in os_now(). The program
+// 'date' knows; ask again after ten minutes, in case summer time began.
+fn os_local() -> whole {
+  now = os_now()
+  if ui_get(183) == 0 or now - ui_get(183) > 600000 or now < ui_get(183) {
+    ui_set(183, now)
+    room = os_map(8192)
+    if os_find_program(raw_addr("date"), room) {
+      os_join_text(room + 1024, raw_addr("+%z"))
+      raw_store(room + 2048, room)
+      raw_store(room + 2056, room + 1024)
+      os_pipe(room + 4096)
+      child = os_start(room, room + 2048, -1, raw_load(room + 4104))
+      os_close(raw_load(room + 4104))
+      p = room + 1024
+      if os_get(raw_load(room + 4096), p, 64) >= 5 {
+        // Like +0530 or -0600.
+        minutes = 0
+        for i in 1 to 4 {
+          set minutes = minutes * 10 + raw_byte(p + i) - 48
+        }
+        set minutes = minutes / 100 * 60 + minutes mod 100
+        if raw_byte(p) == 45 {
+          set minutes = -minutes
+        }
+        ui_set(184, minutes)
+      }
+      os_close(raw_load(room + 4096))
+      raw_syscall(sys_wait4(), child, 0, 0, 0, 0, 0)
+    }
+    os_unmap(room, 8192)
+  }
+  return now + ui_get(184) * 60000
+}

@@ -1,0 +1,27 @@
+// Things to do with words. Programs bring this in with: use "parts/words.peri"
+
+// The words in a text, in small letters and without commas and dots.
+fn words_in(t: text) -> list of text {
+  small = ["A" to "a", "T" to "t", "W" to "w", "I" to "i", "S" to "s"]
+  words = [] of text
+  now = ""
+  for letter in letters("{t} ") {
+    if has([" ", ",", ".", "\n"], letter) {
+      if now != "" {
+        add now to words
+      }
+      set now = ""
+    } else {
+      set now = "{now}{small[letter] else letter}"
+    }
+  }
+  return words
+}
+
+fn count_all(words: list of text) -> table of text to whole {
+  counts = table of text to whole
+  for word in words {
+    set counts[word] = (counts[word] else 0) + 1
+  }
+  return counts
+}

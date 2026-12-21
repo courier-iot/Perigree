@@ -3,25 +3,26 @@
 use crate::ast::*;
 use crate::core::{self, Builtin, Code, Dock, Ex, Place, Program, Root, Routine, Signal, St, Step, Target, Type};
 use crate::error::{err, err_hint, kind, Error, Pos, Res};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
-    ("clock", "now"),
-    ("files", "exists, read, save, append, remove and list"),
+    ("clock", "now and local"),
+    ("files", "exists, read, save, append, remove, list, make_folder and move"),
     ("dice", "roll"),
     (
         "canvas",
-        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture and disc",
+        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture, disc, window, only, everywhere, triangle, typing, open and forget",
     ),
     ("sound", "play, tone, slide and noise"),
     (
         "music",
         "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume and repeat",
     ),
-    ("phone", "buzz, stay_awake and close"),
+    ("phone", "buzz, stay_awake, open and close"),
+    ("web", "get, ask, save and read"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -32,10 +33,12 @@ const FILES: &[(&str, Dock, usize, Type)] = &[
     ("append", Dock::FilesAppend, 2, Type::Nothing),
     ("remove", Dock::FilesRemove, 1, Type::Nothing),
     ("list", Dock::FilesList, 1, Type::Text), // really a list of text
+    ("make_folder", Dock::FilesFolder, 1, Type::Nothing),
+    ("move", Dock::FilesMove, 2, Type::Nothing),
 ];
 
-/// What the docks that only phones have can do: the function in canvas.peri
-/// or services.peri, dock, name, what it takes, result.
+/// What the docks for apps and windows can do: the function in canvas.peri or
+/// a file near it, dock, name, what it takes, result.
 pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
     use Type::*;
     &[
@@ -52,6 +55,13 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cv_text_width", "canvas", "text_width", &[Text, Real], Real),
         ("cv_color", "canvas", "color", &[Whole, Whole, Whole], Whole),
         ("cv_see_through", "canvas", "see_through", &[Whole, Real], Whole),
+        ("cv_window", "canvas", "window", &[Real, Real], Nothing),
+        ("cv_only", "canvas", "only", &[Real, Real, Real, Real], Nothing),
+        ("cv_everywhere", "canvas", "everywhere", &[], Nothing),
+        ("cv_triangle", "canvas", "triangle", &[Real, Real, Real, Real, Real, Real, Whole], Nothing),
+        ("cv_typing", "canvas", "typing", &[Truth], Nothing),
+        ("cv_open_file", "canvas", "open", &[Text], Whole),
+        ("cv_forget", "canvas", "forget", &[Whole], Nothing),
         ("cv_load", "canvas", "load", &[Text], Whole),
         ("cv_picture", "canvas", "picture", &[Whole, Real, Real, Real, Real], Nothing),
         ("cv_disc", "canvas", "disc", &[Whole, Real, Real, Real, Real], Nothing),
@@ -80,10 +90,16 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ph_buzz", "phone", "buzz", &[Real], Nothing),
         ("ph_stay_awake", "phone", "stay_awake", &[Truth], Nothing),
         ("ph_close", "phone", "close", &[], Nothing),
+        ("ph_open", "phone", "open", &[Text], Nothing),
+        ("wb_get", "web", "get", &[Text, Text], Nothing),
+        // The fourth is really a table of text to text.
+        ("wb_ask", "web", "ask", &[Text, Text, Text, Nothing, Text], Nothing),
+        ("wb_save", "web", "save", &[Text, Text, Text], Nothing),
+        ("wb_read", "web", "read", &[Text], Text),
     ]
 };
 
-/// What a function for phones gives.
+/// What one of those functions gives.
 pub fn phone_result(function: &str) -> Type {
     match function {
         "mu_songs" => Type::List(Box::new(Type::Whole)),
@@ -92,7 +108,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that look for a file packed into the app.
-const NEEDS_FILE: &[&str] = &["cv_load", "sd_play", "mu_play_file"];
+const NEEDS_FILE: &[&str] = &["cv_load", "cv_open_file", "sd_play", "mu_play_file"];
 
 /// The signals that docks send, and what they carry. canvas.peri has them in
 /// the same order.
@@ -107,11 +123,17 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("phone", "hidden", &[]),
     ("phone", "shown", &[]),
     ("phone", "back", &[]),
+    ("canvas", "pressed", &[Type::Text]),
+    ("canvas", "lifted", &[Type::Text]),
+    ("canvas", "scrolled", &[Type::Real]),
+    ("canvas", "typed", &[Type::Text]),
+    ("web", "answered", &[Type::Text, Type::Text]),
+    ("web", "failed", &[Type::Text, Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
     "length", "letters", "split", "join", "is_whole", "is_number", "to_whole", "to_real", "round",
-    "sqrt", "abs", "min", "max", "sin", "cos",
+    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "sort", "to_json",
 ];
 
 /// Raw functions: name, type of each value, how many, result.
@@ -145,7 +167,18 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_openat", Type::Whole, 0, Type::Whole),
     ("sys_faccessat", Type::Whole, 0, Type::Whole),
     ("sys_unlinkat", Type::Whole, 0, Type::Whole),
+    ("sys_mkdirat", Type::Whole, 0, Type::Whole),
+    ("sys_renameat", Type::Whole, 0, Type::Whole),
+    ("sys_clone", Type::Whole, 0, Type::Whole),
+    ("sys_sigaction", Type::Whole, 0, Type::Whole),
+    ("sys_dup3", Type::Whole, 0, Type::Whole),
+    ("sys_execve", Type::Whole, 0, Type::Whole),
+    ("sys_wait4", Type::Whole, 0, Type::Whole),
     ("sys_folder", Type::Whole, 0, Type::Whole),
+    ("sys_socket", Type::Whole, 0, Type::Whole),
+    ("sys_connect", Type::Whole, 0, Type::Whole),
+    ("raw_title", Type::Whole, 0, Type::Whole),
+    ("raw_packed", Type::Whole, 0, Type::Whole),
     ("sys_ppoll", Type::Whole, 0, Type::Whole),
     ("sys_pipe", Type::Whole, 0, Type::Whole),
     ("sys_chdir", Type::Whole, 0, Type::Whole),
@@ -166,6 +199,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("entry_ui_start", Type::Whole, 0, Type::Whole),
     ("entry_ui_stop", Type::Whole, 0, Type::Whole),
     ("entry_ui_pause", Type::Whole, 0, Type::Whole),
+    ("entry_wk_main", Type::Whole, 0, Type::Whole),
     ("entry_ui_resume", Type::Whole, 0, Type::Whole),
 ];
 
@@ -183,10 +217,24 @@ const SYSTEM: &[&str] = &[
     "ndk_AMotionEvent_getAction", "ndkf_AMotionEvent_getX", "ndkf_AMotionEvent_getY",
     "ndk_ANativeWindow_lock", "ndk_ANativeWindow_setBuffersGeometry",
     "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create",
+    "win_CreatePipe", "win_SetHandleInformation", "win_CreateProcessW", "win_PeekNamedPipe",
+    "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_TranslateMessage",
+    "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
     "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_ExitProcess", "win_FindClose",
     "win_FindFirstFileW", "win_FindNextFileW", "win_GetConsoleMode", "win_GetFileAttributesW",
     "win_GetLastError", "win_GetStdHandle", "win_GetSystemTimeAsFileTime", "win_ReadConsoleW",
     "win_ReadFile", "win_VirtualAlloc", "win_VirtualFree", "win_WriteConsoleW", "win_WriteFile",
+    "win_AdjustWindowRectEx", "win_CreateWindowExW", "win_DispatchMessageW",
+    "win_GetClientRect", "win_GetDC", "win_GetDeviceCaps",
+    "win_GetModuleHandleW", "win_GetProcAddress", "win_GetStockObject",
+    "win_IsIconic", "win_IsWindow", "win_LoadCursorW",
+    "win_MsgWaitForMultipleObjects", "win_PeekMessageW", "win_QueryPerformanceCounter",
+    "win_QueryPerformanceFrequency", "win_RegisterClassExW", "win_ReleaseCapture",
+    "win_ReleaseDC", "win_SetCapture", "win_SetDIBitsToDevice",
+    "win_SetProcessDPIAware", "win_SetWindowPos", "win_Sleep",
+    "win_timeBeginPeriod", "win_waveOutClose", "win_waveOutOpen",
+    "win_waveOutPrepareHeader", "win_waveOutReset", "win_waveOutUnprepareHeader",
+    "win_waveOutWrite",
 ];
 
 /// Marks an error caused only by an earlier one, which isn't worth reporting.
@@ -212,6 +260,8 @@ pub fn check(items: &[Item]) -> Result<Program, Vec<Error>> {
 struct FnSig {
     params: Vec<Type>,
     ret: Type,
+    /// Whether it has a 'fail' in it.
+    fails: bool,
 }
 
 struct BodySig {
@@ -244,6 +294,8 @@ struct Ctx {
     loops: u32,
     /// Names whose creation failed.
     broken: HashSet<String>,
+    /// Steps that must come before the one being checked.
+    before: Code,
 }
 
 #[derive(Default)]
@@ -256,6 +308,8 @@ struct Checker {
     bodies: Vec<BodySig>,
     problems: RefCell<Vec<Error>>,
     raw: bool,
+    /// Whether something needs the program to be compiled.
+    native: Cell<bool>,
 }
 
 /// The closest known name, for "did you mean" hints.
@@ -292,9 +346,43 @@ fn with_hint<T>(what: &'static str, pos: Pos, message: String, hint: Option<Stri
 }
 
 /// True when every way through the code reaches a 'return'.
+fn fails(block: &Block) -> bool {
+    block.iter().any(|s| match &s.kind {
+        StmtKind::Fail(_) => true,
+        StmtKind::If(arms, last) => arms.iter().any(|a| fails(&a.1)) || last.as_ref().is_some_and(fails),
+        StmtKind::Rescue(_, _, b)
+        | StmtKind::While(_, b)
+        | StmtKind::Orbit(b)
+        | StmtKind::ForRange(_, _, _, b)
+        | StmtKind::ForEach(_, _, b) => fails(b),
+        _ => false,
+    })
+}
+
+/// Whether the steps after this never run.
+fn always_leaves(code: &Code) -> bool {
+    code.iter().any(|s| match s {
+        St::Return(_) | St::Fail(..) | St::Stop | St::Skip => true,
+        St::Orbit(_, _, code) => always_leaves(code),
+        St::If(arms, last) => arms.iter().all(|a| always_leaves(&a.1)) && always_leaves(last),
+        _ => false,
+    })
+}
+
+/// Whether a loop with these steps can be left with 'stop'.
+fn stops(code: &Code) -> bool {
+    code.iter().any(|s| match s {
+        St::Stop => true,
+        St::Orbit(_, _, code) | St::Rescue(_, _, _, code) => stops(code),
+        St::If(arms, last) => arms.iter().any(|a| stops(&a.1)) || stops(last),
+        _ => false,
+    })
+}
+
 fn always_returns(code: &Code) -> bool {
     code.iter().any(|s| match s {
-        St::Return(_) => true,
+        St::Return(_) | St::Fail(..) => true,
+        St::While(Ex::Truth(true), code) => !stops(code),
         St::Orbit(_, _, code) => always_returns(code),
         St::If(arms, last) => arms.iter().all(|a| always_returns(&a.1)) && always_returns(last),
         _ => false,
@@ -316,14 +404,27 @@ impl Checker {
             Type::Truth => "truth".into(),
             Type::Nothing => "nothing".into(),
             Type::List(i) => format!("list of {}", self.show(i)),
+            Type::Table(k, v) => format!("table of {} to {}", self.show(k), self.show(v)),
             Type::Shape(i) => self.shapes[*i].name.clone(),
             Type::Body(i) => self.bodies[*i].name.clone(),
         }
     }
 
+    fn key_type(&self, t: Type, pos: Pos) -> Res<Type> {
+        if matches!(t, Type::Whole | Type::Text) {
+            return Ok(t);
+        }
+        let message = format!("a table's keys must be text or whole, but this is {}", self.show(&t));
+        kind("type", err(pos, message))
+    }
+
     fn resolve(&self, t: &TypeName) -> Res<Type> {
         match &t.kind {
             TypeKind::List(inner) => Ok(Type::List(Box::new(self.resolve(inner)?))),
+            TypeKind::Table(key, value) => {
+                let k = self.key_type(self.resolve(key)?, key.pos)?;
+                Ok(Type::Table(Box::new(k), Box::new(self.resolve(value)?)))
+            }
             TypeKind::Named(n) => match n.as_str() {
                 "whole" => Ok(Type::Whole),
                 "real" => Ok(Type::Real),
@@ -426,10 +527,10 @@ impl Checker {
                     self.shapes[shape].fields = fields;
                     shape += 1;
                 }
-                ItemKind::Fn(_, ps, ret, _) => {
+                ItemKind::Fn(_, ps, ret, block) => {
                     let ret = ret.as_ref().map(|r| self.resolve(r)).transpose()?.unwrap_or(Type::Nothing);
                     let params = self.resolve_params(ps)?;
-                    self.fns.push(FnSig { params, ret });
+                    self.fns.push(FnSig { params, ret, fails: fails(block) });
                 }
                 ItemKind::Body(_, ms) => {
                     for m in ms {
@@ -488,7 +589,7 @@ impl Checker {
     }
 
     fn ctx(&self, place: Where, ret: Type) -> Ctx {
-        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], loops: 0, broken: HashSet::new() }
+        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], before: vec![], loops: 0, broken: HashSet::new() }
     }
 
     fn program(mut self, items: &[Item]) -> Result<Program, Vec<Error>> {
@@ -578,7 +679,7 @@ impl Checker {
         }
         let Some(mission) = mission else {
             let e = err_hint::<()>(
-                Pos { line: 1, col: 1 },
+                Pos { line: 1, col: 1, file: 0 },
                 "this program has no mission, so there is nowhere to start",
                 "add 'mission { ... }'",
             );
@@ -587,14 +688,15 @@ impl Checker {
         };
         let mut problems = self.problems.into_inner();
         if !problems.is_empty() {
-            problems.sort_by_key(|e| (e.pos.line, e.pos.col));
+            problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
-        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone })
+        let native = self.native.get() || !phone.is_empty();
+        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, native })
     }
 
     fn routine(
@@ -651,12 +753,17 @@ impl Checker {
         let mut out = vec![];
         for s in block {
             match self.stmt(ctx, s) {
-                Ok(Some(st)) => out.push(st),
+                Ok(Some(st)) => {
+                    out.append(&mut ctx.before);
+                    out.push(st);
+                }
                 Ok(None) => {}
                 Err(e) => {
                     self.report(e);
                     ctx.scopes.truncate(depth);
-                    if let StmtKind::Create(n, _) = &s.kind {
+                    ctx.before.clear();
+                    let made = if let StmtKind::Rescue(step, ..) = &s.kind { &**step } else { &s.kind };
+                    if let StmtKind::Create(n, _) = made {
                         ctx.broken.insert(n.clone());
                     }
                 }
@@ -721,12 +828,32 @@ impl Checker {
                     return err_hint(
                         p.pos,
                         format!("'add' puts things in a list, but this is {}", self.show(&t)),
-                        "to change a number, use: set total = total + 1",
+                        if matches!(t, Type::Table(..)) {
+                            "to put something in a table, write: set scores[\"Ana\"] = 5"
+                        } else {
+                            "to change a number, use: set total = total + 1"
+                        },
                     );
                 };
                 let x = self.need(ctx, e, &inner, "what you add to this list")?;
                 St::Add(place, x)
             }
+            StmtKind::Remove(p) => {
+                let (place, _) = self.place(ctx, p)?;
+                if !matches!(place.path.last(), Some(Step::Index(..))) {
+                    return err_hint(
+                        p.pos,
+                        "'remove' takes one thing out of a list or table",
+                        "write it like this: remove scores[\"Ana\"]",
+                    );
+                }
+                St::Remove(place)
+            }
+            StmtKind::Fail(e) => {
+                let e = self.need(ctx, e, &Type::Text, "the reason for failing")?;
+                St::Fail(e, s.pos, ctx.place == Where::Fn)
+            }
+            StmtKind::Rescue(step, name, block) => self.rescue(ctx, s.pos, step, name, block)?,
             StmtKind::If(arms, last) => {
                 let mut out = vec![];
                 for (c, b) in arms {
@@ -760,7 +887,11 @@ impl Checker {
                     return err_hint(
                         e.pos,
                         format!("'for' goes through a list, but this is {}", self.show(&t)),
-                        "to count, write: for i in 1 to 10",
+                        if matches!(t, Type::Table(..)) {
+                            "go through its keys: for name in keys(...)"
+                        } else {
+                            "to count, write: for i in 1 to 10"
+                        },
                     );
                 };
                 ctx.scopes.push(HashMap::new());
@@ -820,6 +951,55 @@ impl Checker {
             }
             StmtKind::Expr(e) => St::Do(self.expr(ctx, e)?.0),
         }))
+    }
+
+    /// Make sure 'else' comes after something that can go wrong.
+    fn fallible(&self, x: &Ex, pos: Pos) -> Res<()> {
+        if x.can_fail() {
+            return Ok(());
+        }
+        err_hint(
+            pos,
+            "this 'else' would never be used, because nothing right before it can fail",
+            "it works after things like files.read(...), to_whole(...), scores[name] and your own functions that use 'fail'; put brackets around that part",
+        )
+    }
+
+    fn rescue(&self, ctx: &mut Ctx, pos: Pos, step: &StmtKind, name: &Option<String>, block: &Block) -> Res<St> {
+        let (StmtKind::Create(_, e) | StmtKind::Set(_, e) | StmtKind::Expr(e)) = step else { unreachable!("parsed so") };
+        let (x, t) = self.expr(ctx, e)?;
+        self.fallible(&x, e.pos)?;
+        // The steps can't use what is being made, so check them first.
+        ctx.scopes.push(HashMap::new());
+        let problem = name.as_ref().map(|n| self.create(ctx, pos, n, Type::Text, false)).transpose()?;
+        let code = self.block(ctx, block);
+        ctx.scopes.pop();
+        if !matches!(step, StmtKind::Expr(_)) && !always_leaves(&code) && self.problems.borrow().is_empty() {
+            return err_hint(
+                pos,
+                "after this 'else' there would still be no value to use",
+                "end it with return, stop or skip, or give a value instead: ... else 0",
+            );
+        }
+        Ok(match step {
+            StmtKind::Create(n, _) => {
+                if t == Type::Nothing {
+                    return err(e.pos, "this doesn't give back a value");
+                }
+                St::Rescue(Some(self.create(ctx, pos, n, t, false)?), x, problem, code)
+            }
+            StmtKind::Set(p, _) => {
+                let (place, want) = self.place(ctx, p)?;
+                if t != want {
+                    return self.mismatch(e.pos, &want, &t, "the new value");
+                }
+                let slot = ctx.slots.len();
+                ctx.slots.push(("_".into(), t));
+                ctx.before.push(St::Rescue(Some(slot), x, problem, code));
+                St::Set(place, Ex::Local(slot))
+            }
+            _ => St::Rescue(None, x, problem, code),
+        })
     }
 
     fn looped(&self, ctx: &mut Ctx, b: &Block) -> Code {
@@ -910,7 +1090,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !self.docks.iter().any(|d| d == "canvas") {
+        if dock != "web" && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -972,10 +1152,7 @@ impl Checker {
             }
             ExprKind::Index(x, i) => {
                 let (mut p, t) = self.place(ctx, x)?;
-                let Type::List(inner) = t else {
-                    return err(e.pos, format!("only lists have numbered items, but this is {}", self.show(&t)));
-                };
-                let i = self.need(ctx, i, &Type::Whole, "a list position")?;
+                let (i, inner) = self.position(ctx, &t, i, e.pos)?;
                 p.path.push(Step::Index(i, e.pos));
                 Ok((p, *inner))
             }
@@ -1005,6 +1182,19 @@ impl Checker {
             _ => {
                 let hint = (name == "length" || name == "size").then(|| "use length(...)".into());
                 with_hint("type", pos, format!("{} has no parts, so '.{name}' doesn't work here", self.show(t)), hint)
+            }
+        }
+    }
+
+    /// Check a list position or a table's key. Also gives what is found there.
+    fn position(&self, ctx: &mut Ctx, t: &Type, i: &Expr, pos: Pos) -> Res<(Ex, Box<Type>)> {
+        match t {
+            Type::List(inner) => Ok((self.need(ctx, i, &Type::Whole, "a list position")?, inner.clone())),
+            Type::Table(key, inner) => Ok((self.need(ctx, i, key, "a key of this table")?, inner.clone())),
+            _ => {
+                let hint = (*t == Type::Text).then(|| "letters(...) gives a list of single letters".into());
+                let message = format!("only lists and tables have items in them, but this is {}", self.show(t));
+                with_hint("type", pos, message, hint)
             }
         }
     }
@@ -1112,6 +1302,41 @@ impl Checker {
                 }
                 (Ex::List(t.clone(), out), Type::List(Box::new(t)))
             }
+            ExprKind::EmptyTable(k, v) => {
+                let k = self.key_type(self.resolve(k)?, k.pos)?;
+                let v = self.resolve(v)?;
+                (Ex::Table(k.clone(), v.clone(), vec![]), Type::Table(Box::new(k), Box::new(v)))
+            }
+            ExprKind::Table(all) => {
+                let (first, k) = self.value(ctx, &all[0].0)?;
+                let k = self.key_type(k, all[0].0.pos)?;
+                let (value, v) = self.value(ctx, &all[0].1)?;
+                let mut out = vec![(first, value)];
+                for (a, b) in &all[1..] {
+                    let a = self.need(ctx, a, &k, "every key in this table")?;
+                    out.push((a, self.need(ctx, b, &v, "every value in this table")?));
+                }
+                (Ex::Table(k.clone(), v.clone(), out), Type::Table(Box::new(k), Box::new(v)))
+            }
+            ExprKind::Read(ty, x) => {
+                let t = self.resolve(ty)?;
+                let x = self.need(ctx, x, &Type::Text, "what is read from")?;
+                let function = format!("lib_read_{}", self.show(&t).replace(' ', "_"));
+                let Some(&id) = self.fn_ids.get(&function) else {
+                    return err_hint(
+                        ty.pos,
+                        format!("I can't read {} from JSON", self.show(&t)),
+                        "put it in a shape of text, numbers, truths, lists, tables and shapes",
+                    );
+                };
+                (Ex::Call(id, vec![x], pos, true), t)
+            }
+            ExprKind::Else(a, b) => {
+                let (x, t) = self.value(ctx, a)?;
+                self.fallible(&x, pos)?;
+                let y = self.need(ctx, b, &t, "the value after 'else'")?;
+                (Ex::Else(Box::new(x), Box::new(y)), t)
+            }
             ExprKind::Shape(n, fs) => {
                 let id = match self.kinds.get(n) {
                     Some(Type::Shape(id)) => *id,
@@ -1168,11 +1393,7 @@ impl Checker {
             }
             ExprKind::Index(x, i) => {
                 let (x, t) = self.value(ctx, x)?;
-                let Type::List(inner) = t else {
-                    let hint = (t == Type::Text).then(|| "letters(...) gives a list of single letters".into());
-                    return with_hint("type", pos, format!("only lists have numbered items, but this is {}", self.show(&t)), hint);
-                };
-                let i = self.need(ctx, i, &Type::Whole, "a list position")?;
+                let (i, inner) = self.position(ctx, &t, i, pos)?;
                 (Ex::Index(Box::new(x), Box::new(i), pos), *inner)
             }
         })
@@ -1215,7 +1436,7 @@ impl Checker {
     fn call(&self, ctx: &mut Ctx, pos: Pos, name: &str, args: &[Expr]) -> Res<(Ex, Type)> {
         if let Some(&id) = self.fn_ids.get(name) {
             let args = self.args(ctx, pos, name, &self.fns[id].params, args)?;
-            return Ok((Ex::Call(id, args, pos), self.fns[id].ret.clone()));
+            return Ok((Ex::Call(id, args, pos, self.fns[id].fails), self.fns[id].ret.clone()));
         }
         if let Some(r) = RAW.iter().find(|r| self.raw && r.0 == name) {
             let args = self.args(ctx, pos, name, &vec![r.1.clone(); r.2], args)?;
@@ -1227,6 +1448,7 @@ impl Checker {
         }
         if !BUILTINS.contains(&name) {
             let known = self.fn_ids.keys().map(|k| k.as_str()).chain(BUILTINS.iter().copied());
+            let known = known.chain(crate::load::LIBRARY_NAMES.iter().copied()).filter(|k| !k.starts_with("lib_"));
             let hint = if name.starts_with("print") {
                 Some("to print, add 'dock screen' at the top and use screen.show(...)".into())
             } else {
@@ -1239,6 +1461,13 @@ impl Checker {
             "letters" => Some((Builtin::Letters, vec![Type::Text], texts)),
             "split" => Some((Builtin::Split, vec![Type::Text, Type::Text], texts)),
             "join" => Some((Builtin::Join, vec![texts, Type::Text], Type::Text)),
+            "code" => Some((Builtin::Code, vec![Type::Text], Type::Whole)),
+            "letter" => Some((Builtin::Letter, vec![Type::Whole], Type::Text)),
+            "find" => Some((Builtin::Find, vec![Type::Text, Type::Text], Type::Whole)),
+            "trim" => Some((Builtin::Trim, vec![Type::Text], Type::Text)),
+            "starts" => Some((Builtin::Starts, vec![Type::Text, Type::Text], Type::Truth)),
+            "ends" => Some((Builtin::Ends, vec![Type::Text, Type::Text], Type::Truth)),
+            "part" => Some((Builtin::Part, vec![Type::Text, Type::Whole, Type::Whole], Type::Text)),
             "is_whole" => Some((Builtin::IsWhole, vec![Type::Text], Type::Truth)),
             "is_number" => Some((Builtin::IsNumber, vec![Type::Text], Type::Truth)),
             "round" => Some((Builtin::Round, vec![Type::Real], Type::Whole)),
@@ -1250,18 +1479,53 @@ impl Checker {
         if let Some((b, types, ret)) = fixed {
             return Ok((Ex::Builtin(b, self.args(ctx, pos, name, &types, args)?, pos), ret));
         }
-        let count = if matches!(name, "min" | "max") { 2 } else { 1 };
+        let count = if matches!(name, "min" | "max" | "has") { 2 } else { 1 };
         if args.len() != count {
             let s = if count == 1 { "" } else { "s" };
             return err(pos, format!("'{name}' takes {count} value{s}, but got {}", args.len()));
         }
         let (x, t) = self.value(ctx, &args[0])?;
         let mut xs = vec![x];
+        if name == "has" && t == Type::Text {
+            xs.push(self.need(ctx, &args[1], &t, "what to look for in this text")?);
+            let found = Ex::Builtin(Builtin::Find, xs, pos);
+            return Ok((Ex::WholeCmp(BinOp::Ge, Box::new(found), Box::new(Ex::Whole(0))), Type::Truth));
+        }
+        if name == "sort" || name == "to_json" {
+            let kind = self.show(&t).replace(' ', "_");
+            let function = match (name, &t) {
+                ("sort", Type::List(inner)) => format!("lib_sort_{}", self.show(inner)),
+                ("sort", _) => String::new(),
+                _ => format!("lib_to_json_{kind}"),
+            };
+            let Some(&id) = self.fn_ids.get(&function) else {
+                return if name == "sort" {
+                    let message = format!("'sort' works on lists of text, whole and real, but this is {}", self.show(&t));
+                    err(args[0].pos, message)
+                } else {
+                    let message = format!("'to_json' can't write out {}", self.show(&t));
+                    err_hint(args[0].pos, message, "put it in a shape of text, numbers, truths, lists, tables and shapes")
+                };
+            };
+            return Ok((Ex::Call(id, xs, pos, false), self.fns[id].ret.clone()));
+        }
+        if name == "has" {
+            let (key, what) = match &t {
+                Type::List(inner) => (&**inner, "what to look for in this list"),
+                Type::Table(key, _) => (&**key, "a key of this table"),
+                _ => return err(args[0].pos, format!("'has' looks in a text, list or table, but this is {}", self.show(&t))),
+            };
+            xs.push(self.need(ctx, &args[1], key, what)?);
+            return Ok((Ex::Builtin(Builtin::Has, xs, pos), Type::Truth));
+        }
+        if let ("keys", Type::Table(key, _)) = (name, &t) {
+            return Ok((Ex::Builtin(Builtin::Keys, xs, pos), Type::List(key.clone())));
+        }
         if count == 2 {
             xs.push(self.need(ctx, &args[1], &t, &format!("value 2 of '{name}'"))?);
         }
         let (b, ret) = match (name, &t) {
-            ("length", Type::Text | Type::List(_)) => (Builtin::Length, Type::Whole),
+            ("length", Type::Text | Type::List(_) | Type::Table(..)) => (Builtin::Length, Type::Whole),
             ("to_whole", Type::Text) => (Builtin::TextToWhole, Type::Whole),
             ("to_whole", Type::Real) => (Builtin::RealToWhole, Type::Whole),
             ("to_real", Type::Text) => (Builtin::TextToReal, Type::Real),
@@ -1299,13 +1563,22 @@ impl Checker {
                 let args = self.args(ctx, pos, "clock.now", &[], args)?;
                 Ok((Ex::Dock(Dock::ClockNow, args, pos), Type::Whole))
             }
+            ("clock", "local") => {
+                self.native.set(true);
+                let args = self.args(ctx, pos, "clock.local", &[], args)?;
+                Ok((Ex::Dock(Dock::ClockLocal, args, pos), Type::Whole))
+            }
             ("dice", "roll") => {
                 let args = self.args(ctx, pos, "dice.roll", &[Type::Whole, Type::Whole], args)?;
                 Ok((Ex::Dock(Dock::DiceRoll, args, pos), Type::Whole))
             }
             _ if PHONE.iter().any(|p| p.1 == dock && p.2 == name) => {
                 let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
-                let args = self.args(ctx, pos, &format!("{dock}.{name}"), takes, args)?;
+                let mut takes = takes.to_vec();
+                for t in takes.iter_mut().filter(|t| **t == Type::Nothing) {
+                    *t = Type::Table(Box::new(Type::Text), Box::new(Type::Text));
+                }
+                let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 Ok((Ex::Dock(Dock::Phone(function, NEEDS_FILE.contains(function)), args, pos), phone_result(function)))
             }
             ("files", _) if FILES.iter().any(|f| f.0 == name) => {

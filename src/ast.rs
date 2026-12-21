@@ -6,6 +6,7 @@ use crate::error::Pos;
 pub enum TypeKind {
     Named(String),
     List(Box<TypeName>),
+    Table(Box<TypeName>, Box<TypeName>),
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +76,13 @@ pub enum ExprKind {
     SelfBody,
     List(Vec<Expr>),
     EmptyList(TypeName),
+    /// Keys and what they lead to.
+    Table(Vec<(Expr, Expr)>),
+    EmptyTable(TypeName, TypeName),
+    /// Something that can fail, and the value to use then.
+    Else(Box<Expr>, Box<Expr>),
+    /// Turn JSON into a value of this type.
+    Read(TypeName, Box<Expr>),
     Shape(String, Vec<FieldInit>),
     Launch(String, Vec<FieldInit>),
     Neg(Box<Expr>),
@@ -103,6 +111,11 @@ pub enum StmtKind {
     Create(String, Expr),
     Set(Expr, Expr),
     Add(Expr, Expr),
+    Remove(Expr),
+    /// Leave a function because it can't do its work, saying why.
+    Fail(Expr),
+    /// A step that can fail, a name for the problem, and what to do then.
+    Rescue(Box<StmtKind>, Option<String>, Block),
     If(Vec<(Expr, Block)>, Option<Block>),
     While(Expr, Block),
     Orbit(Block),
@@ -129,6 +142,8 @@ pub struct Item {
 pub enum ItemKind {
     Comment(String),
     Dock(Vec<(String, Pos)>),
+    /// Another file that belongs to the program.
+    Use(String),
     Shape(String, Vec<Member>),
     Fn(String, Vec<Param>, Option<TypeName>, Block),
     Body(String, Vec<Member>),

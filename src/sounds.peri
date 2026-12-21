@@ -1,0 +1,30 @@
+// Making sounds, the same on every system. services.peri plays them on Android,
+// and window.peri on computers.
+
+// Work out the sound itself. It starts softly and fades away, without clicks.
+fn sd_draw(waves: whole, count: whole, kind: whole, from: real, until: real) {
+  low = max(20.0, min(16000.0, from))
+  high = max(20.0, min(16000.0, until))
+  turn = 0.0
+  noise = 88172645463325252
+  for i in 0 to count - 1 {
+    along = to_real(i) / to_real(count)
+    loud = min(1.0, to_real(i) / 200.0) * (1.0 - along) * (1.0 - along * 0.5)
+    level = 0.0
+    if kind == 1 {
+      set level = rt_sin(turn) * 0.8 + rt_sin(turn * 2.0) * 0.2
+      set turn = turn + (low + (high - low) * along) * 360.0 / 44100.0
+      if turn > 360.0 {
+        set turn = turn - 360.0
+      }
+    } else {
+      set noise = raw_xor(noise, raw_shl(noise, 13))
+      set noise = raw_xor(noise, raw_shr(noise, 7))
+      set noise = raw_xor(noise, raw_shl(noise, 17))
+      set level = to_real(raw_and(noise, 65535) - 32768) / 32768.0
+    }
+    n = raw_trunc(level * loud * 30000.0)
+    raw_set_byte(waves + i * 2, raw_and(n, 255))
+    raw_set_byte(waves + i * 2 + 1, raw_and(raw_shr(n, 8), 255))
+  }
+}

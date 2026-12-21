@@ -121,3 +121,17 @@ fn os_names(path: whole) -> whole {
   rt_free(room, 65536)
   return got
 }
+
+fn os_make_folder(path: whole) -> whole {
+  return os_with_path(sys_mkdirat(), path, 511, 0)
+}
+
+fn os_move(from: whole, into: whole) -> whole {
+  p = os_path(into)
+  if p < 0 {
+    return p
+  }
+  result = os_with_path(sys_renameat(), from, -100, p)
+  rt_free(p, raw_load(into + 8) + 1)
+  return result
+}

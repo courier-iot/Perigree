@@ -1,0 +1,400 @@
+// The canvas on a computer: a window. This is what Linux and Windows share.
+// x11.peri and user32.peri have the functions whose names start with 'wn_sys':
+//   wn_sys_open(width, height) opens a window, wn_sys_wait(time) waits for
+//   something to happen and passes it on, wn_sys_show(number) shows the picture.
+//
+// More numbers for ui_get and ui_set:
+//   141 waiting messages, 142 first of them, 143 how many, 144 the mouse button
+//   is down, 145 when to show the next picture, 146 the window's width and 147
+//   its height, 148 a window is open, 149 which keys are down, 150 on: the
+//   system's own
+
+// ---- messages ----
+
+fn wn_tell(kind: whole, a: whole, b: whole) {
+  if ui_get(143) < 1000 {
+    p = ui_get(141) + (ui_get(142) + ui_get(143)) mod 1000 * 24
+    raw_store(p, kind)
+    raw_store(p + 8, a)
+    raw_store(p + 16, b)
+    ui_set(143, ui_get(143) + 1)
+  }
+}
+
+// The size a window should start with, in points: like a phone.
+fn os_canvas() {
+  ui_set(141, os_map(24576))
+  ui_set(149, os_map(4096))
+  wn_sys_open(400, 800)
+  ui_set(148, 1)
+}
+
+fn cv_window(width: real, height: real) {
+  wide = raw_trunc(max(100.0, min(10000.0, width)) * cv_scale() + 0.5)
+  high = raw_trunc(max(100.0, min(10000.0, height)) * cv_scale() + 0.5)
+  wn_sys_resize(wide, high)
+  // Drawing can go on once the window has its new size. It may be refused.
+  tries = 0
+  while (ui_get(146) != wide or ui_get(147) != high) and tries < 20 {
+    wn_sys_wait(20)
+    set tries = tries + 1
+  }
+  while ui_get(143) > 0 {
+    cv_message()
+  }
+}
+
+// Pass on the window's size if it changed.
+fn wn_size(wide: whole, high: whole) {
+  if wide > 0 and high > 0 and (wide != ui_get(146) or high != ui_get(147)) {
+    ui_set(146, wide)
+    ui_set(147, high)
+    wn_tell(5, wide, high)
+  }
+}
+
+fn wn_mouse(kind: whole, x: whole, y: whole) {
+  if kind == 1 {
+    ui_set(144, 1)
+  } else if ui_get(144) == 0 {
+    return
+  } else if kind == 3 {
+    ui_set(144, 0)
+  }
+  wn_tell(kind, x, y)
+}
+
+// A key by its number went down or up. Holding one down counts only once.
+fn wn_key(key: whole, name: whole, down: truth) {
+  p = ui_get(149) + raw_and(key, 255)
+  if name == 0 {
+    return
+  }
+  // Only backspace goes on while it is held down.
+  if down and raw_byte(p) != 0 and not rt_text_same(name, raw_addr("backspace")) {
+    return
+  }
+  if down {
+    raw_set_byte(p, 1)
+    if rt_text_same(name, raw_addr("escape")) and ui_get(93) != 0 {
+      wn_tell(10, 0, 0)
+    }
+    wn_tell(12, name, 0)
+  } else {
+    raw_set_byte(p, 0)
+    wn_tell(13, name, 0)
+  }
+}
+
+// A letter was typed, by its number.
+fn wn_type(code: whole) {
+  if code >= 32 and code != 127 {
+    wn_tell(16, code, 0)
+  }
+}
+
+// Positive when turned towards you, which moves a page down.
+fn wn_wheel(steps: real) {
+  wn_tell(14, raw_bits(steps * 60.0), 0)
+}
+
+fn os_next(p: whole, time: whole) -> truth {
+  if ui_get(143) == 0 {
+    wn_sys_wait(0)
+  }
+  while ui_get(143) == 0 {
+    if time == 0 {
+      return false
+    }
+    if os_sound_waits() {
+      wn_sys_wait(5)
+      os_sound_look()
+    } else {
+      wn_sys_wait(time)
+    }
+    if time > 0 and ui_get(143) == 0 {
+      return false
+    }
+  }
+  raw_copy(p, ui_get(141) + ui_get(142) * 24, 24)
+  ui_set(142, (ui_get(142) + 1) mod 1000)
+  ui_set(143, ui_get(143) - 1)
+  return true
+}
+
+// Show the picture, but no more than 60 times a second.
+fn os_present(number: whole) {
+  if os_sound_waits() {
+    os_sound_look()
+  }
+  now = cv_nanoseconds()
+  left = ui_get(145) - now
+  if left > 0 and left < 20000000 {
+    os_sleep(left)
+    ui_set(145, ui_get(145) + 16666667)
+  } else {
+    ui_set(145, now + 16666667)
+  }
+  wn_sys_show(number)
+}
+
+// The program is done, but its window stays until someone closes it.
+fn wn_stay() {
+  rt_flush()
+  while true {
+    if ui_get(68) != 0 {
+      cv_present()
+    }
+    cv_message()
+  }
+}
+
+fn wn_close() {
+  rt_flush()
+  os_exit(0)
+}
+
+// Show a problem in the window, because there may be no terminal to see it in.
+fn os_show_problem(t: whole) {
+  if ui_get(148) == 0 {
+    return
+  }
+  ui_set(148, 0)
+  if ui_get(64) == 0 {
+    return
+  }
+  size = 15.0
+  rt_keep(t)
+  while true {
+    columns = max(10, raw_trunc((cv_width() - 32.0) / cv_text_width(raw_addr("a"), size)))
+    cv_clear(cv_color(10, 14, 28))
+    y = 16.0
+    p = t + 16
+    end = p + raw_load(t + 8)
+    while p < end {
+      q = p
+      count = 0
+      while q < end and raw_byte(q) != 10 and count < columns {
+        set q = q + 1
+        while q < end and raw_and(raw_byte(q), 192) == 128 {
+          set q = q + 1
+        }
+        set count = count + 1
+      }
+      row = rt_text(p, q - p)
+      cv_write(row, 16.0, y, size, cv_color(255, 122, 122))
+      rt_text_free(row)
+      set y = y + 22.0
+      if q < end and raw_byte(q) == 10 {
+        set q = q + 1
+      }
+      set p = q
+    }
+    os_present(0)
+    message = ui_get(75) + 128
+    kind = 0
+    while kind != 5 and kind != 11 {
+      os_next(message, -1)
+      set kind = raw_load(message)
+    }
+    if kind == 5 {
+      cv_resize(raw_load(message + 8), raw_load(message + 16))
+    }
+  }
+}
+
+// ---- what only phones have ----
+
+fn ph_buzz(seconds: real) { }
+
+fn ph_stay_awake(yes: truth) { }
+
+fn ph_close() {
+  wn_close()
+}
+
+fn mu_watched() -> truth {
+  return false
+}
+
+fn mu_check() -> truth {
+  return false
+}
+
+fn mu_allowed() -> truth {
+  return false
+}
+
+// ---- keys by name ----
+
+fn wn_letter(code: whole) -> whole {
+  raw_store(raw_global(13), code)
+  return rt_text(raw_global(13), 1)
+}
+
+// ---- files packed into the program ----
+//
+// How many, then for each: where its name, its contents and their sizes are,
+// counted from the start.
+
+fn wn_packed(name: whole) -> whole {
+  all = raw_packed()
+  for i in 0 to raw_load(all) - 1 {
+    p = all + 8 + i * 32
+    if raw_load(p + 8) == raw_load(name + 8) and rt_same_bytes(all + raw_load(p), name + 16, raw_load(name + 8)) {
+      return p
+    }
+  }
+  return 0
+}
+
+fn cv_load(name: whole) -> whole {
+  known = pc_known(name)
+  if known > 0 {
+    return known
+  }
+  file = wn_packed(name)
+  if file == 0 {
+    return -1004
+  }
+  picture = pn_decode(raw_packed() + raw_load(file + 16), raw_load(file + 24))
+  if picture < 0 {
+    return picture
+  }
+  return pc_add(name, picture)
+}
+
+// A picture that the program saved or that someone chose.
+fn cv_open_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return size
+  }
+  picture = pn_decode(ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  if picture < 0 {
+    return picture
+  }
+  return pc_add(0, picture)
+}
+
+fn cv_typing(yes: truth) { }
+
+// ---- sounds ----
+//
+// os_sound(waves, count, sides, rate) plays numbers of two bytes each. Slot 89
+// is when the last sound will be over.
+
+fn sd_tone(pitch: real, seconds: real, volume: real) {
+  sd_made(1, pitch, pitch, seconds, volume)
+}
+
+fn sd_slide(from: real, until: real, seconds: real, volume: real) {
+  sd_made(1, from, until, seconds, volume)
+}
+
+fn sd_noise(seconds: real, volume: real) {
+  sd_made(2, 0.0, 0.0, seconds, volume)
+}
+
+fn sd_made(kind: whole, from: real, until: real, seconds: real, volume: real) {
+  count = raw_trunc(max(0.0, min(5.0, seconds)) * 44100.0)
+  if count < 100 {
+    return
+  }
+  waves = rt_alloc(count * 2)
+  sd_draw(waves, count, kind, from, until)
+  sd_soften(waves, count, volume)
+  sd_start(waves, count, 1, 44100)
+  rt_free(waves, count * 2)
+}
+
+fn sd_two(p: whole) -> whole {
+  n = raw_byte(p) + raw_byte(p + 1) * 256
+  if n >= 32768 {
+    return n - 65536
+  }
+  return n
+}
+
+fn sd_set_two(p: whole, n: whole) {
+  raw_set_byte(p, raw_and(n, 255))
+  raw_set_byte(p + 1, raw_and(raw_shr(n, 8), 255))
+}
+
+fn sd_soften(waves: whole, count: whole, volume: real) {
+  part = raw_trunc(max(0.0, min(1.0, volume)) * 256.0)
+  for i in 0 to count - 1 {
+    sd_set_two(waves + i * 2, sd_two(waves + i * 2) * part / 256)
+  }
+}
+
+fn sd_start(waves: whole, count: whole, sides: whole, rate: whole) {
+  os_sound(waves, count, sides, rate)
+  over = cv_nanoseconds() + count / sides * 1000000000 / rate + 150000000
+  ui_set(89, max(ui_get(89), over))
+}
+
+// Before the program ends by itself, let its sounds finish.
+fn sd_wait() {
+  while cv_nanoseconds() < ui_get(89) {
+    if os_sound_waits() {
+      os_sound_look()
+    }
+    os_sleep(max(1000000, min(10000000, ui_get(89) - cv_nanoseconds())))
+  }
+}
+
+fn sd_four(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256 + raw_byte(p + 2) * 65536 + raw_byte(p + 3) * 16777216
+}
+
+// Play a WAV file: 8, 16, 24 or 32 bits, one or two sides.
+fn sd_play(name: whole, volume: real) -> whole {
+  file = wn_packed(name)
+  if file == 0 {
+    return -1004
+  }
+  start = raw_packed() + raw_load(file + 16)
+  end = start + raw_load(file + 24)
+  if end - start < 44 or sd_four(start) != 1179011410 or sd_four(start + 8) != 1163280727 {
+    return -1005
+  }
+  p = start + 12
+  sides = 0
+  rate = 0
+  bytes = 0
+  while p + 8 <= end {
+    kind = sd_four(p)
+    size = min(sd_four(p + 4), end - p - 8)
+    if kind == 544501094 and size >= 16 {
+      set sides = sd_two(p + 10)
+      set rate = sd_four(p + 12)
+      set bytes = sd_two(p + 22) / 8
+    } else if kind == 1635017060 {
+      if sides < 1 or sides > 2 or rate < 1000 or rate > 192000 or bytes < 1 or bytes > 4 {
+        return -1005
+      }
+      count = size / bytes / sides * sides
+      if count == 0 {
+        return 0
+      }
+      waves = rt_alloc(count * 2)
+      from = p + 8
+      for i in 0 to count - 1 {
+        if bytes == 1 {
+          sd_set_two(waves + i * 2, (raw_byte(from) - 128) * 256)
+        } else {
+          sd_set_two(waves + i * 2, sd_two(from + bytes - 2))
+        }
+        set from = from + bytes
+      }
+      sd_soften(waves, count, volume)
+      sd_start(waves, count, sides, rate)
+      rt_free(waves, count * 2)
+      return 0
+    }
+    set p = p + 8 + size + raw_and(size, 1)
+  }
+  return -1005
+}

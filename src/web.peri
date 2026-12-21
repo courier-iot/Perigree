@@ -1,0 +1,233 @@
+// The web dock. Every request runs by itself while the program goes on, and we
+// look now and then whether it is done. How that works differs by system:
+// fetch.peri for Android, curl.peri for computers. They have:
+//   os_web_start(r, how, address, headers, content, path) begins a request,
+//   os_web_look(r) says whether it is done, and tidies up if so.
+//
+// Slot 180 has 64 places for requests, 181 how many are running. A request, in
+// 8-byte steps: 0 nothing, 1 running or 2 done, 1 its name, 2 the site's answer
+// as a number, 3 what came back, 4 how much, 5 room for it, 6 what went wrong,
+// 7 the path of the file it goes to, 8 on: the system's own.
+
+fn wb_running() -> truth {
+  return ui_get(181) > 0
+}
+
+fn wb_begin(name: whole, how: whole, address: whole, headers: whole, content: whole, path: whole) -> whole {
+  if ui_get(180) == 0 {
+    ui_set(180, os_map(65536))
+  }
+  r = ui_get(180)
+  while raw_load(r) != 0 {
+    set r = r + 1024
+    if r == ui_get(180) + 65536 {
+      // All places are taken, so wait for one.
+      set r = ui_get(180)
+      while not os_web_look(r) {
+        os_sleep(5000000)
+      }
+      wb_end(r)
+    }
+  }
+  for i in 0 to 127 {
+    raw_store(r + i * 8, 0)
+  }
+  raw_store(r, 1)
+  rt_keep(name)
+  raw_store(r + 8, name)
+  part = 0
+  if path != 0 {
+    // It only gets its real name when all of it is there.
+    rt_keep(path)
+    raw_store(r + 56, path)
+    set part = wb_part(path)
+  }
+  ui_set(181, ui_get(181) + 1)
+  if rt_starts(address, raw_addr("https://")) or rt_starts(address, raw_addr("http://")) {
+    os_web_start(r, how, address, headers, content, part)
+  } else {
+    wb_wrong(r, raw_addr("an address starts with https:// or http://"))
+  }
+  if part != 0 {
+    rt_text_free(part)
+  }
+  return r
+}
+
+// The name of a file that isn't complete yet.
+fn wb_part(path: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(path)
+  rt_put(raw_addr(".part"))
+  return rt_take(mark)
+}
+
+// Note what went wrong. The request is over then.
+fn wb_wrong(r: whole, why: whole) {
+  if raw_load(r + 48) == 0 {
+    rt_keep(why)
+    raw_store(r + 48, why)
+  }
+  raw_store(r, 2)
+}
+
+// More of the answer came in.
+fn wb_room(r: whole, more: whole) -> whole {
+  need = raw_load(r + 32) + more
+  if need > raw_load(r + 40) {
+    room = max(65536, raw_load(r + 40) * 2)
+    while room < need {
+      set room = room * 2
+    }
+    p = os_map(room)
+    if raw_load(r + 40) > 0 {
+      raw_copy(p, raw_load(r + 24), raw_load(r + 32))
+      os_unmap(raw_load(r + 24), raw_load(r + 40))
+    }
+    raw_store(r + 24, p)
+    raw_store(r + 40, room)
+  }
+  return raw_load(r + 24) + raw_load(r + 32)
+}
+
+// What went wrong, as a text of our own, or 0 if all is well.
+fn wb_problem(r: whole) -> whole {
+  path = raw_load(r + 56)
+  if path == 0 {
+    return wb_reason(r)
+  }
+  part = wb_part(path)
+  why = wb_reason(r)
+  if why == 0 {
+    if os_move(part, path) < 0 {
+      set why = raw_addr("the file can't be saved there")
+    }
+  } else {
+    os_remove(part)
+  }
+  rt_text_free(part)
+  return why
+}
+
+fn wb_reason(r: whole) -> whole {
+  why = raw_load(r + 48)
+  if why != 0 {
+    rt_keep(why)
+    return why
+  }
+  code = raw_load(r + 16)
+  came = raw_load(r + 24)
+  size = raw_load(r + 32)
+  readable = rt_is_text(came, came + size)
+  if code >= 200 and code < 300 {
+    if readable or raw_load(r + 56) != 0 {
+      return 0
+    }
+    return raw_addr("what came back isn't text; use web.save for files")
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("the site answered "))
+  rt_put_whole(code)
+  if readable and size > 0 {
+    rt_put(raw_addr(": "))
+    end = min(size, 500)
+    while end < size and raw_and(raw_byte(came + end), 192) == 128 {
+      set end = end - 1
+    }
+    rt_put_bytes(came, end)
+  }
+  return rt_take(mark)
+}
+
+// Let go of a request.
+fn wb_end(r: whole) {
+  if raw_load(r + 40) > 0 {
+    os_unmap(raw_load(r + 24), raw_load(r + 40))
+  }
+  for i in 0 to 1 {
+    t = raw_load(r + 8 + i * 40)
+    if t != 0 {
+      raw_store(t, raw_load(t) - 1)
+      if raw_load(t) == 0 {
+        rt_text_free(t)
+      }
+    }
+  }
+  path = raw_load(r + 56)
+  if path != 0 {
+    raw_store(path, raw_load(path) - 1)
+    if raw_load(path) == 0 {
+      rt_text_free(path)
+    }
+  }
+  raw_store(r, 0)
+  ui_set(181, ui_get(181) - 1)
+}
+
+// Pass on what is done. Says whether there was anything.
+fn wb_look() -> truth {
+  found = false
+  if ui_get(181) > 0 {
+    for i in 0 to 63 {
+      r = ui_get(180) + i * 1024
+      if raw_load(r) != 0 and os_web_look(r) {
+        name = raw_load(r + 8)
+        rt_keep(name)
+        why = wb_problem(r)
+        if why != 0 {
+          cv_emit15(name, why, ui_get(215))
+        } else {
+          size = raw_load(r + 32)
+          if raw_load(r + 56) != 0 {
+            set size = 0
+          }
+          cv_emit14(name, rt_text(raw_load(r + 24), size), ui_get(214))
+        }
+        wb_end(r)
+        set found = true
+      }
+    }
+  }
+  return found
+}
+
+// Without a canvas, keep going until every request is done.
+fn wb_run() {
+  rt_deliver()
+  while ui_get(181) > 0 {
+    if wb_look() {
+      rt_deliver()
+    } else {
+      os_sleep(5000000)
+    }
+  }
+}
+
+fn wb_get(name: whole, address: whole) {
+  wb_begin(name, raw_addr("GET"), address, 0, 0, 0)
+}
+
+fn wb_ask(name: whole, how: whole, address: whole, headers: whole, content: whole) {
+  wb_begin(name, how, address, headers, content, 0)
+}
+
+fn wb_save(name: whole, address: whole, path: whole) {
+  wb_begin(name, raw_addr("GET"), address, 0, 0, path)
+}
+
+// Ask and wait.
+fn wb_read(address: whole) -> whole {
+  r = wb_begin(address, raw_addr("GET"), address, 0, 0, 0)
+  while not os_web_look(r) {
+    os_sleep(3000000)
+  }
+  why = wb_problem(r)
+  if why != 0 {
+    rt_say(why)
+    wb_end(r)
+    return 0
+  }
+  answer = rt_text(raw_load(r + 24), raw_load(r + 32))
+  wb_end(r)
+  return answer
+}

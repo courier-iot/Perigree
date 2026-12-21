@@ -222,28 +222,26 @@ impl Lexer {
                 '{' => {
                     let code_pos = self.pos;
                     let mut code = String::new();
-                    let mut depth = 0;
+                    // What we are inside of: '}' for code, '"' for a text in it.
+                    let mut inside = vec!['}'];
                     loop {
                         let c = self.peek(0);
-                        if c == '"' {
-                            return err_hint(
-                                self.pos,
-                                "text can't be nested inside { }",
-                                "store the inner value in a variable first",
-                            );
-                        }
-                        if c == '\0' || c == '\n' {
+                        if c == '\0' || c == '\n' || inside.len() > 100 {
                             return err_hint(pos, "'{' in text is never closed", "write \\{ for a plain brace");
                         }
-                        if c == '}' {
-                            if depth == 0 {
+                        let in_text = inside.last() == Some(&'"');
+                        if inside.last() == Some(&c) {
+                            inside.pop();
+                            if inside.is_empty() {
                                 self.bump();
                                 break;
                             }
-                            depth -= 1;
-                        }
-                        if c == '{' {
-                            depth += 1;
+                        } else if c == '{' {
+                            inside.push('}');
+                        } else if c == '"' {
+                            inside.push('"');
+                        } else if c == '\\' && in_text && self.peek(1) != '\n' && self.peek(1) != '\0' {
+                            code.push(self.bump());
                         }
                         code.push(self.bump());
                     }

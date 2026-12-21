@@ -1,20 +1,40 @@
 // The canvas dock: drawing with shapes, light and letters, and feeling touch.
 //
 // The program draws on a picture of its own. Once every waiting signal has been
-// handled, it hands the picture to Android's thread and waits until it is on
-// the screen, so nobody ever sees a half-finished one. The numbers used here
-// continue the list in android.peri:
-//   62 the canvas is in use, 63 the program waits for its picture to show,
-//   64 the picture: its dots, width and height, 65 bytes it can hold,
-//   66 the size last told to the program (width, then 67 height),
-//   68 something was drawn, 74 time of the last frame, 75 room for a message, 76 letters,
-//   77 Android said which space is ours, 78 and 79 the picture resting and its room,
-//   80 how bright a glow is at each distance
+// handled, it hands the picture over and waits until it is on the screen, so
+// nobody ever sees a half-finished one. Four functions differ by system; they
+// are in services.peri for Android and window.peri for computers:
+//   os_canvas() opens the canvas, os_present(number) shows the picture,
+//   os_next(p, time) waits for a message, cv_nanoseconds() gives a time.
 //
-// Messages from Android's thread are three numbers: the kind, and two more.
-// 1 touched, 2 moved and 3 released, with a place; 5 the size; 6 it's showing;
-// 7 the app is out of sight, 8 back in sight, 9 back from a question, 10 the
-// back button, 11 please show the picture again. services.peri has the rest of the numbers.
+// The numbers used here continue the list in android.peri:
+//   60 dots per inch, 64 the picture: its dots, width and height, 65 bytes it
+//   can hold, 68 something was drawn, 74 time of the last frame, 75 room for a
+//   message, 76 letters, 78 and 79 the picture resting and its room, 80 how
+//   bright a glow is at each distance, 87 the last picture that was shown,
+//   90 number of the picture to show, 93 the program wants the back button,
+//   94 out of sight, 173 to 176 the part that is drawn on: left, top, right and
+//   bottom, 200 to 215 links of all signals
+//
+// Messages are three numbers: the kind, and two more. 1 touched, 2 moved and
+// 3 released, with a place; 5 the size; 6 it's showing; 7 the app is out of
+// sight, 8 back in sight, 9 back from a question, 10 the back button, 11 please
+// show the picture again, 12 a key went down and 13 came up, with its name,
+// 14 the wheel turned, with how far, 16 a letter was typed, 17 backspace (1) or
+// enter (2) on a phone.
+
+fn ui_get(n: whole) -> whole {
+  return raw_load(raw_global(16640) + n * 8)
+}
+
+fn ui_set(n: whole, value: whole) {
+  raw_store(raw_global(16640) + n * 8, value)
+}
+
+// Numbers from Android are often only 4 bytes long.
+fn ui_low(n: whole) -> whole {
+  return raw_and(n, 4294967295)
+}
 
 // ---- the program's side ----
 
@@ -22,7 +42,7 @@ fn cv_open() {
   ui_set(75, os_map(4096))
   ui_set(80, os_map(4096))
   cv_unpack_letters()
-  os_tell(251)
+  os_canvas()
   while ui_get(64) == 0 {
     cv_message()
   }
@@ -33,39 +53,30 @@ fn cv_scale() -> real {
   return to_real(ui_get(60)) / 160.0
 }
 
-// Wait some milliseconds, or until a message comes if 'listen' is true. Says
-// whether one came.
-fn cv_wait(time: whole, listen: truth) -> truth {
-  p = ui_get(75) + 64
-  raw_store(p, ui_get(31) + 4294967296)
-  raw_store(p + 8, 0)
-  raw_store(p + 16, time * 1000000)
-  count = 0
-  if listen {
-    set count = 1
-  }
-  return raw_syscall(sys_ppoll(), p, count, p + 8, 0, 0, 0) > 0
-}
-
 // Handle the next message, and give its kind. Meanwhile, watch the music.
 fn cv_message() -> whole {
-  while mu_watched() and not cv_wait(200, true) {
-    if mu_check() {
-      return 0
+  p = ui_get(75)
+  got = false
+  while not got {
+    if mu_watched() or wb_running() {
+      set got = os_next(p, 50)
+      if not got and (mu_check() or wb_look()) {
+        return 0
+      }
+    } else {
+      set got = os_next(p, -1)
     }
   }
-  p = ui_get(75)
-  os_get(ui_get(31), p, 24)
   kind = raw_load(p)
   if kind <= 3 {
     x = raw_bits(to_real(raw_load(p + 8)) / cv_scale())
     y = raw_bits(to_real(raw_load(p + 16)) / cv_scale())
     if kind == 1 {
-      cv_emit0(x, y, ui_get(96))
+      cv_emit0(x, y, ui_get(200))
     } else if kind == 2 {
-      cv_emit1(x, y, ui_get(97))
+      cv_emit1(x, y, ui_get(201))
     } else {
-      cv_emit2(x, y, ui_get(98))
+      cv_emit2(x, y, ui_get(202))
     }
   } else if kind == 5 {
     cv_resize(raw_load(p + 8), raw_load(p + 16))
@@ -74,13 +85,13 @@ fn cv_message() -> whole {
   } else if kind == 7 {
     if ui_get(94) == 0 {
       ui_set(94, 1)
-      cv_emit7(ui_get(103))
+      cv_emit7(ui_get(207))
     }
   } else if kind == 8 {
     if ui_get(94) != 0 {
       ui_set(94, 0)
       ui_set(68, 1)
-      cv_emit8(ui_get(104))
+      cv_emit8(ui_get(208))
     }
   } else if kind == 9 {
     if ui_get(91) != 0 {
@@ -89,12 +100,27 @@ fn cv_message() -> whole {
       if mu_allowed() {
         set answer = 1
       }
-      cv_emit6(answer, ui_get(102))
+      cv_emit6(answer, ui_get(206))
     }
   } else if kind == 10 {
-    cv_emit9(ui_get(105))
+    cv_emit9(ui_get(209))
   } else if kind == 11 {
     ui_set(68, 1)
+  } else if kind == 12 {
+    cv_emit10(raw_load(p + 8), ui_get(210))
+  } else if kind == 13 {
+    cv_emit11(raw_load(p + 8), ui_get(211))
+  } else if kind == 14 {
+    cv_emit12(raw_load(p + 8), ui_get(212))
+  } else if kind == 16 {
+    cv_emit13(rt_letter(raw_load(p + 8)), ui_get(213))
+  } else if kind == 17 {
+    name = raw_addr("backspace")
+    if raw_load(p + 8) == 2 {
+      set name = raw_addr("enter")
+    }
+    cv_emit10(name, ui_get(210))
+    cv_emit11(name, ui_get(211))
   }
   return kind
 }
@@ -129,12 +155,13 @@ fn cv_resize(wide: whole, high: whole) {
   }
   ui_set(65, room)
   ui_set(64, picture)
+  cv_everywhere()
   ui_set(68, 1)
-  cv_emit4(raw_bits(cv_width()), raw_bits(cv_height()), ui_get(100))
+  cv_emit4(raw_bits(cv_width()), raw_bits(cv_height()), ui_get(204))
 }
 
 fn cv_linked(n: whole) -> truth {
-  links = ui_get(96 + n)
+  links = ui_get(200 + n)
   if links == 0 {
     return false
   }
@@ -146,19 +173,14 @@ fn cv_present() {
   ui_set(68, 0)
   number = ui_get(90) + 1
   ui_set(90, number)
-  os_tell(252)
+  os_present(number)
   while ui_get(87) != number and ui_get(94) == 0 {
     cv_message()
   }
 }
 
-fn cv_nanoseconds() -> whole {
-  raw_syscall(sys_clock(), 1, raw_global(13), 0, 0, 0, 0)
-  return raw_load(raw_global(13)) * 1000000000 + raw_load(raw_global(14))
-}
-
 fn cv_any_linked() -> truth {
-  for n in 0 to 9 {
+  for n in 0 to 15 {
     if cv_linked(n) {
       return true
     }
@@ -172,6 +194,7 @@ fn cv_run() {
   while true {
     rt_deliver()
     mu_check()
+    wb_look()
     ui_set(93, 0)
     if cv_linked(9) {
       ui_set(93, 1)
@@ -186,7 +209,7 @@ fn cv_run() {
       passed = to_real(now - ui_get(74)) / 1000000000.0
       ui_set(74, now)
       // After a pause, carry on gently instead of jumping ahead.
-      cv_emit3(raw_bits(min(passed, 0.1)), ui_get(99))
+      cv_emit3(raw_bits(min(passed, 0.1)), ui_get(203))
     } else if raw_load(raw_load(raw_global(6))) == 0 {
       if not cv_any_linked() {
         return
@@ -279,6 +302,59 @@ fn cv_line_at(y: whole) -> whole {
 
 // ---- shapes ----
 
+// From now on, only draw in this part.
+fn cv_only(x: real, y: real, width: real, height: real) {
+  picture = ui_get(64)
+  ui_set(173, max(0, min(raw_load(picture + 8), cv_floor(cv_dots(x) + 0.5))))
+  ui_set(174, max(0, min(raw_load(picture + 16), cv_floor(cv_dots(y) + 0.5))))
+  ui_set(175, max(ui_get(173), min(raw_load(picture + 8), cv_floor(cv_dots(x + width) + 0.5))))
+  ui_set(176, max(ui_get(174), min(raw_load(picture + 16), cv_floor(cv_dots(y + height) + 0.5))))
+}
+
+fn cv_everywhere() {
+  picture = ui_get(64)
+  ui_set(173, 0)
+  ui_set(174, 0)
+  ui_set(175, raw_load(picture + 8))
+  ui_set(176, raw_load(picture + 16))
+}
+
+fn cv_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) {
+  much = cv_strength(color)
+  ay = cv_dots(y1)
+  by = cv_dots(y2)
+  cy = cv_dots(y3)
+  low = max(ui_get(174), cv_floor(min(ay, min(by, cy)) + 0.5))
+  high = min(ui_get(176), cv_floor(max(ay, max(by, cy)) + 0.5))
+  for line in low to high - 1 {
+    y = to_real(line) + 0.5
+    a = cv_crossing(cv_dots(x1), ay, cv_dots(x2), by, y)
+    b = cv_crossing(cv_dots(x2), by, cv_dots(x3), cy, y)
+    c = cv_crossing(cv_dots(x3), cy, cv_dots(x1), ay, y)
+    left = min(a, min(b, c))
+    right = -200000.0
+    if a < 200000.0 {
+      set right = a
+    }
+    if b < 200000.0 {
+      set right = max(right, b)
+    }
+    if c < 200000.0 {
+      set right = max(right, c)
+    }
+    cv_soft_row(line, left, right, color, much)
+  }
+  ui_set(68, 1)
+}
+
+// Where a side crosses a row, or 200000 if it doesn't.
+fn cv_crossing(x1: real, y1: real, x2: real, y2: real, y: real) -> real {
+  if y1 <= y and y2 > y or y2 <= y and y1 > y {
+    return x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+  }
+  return 200000.0
+}
+
 fn cv_clear(color: whole) {
   picture = ui_get(64)
   solid = raw_and(color, 16777215) + 4278190080
@@ -287,11 +363,10 @@ fn cv_clear(color: whole) {
 }
 
 fn cv_box(x: real, y: real, width: real, height: real, color: whole) {
-  picture = ui_get(64)
-  left = max(0, cv_floor(cv_dots(x) + 0.5))
-  top = max(0, cv_floor(cv_dots(y) + 0.5))
-  right = min(raw_load(picture + 8), cv_floor(cv_dots(x + width) + 0.5))
-  bottom = min(raw_load(picture + 16), cv_floor(cv_dots(y + height) + 0.5))
+  left = max(ui_get(173), cv_floor(cv_dots(x) + 0.5))
+  top = max(ui_get(174), cv_floor(cv_dots(y) + 0.5))
+  right = min(ui_get(175), cv_floor(cv_dots(x + width) + 0.5))
+  bottom = min(ui_get(176), cv_floor(cv_dots(y + height) + 0.5))
   much = cv_strength(color)
   if left < right {
     for line in top to bottom - 1 {
@@ -303,14 +378,14 @@ fn cv_box(x: real, y: real, width: real, height: real, color: whole) {
 
 // Fill between two places on a row, softening the dots at both ends.
 fn cv_soft_row(line: whole, from: real, until: real, color: whole, much: whole) {
-  wide = raw_load(ui_get(64) + 8)
-  start = max(0, cv_floor(from))
+  wide = ui_get(175)
+  start = max(ui_get(173), cv_floor(from))
   end = min(wide, cv_floor(until) + 1)
   if from >= until or start >= end {
     return
   }
   dots = cv_line_at(line)
-  first = min(end, max(0, cv_floor(from) + 1))
+  first = min(end, max(ui_get(173), cv_floor(from) + 1))
   last = max(first, min(wide, cv_floor(until)))
   if start < first {
     cover = min(until, to_real(start + 1)) - max(from, to_real(start))
@@ -330,7 +405,7 @@ fn cv_round_box(x: real, y: real, width: real, height: real, corner: real, color
   half = min(right - left, to_real(bottom - top)) / 2.0
   round = max(0.0, min(cv_dots(corner), half))
   much = cv_strength(color)
-  for line in max(0, top) to min(raw_load(ui_get(64) + 16), bottom) - 1 {
+  for line in max(ui_get(174), top) to min(ui_get(176), bottom) - 1 {
     middle = to_real(line) + 0.5
     beyond = max(to_real(top) + round - middle, middle - (to_real(bottom) - round))
     inset = 0.0
@@ -353,14 +428,12 @@ fn cv_ring(x: real, y: real, radius: real, thickness: real, color: whole) {
 
 // Everything between two circles around the same middle.
 fn cv_hoop(x: real, y: real, outer: real, inner: real, color: whole) {
-  picture = ui_get(64)
-  wide = raw_load(picture + 8)
   much = cv_strength(color)
   edge = outer + 0.5
   if outer <= 0.0 {
     return
   }
-  for line in max(0, cv_floor(y - edge)) to min(raw_load(picture + 16) - 1, cv_floor(y + edge)) {
+  for line in max(ui_get(174), cv_floor(y - edge)) to min(ui_get(176) - 1, cv_floor(y + edge)) {
     up = to_real(line) + 0.5 - y
     reach = edge * edge - up * up
     if reach <= 0.0 {
@@ -368,8 +441,8 @@ fn cv_hoop(x: real, y: real, outer: real, inner: real, color: whole) {
     }
     dots = cv_line_at(line)
     far = sqrt(reach)
-    left = max(0, cv_floor(x - far))
-    right = min(wide - 1, cv_floor(x + far))
+    left = max(ui_get(173), cv_floor(x - far))
+    right = min(ui_get(175) - 1, cv_floor(x + far))
     // From here to there needs no softening: solid, or the hole of a ring.
     near = 0.0
     if inner < 0.0 {
@@ -414,7 +487,6 @@ fn cv_hoop(x: real, y: real, outer: real, inner: real, color: whole) {
 
 // A line with round ends.
 fn cv_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) {
-  picture = ui_get(64)
   ax = cv_dots(x1)
   ay = cv_dots(y1)
   dx = cv_dots(x2) - ax
@@ -428,7 +500,7 @@ fn cv_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole
   if half <= 0.0 {
     return
   }
-  for line in max(0, cv_floor(low)) to min(raw_load(picture + 16) - 1, cv_floor(high)) {
+  for line in max(ui_get(174), cv_floor(low)) to min(ui_get(176) - 1, cv_floor(high)) {
     down = to_real(line) + 0.5 - ay
     from = min(ax, ax + dx) - edge
     until = max(ax, ax + dx) + edge
@@ -440,7 +512,7 @@ fn cv_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole
       set until = min(until, middle + spread)
     }
     dots = cv_line_at(line)
-    for at in max(0, cv_floor(from)) to min(raw_load(picture + 8) - 1, cv_floor(until)) {
+    for at in max(ui_get(173), cv_floor(from)) to min(ui_get(175) - 1, cv_floor(until)) {
       across = to_real(at) + 0.5 - ax
       along = 0.0
       if long > 0.0 {
@@ -461,7 +533,6 @@ fn cv_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole
 // dots, so the brightness comes from a table, and the distance is kept up to
 // date by adding.
 fn cv_glow(x: real, y: real, radius: real, color: whole) {
-  picture = ui_get(64)
   cx = cv_dots(x)
   cy = cv_dots(y)
   size = cv_dots(radius)
@@ -477,15 +548,15 @@ fn cv_glow(x: real, y: real, radius: real, color: whole) {
   // Distances squared, where 256 times 2 to the 32nd is the edge.
   unit = 1099511627776.0 / (size * size)
   bend = raw_trunc(unit * 2.0)
-  for line in max(0, cv_floor(cy - size)) to min(raw_load(picture + 16) - 1, cv_floor(cy + size)) {
+  for line in max(ui_get(174), cv_floor(cy - size)) to min(ui_get(176) - 1, cv_floor(cy + size)) {
     up = to_real(line) + 0.5 - cy
     reach = size * size - up * up
     if reach <= 0.0 {
       skip
     }
     set reach = sqrt(reach)
-    first = max(0, cv_floor(cx - reach + 0.5))
-    last = min(raw_load(picture + 8), cv_floor(cx + reach + 0.5))
+    first = max(ui_get(173), cv_floor(cx - reach + 0.5))
+    last = min(ui_get(175), cv_floor(cx + reach + 0.5))
     if first < last {
       across = to_real(first) + 0.5 - cx
       away = raw_trunc((across * across + up * up) * unit) + 16777216
@@ -570,9 +641,9 @@ fn cv_letter(picture_number: whole, x: real, y: real, step: real, color: whole) 
   top = cv_floor(y + 0.5)
   wide = max(1, raw_trunc(step + 0.5))
   high = max(1, raw_trunc(step * 13.0 / 6.0 + 0.5))
-  first = max(0, -left)
-  last = min(wide, raw_load(picture + 8) - left) - 1
-  for row in max(0, -top) to min(high, raw_load(picture + 16) - top) - 1 {
+  first = max(0, ui_get(173) - left)
+  last = min(wide, ui_get(175) - left) - 1
+  for row in max(0, ui_get(174) - top) to min(high, ui_get(176) - top) - 1 {
     // Blend the four nearest dots of the original letter, in 256ths.
     down = max(0, (row * 2 + 1) * 6656 / high - 128)
     b = raw_and(down, 255)
@@ -595,51 +666,51 @@ fn cv_letter(picture_number: whole, x: real, y: real, step: real, color: whole) 
   }
 }
 
-// ---- Android's side ----
-
-fn ui_message(kind: whole, a: whole, b: whole) {
-  p = raw_global(16692)
-  raw_store(p, kind)
-  raw_store(p + 8, a)
-  raw_store(p + 16, b)
-  // This never waits: if the program is far behind, a movement gets lost.
-  raw_syscall(sys_write(), ui_get(32), p, 24, 0, 0, 0)
-}
-
-fn ui_tell_size() {
-  wide = ui_get(19) - ui_get(17)
-  high = ui_get(20) - ui_get(18)
-  if ui_get(77) != 0 and wide > 0 and high > 0 and (wide != ui_get(66) or high != ui_get(67)) {
-    ui_set(66, wide)
-    ui_set(67, high)
-    ui_message(5, wide, high)
+fn ui_size(p: whole, end: whole) -> whole {
+  a = raw_byte(p)
+  size = 1
+  if a >= 240 {
+    set size = 4
+  } else if a >= 224 {
+    set size = 3
+  } else if a >= 192 {
+    set size = 2
   }
+  return min(size, end - p)
 }
 
-// Put the program's picture on the screen, with the color of its corner around it.
-fn ui_show_picture() {
-  picture = ui_get(64)
-  if picture != 0 {
-    dots = raw_load(picture)
-    wide = raw_load(picture + 8)
-    left = ui_get(17)
-    top = ui_get(18)
-    across = min(wide, ui_get(23) - left)
-    down = min(raw_load(picture + 16), ui_get(24) - top)
-    paper = raw_four(dots)
-    ui_fill(0, 0, ui_get(23), top, paper)
-    ui_fill(0, top + down, ui_get(23), ui_get(24) - top - down, paper)
-    ui_fill(0, top, left, down, paper)
-    ui_fill(left + across, top, ui_get(23) - left - across, down, paper)
-    for y in 0 to down - 1 {
-      raw_copy(ui_get(21) + ((top + y) * ui_get(22) + left) * 4, dots + y * wide * 4, across * 4)
+fn ui_code(p: whole, size: whole) -> whole {
+  a = raw_byte(p)
+  if size == 1 {
+    return a
+  }
+  code = raw_and(a, raw_shr(127, size))
+  for i in 1 to size - 1 {
+    set code = code * 64 + raw_and(raw_byte(p + i), 63)
+  }
+  return code
+}
+
+// Which picture belongs to a character. The font's last one is for all others.
+fn ui_picture(code: whole) -> whole {
+  font = raw_font()
+  if code >= 32 and code < 127 {
+    return code - 32
+  }
+  low = 0
+  high = raw_four(font) - 1
+  last = high
+  while low <= high {
+    middle = (low + high) / 2
+    found = raw_four(font + 4 + middle * 4)
+    if found == code {
+      return middle
     }
-  } else {
-    ui_fill(0, 0, ui_get(23), ui_get(24), ui_background())
+    if found < code {
+      set low = middle + 1
+    } else {
+      set high = middle - 1
+    }
   }
-  ndk_ANativeWindow_unlockAndPost(ui_get(0))
-  if ui_get(63) != 0 {
-    ui_set(63, 0)
-    ui_message(6, ui_get(90), 0)
-  }
+  return last
 }

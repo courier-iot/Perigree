@@ -12,6 +12,22 @@ const HEADERS: usize = 64 + 3 * 56;
 
 const SECTION_NAMES: &[u8] = b"\0.dynsym\0.dynstr\0.hash\0.rela.dyn\0.text\0.dynamic\0.shstrtab\0";
 
+const KERNEL: &str = "KERNEL32.dll";
+
+/// The DLL that a Windows function is in.
+fn dll_of(function: &str) -> &'static str {
+    match function {
+        "GetDeviceCaps" | "GetStockObject" | "SetDIBitsToDevice" => "GDI32.dll",
+        "AdjustWindowRectEx" | "CreateWindowExW" | "DispatchMessageW" | "GetClientRect" | "GetDC" | "IsIconic"
+        | "IsWindow" | "LoadCursorW" | "MsgWaitForMultipleObjects" | "PeekMessageW" | "RegisterClassExW"
+        | "ReleaseCapture" | "ReleaseDC" | "SetCapture" | "SetProcessDPIAware" | "SetWindowPos"
+        | "TranslateMessage" => "USER32.dll",
+        "ShellExecuteW" => "SHELL32.dll",
+        f if f.starts_with("waveOut") || f.starts_with("time") => "WINMM.dll",
+        _ => KERNEL,
+    }
+}
+
 impl Asm {
     /// Put everything together as a complete Linux program (an ELF file), or
     /// nothing if it needs far jumps.
@@ -58,7 +74,7 @@ impl Asm {
     }
 
     /// Put everything together as a complete Windows program (a PE file).
-    pub fn windows_program(mut self, start: Label, global_bytes: usize, stack_bytes: u64) -> Vec<u8> {
+    pub fn windows_program(mut self, start: Label, global_bytes: usize, stack_bytes: u64, window: bool) -> Vec<u8> {
         self.data.resize(self.data.len().next_multiple_of(16), 0);
         let page = PAGE as usize;
         let code_at = page;
@@ -66,29 +82,43 @@ impl Asm {
         let data_size = self.data.len() + global_bytes;
         let imports_at = (data_at + data_size).next_multiple_of(page);
 
-        // The imports: which DLL, then two copies of a table of names. Windows
-        // replaces the second copy with the functions' addresses.
-        let table = (self.imports.len() + 1) * 8;
-        let names_at = imports_at + 40 + table * 2;
+        // The imports: a list of DLLs, then two copies of a table of names, with
+        // a gap after each DLL's. Windows replaces the second copy with the
+        // functions' addresses.
+        let dlls: Vec<&str> = [KERNEL, "USER32.dll", "GDI32.dll", "WINMM.dll", "SHELL32.dll"]
+            .into_iter()
+            .filter(|d| self.imports.iter().any(|i| dll_of(i) == *d))
+            .collect();
+        let table = (self.imports.len() + dlls.len()) * 8;
+        let first_at = imports_at + (dlls.len() + 1) * 20;
+        let names_at = first_at + table * 2;
         let mut names: Vec<u8> = vec![];
         let mut entries: Vec<u8> = vec![];
-        for name in &self.imports {
-            entries.extend(((names_at + names.len()) as u64).to_le_bytes());
-            names.extend([0, 0]);
-            names.extend(name.as_bytes());
+        let mut imports: Vec<u8> = vec![];
+        let mut places = vec![0; self.imports.len()];
+        for dll in &dlls {
+            let start = entries.len();
+            for (n, name) in self.imports.iter().enumerate().filter(|i| dll_of(i.1) == *dll) {
+                places[n] = entries.len() / 8;
+                entries.extend(((names_at + names.len()) as u64).to_le_bytes());
+                names.extend([0, 0]);
+                names.extend(name.as_bytes());
+                names.resize((names.len() + 1).next_multiple_of(2), 0);
+            }
+            entries.extend([0; 8]);
+            for n in [first_at + start, 0, 0, names_at + names.len(), first_at + table + start] {
+                imports.extend((n as u32).to_le_bytes());
+            }
+            names.extend(dll.as_bytes());
             names.resize((names.len() + 1).next_multiple_of(2), 0);
         }
-        entries.extend([0; 8]);
-        let dll = names_at + names.len();
-        names.extend(b"KERNEL32.dll\0");
-        let mut imports: Vec<u8> = vec![];
-        for n in [imports_at + 40, 0, 0, dll, imports_at + 40 + table, 0, 0, 0, 0, 0] {
-            imports.extend((n as u32).to_le_bytes());
-        }
+        let list = imports.len() + 20;
+        imports.resize(list, 0);
         imports.extend(&entries);
         imports.extend(&entries);
         imports.extend(&names);
-        assert!(self.connect(code_at, data_at, imports_at + 40 + table), "these always reach");
+        self.move_imports(&places);
+        assert!(self.connect(code_at, data_at, first_at + table), "these always reach");
 
         const BLOCK: usize = 512;
         let in_blocks = |n: usize| n.next_multiple_of(BLOCK);
@@ -117,7 +147,8 @@ impl Asm {
         for n in [0, end, BLOCK, 0] {
             f.extend((n as u32).to_le_bytes());
         }
-        f.extend(3u16.to_le_bytes()); // a console program
+        // A program with a window doesn't get a console as well.
+        f.extend(if window { 2u16 } else { 3 }.to_le_bytes());
         f.extend(0x8100u16.to_le_bytes()); // data is never code
         for n in [stack_bytes, 0x10000, 0x100000, 0x1000] {
             f.extend(n.to_le_bytes());
@@ -127,8 +158,8 @@ impl Asm {
         for n in 0..16 {
             // The second entry says where the imports are, the thirteenth their addresses.
             let (at, size) = match n {
-                1 => (imports_at, 40),
-                12 => (imports_at + 40 + table, table),
+                1 => (imports_at, list),
+                12 => (first_at + table, table),
                 _ => (0, 0),
             };
             f.extend((at as u32).to_le_bytes());

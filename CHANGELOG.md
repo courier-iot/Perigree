@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.12.0
+
+**Added**
+- The `web` dock: `get`, `ask`, `save` and `read`, on Linux, Windows and Android
+- `to_json(value)` and `read Shape from text`, to save and load shapes, lists and tables
+- `read_json` and `json_text` and others, for data from websites
+- `fail` in your own functions, which `else` can catch
+- Typing on the canvas, with a keyboard on phones: `canvas.typing` and `canvas.typed`
+- `canvas.triangle`, `canvas.only`, `canvas.everywhere`, `canvas.open` and `canvas.forget`
+- Text tools: `part`, `find`, `starts`, `ends`, `replace`, `trim`, `upper`, `lower`, `code`, `letter`, and `has` for text
+- `sort`, `floor`, `power` and `angle`
+- Dates: `date_of`, `time_of`, `read_time` and `clock.local`
+- `files.make_folder`, `files.move` and `phone.open`
+- `examples/release_radar.peri`, which shows the newest releases of GitHub projects
+
+**Removed**
+- Nothing
+
+**Changed**
+- Holding down backspace on a computer sends `canvas.pressed` again and again
+- `part`, `find`, `sort`, `trim`, `starts`, `ends`, `code`, `letter` and `to_json` are now built in, so functions can't have those names
+
+## v0.11.0
+
+**Added**
+- The canvas works in a window on Linux and Windows, from the same file as on phones
+- Keyboard and mouse wheel signals, and `canvas.window` to choose a size
+- Sound on Linux and Windows
+- Tables: `["Ana" to 31]`, with `has`, `keys` and `remove`
+- `else` after something that can fail, with another value or steps
+- `use "other.peri"` for programs in several files
+- `examples/word_count.peri`
+
+**Removed**
+- The rule that text couldn't be used inside `{ }` in text
+
+**Changed**
+- `perigee run` also runs programs that draw or make sounds
+- Star Catch can be played with the arrow keys
+- Pictures drawn at their own size are exact
+- `has` and `keys` are now built in, so functions can't have those names
+- Problems as JSON say which file they are in
+
 ## v0.10.0
 
 **Added**

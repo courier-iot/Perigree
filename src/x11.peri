@@ -1,0 +1,840 @@
+// Windows and sounds on Linux, by talking to the programs that handle them.
+//
+// The screen belongs to an X server, or to Wayland, which has one inside. We
+// send it requests through a socket and it sends back events, 32 bytes each.
+// Sounds go to PulseAudio, or to PipeWire, which understands the same things.
+//
+// Numbers for ui_get and ui_set, continuing from window.peri:
+//   150 the X socket, 151 room for requests, 152 bytes in it, 153 room for
+//   what comes in, 154 bytes in it, 155 bytes of those used up, 156 our window,
+//   157 how to draw, 158 room for dots, 159 its size, 160 blue comes first,
+//   161 the message for closing, 162 names of keys, 163 the first key,
+//   164 how many names each has, 187 how many keys there are, 165 what the screen's dots look like,
+//   166 the sound socket, 167 its next request, 168 streams,
+//   170 the picture being sent, 171 room for sound messages, 172 how many
+//   sounds are waiting to be sent
+
+fn cv_nanoseconds() -> whole {
+  raw_syscall(sys_clock(), 1, raw_global(13), 0, 0, 0, 0)
+  return raw_load(raw_global(13)) * 1000000000 + raw_load(raw_global(14))
+}
+
+// Connect to a program by the name of its socket. Below 0 if that fails. In
+// front of the name goes the kind of address, 2 bytes. A name that starts with
+// a zero byte isn't a file.
+fn os_connect(address: whole, size: whole) -> whole {
+  raw_set_byte(address, 1)
+  raw_set_byte(address + 1, 0)
+  socket = raw_syscall(sys_socket(), 1, 524289, 0, 0, 0, 0)
+  if socket < 0 {
+    return socket
+  }
+  if raw_syscall(sys_connect(), socket, address, size + 2, 0, 0, 0) < 0 {
+    os_close(socket)
+    return -1
+  }
+  return socket
+}
+
+fn os_get_all(socket: whole, p: whole, count: whole) -> truth {
+  done = 0
+  while done < count {
+    n = os_get(socket, p + done, count - done)
+    if n <= 0 {
+      return false
+    }
+    set done = done + n
+  }
+  return true
+}
+
+// ---- requests to the X server ----
+
+fn x_two(n: whole) {
+  p = ui_get(151) + ui_get(152)
+  raw_set_byte(p, raw_and(n, 255))
+  raw_set_byte(p + 1, raw_and(raw_shr(n, 8), 255))
+  ui_set(152, ui_get(152) + 2)
+}
+
+fn x_four(n: whole) {
+  raw_set_four(ui_get(151) + ui_get(152), n)
+  ui_set(152, ui_get(152) + 4)
+}
+
+// Some bytes, filled up to a multiple of 4.
+fn x_bytes(p: whole, count: whole) {
+  raw_copy(ui_get(151) + ui_get(152), p, count)
+  size = (count + 3) / 4 * 4
+  for i in count to size - 1 {
+    raw_set_byte(ui_get(151) + ui_get(152) + i, 0)
+  }
+  ui_set(152, ui_get(152) + size)
+}
+
+// The start of a request: what, a small extra number, and how many times 4 bytes.
+fn x_begin(what: whole, extra: whole, size: whole) {
+  x_two(what + extra * 256)
+  x_two(size)
+}
+
+fn x_flush() {
+  if not os_put_all(ui_get(150), ui_get(151), ui_get(152)) {
+    // The screen is gone.
+    wn_close()
+  }
+  ui_set(152, 0)
+}
+
+// The next thing the server sent, or 0 if there is nothing yet.
+fn x_next() -> whole {
+  p = ui_get(153) + ui_get(155)
+  have = ui_get(154) - ui_get(155)
+  if have < 32 {
+    return 0
+  }
+  size = 32
+  if raw_byte(p) == 1 or raw_and(raw_byte(p), 127) == 35 {
+    set size = 32 + raw_four(p + 4) * 4
+  }
+  if have < size {
+    return 0
+  }
+  ui_set(155, ui_get(155) + size)
+  return p
+}
+
+// Read what has come in, waiting some milliseconds if there is nothing.
+fn x_read(time: whole) -> truth {
+  if not os_ready(ui_get(150), time) {
+    return false
+  }
+  if ui_get(155) > 0 {
+    left = ui_get(154) - ui_get(155)
+    for i in 0 to left - 1 {
+      raw_set_byte(ui_get(153) + i, raw_byte(ui_get(153) + ui_get(155) + i))
+    }
+    ui_set(154, left)
+    ui_set(155, 0)
+  }
+  got = os_get(ui_get(150), ui_get(153) + ui_get(154), 1048576 - ui_get(154))
+  if got <= 0 {
+    wn_close()
+  }
+  ui_set(154, ui_get(154) + got)
+  return true
+}
+
+// Wait for an answer. Only used at the start, when nothing else matters.
+fn x_answer() -> whole {
+  x_flush()
+  while true {
+    p = x_next()
+    if p == 0 {
+      x_read(-1)
+    } else if raw_byte(p) < 2 {
+      return p
+    }
+  }
+  return 0
+}
+
+// The server's number for a name.
+fn x_atom(name: whole) -> whole {
+  length = raw_load(name + 8)
+  x_begin(16, 0, 2 + (length + 3) / 4)
+  x_two(length)
+  x_two(0)
+  x_bytes(name + 16, length)
+  return raw_four(x_answer() + 8)
+}
+
+fn x_property(name: whole, kind: whole, unit: whole, p: whole, count: whole) {
+  x_begin(18, 0, 6 + (count * unit / 8 + 3) / 4)
+  x_four(ui_get(156))
+  x_four(name)
+  x_four(kind)
+  x_four(unit)
+  x_four(count)
+  x_bytes(p, count * unit / 8)
+}
+
+// ---- connecting ----
+
+fn x_no_window(why: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: I can't open a window: "))
+  rt_put(why)
+  rt_put_byte(10)
+  rt_stop_with(rt_take(mark))
+}
+
+// Say hello, with a password if there is one. Gives whether we were let in.
+fn x_hello(name: whole, number: whole, digits: whole, word: whole, word_size: whole, secret: whole, secret_size: whole) -> truth {
+  // Newer servers listen at a name that isn't a file, older ones at a file.
+  at = ui_get(153)
+  socket = -1
+  for try in 0 to 1 {
+    if socket < 0 {
+      raw_set_byte(at + 2, 0)
+      end = os_join_text(at + 2 + try, raw_addr("/tmp/.X11-unix/X"))
+      raw_copy(end, number, digits)
+      raw_set_byte(end + digits, 0)
+      set socket = os_connect(at, end + digits - at - 2 + 1 - try)
+      if try == 1 and socket < 0 {
+        return false
+      }
+    }
+  }
+  ui_set(150, socket)
+  ui_set(152, 0)
+  x_two(108)
+  x_two(11)
+  x_two(0)
+  x_two(word_size)
+  x_two(secret_size)
+  x_two(0)
+  x_bytes(word, word_size)
+  x_bytes(secret, secret_size)
+  if not os_put_all(socket, ui_get(151), ui_get(152)) or not os_get_all(socket, at, 8) {
+    os_close(socket)
+    return false
+  }
+  ui_set(152, 0)
+  size = (raw_byte(at + 6) + raw_byte(at + 7) * 256) * 4
+  if not os_get_all(socket, at + 8, size) or raw_byte(at) != 1 {
+    os_close(socket)
+    return false
+  }
+  return true
+}
+
+fn x_big_two(p: whole) -> whole {
+  return raw_byte(p) * 256 + raw_byte(p + 1)
+}
+
+fn x_connect() {
+  screen = os_setting(raw_addr("DISPLAY="))
+  if screen == 0 {
+    x_no_window(raw_addr("there is no screen (DISPLAY isn't set)"))
+  }
+  number = screen
+  while raw_byte(number) != 0 and raw_byte(number) != 58 {
+    set number = number + 1
+  }
+  if raw_byte(number) == 58 {
+    set number = number + 1
+  }
+  digits = 0
+  while raw_byte(number + digits) >= 48 and raw_byte(number + digits) <= 57 {
+    set digits = digits + 1
+  }
+  // The passwords are in a file, each with the screen it is for.
+  secrets = os_map(1048576)
+  path = secrets + 1044480
+  known = os_setting(raw_addr("XAUTHORITY="))
+  if known != 0 {
+    os_join(path, known)
+  } else {
+    home = os_setting(raw_addr("HOME="))
+    if home != 0 {
+      os_join_text(os_join(path, home), raw_addr("/.Xauthority"))
+    }
+  }
+  end = secrets + os_slurp(path, secrets, 1040000)
+  p = secrets
+  while p + 10 < end {
+    // The kind of place, then four texts: its name, the screen, what kind of
+    // password, and the password. Each has its size in front.
+    a = p + 4 + x_big_two(p + 2)
+    b = a + 2 + x_big_two(a)
+    c = b + 2 + x_big_two(b)
+    set p = c + 2 + x_big_two(c)
+    same = x_big_two(a) == digits and rt_same_bytes(a + 2, number, digits)
+    if p <= end and (same or x_big_two(a) == 0) {
+      if x_hello(screen, number, digits, b + 2, x_big_two(b), c + 2, x_big_two(c)) {
+        os_unmap(secrets, 1048576)
+        return
+      }
+    }
+  }
+  if not x_hello(screen, number, digits, secrets, 0, secrets, 0) {
+    x_no_window(raw_addr("the screen didn't let me in"))
+  }
+  os_unmap(secrets, 1048576)
+}
+
+// ---- the window ----
+
+fn wn_sys_open(width: whole, height: whole) {
+  ui_set(151, os_map(1048576))
+  ui_set(153, os_map(1048576 + 4096))
+  x_connect()
+  at = ui_get(153)
+  first = raw_four(at + 12)
+  firm = raw_byte(at + 24) + raw_byte(at + 25) * 256
+  ui_set(163, raw_byte(at + 34))
+  last_key = raw_byte(at + 35)
+  screen = at + 40 + (firm + 3) / 4 * 4 + raw_byte(at + 29) * 8
+  root = raw_four(screen)
+  high = raw_byte(screen + 22) + raw_byte(screen + 23) * 256
+  look = raw_four(screen + 32)
+  ui_set(165, raw_byte(screen + 38))
+  if ui_get(165) != 24 and ui_get(165) != 32 {
+    x_no_window(raw_addr("the screen doesn't show 16 million colors"))
+  }
+  // Find out in which order this screen wants red, green and blue.
+  p = screen + 40
+  for i in 1 to raw_byte(screen + 39) {
+    looks = raw_byte(p + 2) + raw_byte(p + 3) * 256
+    for n in 0 to looks - 1 {
+      q = p + 8 + n * 24
+      if raw_four(q) == look and raw_four(q + 8) == 16711680 {
+        ui_set(160, 1)
+      }
+    }
+    set p = p + 8 + looks * 24
+  }
+  ui_set(156, first)
+  ui_set(157, first + 1)
+
+  // How large things are on this screen: 96 dots per inch unless it says so.
+  x_begin(20, 0, 6)
+  x_four(root)
+  x_four(23)
+  x_four(31)
+  x_four(0)
+  x_four(65536)
+  answer = x_answer()
+  dots = 96
+  if raw_byte(answer) == 1 {
+    about = answer + 32
+    size = raw_four(answer + 16)
+    want = raw_addr("Xft.dpi:")
+    for i in 0 to size - 10 {
+      if rt_same_bytes(about + i, want + 16, 8) {
+        n = 0
+        for k in i + 8 to min(size, i + 16) - 1 {
+          digit = raw_byte(about + k) - 48
+          if digit >= 0 and digit <= 9 and n < 1000 {
+            set n = n * 10 + digit
+          } else if n > 0 {
+            stop
+          }
+        }
+        if n >= 48 and n <= 960 {
+          set dots = n
+        }
+      }
+    }
+  }
+  ui_set(60, dots * 160 / 96)
+  wide = width * dots / 96
+  tall = min(height * dots / 96, high * 85 / 100)
+
+  x_begin(1, 0, 11)
+  x_four(ui_get(156))
+  x_four(root)
+  x_four(0)
+  x_two(wide)
+  x_two(tall)
+  x_two(0)
+  x_two(1)
+  x_four(0)
+  // What follows: black behind it, keep the top left corner, and what to tell us:
+  // keys, the mouse, its movement, uncovering, and changes to the window.
+  x_four(2066)
+  x_four(0)
+  x_four(1)
+  x_four(163919)
+  x_begin(55, 0, 4)
+  x_four(ui_get(157))
+  x_four(ui_get(156))
+  x_four(0)
+
+  title = raw_title()
+  utf8 = x_atom(raw_addr("UTF8_STRING"))
+  x_property(39, 31, 8, title + 16, raw_load(title + 8))
+  x_property(x_atom(raw_addr("_NET_WM_NAME")), utf8, 8, title + 16, raw_load(title + 8))
+  ui_set(161, x_atom(raw_addr("WM_DELETE_WINDOW")))
+  protocols = x_atom(raw_addr("WM_PROTOCOLS"))
+  raw_set_four(raw_global(201), ui_get(161))
+  x_property(protocols, 4, 32, raw_global(201), 1)
+
+  // What is on each key.
+  ui_set(187, last_key - ui_get(163) + 1)
+  ui_set(162, os_map(ui_get(187) * 1024 + 4096))
+  x_ask_keys()
+  x_keep_keys(x_answer())
+
+  x_begin(8, 0, 2)
+  x_four(ui_get(156))
+  x_flush()
+  wn_size(wide, tall)
+}
+
+fn x_ask_keys() {
+  x_begin(101, 0, 2)
+  x_two(ui_get(163) + ui_get(187) * 256)
+  x_two(0)
+}
+
+fn x_keep_keys(answer: whole) {
+  ui_set(164, raw_byte(answer + 1))
+  raw_copy(ui_get(162), answer + 32, min(ui_get(187) * 256, raw_four(answer + 4)) * 4)
+}
+
+fn wn_sys_resize(wide: whole, high: whole) {
+  x_begin(12, 0, 5)
+  x_four(ui_get(156))
+  x_four(12)
+  x_four(wide)
+  x_four(high)
+  x_flush()
+}
+
+// The name of a key, or 0 for one that has none here.
+fn x_key_name(key: whole) -> whole {
+  code = raw_four(ui_get(162) + (key - ui_get(163)) * ui_get(164) * 4)
+  if code > 32 and code < 127 {
+    if code >= 65 and code <= 90 {
+      return wn_letter(code + 32)
+    }
+    return wn_letter(code)
+  }
+  if code == 32 {
+    return raw_addr("space")
+  }
+  if code == 65361 {
+    return raw_addr("left")
+  }
+  if code == 65362 {
+    return raw_addr("up")
+  }
+  if code == 65363 {
+    return raw_addr("right")
+  }
+  if code == 65364 {
+    return raw_addr("down")
+  }
+  if code == 65293 or code == 65421 {
+    return raw_addr("enter")
+  }
+  if code == 65307 {
+    return raw_addr("escape")
+  }
+  if code == 65288 {
+    return raw_addr("backspace")
+  }
+  if code == 65289 {
+    return raw_addr("tab")
+  }
+  if code == 65505 or code == 65506 {
+    return raw_addr("shift")
+  }
+  if code == 65507 or code == 65508 {
+    return raw_addr("control")
+  }
+  return 0
+}
+
+// The letter that a key press types, or 0.
+fn x_typed(p: whole) -> whole {
+  held = raw_byte(p + 28)
+  each = ui_get(164)
+  names = ui_get(162) + (raw_byte(p + 1) - ui_get(163)) * each * 4
+  if raw_and(held, 4) != 0 {
+    return 0
+  }
+  n = raw_and(held, 1)
+  if raw_and(held, 128) != 0 and each > 5 {
+    // The right Alt key gives a third letter on many keyboards.
+    set n = n + 4
+  }
+  code = raw_four(names + n * 4)
+  if code == 0 {
+    set code = raw_four(names + n mod 2 * 4)
+  }
+  if code == 0 {
+    set code = raw_four(names)
+  }
+  if code >= 65456 and code <= 65465 {
+    set code = code - 65408
+  }
+  if code == 8364 {
+    return code
+  }
+  if code >= 16777216 {
+    set code = code - 16777216
+  } else if code >= 256 {
+    return 0
+  }
+  // Caps lock turns letters around.
+  if raw_and(held, 2) != 0 {
+    if code >= 97 and code <= 122 or code >= 224 and code <= 254 and code != 247 {
+      return code - 32
+    }
+    if code >= 65 and code <= 90 or code >= 192 and code <= 222 and code != 215 {
+      return code + 32
+    }
+  }
+  return code
+}
+
+fn x_place(p: whole) -> whole {
+  n = raw_byte(p) + raw_byte(p + 1) * 256
+  if n >= 32768 {
+    return n - 65536
+  }
+  return n
+}
+
+fn wn_sys_wait(time: whole) {
+  p = x_next()
+  if p == 0 {
+    if not x_read(time) {
+      return
+    }
+    set p = x_next()
+  }
+  while p != 0 {
+    kind = raw_and(raw_byte(p), 127)
+    detail = raw_byte(p + 1)
+    if kind == 1 and raw_four(p + 4) > 0 {
+      x_keep_keys(p)
+    } else if kind == 34 {
+      // The keyboard's layout changed.
+      x_ask_keys()
+      x_flush()
+    } else if kind == 1 {
+      // The answer that says our picture has arrived.
+      wn_tell(6, ui_get(170), 0)
+    } else if kind == 2 {
+      wn_key(detail, x_key_name(detail), true)
+      wn_type(x_typed(p))
+    } else if kind == 3 {
+      // While a key is held down, the server lets go and presses again.
+      again = p + 32
+      if again + 32 > ui_get(153) + ui_get(154) {
+        used = ui_get(155)
+        if used == ui_get(154) {
+          // Keep this one, so that the next can be compared with it.
+          ui_set(155, used - 32)
+          if x_read(1) {
+            set again = ui_get(153) + 32
+            ui_set(155, 32)
+          } else {
+            ui_set(155, used)
+          }
+        }
+      }
+      held = again + 32 <= ui_get(153) + ui_get(154) and raw_and(raw_byte(again), 127) == 2 and raw_byte(again + 1) == detail
+      if held and raw_four(again + 4) == raw_four(again - 28) {
+        ui_set(155, ui_get(155) + 32)
+        wn_key(detail, x_key_name(detail), true)
+        wn_type(x_typed(again))
+      } else {
+        wn_key(detail, x_key_name(detail), false)
+      }
+    } else if kind == 4 and (detail == 4 or detail == 5) {
+      wn_wheel(to_real(detail * 2 - 9))
+    } else if (kind == 4 or kind == 5) and detail == 1 {
+      wn_mouse(kind * 2 - 7, x_place(p + 24), x_place(p + 26))
+    } else if kind == 6 {
+      wn_mouse(2, x_place(p + 24), x_place(p + 26))
+    } else if kind == 12 {
+      wn_tell(11, 0, 0)
+    } else if kind == 18 {
+      wn_tell(7, 0, 0)
+    } else if kind == 19 {
+      wn_tell(8, 0, 0)
+    } else if kind == 22 {
+      wn_size(x_place(p + 20), x_place(p + 22))
+    } else if kind == 33 and raw_four(p + 12) == ui_get(161) {
+      wn_close()
+    }
+    set p = x_next()
+  }
+}
+
+// Send the picture in strips, then ask something, so that the answer tells us
+// when the server is done with it.
+fn wn_sys_show(number: whole) {
+  picture = ui_get(64)
+  dots = raw_load(picture)
+  wide = raw_load(picture + 8)
+  high = raw_load(picture + 16)
+  most = max(1, 240000 / (wide * 4))
+  y = 0
+  while y < high {
+    rows = min(most, high - y)
+    x_begin(72, 2, 6 + rows * wide)
+    x_four(ui_get(156))
+    x_four(ui_get(157))
+    x_two(wide)
+    x_two(rows)
+    x_two(0)
+    x_two(y)
+    x_four(ui_get(165) * 256)
+    p = dots + y * wide * 4
+    q = ui_get(151) + ui_get(152)
+    end = p + rows * wide * 4
+    if ui_get(160) == 0 {
+      raw_copy(q, p, end - p)
+    } else {
+      while p < end {
+        n = raw_four(p)
+        raw_set_four(q, raw_and(n, 65280) + raw_and(raw_shr(n, 16), 255) + raw_shl(raw_and(n, 255), 16))
+        set p = p + 4
+        set q = q + 4
+      }
+    }
+    ui_set(152, ui_get(152) + rows * wide * 4)
+    x_flush()
+    set y = y + rows
+  }
+  ui_set(170, number)
+  x_begin(43, 0, 1)
+  x_flush()
+}
+
+// ---- sounds ----
+//
+// Every message has 20 bytes in front: its size, which stream it belongs to
+// (all ones for a request) and three numbers we don't need. The values in a
+// request each have a letter in front that says what kind they are.
+
+fn pa_big(p: whole, n: whole) {
+  raw_set_byte(p, raw_and(raw_shr(n, 24), 255))
+  raw_set_byte(p + 1, raw_and(raw_shr(n, 16), 255))
+  raw_set_byte(p + 2, raw_and(raw_shr(n, 8), 255))
+  raw_set_byte(p + 3, raw_and(n, 255))
+}
+
+fn pa_number(p: whole, n: whole) -> whole {
+  raw_set_byte(p, 76)
+  pa_big(p + 1, n)
+  return p + 5
+}
+
+fn pa_text(p: whole, t: whole) -> whole {
+  raw_set_byte(p, 116)
+  return os_join_text(p + 1, t) + 1
+}
+
+fn pa_message(size: whole, stream: whole, p: whole) -> truth {
+  front = raw_global(210)
+  pa_big(front, size)
+  pa_big(front + 4, stream)
+  for i in 8 to 19 {
+    raw_set_byte(front + i, 0)
+  }
+  return os_put_all(ui_get(166), front, 20) and os_put_all(ui_get(166), p, size)
+}
+
+fn pa_hang_up() {
+  os_close(ui_get(166))
+  ui_set(166, -1)
+}
+
+// Read one message into the room. Says whether that went well.
+fn pa_read(room: whole) -> truth {
+  if os_get_all(ui_get(166), room, 20) {
+    size = pn_big(room)
+    if size <= 60000 and os_get_all(ui_get(166), room + 20, size) {
+      return true
+    }
+  }
+  pa_hang_up()
+  return false
+}
+
+// Send a request and wait for its answer. Only used while connecting.
+fn pa_ask(room: whole, end: whole) -> truth {
+  if not pa_message(end - room, 4294967295, room) {
+    pa_hang_up()
+    return false
+  }
+  while os_ready(ui_get(166), 2000) and pa_read(room) {
+    if pn_big(room + 21) <= 2 and pn_big(room + 26) == ui_get(167) {
+      return pn_big(room + 21) == 2
+    }
+  }
+  if ui_get(166) >= 0 {
+    pa_hang_up()
+  }
+  return false
+}
+
+fn pa_begin(room: whole, what: whole) -> whole {
+  ui_set(167, ui_get(167) + 1)
+  return pa_number(pa_number(room, what), ui_get(167))
+}
+
+fn pa_connect(room: whole) {
+  ui_set(166, -1)
+  end = room + 2
+  known = os_setting(raw_addr("PULSE_SERVER=unix:"))
+  if known != 0 {
+    set end = os_join(end, known)
+  } else {
+    folder = os_setting(raw_addr("XDG_RUNTIME_DIR="))
+    if folder == 0 {
+      return
+    }
+    set end = os_join_text(os_join(end, folder), raw_addr("/pulse/native"))
+  }
+  if end - room > 109 {
+    return
+  }
+  socket = os_connect(room, end - room - 1)
+  if socket < 0 {
+    return
+  }
+  ui_set(166, socket)
+  ui_set(168, os_map(4096))
+  // Our password is in a file, but we are often let in without it.
+  secret = room + 8192
+  for i in 0 to 255 {
+    raw_set_byte(secret + i, 0)
+  }
+  home = os_setting(raw_addr("HOME="))
+  if home != 0 {
+    os_join_text(os_join(room, home), raw_addr("/.config/pulse/cookie"))
+    os_slurp(room, secret, 256)
+  }
+  p = pa_number(pa_begin(room, 8), 12)
+  raw_set_byte(p, 120)
+  pa_big(p + 1, 256)
+  raw_copy(p + 5, secret, 256)
+  if pa_ask(room, p + 261) {
+    pa_ask(room, pa_text(pa_begin(room, 9), raw_title()))
+  } else if ui_get(166) >= 0 {
+    pa_hang_up()
+  }
+}
+
+// Every sound gets a stream of its own, so they can overlap. The oldest of 12
+// makes room for a new one. For each: its stream plus 1, the request we made
+// for it, and the sound that waits for the answer, with its size.
+fn os_sound(waves: whole, count: whole, sides: whole, rate: whole) {
+  if ui_get(171) == 0 {
+    ui_set(171, os_map(65536))
+  }
+  if ui_get(166) == 0 {
+    pa_connect(ui_get(171))
+  }
+  if ui_get(166) > 0 {
+    pa_play(ui_get(171), waves, count * 2, sides, rate)
+  }
+}
+
+fn pa_forget(place: whole) {
+  if raw_load(place + 16) != 0 {
+    rt_free(raw_load(place + 16), raw_load(place + 24))
+    raw_store(place + 16, 0)
+    ui_set(172, ui_get(172) - 1)
+  }
+  raw_store(place + 8, 0)
+}
+
+// Whether a sound is still waiting to be sent.
+fn os_sound_waits() -> truth {
+  return ui_get(172) > 0 and ui_get(166) > 0
+}
+
+// See what came in, and send the sounds whose streams are ready.
+fn os_sound_look() {
+  room = ui_get(171)
+  while ui_get(166) > 0 and os_ready(ui_get(166), 0) {
+    if not pa_read(room) {
+      return
+    }
+    what = pn_big(room + 21)
+    if pn_big(room + 4) == 4294967295 and (what == 0 or what == 2) {
+      for i in 0 to 11 {
+        place = ui_get(168) + 8 + i * 32
+        if raw_load(place + 16) != 0 and raw_load(place + 8) == pn_big(room + 26) {
+          if what == 2 {
+            raw_store(place, pn_big(room + 31) + 1)
+            pa_send(pn_big(room + 31), raw_load(place + 16), raw_load(place + 24))
+          }
+          pa_forget(place)
+        }
+      }
+    }
+  }
+}
+
+fn pa_send(stream: whole, waves: whole, bytes: whole) {
+  at = 0
+  while at < bytes {
+    size = min(32768, bytes - at)
+    if not pa_message(size, stream, waves + at) {
+      pa_hang_up()
+      return
+    }
+    set at = at + size
+  }
+}
+
+fn pa_play(room: whole, waves: whole, bytes: whole, sides: whole, rate: whole) {
+  os_sound_look()
+  if ui_get(166) < 0 {
+    return
+  }
+  streams = ui_get(168)
+  place = streams + 8 + raw_load(streams) mod 12 * 32
+  raw_store(streams, raw_load(streams) + 1)
+  pa_forget(place)
+  if raw_load(place) != 0 {
+    end = pa_number(pa_begin(room, 4), raw_load(place) - 1)
+    raw_store(place, 0)
+    if not pa_message(end - room, 4294967295, room) {
+      pa_hang_up()
+      return
+    }
+  }
+  p = pa_text(pa_begin(room, 3), raw_addr("sound"))
+  // The kind of numbers, how many sides, and how many each second.
+  raw_set_byte(p, 97)
+  raw_set_byte(p + 1, 3)
+  raw_set_byte(p + 2, sides)
+  pa_big(p + 3, rate)
+  set p = p + 7
+  raw_set_byte(p, 109)
+  raw_set_byte(p + 1, sides)
+  raw_set_byte(p + 2, sides - 1)
+  raw_set_byte(p + 3, 2)
+  set p = p + 2 + sides
+  // Any output, holding it all, not paused, and starting once it has arrived.
+  set p = pa_number(p, 4294967295)
+  raw_set_byte(p, 78)
+  set p = pa_number(p + 1, bytes + 65536)
+  raw_set_byte(p, 48)
+  set p = pa_number(p + 1, bytes)
+  set p = pa_number(p, min(bytes, 4096))
+  set p = pa_number(p, 4294967295)
+  // Streams with the same number here would have to play in step.
+  set p = pa_number(p, ui_get(167))
+  raw_set_byte(p, 118)
+  raw_set_byte(p + 1, sides)
+  for i in 0 to sides - 1 {
+    pa_big(p + 2 + i * 4, 65536)
+  }
+  set p = p + 2 + sides * 4
+  for i in 1 to 7 {
+    raw_set_byte(p, 48)
+    set p = p + 1
+  }
+  if not pa_message(p - room, 4294967295, room) {
+    pa_hang_up()
+    return
+  }
+  waiting = rt_alloc(bytes)
+  raw_copy(waiting, waves, bytes)
+  raw_store(place + 8, ui_get(167))
+  raw_store(place + 16, waiting)
+  raw_store(place + 24, bytes)
+  ui_set(172, ui_get(172) + 1)
+}

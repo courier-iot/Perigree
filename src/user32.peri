@@ -1,0 +1,361 @@
+// Windows and sounds on Windows, through the functions it has for them.
+//
+// Numbers for ui_get and ui_set, continuing from window.peri:
+//   150 our window, 151 where to draw in it, 152 room for messages and the
+//   like, 153 sounds, 154 how many were played, 155 ticks in a second,
+//   156 it is out of sight
+
+fn cv_nanoseconds() -> whole {
+  if ui_get(155) == 0 {
+    win_QueryPerformanceFrequency(raw_global(201))
+    ui_set(155, raw_load(raw_global(201)))
+    win_timeBeginPeriod(1)
+  }
+  win_QueryPerformanceCounter(raw_global(201))
+  now = raw_load(raw_global(201))
+  each = ui_get(155)
+  return now / each * 1000000000 + now mod each * 1000000000 / each
+}
+
+fn os_sleep(nanoseconds: whole) {
+  win_Sleep((nanoseconds + 999999) / 1000000)
+}
+
+// A text the way Windows wants it, with a zero at the end.
+fn w_text(t: whole, at: whole) -> whole {
+  p = ui_get(152) + at
+  count = os_widen(t + 16, t + 16 + min(raw_load(t + 8), 500), p)
+  os_set_unit(p + count * 2, 0)
+  return p
+}
+
+fn wn_sys_open(width: whole, height: whole) {
+  room = os_map(65536)
+  ui_set(152, room)
+  cv_nanoseconds()
+  win_SetProcessDPIAware()
+  screen = win_GetDC(0)
+  dots = max(48, os_low(win_GetDeviceCaps(screen, 88)))
+  high = os_low(win_GetDeviceCaps(screen, 10))
+  win_ReleaseDC(0, screen)
+  ui_set(60, dots * 160 / 96)
+  wide = width * dots / 96
+  tall = min(height * dots / 96, high * 85 / 100)
+
+  // The kind of window. Windows itself does all the usual things for us.
+  ours = win_GetModuleHandleW(0)
+  library = win_GetModuleHandleW(w_text(raw_addr("user32.dll"), 1024))
+  raw_copy(room + 2048, raw_addr("DefWindowProcW") + 16, 14)
+  kind = room + 4096
+  raw_set_four(kind, 80)
+  raw_set_four(kind + 4, 32)
+  raw_store(kind + 8, win_GetProcAddress(library, room + 2048))
+  raw_store(kind + 24, ours)
+  raw_store(kind + 40, win_LoadCursorW(0, 32512))
+  raw_store(kind + 48, win_GetStockObject(4))
+  raw_store(kind + 64, w_text(raw_addr("Perigee"), 1024))
+  win_RegisterClassExW(kind)
+  edge = room + 8192
+  raw_set_four(edge + 8, wide)
+  raw_set_four(edge + 12, tall)
+  win_AdjustWindowRectEx(edge, 13565952, 0, 0)
+  across = os_signed(raw_four(edge + 8)) - os_signed(raw_four(edge))
+  down = os_signed(raw_four(edge + 12)) - os_signed(raw_four(edge + 4))
+  title = w_text(raw_title(), 16384)
+  window = win_CreateWindowExW(0, room + 1024, title, 282001408, 2147483648, 2147483648, across, down, 0, 0, ours, 0)
+  if window == 0 {
+    rt_stop_with(raw_addr("Problem: Windows didn't let me open a window\n"))
+  }
+  ui_set(150, window)
+  ui_set(151, win_GetDC(window))
+  w_look()
+}
+
+fn os_signed(n: whole) -> whole {
+  if n >= 2147483648 {
+    return n - 4294967296
+  }
+  return n
+}
+
+fn wn_sys_resize(wide: whole, high: whole) {
+  edge = ui_get(152) + 8192
+  raw_store(edge, 0)
+  raw_set_four(edge + 8, wide)
+  raw_set_four(edge + 12, high)
+  win_AdjustWindowRectEx(edge, 13565952, 0, 0)
+  across = os_signed(raw_four(edge + 8)) - os_signed(raw_four(edge))
+  down = os_signed(raw_four(edge + 12)) - os_signed(raw_four(edge + 4))
+  // Don't move it, and leave it where it is among the others.
+  win_SetWindowPos(ui_get(150), 0, 0, 0, across, down, 6)
+}
+
+// See whether the window was closed, hidden or given another size.
+fn w_look() {
+  if os_low(win_IsWindow(ui_get(150))) == 0 {
+    wn_close()
+  }
+  hidden = 0
+  if os_low(win_IsIconic(ui_get(150))) != 0 {
+    set hidden = 1
+  }
+  if hidden != ui_get(156) {
+    ui_set(156, hidden)
+    wn_tell(8 - hidden, 0, 0)
+  }
+  if hidden == 0 {
+    edge = ui_get(152) + 8192
+    win_GetClientRect(ui_get(150), edge)
+    wn_size(raw_four(edge + 8), raw_four(edge + 12))
+  }
+}
+
+fn w_key_name(code: whole) -> whole {
+  if code >= 65 and code <= 90 {
+    return wn_letter(code + 32)
+  }
+  if code >= 48 and code <= 57 {
+    return wn_letter(code)
+  }
+  if code == 32 {
+    return raw_addr("space")
+  }
+  if code == 37 {
+    return raw_addr("left")
+  }
+  if code == 38 {
+    return raw_addr("up")
+  }
+  if code == 39 {
+    return raw_addr("right")
+  }
+  if code == 40 {
+    return raw_addr("down")
+  }
+  if code == 13 {
+    return raw_addr("enter")
+  }
+  if code == 27 {
+    return raw_addr("escape")
+  }
+  if code == 8 {
+    return raw_addr("backspace")
+  }
+  if code == 9 {
+    return raw_addr("tab")
+  }
+  if code == 16 {
+    return raw_addr("shift")
+  }
+  if code == 17 {
+    return raw_addr("control")
+  }
+  return 0
+}
+
+fn w_place(n: whole) -> whole {
+  low = raw_and(n, 65535)
+  if low >= 32768 {
+    return low - 65536
+  }
+  return low
+}
+
+fn wn_sys_wait(time: whole) {
+  message = ui_get(152)
+  if time != 0 and os_low(win_PeekMessageW(message, 0, 0, 0, 0)) == 0 {
+    win_MsgWaitForMultipleObjects(0, 0, 0, os_low(time), 1279)
+  }
+  while os_low(win_PeekMessageW(message, 0, 0, 0, 1)) != 0 {
+    kind = raw_four(message + 8)
+    a = raw_load(message + 16)
+    b = raw_load(message + 24)
+    if kind == 513 {
+      win_SetCapture(ui_get(150))
+      wn_mouse(1, w_place(b), w_place(raw_shr(b, 16)))
+    } else if kind == 514 {
+      wn_mouse(3, w_place(b), w_place(raw_shr(b, 16)))
+      win_ReleaseCapture()
+    } else if kind == 512 {
+      wn_mouse(2, w_place(b), w_place(raw_shr(b, 16)))
+    } else if kind == 256 or kind == 260 {
+      wn_key(raw_and(a, 255), w_key_name(raw_and(a, 255)), true)
+    } else if kind == 257 or kind == 261 {
+      wn_key(raw_and(a, 255), w_key_name(raw_and(a, 255)), false)
+    } else if kind == 522 {
+      wn_wheel(to_real(-w_place(raw_shr(a, 16))) / 120.0)
+    } else if kind == 15 {
+      wn_tell(11, 0, 0)
+    } else if kind == 258 {
+      unit = raw_and(a, 65535)
+      if unit >= 55296 and unit < 56320 {
+        // Rare letters come as two halves.
+        ui_set(157, unit)
+      } else if unit >= 56320 and unit < 57344 {
+        wn_type(65536 + (ui_get(157) - 55296) * 1024 + unit - 56320)
+      } else {
+        wn_type(unit)
+      }
+    }
+    win_TranslateMessage(message)
+    win_DispatchMessageW(message)
+  }
+  w_look()
+}
+
+fn wn_sys_show(number: whole) {
+  picture = ui_get(64)
+  wide = raw_load(picture + 8)
+  high = raw_load(picture + 16)
+  // Rows from the top, four bytes a dot, red first.
+  about = ui_get(152) + 12288
+  raw_set_four(about, 40)
+  raw_set_four(about + 4, wide)
+  raw_set_four(about + 8, 4294967296 - high)
+  raw_set_byte(about + 12, 1)
+  raw_set_byte(about + 14, 32)
+  raw_set_four(about + 16, 3)
+  raw_set_four(about + 40, 255)
+  raw_set_four(about + 44, 65280)
+  raw_set_four(about + 48, 16711680)
+  win_SetDIBitsToDevice(ui_get(151), 0, 0, wide, high, 0, 0, 0, high, raw_load(picture), about, 0)
+  // An animation shows one picture after another, so look for messages here.
+  wn_sys_wait(0)
+  wn_tell(6, number, 0)
+}
+
+// ---- sounds ----
+//
+// Every sound gets an output of its own, so they can overlap. The oldest of 12
+// makes room for a new one. For each: the output, its sound, and how large
+// that is.
+
+fn os_sound(waves: whole, count: whole, sides: whole, rate: whole) {
+  if ui_get(153) == 0 {
+    ui_set(153, os_map(4096))
+  }
+  p = ui_get(153) + ui_get(154) mod 12 * 128
+  ui_set(154, ui_get(154) + 1)
+  if raw_load(p) != 0 {
+    win_waveOutReset(raw_load(p))
+    win_waveOutUnprepareHeader(raw_load(p), p + 32, 48)
+    win_waveOutClose(raw_load(p))
+    rt_free(raw_load(p + 8), raw_load(p + 16))
+    raw_store(p, 0)
+  }
+  // Plain numbers of two bytes each.
+  look = ui_get(153) + 2048
+  raw_set_four(look, 1 + sides * 65536)
+  raw_set_four(look + 4, rate)
+  raw_set_four(look + 8, rate * sides * 2)
+  raw_set_four(look + 12, sides * 2 + 1048576)
+  raw_set_four(look + 16, 0)
+  if os_low(win_waveOutOpen(p, 4294967295, look, 0, 0, 0)) != 0 {
+    raw_store(p, 0)
+    return
+  }
+  data = rt_alloc(count * 2)
+  raw_copy(data, waves, count * 2)
+  raw_store(p + 8, data)
+  raw_store(p + 16, count * 2)
+  for i in 0 to 5 {
+    raw_store(p + 32 + i * 8, 0)
+  }
+  raw_store(p + 32, data)
+  raw_set_four(p + 40, count * 2)
+  win_waveOutPrepareHeader(raw_load(p), p + 32, 48)
+  win_waveOutWrite(raw_load(p), p + 32, 48)
+}
+
+// Windows takes a sound right away.
+fn os_sound_waits() -> truth {
+  return false
+}
+
+fn os_sound_look() { }
+
+// ---- running curl ----
+//
+// For a request in web.peri: step 8 is the program, 9 where its output comes
+// from.
+
+// Some of the versions that came with Windows can't unpack answers.
+fn os_curl_more() -> whole {
+  return raw_addr("")
+}
+
+fn os_curl(r: whole, orders: whole) {
+  room = os_map(65536)
+  // Our ends of the pipes stay ours; the new program gets the others.
+  raw_set_four(room, 24)
+  raw_set_four(room + 16, 1)
+  win_CreatePipe(room + 32, room + 40, room, 0)
+  win_CreatePipe(room + 48, room + 56, room, 0)
+  win_SetHandleInformation(raw_load(room + 40), 1, 0)
+  win_SetHandleInformation(raw_load(room + 48), 1, 0)
+  about = room + 256
+  raw_set_four(about, 104)
+  raw_set_four(about + 60, 256)
+  raw_store(about + 80, raw_load(room + 32))
+  raw_store(about + 88, raw_load(room + 56))
+  path = room + 1024
+  count = os_low(win_GetSystemDirectoryW(path, 1000))
+  rest = raw_addr("\\curl.exe")
+  end = path + (count + os_widen(rest + 16, rest + 16 + raw_load(rest + 8), path + count * 2)) * 2
+  os_set_unit(end, 0)
+  orders_line = raw_addr("curl.exe -K -")
+  line = room + 8192
+  os_set_unit(line + os_widen(orders_line + 16, orders_line + 16 + raw_load(orders_line + 8), line) * 2, 0)
+  made = os_low(win_CreateProcessW(path, line, 0, 0, 1, 134217728, 0, 0, about, room + 512))
+  win_CloseHandle(raw_load(room + 32))
+  win_CloseHandle(raw_load(room + 56))
+  if made == 0 {
+    win_CloseHandle(raw_load(room + 40))
+    win_CloseHandle(raw_load(room + 48))
+    wb_wrong(r, raw_addr("this needs curl.exe, which comes with Windows 10 and later"))
+  } else {
+    win_CloseHandle(raw_load(room + 520))
+    raw_store(r + 64, raw_load(room + 512))
+    raw_store(r + 72, raw_load(room + 48))
+    done = 0
+    size = raw_load(orders + 8)
+    while done < size {
+      n = os_put(raw_load(room + 40), orders + 16 + done, size - done)
+      if n <= 0 {
+        set done = size
+      }
+      set done = done + max(0, n)
+    }
+    win_CloseHandle(raw_load(room + 40))
+  }
+  os_unmap(room, 65536)
+}
+
+fn os_curl_read(r: whole) -> whole {
+  if os_low(win_PeekNamedPipe(raw_load(r + 72), 0, 0, 0, raw_global(205), 0)) != 0 {
+    if raw_four(raw_global(205)) == 0 {
+      return 0
+    }
+    got = os_get(raw_load(r + 72), wb_room(r, 65536), 65536)
+    if got > 0 {
+      raw_store(r + 32, raw_load(r + 32) + got)
+      return got
+    }
+  }
+  win_CloseHandle(raw_load(r + 72))
+  win_CloseHandle(raw_load(r + 64))
+  return -1
+}
+
+// Show an address in the browser.
+fn ph_open(address: whole) {
+  if rt_starts(address, raw_addr("https://")) or rt_starts(address, raw_addr("http://")) {
+    size = raw_load(address + 8) * 2 + 64
+    room = os_map(size)
+    os_set_unit(room + os_widen(address + 16, address + 16 + raw_load(address + 8), room + 32) * 2 + 32, 0)
+    verb = raw_addr("open")
+    os_widen(verb + 16, verb + 20, room)
+    win_ShellExecuteW(0, room, room + 32, 0, 0, 1)
+    os_unmap(room, size)
+  }
+}

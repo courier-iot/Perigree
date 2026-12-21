@@ -1,0 +1,665 @@
+// Functions that every program can use, written in Perigee itself. load.rs adds
+// only those that a program mentions. A program may define its own with the same
+// name, so the ones in here only count on each other by names with 'lib_'.
+
+// ---- numbers ----
+
+fn floor(n: real) -> whole {
+  near = to_whole(n)
+  if to_real(near) > n {
+    return near - 1
+  }
+  return near
+}
+
+// A number times itself 'times' times. Below 0, 1 divided by that.
+fn power(n: real, times: whole) -> real {
+  left = abs(times)
+  now = n
+  out = 1.0
+  while left > 0 {
+    if left mod 2 == 1 {
+      set out = out * now
+    }
+    set now = now * now
+    set left = left / 2
+  }
+  if times < 0 {
+    return 1.0 / out
+  }
+  return out
+}
+
+// The angle of a direction, from 0.0 up to 360.0 degrees, where 0.0 is to the
+// right and 90.0 is down, as on the canvas.
+fn angle(x: real, y: real) -> real {
+  a = abs(x)
+  b = abs(y)
+  if max(a, b) == 0.0 {
+    return 0.0
+  }
+  // Work with a small part of a turn, where a short sum is exact enough.
+  t = min(a, b) / max(a, b)
+  extra = 0.0
+  if t > 0.414213562373095 {
+    set t = (t - 1.0) / (t + 1.0)
+    set extra = 45.0
+  }
+  square = t * t
+  sum = 0.0
+  for i in 0 to 24 {
+    n = to_real(49 - i * 2)
+    sign = to_real(1 - (24 - i) mod 2 * 2)
+    set sum = sum * square + sign / n
+  }
+  degrees = extra + sum * t * 57.29577951308232
+  if b > a {
+    set degrees = 90.0 - degrees
+  }
+  if x < 0.0 {
+    set degrees = 180.0 - degrees
+  }
+  if y < 0.0 {
+    set degrees = 360.0 - degrees
+  }
+  if degrees >= 360.0 {
+    return 0.0
+  }
+  return degrees
+}
+
+// ---- text ----
+
+fn replace(t: text, old: text, new: text) -> text {
+  if old == "" {
+    return t
+  }
+  return join(split(t, old), new)
+}
+
+fn upper(t: text) -> text {
+  out = [] of text
+  for l in letters(t) {
+    n = code(l)
+    if n >= 97 and n <= 122 or n >= 224 and n <= 254 and n != 247 or n >= 945 and n <= 969 and n != 962 or n >= 1072 and n <= 1103 {
+      set n = n - 32
+    } else if n >= 1104 and n <= 1119 {
+      set n = n - 80
+    } else if lib_paired(n) and n mod 2 == 1 {
+      set n = n - 1
+    }
+    add letter(n) to out
+  }
+  return join(out, "")
+}
+
+fn lower(t: text) -> text {
+  out = [] of text
+  for l in letters(t) {
+    n = code(l)
+    if n >= 65 and n <= 90 or n >= 192 and n <= 222 and n != 215 or n >= 913 and n <= 937 and n != 930 or n >= 1040 and n <= 1071 {
+      set n = n + 32
+    } else if n >= 1024 and n <= 1039 {
+      set n = n + 80
+    } else if lib_paired(n) and n mod 2 == 0 {
+      set n = n + 1
+    }
+    add letter(n) to out
+  }
+  return join(out, "")
+}
+
+// Letters like ā and č, where each capital comes right before its small one.
+fn lib_paired(n: whole) -> truth {
+  return n >= 256 and n <= 303 or n >= 306 and n <= 311 or n >= 330 and n <= 375 or n >= 1120 and n <= 1153
+}
+
+// ---- lists ----
+
+fn lib_sort_text(items: list of text) -> list of text {
+  from = items
+  size = 1
+  while size < length(items) {
+    into = [] of text
+    start = 0
+    while start < length(items) {
+      a = start
+      a_end = min(start + size, length(items))
+      b = a_end
+      b_end = min(start + size * 2, length(items))
+      while a < a_end or b < b_end {
+        if b >= b_end or a < a_end and not lib_before(from[b], from[a]) {
+          add from[a] to into
+          set a = a + 1
+        } else {
+          add from[b] to into
+          set b = b + 1
+        }
+      }
+      set start = b_end
+    }
+    set from = into
+    set size = size * 2
+  }
+  return from
+}
+
+// Compare texts by the numbers of their letters.
+fn lib_before(a: text, b: text) -> truth {
+  one = letters(a)
+  two = letters(b)
+  for i in 0 to min(length(one), length(two)) - 1 {
+    gap = code(one[i]) - code(two[i])
+    if gap != 0 {
+      return gap < 0
+    }
+  }
+  return length(one) < length(two)
+}
+
+fn lib_sort_whole(items: list of whole) -> list of whole {
+  from = items
+  size = 1
+  while size < length(items) {
+    into = [] of whole
+    start = 0
+    while start < length(items) {
+      a = start
+      a_end = min(start + size, length(items))
+      b = a_end
+      b_end = min(start + size * 2, length(items))
+      while a < a_end or b < b_end {
+        if b >= b_end or a < a_end and from[a] <= from[b] {
+          add from[a] to into
+          set a = a + 1
+        } else {
+          add from[b] to into
+          set b = b + 1
+        }
+      }
+      set start = b_end
+    }
+    set from = into
+    set size = size * 2
+  }
+  return from
+}
+
+fn lib_sort_real(items: list of real) -> list of real {
+  from = items
+  size = 1
+  while size < length(items) {
+    into = [] of real
+    start = 0
+    while start < length(items) {
+      a = start
+      a_end = min(start + size, length(items))
+      b = a_end
+      b_end = min(start + size * 2, length(items))
+      while a < a_end or b < b_end {
+        if b >= b_end or a < a_end and not from[b] < from[a] {
+          add from[a] to into
+          set a = a + 1
+        } else {
+          add from[b] to into
+          set b = b + 1
+        }
+      }
+      set start = b_end
+    }
+    set from = into
+    set size = size * 2
+  }
+  return from
+}
+
+// ---- dates ----
+
+shape Date {
+  year: whole
+  month: whole
+  day: whole
+  // 1 is Monday and 7 is Sunday.
+  weekday: whole
+  hour: whole
+  minute: whole
+  second: whole
+}
+
+// The date of a moment, in milliseconds since 1970.
+fn date_of(time: whole) -> Date {
+  seconds = lib_part_of(time, 1000)
+  days = lib_part_of(seconds, 86400)
+  left = seconds - days * 86400
+  // Count years from March, so that a leap day comes last.
+  n = days + 719468
+  era = lib_part_of(n, 146097)
+  day = n - era * 146097
+  year = (day - day / 1460 + day / 36524 - day / 146096) / 365
+  set day = day - (365 * year + year / 4 - year / 100)
+  month = (5 * day + 2) / 153
+  set day = day - (153 * month + 2) / 5 + 1
+  set year = year + era * 400
+  set month = month + 3
+  if month > 12 {
+    set month = month - 12
+    set year = year + 1
+  }
+  return Date {
+    year = year,
+    month = month,
+    day = day,
+    weekday = days + 3 - lib_part_of(days + 3, 7) * 7 + 1,
+    hour = left / 3600,
+    minute = left / 60 mod 60,
+    second = left mod 60,
+  }
+}
+
+// The moment of a date. The day of the week doesn't matter.
+fn time_of(d: Date) -> whole {
+  year = d.year + lib_part_of(d.month - 3, 12)
+  month = d.month - 3 - lib_part_of(d.month - 3, 12) * 12
+  era = lib_part_of(year, 400)
+  set year = year - era * 400
+  days = era * 146097 + year * 365 + year / 4 - year / 100 + (153 * month + 2) / 5 + d.day - 719469
+  return ((days * 24 + d.hour) * 60 + d.minute) * 60000 + d.second * 1000
+}
+
+// The moment written the way websites do: "2026-12-20", "2026-12-20T18:05:00Z" or
+// "2026-12-20 18:05:00+01:00".
+fn read_time(t: text) -> whole {
+  all = letters(trim(t))
+  n = length(all)
+  if n < 10 or n > 10 and n < 16 {
+    fail "\"{t}\" is not a time"
+  }
+  year = to_whole(join([all[0], all[1], all[2], all[3]], "")) else -1
+  month = lib_two(all, 5)
+  day = lib_two(all, 8)
+  if year < 0 or month < 1 or month > 12 or day < 1 or day > 31 or all[4] != "-" or all[7] != "-" {
+    fail "\"{t}\" is not a time"
+  }
+  d = Date {
+    year = year,
+    month = month,
+    day = day,
+    weekday = 0,
+    hour = 0,
+    minute = 0,
+    second = 0,
+  }
+  if n == 10 {
+    return time_of(d)
+  }
+  set d.hour = lib_two(all, 11)
+  set d.minute = lib_two(all, 14)
+  at = 16
+  if n > 18 {
+    if all[16] == ":" {
+      set d.second = lib_two(all, 17)
+      set at = 19
+    }
+  }
+  if all[13] != ":" or d.hour < 0 or d.hour > 24 or d.minute < 0 or d.minute > 59 or d.second < 0 or d.second > 60 {
+    fail "\"{t}\" is not a time"
+  }
+  // Parts of a second don't count.
+  while at < n {
+    if all[at] != "." and not is_whole(all[at]) {
+      stop
+    }
+    set at = at + 1
+  }
+  time = time_of(d)
+  if at < n {
+    if all[at] == "+" or all[at] == "-" {
+      ahead = lib_two(all, at + 1) * 60
+      if ahead < 0 {
+        fail "\"{t}\" is not a time"
+      }
+      if at + 3 < n {
+        if all[at + 3] == ":" {
+          set ahead = ahead + max(0, lib_two(all, at + 4))
+        } else {
+          set ahead = ahead + max(0, lib_two(all, at + 3))
+        }
+      }
+      if all[at] == "+" {
+        set time = time - ahead * 60000
+      } else {
+        set time = time + ahead * 60000
+      }
+    }
+  }
+  return time
+}
+
+// Two digits as a number, or -1000 if they aren't.
+fn lib_two(all: list of text, at: whole) -> whole {
+  if at + 1 >= length(all) {
+    return -1000
+  }
+  return to_whole("{all[at]}{all[at + 1]}") else -1000
+}
+
+// Divide, rounding down also below 0.
+fn lib_part_of(n: whole, by: whole) -> whole {
+  if n < 0 {
+    return -((by - 1 - n) / by)
+  }
+  return n / by
+}
+
+// ---- JSON ----
+
+// Any piece of JSON. 'kind' is text, number, truth, list, table or nothing.
+shape Json {
+  kind: text
+  // The text, or how the number or truth was written.
+  text: text
+  items: list of Json
+  fields: table of text to Json
+}
+
+shape LibRead {
+  value: Json
+  at: whole
+}
+
+fn lib_json(kind: text, t: text) -> Json {
+  return Json { kind = kind, text = t, items = [] of Json, fields = table of text to Json }
+}
+
+// Turn JSON into something to look around in.
+fn read_json(t: text) -> Json {
+  all = letters(t)
+  found = lib_json_value(all, lib_json_space(all, 0), 0) else problem {
+    fail problem
+  }
+  end = lib_json_space(all, found.at)
+  if end < length(all) {
+    fail "this isn't JSON: there is more after the end, at letter {end}"
+  }
+  return found.value
+}
+
+fn lib_json_space(all: list of text, from: whole) -> whole {
+  at = from
+  while at < length(all) {
+    if all[at] != " " and all[at] != "\n" and all[at] != "\r" and all[at] != "\t" {
+      return at
+    }
+    set at = at + 1
+  }
+  return at
+}
+
+fn lib_json_value(all: list of text, from: whole, depth: whole) -> LibRead {
+  first = all[from] else problem {
+    fail "this isn't JSON: it ends too early"
+  }
+  if depth > 500 {
+    fail "this JSON is nested too deeply"
+  }
+  if first == "\"" {
+    found = lib_json_text(all, from) else problem {
+      fail problem
+    }
+    return found
+  }
+  if first == "\{" {
+    out = lib_json("table", "")
+    at = lib_json_space(all, from + 1)
+    if (all[at] else "") == "\}" {
+      return LibRead { value = out, at = at + 1 }
+    }
+    while true {
+      key = lib_json_text(all, at) else problem {
+        fail problem
+      }
+      set at = lib_json_space(all, key.at)
+      if (all[at] else "") != ":" {
+        fail "this isn't JSON: I expected ':' at letter {at}"
+      }
+      inner = lib_json_value(all, lib_json_space(all, at + 1), depth + 1) else problem {
+        fail problem
+      }
+      set out.fields[key.value.text] = inner.value
+      set at = lib_json_space(all, inner.at)
+      next = all[at] else ""
+      if next == "\}" {
+        return LibRead { value = out, at = at + 1 }
+      }
+      if next != "," {
+        fail "this isn't JSON: I expected ',' or '\}' at letter {at}"
+      }
+      set at = lib_json_space(all, at + 1)
+    }
+  }
+  if first == "[" {
+    out = lib_json("list", "")
+    at = lib_json_space(all, from + 1)
+    if (all[at] else "") == "]" {
+      return LibRead { value = out, at = at + 1 }
+    }
+    while true {
+      inner = lib_json_value(all, at, depth + 1) else problem {
+        fail problem
+      }
+      add inner.value to out.items
+      set at = lib_json_space(all, inner.at)
+      next = all[at] else ""
+      if next == "]" {
+        return LibRead { value = out, at = at + 1 }
+      }
+      if next != "," {
+        fail "this isn't JSON: I expected ',' or ']' at letter {at}"
+      }
+      set at = lib_json_space(all, at + 1)
+    }
+  }
+  // What is left are numbers, true, false and null.
+  word = [] of text
+  end = from
+  while end < length(all) and not has([",", "]", "\}", " ", "\n", "\r", "\t", ":"], all[end] else ",") {
+    add all[end] to word
+    set end = end + 1
+  }
+  t = join(word, "")
+  if t == "true" or t == "false" {
+    return LibRead { value = lib_json("truth", t), at = end }
+  }
+  if t == "null" {
+    return LibRead { value = lib_json("nothing", ""), at = end }
+  }
+  if t != "" and has("-0123456789", first) and is_number(t) {
+    return LibRead { value = lib_json("number", t), at = end }
+  }
+  fail "this isn't JSON: I don't understand '{part(t, 0, 20)}' at letter {from}"
+}
+
+fn lib_json_text(all: list of text, from: whole) -> LibRead {
+  if (all[from] else "") != "\"" {
+    fail "this isn't JSON: I expected a text at letter {from}"
+  }
+  out = [] of text
+  at = from + 1
+  while at < length(all) {
+    l = all[at]
+    if l == "\"" {
+      return LibRead { value = lib_json("text", join(out, "")), at = at + 1 }
+    }
+    if l != "\\" {
+      add l to out
+      set at = at + 1
+      skip
+    }
+    next = all[at + 1] else ""
+    set at = at + 2
+    if next == "n" {
+      add "\n" to out
+    } else if next == "t" {
+      add "\t" to out
+    } else if next == "r" {
+      add "\r" to out
+    } else if next == "b" or next == "f" {
+      add " " to out
+    } else if next == "u" {
+      n = lib_from_hex(all, at)
+      set at = at + 4
+      if n >= 55296 and n < 56320 and (all[at] else "") == "\\" and (all[at + 1] else "") == "u" {
+        // Rare letters come as two halves.
+        low = lib_from_hex(all, at + 2)
+        set n = 65536 + (n - 55296) * 1024 + low - 56320
+        set at = at + 6
+      }
+      add letter(n) to out
+    } else {
+      add next to out
+    }
+  }
+  fail "this isn't JSON: the text from letter {from} never ends"
+}
+
+fn lib_from_hex(all: list of text, from: whole) -> whole {
+  n = 0
+  for i in from to from + 3 {
+    digit = code(all[i] else "0")
+    if digit >= 97 {
+      set digit = digit - 87
+    } else if digit >= 65 {
+      set digit = digit - 55
+    } else {
+      set digit = digit - 48
+    }
+    set n = n * 16 + max(0, min(15, digit))
+  }
+  return n
+}
+
+// Follow a path like "data.media.0.title" to a piece of JSON.
+fn json_at(from: Json, path: text) -> Json {
+  now = from
+  for step in split(path, ".") {
+    if now.kind == "list" {
+      n = to_whole(step) else -1
+      set now = now.items[n] else {
+        fail "there is no item {step} in the list ({path})"
+      }
+    } else {
+      set now = now.fields[step] else {
+        fail "there is no '{step}' ({path})"
+      }
+    }
+  }
+  return now
+}
+
+fn json_text(from: Json, path: text) -> text {
+  found = json_at(from, path) else problem {
+    fail problem
+  }
+  if found.kind != "text" and found.kind != "number" and found.kind != "truth" {
+    fail "'{path}' isn't a text but a {found.kind}"
+  }
+  return found.text
+}
+
+fn json_number(from: Json, path: text) -> real {
+  found = json_at(from, path) else problem {
+    fail problem
+  }
+  n = to_real(found.text) else {
+    fail "'{path}' isn't a number but a {found.kind}"
+  }
+  return n
+}
+
+fn json_whole(from: Json, path: text) -> whole {
+  found = json_at(from, path) else problem {
+    fail problem
+  }
+  n = lib_json_to_whole(found) else {
+    fail "'{path}' isn't a whole number"
+  }
+  return n
+}
+
+fn json_truth(from: Json, path: text) -> truth {
+  found = json_at(from, path) else problem {
+    fail problem
+  }
+  if found.kind != "truth" {
+    fail "'{path}' isn't true or false but a {found.kind}"
+  }
+  return found.text == "true"
+}
+
+fn json_list(from: Json, path: text) -> list of Json {
+  found = json_at(from, path) else problem {
+    fail problem
+  }
+  if found.kind != "list" {
+    fail "'{path}' isn't a list but a {found.kind}"
+  }
+  return found.items
+}
+
+fn lib_json_to_whole(from: Json) -> whole {
+  if is_whole(from.text) {
+    return to_whole(from.text)
+  }
+  n = to_real(from.text) else 0.5
+  if from.kind != "number" or abs(n) > 9000000000000000.0 or to_real(to_whole(n)) != n {
+    fail "this isn't a whole number but a {from.kind}"
+  }
+  return to_whole(n)
+}
+
+// Put quotes around a text, the way JSON wants it.
+fn json_quote(t: text) -> text {
+  out = ["\""]
+  for l in letters(t) {
+    n = code(l)
+    if l == "\"" or l == "\\" {
+      add "\\{l}" to out
+    } else if n == 10 {
+      add "\\n" to out
+    } else if n == 13 {
+      add "\\r" to out
+    } else if n == 9 {
+      add "\\t" to out
+    } else if n < 32 {
+      add "\\u00{n / 16}{part("0123456789abcdef", n mod 16, 1)}" to out
+    } else {
+      add l to out
+    }
+  }
+  add "\"" to out
+  return join(out, "")
+}
+
+// Write out a piece of JSON.
+fn write_json(from: Json) -> text {
+  if from.kind == "text" {
+    return json_quote(from.text)
+  }
+  if from.kind == "nothing" {
+    return "null"
+  }
+  parts = [] of text
+  if from.kind == "list" {
+    for item in from.items {
+      add write_json(item) to parts
+    }
+    return "[{join(parts, ",")}]"
+  }
+  if from.kind == "table" {
+    for key in keys(from.fields) {
+      add "{json_quote(key)}:{write_json(from.fields[key])}" to parts
+    }
+    return "\{{join(parts, ",")}\}"
+  }
+  return from.text
+}

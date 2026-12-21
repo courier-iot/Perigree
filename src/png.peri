@@ -1,0 +1,384 @@
+// Reading PNG pictures. The dots are packed in a way called 'deflate': common
+// bytes take fewer bits, and what was seen before is copied.
+//
+// Our notes while unpacking, in 8-byte steps: 0 next byte, 1 end of the bytes,
+// 2 bits waiting, 3 how many, 4 where to put the result, 5 how much is there,
+// 6 how much there will be, 7 something is wrong. Then come tables of codes:
+// how many there are of each length (16), and what they stand for, in order.
+// They start at 16 for bytes, 336 for distances, and 400 has code lengths.
+
+fn pn_big(p: whole) -> whole {
+  return raw_byte(p) * 16777216 + raw_byte(p + 1) * 65536 + raw_byte(p + 2) * 256 + raw_byte(p + 3)
+}
+
+fn pn_bits(z: whole, count: whole) -> whole {
+  while raw_load(z + 24) < count {
+    p = raw_load(z)
+    if p >= raw_load(z + 8) {
+      raw_store(z + 56, 1)
+      return 0
+    }
+    raw_store(z + 16, raw_load(z + 16) + raw_shl(raw_byte(p), raw_load(z + 24)))
+    raw_store(z + 24, raw_load(z + 24) + 8)
+    raw_store(z, p + 1)
+  }
+  bits = raw_load(z + 16)
+  raw_store(z + 16, raw_shr(bits, count))
+  raw_store(z + 24, raw_load(z + 24) - count)
+  return raw_and(bits, raw_shl(1, count) - 1)
+}
+
+// Make a table from the length of each code.
+fn pn_table(table: whole, lengths: whole, count: whole) {
+  for i in 0 to 15 {
+    raw_store(table + i * 8, 0)
+  }
+  for i in 0 to count - 1 {
+    at = table + raw_load(lengths + i * 8) * 8
+    raw_store(at, raw_load(at) + 1)
+  }
+  raw_store(table, 0)
+  next = 0
+  for size in 1 to 15 {
+    for i in 0 to count - 1 {
+      if raw_load(lengths + i * 8) == size {
+        raw_store(table + 128 + next * 8, i)
+        set next = next + 1
+      }
+    }
+  }
+}
+
+fn pn_code(z: whole, table: whole) -> whole {
+  code = 0
+  first = 0
+  before = 0
+  for size in 1 to 15 {
+    set code = code + pn_bits(z, 1)
+    count = raw_load(table + size * 8)
+    if code - count < first {
+      return raw_load(table + 128 + (before + code - first) * 8)
+    }
+    set before = before + count
+    set first = (first + count) * 2
+    set code = code * 2
+  }
+  raw_store(z + 56, 1)
+  return 256
+}
+
+fn pn_put(z: whole, byte: whole) {
+  at = raw_load(z + 40)
+  if at < raw_load(z + 48) {
+    raw_set_byte(raw_load(z + 32) + at, byte)
+    raw_store(z + 40, at + 1)
+  } else {
+    raw_store(z + 56, 1)
+  }
+}
+
+fn pn_fixed(z: whole) {
+  lengths = z + 3200
+  for i in 0 to 287 {
+    size = 8
+    if i >= 144 and i < 256 {
+      set size = 9
+    } else if i >= 256 and i < 280 {
+      set size = 7
+    }
+    raw_store(lengths + i * 8, size)
+  }
+  pn_table(z + 128, lengths, 288)
+  for i in 0 to 29 {
+    raw_store(lengths + i * 8, 5)
+  }
+  pn_table(z + 2688, lengths, 30)
+}
+
+fn pn_dynamic(z: whole) {
+  lengths = z + 3200
+  bytes = pn_bits(z, 5) + 257
+  far = pn_bits(z, 5) + 1
+  count = pn_bits(z, 4) + 4
+  for i in 0 to 18 {
+    raw_store(lengths + i * 8, 0)
+  }
+  for i in 0 to count - 1 {
+    raw_store(lengths + pn_order(i) * 8, pn_bits(z, 3))
+  }
+  pn_table(z + 2688, lengths, 19)
+  i = 0
+  while i < bytes + far and raw_load(z + 56) == 0 {
+    code = pn_code(z, z + 2688)
+    if code < 16 {
+      raw_store(lengths + i * 8, code)
+      set i = i + 1
+    } else {
+      again = 0
+      times = 0
+      if code == 16 {
+        if i > 0 {
+          set again = raw_load(lengths + i * 8 - 8)
+        }
+        set times = 3 + pn_bits(z, 2)
+      } else if code == 17 {
+        set times = 3 + pn_bits(z, 3)
+      } else {
+        set times = 11 + pn_bits(z, 7)
+      }
+      for n in 1 to min(times, bytes + far - i) {
+        raw_store(lengths + i * 8, again)
+        set i = i + 1
+      }
+    }
+  }
+  pn_table(z + 128, lengths, min(bytes, 288))
+  pn_table(z + 2688, lengths + bytes * 8, min(far, 30))
+}
+
+// The order in which the lengths of the lengths come.
+fn pn_order(i: whole) -> whole {
+  if i < 3 {
+    return 16 + i
+  }
+  if i == 3 {
+    return 0
+  }
+  if raw_and(i, 1) == 0 {
+    return 6 + i / 2
+  }
+  return 9 - i / 2
+}
+
+fn pn_unpack(z: whole) {
+  pn_bits(z, 16)
+  last = 0
+  while last == 0 and raw_load(z + 56) == 0 {
+    set last = pn_bits(z, 1)
+    kind = pn_bits(z, 2)
+    if kind == 0 {
+      // Plain bytes, from the next whole byte on.
+      pn_bits(z, raw_and(raw_load(z + 24), 7))
+      size = pn_bits(z, 16)
+      pn_bits(z, 16)
+      for i in 1 to size {
+        if raw_load(z + 56) == 0 {
+          pn_put(z, pn_bits(z, 8))
+        }
+      }
+    } else if kind == 3 {
+      raw_store(z + 56, 1)
+    } else {
+      if kind == 1 {
+        pn_fixed(z)
+      } else {
+        pn_dynamic(z)
+      }
+      code = 0
+      while code != 256 and raw_load(z + 56) == 0 {
+        set code = pn_code(z, z + 128)
+        if code < 256 {
+          pn_put(z, code)
+        } else if code > 285 {
+          raw_store(z + 56, 1)
+        } else if code > 256 {
+          pn_repeat(z, code - 257)
+        }
+      }
+    }
+  }
+}
+
+fn pn_repeat(z: whole, code: whole) {
+  size = code + 3
+  if code == 28 {
+    set size = 258
+  } else if code >= 8 {
+    more = code / 4 - 1
+    set size = raw_shl(4 + raw_and(code, 3), more) + 3 + pn_bits(z, more)
+  }
+  way = pn_code(z, z + 2688)
+  far = way + 1
+  if way >= 4 {
+    bits = way / 2 - 1
+    set far = raw_shl(2 + raw_and(way, 1), bits) + 1 + pn_bits(z, bits)
+  }
+  if far > raw_load(z + 40) or way > 29 {
+    raw_store(z + 56, 1)
+    return
+  }
+  for i in 1 to size {
+    pn_put(z, raw_byte(raw_load(z + 32) + raw_load(z + 40) - far))
+  }
+}
+
+// Undo what was done to each row to make it pack better.
+fn pn_rows(data: whole, high: whole, step: whole, unit: whole) -> truth {
+  for y in 0 to high - 1 {
+    p = data + y * (step + 1) + 1
+    how = raw_byte(p - 1)
+    if how > 4 {
+      return false
+    }
+    for x in 0 to step - 1 {
+      left = 0
+      up = 0
+      corner = 0
+      if x >= unit {
+        set left = raw_byte(p + x - unit)
+      }
+      if y > 0 {
+        set up = raw_byte(p + x - step - 1)
+        if x >= unit {
+          set corner = raw_byte(p + x - step - 1 - unit)
+        }
+      }
+      guess = 0
+      if how == 1 {
+        set guess = left
+      } else if how == 2 {
+        set guess = up
+      } else if how == 3 {
+        set guess = (left + up) / 2
+      } else if how == 4 {
+        a = abs(up - corner)
+        b = abs(left - corner)
+        c = abs(left + up - corner * 2)
+        set guess = corner
+        if a <= b and a <= c {
+          set guess = left
+        } else if b <= c {
+          set guess = up
+        }
+      }
+      raw_set_byte(p + x, raw_and(raw_byte(p + x) + guess, 255))
+    }
+  }
+  return true
+}
+
+fn pn_decode(start: whole, size: whole) -> whole {
+  end = start + size
+  if size < 45 or raw_load(start) != 727905341920923785 {
+    return -1006
+  }
+  wide = pn_big(start + 16)
+  high = pn_big(start + 20)
+  depth = raw_byte(start + 24)
+  kind = raw_byte(start + 25)
+  if wide < 2 or high < 2 or wide > 8192 or high > 8192 {
+    return -1002
+  }
+  // How many numbers each dot has.
+  parts = 1
+  if kind == 2 {
+    set parts = 3
+  } else if kind == 4 {
+    set parts = 2
+  } else if kind == 6 {
+    set parts = 4
+  }
+  if raw_byte(start + 28) != 0 or depth < 8 and kind != 0 and kind != 3 {
+    return -1006
+  }
+  colors = 0
+  many = 0
+  clear = 0
+  clear_many = 0
+  packed = rt_alloc(size)
+  packed_size = 0
+  p = start + 8
+  while p + 12 <= end {
+    count = pn_big(p)
+    name = pn_big(p + 4)
+    if count > end - p - 12 {
+      set count = max(0, end - p - 12)
+    }
+    if name == 1347179589 {
+      set colors = p + 8
+      set many = count / 3
+    } else if name == 1951551059 {
+      set clear = p + 8
+      set clear_many = count
+    } else if name == 1229209940 {
+      raw_copy(packed + packed_size, p + 8, count)
+      set packed_size = packed_size + count
+    }
+    set p = p + 12 + count
+  }
+  step = (wide * parts * depth + 7) / 8
+  z = rt_alloc(8192)
+  for i in 0 to 1023 {
+    raw_store(z + i * 8, 0)
+  }
+  room = (step + 1) * high
+  data = rt_alloc(room)
+  raw_store(z, packed)
+  raw_store(z + 8, packed + packed_size)
+  raw_store(z + 32, data)
+  raw_store(z + 48, room)
+  pn_unpack(z)
+  good = raw_load(z + 40) == room
+  if good {
+    set good = pn_rows(data, high, step, max(1, parts * depth / 8))
+  }
+  rt_free(z, 8192)
+  rt_free(packed, size)
+  if not good {
+    rt_free(data, room)
+    return -1002
+  }
+  dots = rt_alloc(wide * high * 4)
+  bytes = parts * max(1, depth / 8)
+  jump = max(1, depth / 8)
+  for y in 0 to high - 1 {
+    row = data + y * (step + 1) + 1
+    for x in 0 to wide - 1 {
+      red = 0
+      green = 0
+      blue = 0
+      solid = 255
+      if kind == 0 or kind == 3 {
+        n = 0
+        if depth >= 8 {
+          set n = raw_byte(row + x * bytes)
+        } else {
+          set n = raw_and(raw_shr(raw_byte(row + x * depth / 8), 8 - depth - x * depth mod 8), raw_shl(1, depth) - 1)
+        }
+        if kind == 3 {
+          if n < many {
+            set red = raw_byte(colors + n * 3)
+            set green = raw_byte(colors + n * 3 + 1)
+            set blue = raw_byte(colors + n * 3 + 2)
+          }
+          if n < clear_many {
+            set solid = raw_byte(clear + n)
+          }
+        } else {
+          if depth < 8 {
+            set n = n * 255 / (raw_shl(1, depth) - 1)
+          }
+          set red = n
+          set green = n
+          set blue = n
+        }
+      } else {
+        q = row + x * bytes
+        set red = raw_byte(q)
+        if parts >= 3 {
+          set green = raw_byte(q + jump)
+          set blue = raw_byte(q + jump * 2)
+        } else {
+          set green = red
+          set blue = red
+        }
+        if raw_and(parts, 1) == 0 {
+          set solid = raw_byte(q + (parts - 1) * jump)
+        }
+      }
+      raw_set_four(dots + (y * wide + x) * 4, red + green * 256 + blue * 65536 + solid * 16777216)
+    }
+  }
+  rt_free(data, room)
+  return pc_sizes(dots, wide, high)
+}
