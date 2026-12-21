@@ -12,17 +12,17 @@ mission {
 }
 ```
 
-**What it does now (v0.1.1)**
+**What it does now (v0.2.0)**
 
 - Checks types and names before a program runs
 - Runs programs with an interpreter on Linux and Windows
 - Formats all code in one standard style
-- Reports errors in plain English
+- Frees memory in groups, called orbits, without a garbage collector
+- Reports all mistakes at once, in plain English or as JSON for editors and AI tools
 
 **What it doesn't do yet**
 
 - Compile to machine code, so it is slower than C++, Rust or Java
-- Manage memory with orbits
 - Run on Android, ESP32 or the web
 - Read or write files, use the network, or draw graphics
 
@@ -35,6 +35,7 @@ mission {
 | signal | a message sent to or from a body |
 | `launch` | create a body |
 | `link` | connect a body's outgoing signal to a receiver |
+| `orbit` | a block whose variables and bodies are all freed when it ends |
 | `dock` | a device feature the program uses, such as the screen |
 | `shape` | a group of named values, like a struct |
 | Core | the checked, internal form of a program |
@@ -46,6 +47,8 @@ perigee run examples/probe.peri      run a program
 perigee check <file>                 look for mistakes without running
 perigee format <file>                tidy a file in place
 perigee core <file>                  show the program's Core
+perigee check --json <file>          get problems as JSON
+perigee spec                         print the language reference, to paste into an AI chat
 ```
 
 The full language is in [SPEC.md](SPEC.md).
@@ -70,7 +73,6 @@ source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`) → `r
 
 ## Plan
 
-- **v0.2.0** orbits, plus errors as data for AI tools
 - **v0.3.0** machine code for 64-bit Linux
 - **v0.4.0** the decompiler, with open and sealed builds
 - **Later** Windows, Android, ESP32, then a compiler written in Perigee

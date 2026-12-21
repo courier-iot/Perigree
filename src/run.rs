@@ -22,7 +22,15 @@ enum Value {
     // Lists and shapes are shared until someone changes one, then copied.
     List(Rc<Vec<Value>>),
     Shape(usize, Rc<Vec<Value>>),
-    Body(usize),
+    Body(Handle),
+}
+
+/// Which body, and which launch of it: spots are reused after an orbit ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Handle {
+    kind: u32,
+    spot: u32,
+    serial: u64,
 }
 
 enum Flow {
@@ -34,7 +42,7 @@ enum Flow {
 
 #[derive(Clone, Copy)]
 enum Dest {
-    Handler(usize, usize),
+    Handler(Handle, usize),
     Screen(Dock),
 }
 
@@ -42,6 +50,16 @@ struct Live {
     kind: usize,
     fields: Vec<Value>,
     links: Vec<Vec<Dest>>,
+    /// 0 once its orbit has ended.
+    serial: u64,
+    orbit: usize,
+}
+
+/// Bodies that end together, and the signals waiting for them, oldest first.
+#[derive(Default)]
+struct Orbit {
+    bodies: Vec<usize>,
+    queue: VecDeque<(usize, usize, Vec<Value>)>,
 }
 
 struct Machine<'p> {
@@ -51,9 +69,13 @@ struct Machine<'p> {
     calls: usize,
     stack_start: usize,
     bodies: Vec<Live>,
+    free: Vec<usize>,
+    launched: u64,
     current: usize,
-    /// Signals waiting to be delivered, oldest first.
-    queue: VecDeque<(usize, usize, Vec<Value>)>,
+    /// Open orbits, outermost first. The first one is the whole program.
+    orbits: Vec<Orbit>,
+    /// The orbit that newly launched bodies join.
+    orbit: usize,
     out: io::BufWriter<io::Stdout>,
     live_screen: bool,
 }
@@ -67,8 +89,11 @@ pub fn run(program: &Program) -> Res<()> {
         calls: 0,
         stack_start: &marker as *const u8 as usize,
         bodies: vec![],
+        free: vec![],
+        launched: 0,
         current: usize::MAX,
-        queue: VecDeque::new(),
+        orbits: vec![Orbit::default()],
+        orbit: 0,
         out: io::BufWriter::new(io::stdout()),
         live_screen: io::stdout().is_terminal(),
     };
@@ -107,7 +132,7 @@ fn items(v: Value) -> Rc<Vec<Value>> {
         _ => unreachable!("checked: list or shape"),
     }
 }
-fn body(v: Value) -> usize {
+fn body(v: Value) -> Handle {
     match v {
         Value::Body(b) => b,
         _ => unreachable!("checked: body"),
@@ -136,13 +161,69 @@ impl<'p> Machine<'p> {
     fn main(&mut self) -> Res<()> {
         let p = self.program;
         self.enter(&p.mission, 0, Pos::default())?;
-        while let Some((b, h, args)) = self.queue.pop_front() {
+        self.deliver()
+    }
+
+    /// Deliver signals to the newest orbit's bodies until none are waiting.
+    fn deliver(&mut self) -> Res<()> {
+        let p = self.program;
+        let id = self.orbits.len() - 1;
+        let before = (self.current, self.orbit);
+        while let Some((b, h, args)) = self.orbits[id].queue.pop_front() {
             self.current = b;
+            self.orbit = id;
             let handler = &p.bodies[self.bodies[b].kind].handlers[h];
+            let base = self.stack.len();
             self.stack.extend(args);
-            self.enter(handler, 0, Pos::default())?;
+            self.enter(handler, base, Pos::default())?;
         }
+        (self.current, self.orbit) = before;
         Ok(())
+    }
+
+    /// Run the steps, let the orbit's bodies finish, then free everything at once.
+    fn orbit(&mut self, from: usize, to: usize, code: &'p Code) -> Res<Flow> {
+        let outer = self.orbit;
+        self.orbits.push(Orbit::default());
+        self.orbit = self.orbits.len() - 1;
+        let flow = self.code(code)?;
+        self.deliver()?;
+        for spot in self.orbits.pop().unwrap().bodies {
+            let b = &mut self.bodies[spot];
+            b.serial = 0;
+            b.fields = vec![];
+            b.links = vec![];
+            self.free.push(spot);
+        }
+        self.orbit = outer;
+        for slot in &mut self.stack[self.base + from..self.base + to] {
+            *slot = Value::Nothing;
+        }
+        Ok(flow)
+    }
+
+    fn alive(&self, h: Handle) -> bool {
+        self.bodies[h.spot as usize].serial == h.serial
+    }
+
+    /// Work out a body, making sure its orbit hasn't ended.
+    fn body(&mut self, e: &'p Ex, pos: Pos) -> Res<Handle> {
+        let h = body(self.ex(e)?);
+        if self.alive(h) {
+            return Ok(h);
+        }
+        let name = &self.program.bodies[h.kind as usize].name;
+        err_hint(
+            pos,
+            format!("this {name} is gone, because the orbit it was launched in has ended"),
+            "launch it outside the orbit if it needs to last longer",
+        )
+    }
+
+    fn post(&mut self, to: Handle, handler: usize, args: Vec<Value>) {
+        let spot = to.spot as usize;
+        let orbit = self.bodies[spot].orbit;
+        self.orbits[orbit].queue.push_back((spot, handler, args));
     }
 
     /// Run a routine whose arguments are already on the stack, starting at `base`.
@@ -253,26 +334,34 @@ impl<'p> Machine<'p> {
             St::Return(Some(e)) => return Ok(Flow::Return(self.ex(e)?)),
             St::Stop => return Ok(Flow::Stop),
             St::Skip => return Ok(Flow::Skip),
-            St::Link(from, signal, to) => {
-                let from = body(self.ex(from)?);
+            St::Orbit(from, to, code) => return self.orbit(*from, *to, code),
+            St::Link(from, signal, to, pos) => {
+                let from = self.body(from, *pos)?.spot as usize;
                 let dest = match to {
-                    Target::Handler(e, h) => Dest::Handler(body(self.ex(e)?), *h),
+                    Target::Handler(e, h) => Dest::Handler(self.body(e, *pos)?, *h),
                     Target::Screen(kind) => Dest::Screen(*kind),
                 };
                 self.bodies[from].links[*signal].push(dest);
             }
-            St::Send(to, h, args) => {
-                let to = body(self.ex(to)?);
+            St::Send(to, h, args, pos) => {
+                let to = self.body(to, *pos)?;
                 let args = self.all(args)?;
-                self.queue.push_back((to, *h, args));
+                self.post(to, *h, args);
             }
             St::Emit(signal, args) => {
                 let args = self.all(args)?;
-                for i in 0..self.bodies[self.current].links[*signal].len() {
-                    match self.bodies[self.current].links[*signal][i] {
-                        Dest::Handler(b, h) => self.queue.push_back((b, h, args.clone())),
+                let mut i = 0;
+                while let Some(&dest) = self.bodies[self.current].links[*signal].get(i) {
+                    match dest {
+                        Dest::Handler(b, _) if !self.alive(b) => {
+                            // The receiver's orbit ended, so the link goes too.
+                            self.bodies[self.current].links[*signal].remove(i);
+                            continue;
+                        }
+                        Dest::Handler(b, h) => self.post(b, h, args.clone()),
                         Dest::Screen(kind) => self.print(&args[0], kind == Dock::ScreenShow),
                     }
+                    i += 1;
                 }
             }
             St::Do(e) => {
@@ -310,6 +399,11 @@ impl<'p> Machine<'p> {
         Ok(())
     }
 
+    fn handle(&self, spot: usize) -> Value {
+        let b = &self.bodies[spot];
+        Value::Body(Handle { kind: b.kind as u32, spot: spot as u32, serial: b.serial })
+    }
+
     fn launch(&mut self, kind: usize, given: &'p [(usize, Ex)]) -> Res<Value> {
         let b = &self.program.bodies[kind];
         let mut fields = vec![Value::Nothing; b.fields.len()];
@@ -321,8 +415,26 @@ impl<'p> Machine<'p> {
                 fields[i] = self.ex(&f.start)?;
             }
         }
-        self.bodies.push(Live { kind, fields, links: vec![vec![]; b.emits.len()] });
-        Ok(Value::Body(self.bodies.len() - 1))
+        self.launched += 1;
+        let live = Live {
+            kind,
+            fields,
+            links: vec![vec![]; b.emits.len()],
+            serial: self.launched,
+            orbit: self.orbit,
+        };
+        let spot = match self.free.pop() {
+            Some(spot) => {
+                self.bodies[spot] = live;
+                spot
+            }
+            None => {
+                self.bodies.push(live);
+                self.bodies.len() - 1
+            }
+        };
+        self.orbits[self.orbit].bodies.push(spot);
+        Ok(self.handle(spot))
     }
 
     /// Whole numbers take this direct path, which skips building a Value.
@@ -406,7 +518,7 @@ impl<'p> Machine<'p> {
                 }
                 Value::Text(s.into())
             }
-            Ex::SelfBody => Value::Body(self.current),
+            Ex::SelfBody => self.handle(self.current),
             Ex::List(es) => Value::List(Rc::new(self.all(es)?)),
             Ex::Shape(id, fs) => {
                 let mut out = vec![Value::Nothing; fs.len()];
@@ -485,7 +597,7 @@ impl<'p> Machine<'p> {
             Value::Truth(b) => *s += if *b { "true" } else { "false" },
             Value::Text(t) if quoted => *s += &format!("\"{}\"", escape(t)),
             Value::Text(t) => *s += t,
-            Value::Body(b) => *s += &format!("{} #{}", self.program.bodies[self.bodies[*b].kind].name, b + 1),
+            Value::Body(b) => *s += &format!("{} #{}", self.program.bodies[b.kind as usize].name, b.serial),
             Value::List(l) => {
                 s.push('[');
                 for (i, v) in l.iter().enumerate() {

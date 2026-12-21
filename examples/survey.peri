@@ -1,0 +1,39 @@
+// Each planet gets its own crew of scouts. When its orbit ends, the crew is
+// finished and their memory is free again, however many planets there are.
+dock screen
+
+body Scout {
+  emits reading(value: whole)
+
+  on scan(planet: whole, area: whole) {
+    emit reading(planet * area mod 17)
+  }
+}
+
+body Log {
+  total = 0
+  readings = 0
+
+  on record(value: whole) {
+    set total = total + value
+    set readings = readings + 1
+  }
+
+  on report() {
+    screen.show("{readings} readings, total {total}")
+  }
+}
+
+mission {
+  log = launch Log
+  for planet in 1 to 1000 {
+    orbit {
+      for area in 1 to 5 {
+        scout = launch Scout
+        link scout.reading -> log.record
+        send scout.scan(planet, area)
+      }
+    }
+  }
+  send log.report()
+}

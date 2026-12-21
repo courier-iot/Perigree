@@ -416,7 +416,10 @@ impl Parser {
                 Ok(StmtKind::Emit(name, self.args()?))
             }
             "launch" => Ok(StmtKind::Expr(self.expr()?)),
-            "orbit" => err_hint(pos, "orbits aren't built yet", "they are planned for v0.2.0; remove the orbit for now"),
+            "orbit" => {
+                self.next();
+                Ok(StmtKind::Orbit(self.block()?))
+            }
             "else" => err_hint(pos, "this 'else' has no 'if'", "keep '} else {' together on one line"),
             "fn" | "body" | "shape" | "dock" | "mission" => {
                 err(pos, format!("'{w}' belongs at the top level, not inside a block"))

@@ -2,8 +2,9 @@
 
 use crate::ast::*;
 use crate::core::{self, Builtin, Code, Dock, Ex, Place, Program, Root, Routine, Signal, St, Step, Target, Type};
-use crate::error::{err, err_hint, Pos, Res};
-use std::collections::HashMap;
+use crate::error::{err, err_hint, kind, Error, Pos, Res};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
@@ -16,9 +17,16 @@ const BUILTINS: &[&str] = &[
     "sqrt", "abs", "min", "max",
 ];
 
-pub fn check(items: &[Item]) -> Res<Program> {
+/// Marks an error caused only by an earlier one, which isn't worth reporting.
+const ECHO: &str = "echo";
+
+/// Check a program. Mistakes are gathered so they can all be shown at once.
+pub fn check(items: &[Item]) -> Result<Program, Vec<Error>> {
     let mut c = Checker::default();
-    c.declare(items)?;
+    if let Err(e) = c.declare(items) {
+        c.report(e);
+        return Err(c.problems.into_inner());
+    }
     c.program(items)
 }
 
@@ -55,6 +63,8 @@ struct Ctx {
     scopes: Vec<HashMap<String, Var>>,
     slots: Vec<(String, Type)>,
     loops: u32,
+    /// Names whose creation failed.
+    broken: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -65,6 +75,7 @@ struct Checker {
     fn_ids: HashMap<String, usize>,
     fns: Vec<FnSig>,
     bodies: Vec<BodySig>,
+    problems: RefCell<Vec<Error>>,
 }
 
 /// The closest known name, for "did you mean" hints.
@@ -90,23 +101,33 @@ fn closest<'a>(name: &str, all: impl Iterator<Item = &'a str>) -> Option<String>
         .map(|(_, n)| format!("did you mean '{n}'?"))
 }
 
-fn with_hint<T>(pos: Pos, message: String, hint: Option<String>) -> Res<T> {
-    match hint {
-        Some(h) => err_hint(pos, message, h),
-        None => err(pos, message),
-    }
+fn with_hint<T>(what: &'static str, pos: Pos, message: String, hint: Option<String>) -> Res<T> {
+    kind(
+        what,
+        match hint {
+            Some(h) => err_hint(pos, message, h),
+            None => err(pos, message),
+        },
+    )
 }
 
 /// True when every way through the code reaches a 'return'.
 fn always_returns(code: &Code) -> bool {
     code.iter().any(|s| match s {
         St::Return(_) => true,
+        St::Orbit(_, _, code) => always_returns(code),
         St::If(arms, last) => arms.iter().all(|a| always_returns(&a.1)) && always_returns(last),
         _ => false,
     })
 }
 
 impl Checker {
+    fn report(&self, e: Box<Error>) {
+        if e.kind != ECHO {
+            self.problems.borrow_mut().push(*e.or_kind("rule"));
+        }
+    }
+
     fn show(&self, t: &Type) -> String {
         match t {
             Type::Whole => "whole".into(),
@@ -141,7 +162,7 @@ impl Checker {
                                 self.kinds.keys().map(|s| s.as_str()).chain(["whole", "real", "text", "truth"]),
                             ),
                         };
-                        with_hint(t.pos, format!("there is no type called '{n}'"), hint)
+                        with_hint("name", t.pos, format!("there is no type called '{n}'"), hint)
                     }
                 },
             },
@@ -278,10 +299,10 @@ impl Checker {
     }
 
     fn ctx(&self, place: Where, ret: Type) -> Ctx {
-        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], loops: 0 }
+        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], loops: 0, broken: HashSet::new() }
     }
 
-    fn program(mut self, items: &[Item]) -> Res<Program> {
+    fn program(mut self, items: &[Item]) -> Result<Program, Vec<Error>> {
         // Field types come from their starting values, so work those out first.
         let mut starts: Vec<Vec<Ex>> = vec![];
         for item in items {
@@ -291,15 +312,24 @@ impl Checker {
             for m in ms {
                 if let MemberKind::Field(n, e) = &m.kind {
                     if self.bodies[id].fields.iter().any(|f| &f.0 == n) {
-                        return err(m.pos, format!("field '{n}' is listed twice"));
+                        self.report(err::<()>(m.pos, format!("field '{n}' is listed twice")).unwrap_err());
+                        continue;
                     }
                     let mut ctx = self.ctx(Where::Start, Type::Nothing);
-                    let (x, t) = self.value(&mut ctx, e)?;
-                    self.bodies[id].fields.push((n.clone(), t));
-                    list.push(x);
+                    match self.value(&mut ctx, e) {
+                        Ok((x, t)) => {
+                            self.bodies[id].fields.push((n.clone(), t));
+                            list.push(x);
+                        }
+                        Err(e) => self.report(e),
+                    }
                 }
             }
             starts.push(list);
+        }
+        // Without every field's type, checking further would only mislead.
+        if !self.problems.borrow().is_empty() {
+            return Err(self.problems.into_inner());
         }
 
         let mut fns = vec![];
@@ -311,13 +341,16 @@ impl Checker {
                 ItemKind::Fn(name, ps, _, block) => {
                     let sig = &self.fns[fns.len()];
                     let (types, ret) = (sig.params.clone(), sig.ret.clone());
-                    let r = self.routine(name, Where::Fn, ps, types, ret.clone(), block)?;
-                    if ret != Type::Nothing && !always_returns(&r.code) {
-                        return err_hint(
+                    let before = self.problems.borrow().len();
+                    let r = self.routine(name, Where::Fn, ps, types, ret.clone(), block);
+                    let clean = self.problems.borrow().len() == before;
+                    if clean && ret != Type::Nothing && !always_returns(&r.code) {
+                        let e = err_hint::<()>(
                             item.pos,
                             format!("'{name}' promises a {} but can finish without returning one", self.show(&ret)),
                             "make sure every path ends with 'return'",
                         );
+                        self.report(e.unwrap_err());
                     }
                     fns.push(r);
                 }
@@ -339,27 +372,35 @@ impl Checker {
                     for m in ms {
                         if let MemberKind::On(n, ps, block) = &m.kind {
                             let types = self.bodies[id].handlers[handlers.len()].1.clone();
-                            handlers.push(self.routine(n, Where::Handler(id), ps, types, Type::Nothing, block)?);
+                            handlers.push(self.routine(n, Where::Handler(id), ps, types, Type::Nothing, block));
                         }
                     }
                     bodies.push(core::Body { name: name.clone(), fields, emits, handlers });
                 }
                 ItemKind::Mission(block) => {
                     if mission.is_some() {
-                        return err(item.pos, "a program has exactly one mission, and this is the second");
+                        let e = err::<()>(item.pos, "a program has exactly one mission, and this is the second");
+                        self.report(e.unwrap_err());
                     }
-                    mission = Some(self.routine("mission", Where::Mission, &[], vec![], Type::Nothing, block)?);
+                    mission = Some(self.routine("mission", Where::Mission, &[], vec![], Type::Nothing, block));
                 }
                 _ => {}
             }
         }
         let Some(mission) = mission else {
-            return err_hint(
+            let e = err_hint::<()>(
                 Pos { line: 1, col: 1 },
                 "this program has no mission, so there is nowhere to start",
                 "add 'mission { ... }'",
             );
+            self.report(e.unwrap_err());
+            return Err(self.problems.into_inner());
         };
+        let mut problems = self.problems.into_inner();
+        if !problems.is_empty() {
+            problems.sort_by_key(|e| (e.pos.line, e.pos.col));
+            return Err(problems);
+        }
         Ok(Program { shapes: self.shapes, fns, bodies, mission })
     }
 
@@ -371,13 +412,16 @@ impl Checker {
         types: Vec<Type>,
         ret: Type,
         block: &Block,
-    ) -> Res<Routine> {
+    ) -> Routine {
         let mut ctx = self.ctx(place, ret.clone());
         for (p, t) in ps.iter().zip(&types) {
-            self.create(&mut ctx, p.pos, &p.name, t.clone(), false)?;
+            if let Err(e) = self.create(&mut ctx, p.pos, &p.name, t.clone(), false) {
+                self.report(e);
+                ctx.broken.insert(p.name.clone());
+            }
         }
-        let code = self.block(&mut ctx, block)?;
-        Ok(Routine { name: name.into(), params: types, ret, slots: ctx.slots, code })
+        let code = self.block(&mut ctx, block);
+        Routine { name: name.into(), params: types, ret, slots: ctx.slots, code }
     }
 
     fn find(&self, ctx: &Ctx, name: &str) -> Option<Var> {
@@ -407,16 +451,31 @@ impl Checker {
         Ok(slot)
     }
 
-    fn block(&self, ctx: &mut Ctx, block: &Block) -> Res<Code> {
+    /// Check every statement, carrying on after a mistake to find the rest.
+    fn block(&self, ctx: &mut Ctx, block: &Block) -> Code {
         ctx.scopes.push(HashMap::new());
+        let depth = ctx.scopes.len();
         let mut out = vec![];
         for s in block {
-            if let Some(s) = self.stmt(ctx, s)? {
-                out.push(s);
+            match self.stmt(ctx, s) {
+                Ok(Some(st)) => out.push(st),
+                Ok(None) => {}
+                Err(e) => {
+                    self.report(e);
+                    ctx.scopes.truncate(depth);
+                    if let StmtKind::Create(n, _) = &s.kind {
+                        ctx.broken.insert(n.clone());
+                    }
+                }
             }
         }
         ctx.scopes.pop();
-        Ok(out)
+        out
+    }
+
+    /// Fail quietly if this name is only missing because creating it went wrong.
+    fn not_broken(&self, ctx: &Ctx, name: &str) -> Res<()> {
+        if ctx.broken.contains(name) { kind(ECHO, err(Pos::default(), "")) } else { Ok(()) }
     }
 
     fn need(&self, ctx: &mut Ctx, e: &Expr, want: &Type, what: &str) -> Res<Ex> {
@@ -436,7 +495,7 @@ impl Checker {
             (Type::Text, _) => Some("put the value inside text, as in: \"{value}\"".into()),
             _ => None,
         };
-        with_hint(pos, format!("{what} must be {}, but this is {}", self.show(want), self.show(got)), hint)
+        with_hint("type", pos, format!("{what} must be {}, but this is {}", self.show(want), self.show(got)), hint)
     }
 
     fn needs_bodies(&self, ctx: &Ctx, pos: Pos, what: &str) -> Res<()> {
@@ -479,21 +538,26 @@ impl Checker {
                 let mut out = vec![];
                 for (c, b) in arms {
                     let c = self.need(ctx, c, &Type::Truth, "an 'if' condition")?;
-                    out.push((c, self.block(ctx, b)?));
+                    out.push((c, self.block(ctx, b)));
                 }
-                let last = last.as_ref().map(|b| self.block(ctx, b)).transpose()?.unwrap_or_default();
+                let last = last.as_ref().map(|b| self.block(ctx, b)).unwrap_or_default();
                 St::If(out, last)
             }
             StmtKind::While(c, b) => {
                 let c = self.need(ctx, c, &Type::Truth, "a 'while' condition")?;
-                St::While(c, self.looped(ctx, b)?)
+                St::While(c, self.looped(ctx, b))
+            }
+            StmtKind::Orbit(b) => {
+                let from = ctx.slots.len();
+                let code = self.block(ctx, b);
+                St::Orbit(from, ctx.slots.len(), code)
             }
             StmtKind::ForRange(n, a, z, b) => {
                 let a = self.need(ctx, a, &Type::Whole, "the start of the count")?;
                 let z = self.need(ctx, z, &Type::Whole, "the end of the count")?;
                 ctx.scopes.push(HashMap::new());
                 let slot = self.create(ctx, s.pos, n, Type::Whole, true)?;
-                let code = self.looped(ctx, b)?;
+                let code = self.looped(ctx, b);
                 ctx.scopes.pop();
                 St::ForRange(slot, a, z, code)
             }
@@ -508,7 +572,7 @@ impl Checker {
                 };
                 ctx.scopes.push(HashMap::new());
                 let slot = self.create(ctx, s.pos, n, *inner, true)?;
-                let code = self.looped(ctx, b)?;
+                let code = self.looped(ctx, b);
                 ctx.scopes.pop();
                 St::ForEach(slot, x, code)
             }
@@ -548,7 +612,7 @@ impl Checker {
                 let (x, id) = self.body_value(ctx, target)?;
                 let h = self.handler(id, name, e.pos)?;
                 let types = &self.bodies[id].handlers[h].1;
-                St::Send(x, h, self.args(ctx, e.pos, name, types, args)?)
+                St::Send(x, h, self.args(ctx, e.pos, name, types, args)?, e.pos)
             }
             StmtKind::Emit(name, args) => {
                 let Where::Handler(id) = ctx.place else {
@@ -557,7 +621,7 @@ impl Checker {
                 let Some(i) = self.bodies[id].emits.iter().position(|x| &x.0 == name) else {
                     let hint = closest(name, self.bodies[id].emits.iter().map(|x| x.0.as_str()))
                         .unwrap_or(format!("add a line to the body: emits {name}(...)"));
-                    return err_hint(s.pos, format!("{} doesn't say it emits '{name}'", self.bodies[id].name), hint);
+                    return kind("name", err_hint(s.pos, format!("{} doesn't say it emits '{name}'", self.bodies[id].name), hint));
                 };
                 St::Emit(i, self.args(ctx, s.pos, name, &self.bodies[id].emits[i].1, args)?)
             }
@@ -565,7 +629,7 @@ impl Checker {
         }))
     }
 
-    fn looped(&self, ctx: &mut Ctx, b: &Block) -> Res<Code> {
+    fn looped(&self, ctx: &mut Ctx, b: &Block) -> Code {
         ctx.loops += 1;
         let code = self.block(ctx, b);
         ctx.loops -= 1;
@@ -585,7 +649,7 @@ impl Checker {
             Some(i) => Ok(i),
             None => {
                 let hint = closest(name, body.handlers.iter().map(|h| h.0.as_str()));
-                with_hint(pos, format!("{} has no 'on {name}'", body.name), hint)
+                with_hint("name", pos, format!("{} has no 'on {name}'", body.name), hint)
             }
         }
     }
@@ -602,7 +666,7 @@ impl Checker {
         let body = &self.bodies[id];
         let Some(sig) = body.emits.iter().position(|s| &s.0 == signal) else {
             let hint = closest(signal, body.emits.iter().map(|s| s.0.as_str()));
-            return with_hint(from.pos, format!("{} doesn't emit '{signal}'", body.name), hint);
+            return with_hint("name", from.pos, format!("{} doesn't emit '{signal}'", body.name), hint);
         };
         let sent = &body.emits[sig].1;
         if let Some(dock) = self.dock_name(ctx, target)? {
@@ -617,7 +681,7 @@ impl Checker {
                     format!("the screen takes one value, but '{signal}' carries {}", sent.len()),
                 );
             }
-            return Ok(St::Link(x, sig, Target::Screen(kind)));
+            return Ok(St::Link(x, sig, Target::Screen(kind), from.pos));
         }
         let (y, to_id) = self.body_value(ctx, target)?;
         let h = self.handler(to_id, name, to.pos)?;
@@ -629,7 +693,7 @@ impl Checker {
                 format!("these don't fit: '{signal}' sends ({}) but 'on {name}' takes ({})", show(sent), show(takes)),
             );
         }
-        Ok(St::Link(x, sig, Target::Handler(y, h)))
+        Ok(St::Link(x, sig, Target::Handler(y, h), from.pos))
     }
 
     /// If this is a dock rather than a variable, give its name.
@@ -657,8 +721,9 @@ impl Checker {
                 if let Some((i, t)) = self.field(ctx, n) {
                     return Ok((Place { root: Root::Field(i), path: vec![] }, t));
                 }
+                self.not_broken(ctx, n)?;
                 let hint = self.suggest(ctx, n).unwrap_or(format!("create it first, without 'set': {n} = ..."));
-                err_hint(e.pos, format!("there is nothing called '{n}' to change"), hint)
+                kind("name", err_hint(e.pos, format!("there is nothing called '{n}' to change"), hint))
             }
             ExprKind::Member(x, n) => {
                 let (mut p, t) = self.place(ctx, x)?;
@@ -686,6 +751,7 @@ impl Checker {
                 match s.fields.iter().position(|f| f.0 == name) {
                     Some(i) => Ok((i, s.fields[i].1.clone())),
                     None => with_hint(
+                        "name",
                         pos,
                         format!("{} has no '{name}'", s.name),
                         closest(name, s.fields.iter().map(|f| f.0.as_str())),
@@ -699,7 +765,7 @@ impl Checker {
             ),
             _ => {
                 let hint = (name == "length" || name == "size").then(|| "use length(...)".into());
-                with_hint(pos, format!("{} has no parts, so '.{name}' doesn't work here", self.show(t)), hint)
+                with_hint("type", pos, format!("{} has no parts, so '.{name}' doesn't work here", self.show(t)), hint)
             }
         }
     }
@@ -745,7 +811,7 @@ impl Checker {
         for f in fs {
             let Some(i) = fields.iter().position(|x| x.0 == f.name) else {
                 let hint = closest(&f.name, fields.iter().map(|x| x.0.as_str()));
-                return with_hint(f.pos, format!("{name} has no '{}'", f.name), hint);
+                return with_hint("name", f.pos, format!("{name} has no '{}'", f.name), hint);
             };
             if out.iter().any(|o| o.0 == i) {
                 return err(f.pos, format!("'{}' is given twice", f.name));
@@ -785,10 +851,11 @@ impl Checker {
                 if self.dock_name(ctx, e)?.is_some() {
                     return err_hint(pos, format!("'{n}' is a dock, not a value"), "use one of its actions, like screen.show(...)");
                 }
+                self.not_broken(ctx, n)?;
                 if ctx.place == Where::Start {
                     return err(pos, format!("a starting value can't use '{n}'"));
                 }
-                return with_hint(pos, format!("there is nothing called '{n}' here"), self.suggest(ctx, n));
+                return with_hint("name", pos, format!("there is nothing called '{n}' here"), self.suggest(ctx, n));
             }
             ExprKind::SelfBody => match ctx.place {
                 Where::Handler(id) => (Ex::SelfBody, Type::Body(id)),
@@ -809,7 +876,7 @@ impl Checker {
                     Some(_) => return err_hint(pos, format!("'{n}' is a body"), format!("start one with 'launch {n}'")),
                     None => {
                         let hint = closest(n, self.shapes.iter().map(|s| s.name.as_str()));
-                        return with_hint(pos, format!("there is no shape called '{n}'"), hint);
+                        return with_hint("name", pos, format!("there is no shape called '{n}'"), hint);
                     }
                 };
                 let fields = &self.shapes[id].fields;
@@ -826,7 +893,7 @@ impl Checker {
                     Some(_) => return err_hint(pos, format!("'{n}' is a shape"), format!("make one with '{n} {{ ... }}'")),
                     None => {
                         let hint = closest(n, self.bodies.iter().map(|s| s.name.as_str()));
-                        return with_hint(pos, format!("there is no body called '{n}'"), hint);
+                        return with_hint("name", pos, format!("there is no body called '{n}'"), hint);
                     }
                 };
                 (Ex::Launch(id, self.inits(ctx, n, &self.bodies[id].fields, fs)?), Type::Body(id))
@@ -861,7 +928,7 @@ impl Checker {
                 let (x, t) = self.value(ctx, x)?;
                 let Type::List(inner) = t else {
                     let hint = (t == Type::Text).then(|| "letters(...) gives a list of single letters".into());
-                    return with_hint(pos, format!("only lists have numbered items, but this is {}", self.show(&t)), hint);
+                    return with_hint("type", pos, format!("only lists have numbered items, but this is {}", self.show(&t)), hint);
                 };
                 let i = self.need(ctx, i, &Type::Whole, "a list position")?;
                 (Ex::Index(Box::new(x), Box::new(i), pos), *inner)
@@ -890,7 +957,7 @@ impl Checker {
                 }
                 _ => None,
             };
-            return with_hint(pos, format!("'{}' can't mix {} and {}", op.word(), self.show(&t), self.show(&u)), hint);
+            return with_hint("type", pos, format!("'{}' can't mix {} and {}", op.word(), self.show(&t), self.show(&u)), hint);
         }
         let compare = matches!(op, Eq | Ne | Lt | Le | Gt | Ge);
         Ok(match t {
@@ -915,7 +982,7 @@ impl Checker {
             } else {
                 closest(name, known)
             };
-            return with_hint(pos, format!("there is no function called '{name}'"), hint);
+            return with_hint("name", pos, format!("there is no function called '{name}'"), hint);
         }
         let texts = Type::List(Box::new(Type::Text));
         let fixed: Option<(Builtin, Vec<Type>, Type)> = match name {

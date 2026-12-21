@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.0
+
+**Added**
+- `orbit { }`: frees the variables and bodies made inside it when it ends
+- `--json`: problems as data for editors and AI tools
+- `perigee spec`: prints the language reference
+- `examples/survey.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- `check` and `run` now report every mistake at once instead of only the first
+- The Core format is now version 2, because of orbits
+
 ## v0.1.1
 
 **Added**

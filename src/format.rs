@@ -176,6 +176,7 @@ impl Fmt {
                 let head = format!("while {}", self.value(c));
                 return self.block(&head, b, t);
             }
+            StmtKind::Orbit(b) => return self.block("orbit", b, t),
             StmtKind::ForRange(n, a, z, b) => {
                 let head = format!("for {n} in {} to {}", self.value(a), self.value(z));
                 return self.block(&head, b, t);

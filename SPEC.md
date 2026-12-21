@@ -1,4 +1,4 @@
-# Perigee language reference, v0.1.1
+# Perigee language reference, v0.2.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -47,6 +47,7 @@ if speed > 3 {
 }
 
 while speed < 10 { }
+orbit { }                    // free everything made inside at the end; see Orbits
 for i in 1 to 10 { }         // counts 1 up to and including 10
 for item in numbers { }
 stop                         // leave the loop
@@ -113,6 +114,36 @@ mission {
   `emit` does nothing.
 - The program ends when the queue is empty.
 
+## Orbits
+
+```
+mission {
+  log = launch Log
+  for planet in 1 to 1000 {
+    orbit {
+      scout = launch Scout
+      link scout.reading -> log.record
+      send scout.scan(planet)
+    }                                // scout runs and is freed here
+  }
+}
+```
+
+An orbit controls how long things stay in memory. Without one, launched bodies last until
+the program ends. At an orbit's closing brace, in this order:
+
+1. Signals waiting for bodies launched in the orbit are delivered, including new ones that
+   arrive while this happens. Signals for bodies outside the orbit keep waiting.
+2. Every variable and body made in the orbit is freed at once.
+
+- This also happens when `return`, `stop` or `skip` leaves the orbit.
+- Values stored in outside variables, sent or returned are kept, because they are copied.
+- A body launched by another body's `on` block belongs to that body's orbit, unless the
+  `on` block opens an orbit of its own.
+- Links to a freed body are removed. Using `send` or `link` with a freed body stops the
+  program.
+- Functions can use orbits too.
+
 ## Docks
 
 A dock gives access to a device feature. List the ones the program uses at the top level:
@@ -143,4 +174,24 @@ A dock gives access to a device feature. List the ones the program uses at the t
 `dock shape fn body emits on mission launch link send emit set add to if else while for
 in return stop skip true false and or not mod list of self orbit`
 
-`orbit` is reserved for v0.2.0. Using it now is an error.
+## Commands
+
+`perigee run`, `check`, `format` and `core` each take a file. `perigee spec` prints this
+reference.
+
+`perigee check --json file.peri` prints problems as data:
+
+```
+{
+  "perigee": "0.2.0",
+  "file": "file.peri",
+  "ok": false,
+  "problems": [
+    {"kind": "name", "line": 4, "column": 15, "message": "there is nothing called 'hul' here", "hint": "did you mean 'hull'?", "source": "  screen.show(hul)"}
+  ]
+}
+```
+
+`kind` is one of `syntax`, `name`, `type`, `rule` or `running`. `hint` can be `null`.
+A syntax problem hides later ones; otherwise all problems are listed. With `run --json`,
+problems go to error output so they don't mix with what the program shows.

@@ -99,13 +99,15 @@ pub enum St {
     Add(Place, Ex),
     If(Vec<(Ex, Code)>, Code),
     While(Ex, Code),
+    /// The slots made inside (from, up to), then the steps.
+    Orbit(usize, usize, Code),
     ForRange(usize, Ex, Ex, Code),
     ForEach(usize, Ex, Code),
     Return(Option<Ex>),
     Stop,
     Skip,
-    Link(Ex, usize, Target),
-    Send(Ex, usize, Vec<Ex>),
+    Link(Ex, usize, Target, Pos),
+    Send(Ex, usize, Vec<Ex>, Pos),
     Emit(usize, Vec<Ex>),
     Do(Ex),
 }
@@ -172,7 +174,7 @@ impl Program {
     }
 
     pub fn listing(&self) -> String {
-        let mut o = String::from("perigee-core 1\n");
+        let mut o = String::from("perigee-core 2\n");
         for (i, s) in self.shapes.iter().enumerate() {
             o += &format!("\nshape #{i} {}\n", s.name);
             for (n, (name, t)) in s.fields.iter().enumerate() {
@@ -243,6 +245,10 @@ impl Program {
                 *o += &format!("while {}\n", self.ex(c));
                 self.code(o, code, d + 1);
             }
+            St::Orbit(from, to, code) => {
+                *o += &format!("orbit {from} {to}\n");
+                self.code(o, code, d + 1);
+            }
             St::ForRange(n, a, z, code) => {
                 *o += &format!("count ${n} {} {}\n", self.ex(a), self.ex(z));
                 self.code(o, code, d + 1);
@@ -255,11 +261,11 @@ impl Program {
             St::Return(Some(e)) => *o += &format!("return {}\n", self.ex(e)),
             St::Stop => *o += "stop\n",
             St::Skip => *o += "skip\n",
-            St::Link(e, sig, Target::Handler(t, h)) => {
+            St::Link(e, sig, Target::Handler(t, h), _) => {
                 *o += &format!("link {} {sig} {} {h}\n", self.ex(e), self.ex(t))
             }
-            St::Link(e, sig, Target::Screen(k)) => *o += &format!("link {} {sig} dock.{k:?}\n", self.ex(e)),
-            St::Send(e, h, args) => *o += &format!("send {} {h}{}\n", self.ex(e), self.all(args)),
+            St::Link(e, sig, Target::Screen(k), _) => *o += &format!("link {} {sig} dock.{k:?}\n", self.ex(e)),
+            St::Send(e, h, args, _) => *o += &format!("send {} {h}{}\n", self.ex(e), self.all(args)),
             St::Emit(sig, args) => *o += &format!("emit {sig}{}\n", self.all(args)),
             St::Do(e) => *o += &format!("do {}\n", self.ex(e)),
         }

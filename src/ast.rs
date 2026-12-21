@@ -105,6 +105,7 @@ pub enum StmtKind {
     Add(Expr, Expr),
     If(Vec<(Expr, Block)>, Option<Block>),
     While(Expr, Block),
+    Orbit(Block),
     ForRange(String, Expr, Expr, Block),
     ForEach(String, Expr, Block),
     Return(Option<Expr>),

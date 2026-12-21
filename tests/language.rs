@@ -177,6 +177,7 @@ fn examples_work() {
         ("primes", "", "9592 primes below 100000"),
         ("probe", "", "Contact lost near Sun"),
         ("launch_pad", "2\n", "Liftoff!"),
+        ("survey", "", "5000 readings, total 39995"),
     ] {
         let path = dir.join(format!("{name}.peri"));
         let path = path.to_str().unwrap();
@@ -198,7 +199,6 @@ fn mistakes_found_before_running() {
     step_fails("if 1 { }", "must be truth");
     step_fails("x = []", "an empty list needs a type");
     step_fails("x = [1, \"a\"]", "every item in this list must be whole");
-    step_fails("orbit {\n}", "planned for v0.2.0");
     step_fails("stop", "only works inside a loop");
     step_fails("x = 1;", "';' is not used");
     step_fails("screen.show(\"oops)", "never closed");
@@ -230,10 +230,91 @@ fn problems_while_running() {
     fails("fn f(n: whole) -> whole {\nreturn f(n + 1)\n}\nmission { x = f(1) }", "never finishes");
 }
 
+const ECHO: &str = "dock screen
+body Echo {
+  emits heard(n: whole)
+  on say(n: whole) {
+    emit heard(n)
+  }
+}
+body Ear {
+  friend = [] of Echo
+  on hear(n: whole) {
+    screen.write(n)
+  }
+  on meet(e: Echo) {
+    add e to friend
+  }
+  on greet() {
+    send friend[0].say(9)
+  }
+}
+";
+
+#[test]
+fn orbits() {
+    // Inner bodies finish at the closing brace; outer ones wait their turn.
+    program(
+        &format!("{ECHO}mission {{\near = launch Ear\norbit {{\ne = launch Echo\nlink e.heard -> screen.write\nlink e.heard -> ear.hear\nsend e.say(1)\nscreen.write(\"a\")\n}}\nscreen.write(\"b\")\n}}\n"),
+        "a1b1",
+    );
+    // Values that leave an orbit are kept.
+    shows("best = [0]\norbit {\nx = [1, 2]\nadd 3 to x\nset best = x\n}\nx = \"new\"\nscreen.show(\"{best} {x}\")", "[1, 2, 3] new");
+    program("dock screen\nfn f() -> whole {\norbit {\nreturn 5\n}\n}\nmission { screen.show(f()) }\n", "5");
+    shows("for i in 1 to 5 {\norbit {\nif i == 2 { skip }\nif i == 4 { stop }\nscreen.write(i)\n}\n}", "13");
+    // A body launched while an orbit finishes belongs to that orbit too.
+    program(
+        "dock screen\nbody B {\non go(n: whole) {\nscreen.write(n)\nif n > 0 {\nnext = launch B\nsend next.go(n - 1)\norbit {\ninner = launch B\nsend inner.go(0)\n}\n}\n}\n}\nmission {\norbit {\nb = launch B\nsend b.go(2)\n}\nscreen.write(\"end\")\n}\n",
+        "20100end",
+    );
+    // Links to a body that is gone are dropped, even when its spot is reused.
+    program(
+        &format!("{ECHO}mission {{\ne = launch Echo\nlink e.heard -> screen.write\norbit {{\near = launch Ear\nlink e.heard -> ear.hear\n}}\nother = launch Ear\nsend other.hear(7)\nsend e.say(1)\n}}\n"),
+        "71",
+    );
+    let gone = "this Echo is gone";
+    fails(&format!("{ECHO}mission {{\nall = [] of Echo\norbit {{\nadd launch Echo to all\n}}\nx = launch Echo\nsend all[0].say(1)\n}}\n"), gone);
+    fails(&format!("{ECHO}mission {{\near = launch Ear\norbit {{\ne = launch Echo\nsend ear.meet(e)\n}}\nsend ear.greet()\n}}\n"), gone);
+    fails("mission {\norbit {\nx = 1\n}\ny = x\n}", "nothing called 'x'");
+}
+
+#[test]
+fn every_mistake_is_reported_once() {
+    let source = "dock screen\nmission {\n  a = 1 + 2.0\n  screen.show(a)\n  b = a\n  set b = 2\n  screen.show(cuont)\n  if 5 { }\n}\n";
+    let (code, _, errors) = command("check", source);
+    assert_eq!(code, 1);
+    assert_eq!(errors.matches("Problem:").count(), 3, "{errors}");
+    assert!(errors.contains("3 problems found"));
+}
+
+#[test]
+fn problems_as_data() {
+    let p = temp("dock screen\nmission {\n\tx = \"a\" + 1\n\tset y = 1\n}\n");
+    let path = p.to_str().unwrap();
+    let (code, out, errors) = perigee(&["check", "--json", path], "");
+    assert_eq!((code, errors.as_str()), (1, ""));
+    for part in [
+        "\"ok\": false",
+        "{\"kind\": \"rule\", \"line\": 3, \"column\": 10,",
+        "\"kind\": \"name\", \"line\": 4",
+        "\"source\": \"\\tx = \\\"a\\\" + 1\"",
+    ] {
+        assert!(out.contains(part), "missing {part} in {out}");
+    }
+    std::fs::write(&p, "dock screen\nmission {\nscreen.show(1)\nx = 0\nscreen.show(1 / x)\n}\n").unwrap();
+    let (code, out, errors) = perigee(&["run", path, "--json"], "");
+    assert_eq!((code, out.as_str()), (1, "1\n"));
+    assert!(errors.contains("\"kind\": \"running\", \"line\": 5"), "{errors}");
+    std::fs::write(&p, "mission { }").unwrap();
+    let (code, out, _) = perigee(&["check", "--json", path], "");
+    assert!(code == 0 && out.contains("\"ok\": true") && out.contains("\"problems\": []"));
+    std::fs::remove_file(p).unwrap();
+}
+
 /// Damaged programs must give an error, never a crash.
 #[test]
 fn broken_code_never_crashes() {
-    let source = include_str!("../examples/probe.peri");
+    let source = include_str!("../examples/survey.peri");
     let chars: Vec<char> = source.chars().collect();
     let mut seed = 7u64;
     for _ in 0..300 {
