@@ -1,0 +1,55 @@
+// A probe scans planets and reports back to mission control.
+dock screen
+
+shape Planet {
+  name: text
+  distance: real  // million km from the Sun
+}
+
+body Probe {
+  hull = 100
+  emits found(report: text)
+  emits lost(name: text)
+
+  on scan(planet: Planet) {
+    set hull = hull - damage(planet)
+    if hull > 0 {
+      emit found("{planet.name}: {planet.distance} million km, hull at {hull}")
+    } else {
+      emit lost(planet.name)
+    }
+  }
+}
+
+body Control {
+  emits alert(message: text)
+
+  on failure(name: text) {
+    emit alert("Contact lost near {name}")
+  }
+}
+
+fn damage(planet: Planet) -> whole {
+  if planet.distance < 100.0 {
+    return 45
+  }
+  return 20
+}
+
+mission {
+  probe = launch Probe
+  control = launch Control
+  link probe.found -> screen.show
+  link probe.lost -> control.failure
+  link control.alert -> screen.show
+
+  planets = [
+    Planet { name = "Mars", distance = 227.9 },
+    Planet { name = "Venus", distance = 108.2 },
+    Planet { name = "Mercury", distance = 57.9 },
+    Planet { name = "Sun", distance = 0.0 },
+  ]
+  for planet in planets {
+    send probe.scan(planet)
+  }
+}

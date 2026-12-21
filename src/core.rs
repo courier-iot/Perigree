@@ -1,0 +1,318 @@
+//! The Core: Perigee's own compact form of a checked program.
+//!
+//! Every name is resolved to a numbered slot and every operation knows its
+//! type, so nothing has to be looked up or guessed later. The structure and
+//! names stay intact, which is what the decompiler will build on.
+
+use crate::ast::BinOp;
+use crate::error::Pos;
+use crate::format::{escape, real_text};
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Type {
+    Whole,
+    Real,
+    Text,
+    Truth,
+    Nothing,
+    List(Box<Type>),
+    Shape(usize),
+    Body(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Builtin {
+    Length, Letters, Split, Join, IsWhole, IsNumber, TextToWhole, TextToReal, RealToWhole,
+    WholeToReal, Round, Sqrt, AbsWhole, AbsReal, MinWhole, MinReal, MaxWhole, MaxReal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dock {
+    ScreenShow,
+    ScreenWrite,
+    KeyboardAsk,
+    ClockNow,
+}
+
+#[derive(Debug)]
+pub enum Ex {
+    Whole(i64),
+    Real(f64),
+    Truth(bool),
+    Text(Rc<str>),
+    Join(Vec<Ex>),
+    Local(usize),
+    Field(usize),
+    SelfBody,
+    List(Vec<Ex>),
+    Shape(usize, Vec<(usize, Ex)>),
+    Launch(usize, Vec<(usize, Ex)>),
+    NegWhole(Box<Ex>, Pos),
+    NegReal(Box<Ex>),
+    Not(Box<Ex>),
+    And(Box<Ex>, Box<Ex>),
+    Or(Box<Ex>, Box<Ex>),
+    WholeOp(BinOp, Box<Ex>, Box<Ex>, Pos),
+    RealOp(BinOp, Box<Ex>, Box<Ex>, Pos),
+    WholeCmp(BinOp, Box<Ex>, Box<Ex>),
+    RealCmp(BinOp, Box<Ex>, Box<Ex>),
+    /// Equal (true) or different (false), for every other type.
+    Same(bool, Box<Ex>, Box<Ex>),
+    Call(usize, Vec<Ex>, Pos),
+    Builtin(Builtin, Vec<Ex>, Pos),
+    Dock(Dock, Vec<Ex>, Pos),
+    Member(Box<Ex>, usize),
+    Index(Box<Ex>, Box<Ex>, Pos),
+}
+
+#[derive(Debug)]
+pub enum Root {
+    Local(usize),
+    Field(usize),
+}
+
+#[derive(Debug)]
+pub enum Step {
+    Member(usize),
+    Index(Ex, Pos),
+}
+
+#[derive(Debug)]
+pub struct Place {
+    pub root: Root,
+    pub path: Vec<Step>,
+}
+
+#[derive(Debug)]
+pub enum Target {
+    Handler(Ex, usize),
+    Screen(Dock),
+}
+
+pub type Code = Vec<St>;
+
+#[derive(Debug)]
+pub enum St {
+    Create(usize, Ex),
+    Set(Place, Ex),
+    Add(Place, Ex),
+    If(Vec<(Ex, Code)>, Code),
+    While(Ex, Code),
+    ForRange(usize, Ex, Ex, Code),
+    ForEach(usize, Ex, Code),
+    Return(Option<Ex>),
+    Stop,
+    Skip,
+    Link(Ex, usize, Target),
+    Send(Ex, usize, Vec<Ex>),
+    Emit(usize, Vec<Ex>),
+    Do(Ex),
+}
+
+/// Something that runs: its slots hold parameters first, then variables.
+#[derive(Debug)]
+pub struct Routine {
+    pub name: String,
+    pub params: Vec<Type>,
+    pub ret: Type,
+    pub slots: Vec<(String, Type)>,
+    pub code: Code,
+}
+
+#[derive(Debug)]
+pub struct Shape {
+    pub name: String,
+    pub fields: Vec<(String, Type)>,
+}
+
+#[derive(Debug)]
+pub struct Signal {
+    pub name: String,
+    pub params: Vec<Type>,
+}
+
+#[derive(Debug)]
+pub struct Field {
+    pub name: String,
+    pub ty: Type,
+    pub start: Ex,
+}
+
+#[derive(Debug)]
+pub struct Body {
+    pub name: String,
+    pub fields: Vec<Field>,
+    pub emits: Vec<Signal>,
+    pub handlers: Vec<Routine>,
+}
+
+#[derive(Debug)]
+pub struct Program {
+    pub shapes: Vec<Shape>,
+    pub fns: Vec<Routine>,
+    pub bodies: Vec<Body>,
+    pub mission: Routine,
+}
+
+// ---- readable listing ----
+
+impl Program {
+    pub fn type_name(&self, t: &Type) -> String {
+        match t {
+            Type::Whole => "whole".into(),
+            Type::Real => "real".into(),
+            Type::Text => "text".into(),
+            Type::Truth => "truth".into(),
+            Type::Nothing => "nothing".into(),
+            Type::List(i) => format!("list of {}", self.type_name(i)),
+            Type::Shape(i) => self.shapes[*i].name.clone(),
+            Type::Body(i) => self.bodies[*i].name.clone(),
+        }
+    }
+
+    pub fn listing(&self) -> String {
+        let mut o = String::from("perigee-core 1\n");
+        for (i, s) in self.shapes.iter().enumerate() {
+            o += &format!("\nshape #{i} {}\n", s.name);
+            for (n, (name, t)) in s.fields.iter().enumerate() {
+                o += &format!("  field {n} {name}: {}\n", self.type_name(t));
+            }
+        }
+        for (i, b) in self.bodies.iter().enumerate() {
+            o += &format!("\nbody #{i} {}\n", b.name);
+            for (n, f) in b.fields.iter().enumerate() {
+                o += &format!("  field {n} {}: {} = {}\n", f.name, self.type_name(&f.ty), self.ex(&f.start));
+            }
+            for (n, s) in b.emits.iter().enumerate() {
+                o += &format!("  emits {n} {}({})\n", s.name, self.types(&s.params));
+            }
+            for (n, h) in b.handlers.iter().enumerate() {
+                self.routine(&mut o, &format!("on {n}"), h, 1);
+            }
+        }
+        for (i, f) in self.fns.iter().enumerate() {
+            o.push('\n');
+            self.routine(&mut o, &format!("fn #{i}"), f, 0);
+        }
+        o.push('\n');
+        self.routine(&mut o, "start", &self.mission, 0);
+        o
+    }
+
+    fn types(&self, ts: &[Type]) -> String {
+        ts.iter().map(|t| self.type_name(t)).collect::<Vec<_>>().join(", ")
+    }
+
+    fn routine(&self, o: &mut String, head: &str, r: &Routine, d: usize) {
+        let pad = "  ".repeat(d);
+        *o += &format!("{pad}{head} {}({}) -> {}\n", r.name, self.types(&r.params), self.type_name(&r.ret));
+        for (n, (name, t)) in r.slots.iter().enumerate() {
+            *o += &format!("{pad}  slot ${n} {name}: {}\n", self.type_name(t));
+        }
+        self.code(o, &r.code, d + 1);
+    }
+
+    fn code(&self, o: &mut String, code: &Code, d: usize) {
+        for s in code {
+            self.st(o, s, d);
+        }
+    }
+
+    fn st(&self, o: &mut String, s: &St, d: usize) {
+        let pad = "  ".repeat(d);
+        *o += &pad;
+        match s {
+            St::Create(n, e) => *o += &format!("create ${n} {}\n", self.ex(e)),
+            St::Set(p, e) => *o += &format!("set {} {}\n", self.place(p), self.ex(e)),
+            St::Add(p, e) => *o += &format!("add {} {}\n", self.place(p), self.ex(e)),
+            St::If(arms, last) => {
+                for (i, (c, code)) in arms.iter().enumerate() {
+                    if i > 0 {
+                        *o += &pad;
+                    }
+                    *o += &format!("{} {}\n", if i > 0 { "else-if" } else { "if" }, self.ex(c));
+                    self.code(o, code, d + 1);
+                }
+                if !last.is_empty() {
+                    *o += &format!("{pad}else\n");
+                    self.code(o, last, d + 1);
+                }
+            }
+            St::While(c, code) => {
+                *o += &format!("while {}\n", self.ex(c));
+                self.code(o, code, d + 1);
+            }
+            St::ForRange(n, a, z, code) => {
+                *o += &format!("count ${n} {} {}\n", self.ex(a), self.ex(z));
+                self.code(o, code, d + 1);
+            }
+            St::ForEach(n, e, code) => {
+                *o += &format!("each ${n} {}\n", self.ex(e));
+                self.code(o, code, d + 1);
+            }
+            St::Return(None) => *o += "return\n",
+            St::Return(Some(e)) => *o += &format!("return {}\n", self.ex(e)),
+            St::Stop => *o += "stop\n",
+            St::Skip => *o += "skip\n",
+            St::Link(e, sig, Target::Handler(t, h)) => {
+                *o += &format!("link {} {sig} {} {h}\n", self.ex(e), self.ex(t))
+            }
+            St::Link(e, sig, Target::Screen(k)) => *o += &format!("link {} {sig} dock.{k:?}\n", self.ex(e)),
+            St::Send(e, h, args) => *o += &format!("send {} {h}{}\n", self.ex(e), self.all(args)),
+            St::Emit(sig, args) => *o += &format!("emit {sig}{}\n", self.all(args)),
+            St::Do(e) => *o += &format!("do {}\n", self.ex(e)),
+        }
+    }
+
+    fn place(&self, p: &Place) -> String {
+        let mut s = match p.root {
+            Root::Local(n) => format!("${n}"),
+            Root::Field(n) => format!("@{n}"),
+        };
+        for step in &p.path {
+            match step {
+                Step::Member(n) => s += &format!(".{n}"),
+                Step::Index(e, _) => s += &format!("[{}]", self.ex(e)),
+            }
+        }
+        s
+    }
+
+    fn all(&self, es: &[Ex]) -> String {
+        es.iter().map(|e| format!(" {}", self.ex(e))).collect()
+    }
+
+    fn ex(&self, e: &Ex) -> String {
+        let two = |name: &str, a: &Ex, b: &Ex| format!("({name} {} {})", self.ex(a), self.ex(b));
+        let pairs = |fs: &[(usize, Ex)]| -> String {
+            fs.iter().map(|(n, e)| format!(" {n}={}", self.ex(e))).collect()
+        };
+        match e {
+            Ex::Whole(n) => n.to_string(),
+            Ex::Real(n) => real_text(*n),
+            Ex::Truth(b) => b.to_string(),
+            Ex::Text(s) => format!("\"{}\"", escape(s)),
+            Ex::Join(es) => format!("(text{})", self.all(es)),
+            Ex::Local(n) => format!("${n}"),
+            Ex::Field(n) => format!("@{n}"),
+            Ex::SelfBody => "self".into(),
+            Ex::List(es) => format!("(list{})", self.all(es)),
+            Ex::Shape(i, fs) => format!("(shape #{i}{})", pairs(fs)),
+            Ex::Launch(i, fs) => format!("(launch #{i}{})", pairs(fs)),
+            Ex::NegWhole(x, _) => format!("(whole.neg {})", self.ex(x)),
+            Ex::NegReal(x) => format!("(real.neg {})", self.ex(x)),
+            Ex::Not(x) => format!("(not {})", self.ex(x)),
+            Ex::And(a, b) => two("and", a, b),
+            Ex::Or(a, b) => two("or", a, b),
+            Ex::WholeOp(op, a, b, _) | Ex::WholeCmp(op, a, b) => two(&format!("whole.{}", op.word()), a, b),
+            Ex::RealOp(op, a, b, _) | Ex::RealCmp(op, a, b) => two(&format!("real.{}", op.word()), a, b),
+            Ex::Same(yes, a, b) => two(if *yes { "same" } else { "differs" }, a, b),
+            Ex::Call(i, args, _) => format!("(call #{i}{})", self.all(args)),
+            Ex::Builtin(b, args, _) => format!("({b:?}{})", self.all(args)),
+            Ex::Dock(k, args, _) => format!("(dock.{k:?}{})", self.all(args)),
+            Ex::Member(x, n) => format!("(member {} {n})", self.ex(x)),
+            Ex::Index(x, i, _) => two("index", x, i),
+        }
+    }
+}

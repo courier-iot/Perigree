@@ -1,0 +1,27 @@
+// Finds prime numbers by crossing out multiples.
+dock screen
+
+fn primes(limit: whole) -> list of whole {
+  crossed = [] of truth
+  for i in 0 to limit {
+    add i < 2 to crossed
+  }
+  found = [] of whole
+  for i in 2 to limit {
+    if crossed[i] {
+      skip
+    }
+    add i to found
+    multiple = i * i
+    while multiple <= limit {
+      set crossed[multiple] = true
+      set multiple = multiple + i
+    }
+  }
+  return found
+}
+
+mission {
+  screen.show(primes(50))
+  screen.show("{length(primes(100000))} primes below 100000")
+}

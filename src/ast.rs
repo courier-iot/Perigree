@@ -1,0 +1,153 @@
+//! The program exactly as written, comments included. The formatter prints this.
+
+use crate::error::Pos;
+
+#[derive(Clone, Debug)]
+pub enum TypeKind {
+    Named(String),
+    List(Box<TypeName>),
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeName {
+    pub pos: Pos,
+    pub kind: TypeKind,
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub pos: Pos,
+    pub name: String,
+    pub ty: TypeName,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BinOp {
+    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod,
+}
+
+impl BinOp {
+    pub fn word(self) -> &'static str {
+        use BinOp::*;
+        match self {
+            Or => "or", And => "and", Eq => "==", Ne => "!=", Lt => "<", Le => "<=",
+            Gt => ">", Ge => ">=", Add => "+", Sub => "-", Mul => "*", Div => "/", Mod => "mod",
+        }
+    }
+    pub fn level(self) -> u8 {
+        use BinOp::*;
+        match self {
+            Or => 1,
+            And => 2,
+            Eq | Ne | Lt | Le | Gt | Ge => 4,
+            Add | Sub => 5,
+            Mul | Div | Mod => 6,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum TextPart {
+    Lit(String),
+    Code(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldInit {
+    pub pos: Pos,
+    pub name: String,
+    pub value: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub pos: Pos,
+    pub kind: ExprKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Whole(i64),
+    Real(f64),
+    Truth(bool),
+    Text(Vec<TextPart>),
+    Name(String),
+    SelfBody,
+    List(Vec<Expr>),
+    EmptyList(TypeName),
+    Shape(String, Vec<FieldInit>),
+    Launch(String, Vec<FieldInit>),
+    Neg(Box<Expr>),
+    Not(Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+    /// thing.name(args): a dock call, or the address part of 'send'.
+    Method(Box<Expr>, String, Vec<Expr>),
+    Member(Box<Expr>, String),
+    Index(Box<Expr>, Box<Expr>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub pos: Pos,
+    pub blank_before: bool,
+    pub kind: StmtKind,
+    pub trailing: Option<String>,
+}
+
+pub type Block = Vec<Stmt>;
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
+    Comment(String),
+    Create(String, Expr),
+    Set(Expr, Expr),
+    Add(Expr, Expr),
+    If(Vec<(Expr, Block)>, Option<Block>),
+    While(Expr, Block),
+    ForRange(String, Expr, Expr, Block),
+    ForEach(String, Expr, Block),
+    Return(Option<Expr>),
+    Stop,
+    Skip,
+    Link(Expr, Expr),
+    Send(Expr),
+    Emit(String, Vec<Expr>),
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub pos: Pos,
+    pub blank_before: bool,
+    pub kind: ItemKind,
+    pub trailing: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ItemKind {
+    Comment(String),
+    Dock(Vec<(String, Pos)>),
+    Shape(String, Vec<Member>),
+    Fn(String, Vec<Param>, Option<TypeName>, Block),
+    Body(String, Vec<Member>),
+    Mission(Block),
+}
+
+/// A line inside a shape or body.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub pos: Pos,
+    pub blank_before: bool,
+    pub kind: MemberKind,
+    pub trailing: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum MemberKind {
+    Comment(String),
+    Typed(Param),
+    Field(String, Expr),
+    Emits(String, Vec<Param>),
+    On(String, Vec<Param>, Block),
+}

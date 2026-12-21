@@ -1,0 +1,598 @@
+//! Runs Core directly. Later, compiled programs are checked against this.
+
+use crate::ast::BinOp;
+use crate::core::*;
+use crate::error::{err, err_hint, Pos, Res};
+use crate::format::{escape, real_text};
+use std::collections::VecDeque;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::rc::Rc;
+
+/// The program runs on a thread with this much room; see main.rs.
+pub const STACK_BYTES: usize = 512 << 20;
+const MAX_CALLS: usize = 100_000;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Value {
+    Nothing,
+    Whole(i64),
+    Real(f64),
+    Truth(bool),
+    Text(Rc<str>),
+    // Lists and shapes are shared until someone changes one, then copied.
+    List(Rc<Vec<Value>>),
+    Shape(usize, Rc<Vec<Value>>),
+    Body(usize),
+}
+
+enum Flow {
+    Next,
+    Stop,
+    Skip,
+    Return(Value),
+}
+
+#[derive(Clone, Copy)]
+enum Dest {
+    Handler(usize, usize),
+    Screen(Dock),
+}
+
+struct Live {
+    kind: usize,
+    fields: Vec<Value>,
+    links: Vec<Vec<Dest>>,
+}
+
+struct Machine<'p> {
+    program: &'p Program,
+    stack: Vec<Value>,
+    base: usize,
+    calls: usize,
+    stack_start: usize,
+    bodies: Vec<Live>,
+    current: usize,
+    /// Signals waiting to be delivered, oldest first.
+    queue: VecDeque<(usize, usize, Vec<Value>)>,
+    out: io::BufWriter<io::Stdout>,
+    live_screen: bool,
+}
+
+pub fn run(program: &Program) -> Res<()> {
+    let marker = 0u8;
+    let mut m = Machine {
+        program,
+        stack: vec![],
+        base: 0,
+        calls: 0,
+        stack_start: &marker as *const u8 as usize,
+        bodies: vec![],
+        current: usize::MAX,
+        queue: VecDeque::new(),
+        out: io::BufWriter::new(io::stdout()),
+        live_screen: io::stdout().is_terminal(),
+    };
+    let result = m.main();
+    let _ = m.out.flush();
+    result
+}
+
+fn whole(v: Value) -> i64 {
+    match v {
+        Value::Whole(n) => n,
+        _ => unreachable!("checked: whole"),
+    }
+}
+fn real(v: Value) -> f64 {
+    match v {
+        Value::Real(n) => n,
+        _ => unreachable!("checked: real"),
+    }
+}
+fn truth(v: Value) -> bool {
+    match v {
+        Value::Truth(b) => b,
+        _ => unreachable!("checked: truth"),
+    }
+}
+fn text(v: Value) -> Rc<str> {
+    match v {
+        Value::Text(s) => s,
+        _ => unreachable!("checked: text"),
+    }
+}
+fn items(v: Value) -> Rc<Vec<Value>> {
+    match v {
+        Value::List(l) | Value::Shape(_, l) => l,
+        _ => unreachable!("checked: list or shape"),
+    }
+}
+fn body(v: Value) -> usize {
+    match v {
+        Value::Body(b) => b,
+        _ => unreachable!("checked: body"),
+    }
+}
+
+fn too_big<T>(pos: Pos) -> Res<T> {
+    err_hint(pos, "this whole number got too large to hold", "use a real if you need bigger numbers")
+}
+
+fn position(i: i64, len: usize, pos: Pos) -> Res<usize> {
+    if i >= 0 && (i as u64) < len as u64 {
+        return Ok(i as usize);
+    }
+    if len == 0 {
+        return err(pos, format!("there is no item {i}, because this list is empty"));
+    }
+    err_hint(
+        pos,
+        format!("there is no item {i} in this list"),
+        format!("it has {len} item{}, numbered 0 to {}", if len == 1 { "" } else { "s" }, len - 1),
+    )
+}
+
+impl<'p> Machine<'p> {
+    fn main(&mut self) -> Res<()> {
+        let p = self.program;
+        self.enter(&p.mission, 0, Pos::default())?;
+        while let Some((b, h, args)) = self.queue.pop_front() {
+            self.current = b;
+            let handler = &p.bodies[self.bodies[b].kind].handlers[h];
+            self.stack.extend(args);
+            self.enter(handler, 0, Pos::default())?;
+        }
+        Ok(())
+    }
+
+    /// Run a routine whose arguments are already on the stack, starting at `base`.
+    fn enter(&mut self, r: &'p Routine, base: usize, pos: Pos) -> Res<Value> {
+        let marker = 0u8;
+        let used = self.stack_start.abs_diff(&marker as *const u8 as usize);
+        if self.calls >= MAX_CALLS || used > STACK_BYTES - (32 << 20) {
+            return err_hint(
+                pos,
+                format!("'{}' keeps calling itself and never finishes", r.name),
+                "check that it has a case that returns without calling itself again",
+            );
+        }
+        self.calls += 1;
+        let old = self.base;
+        self.base = base;
+        self.stack.resize(base + r.slots.len(), Value::Nothing);
+        let flow = self.code(&r.code);
+        self.stack.truncate(base);
+        self.base = old;
+        self.calls -= 1;
+        match flow? {
+            Flow::Return(v) => Ok(v),
+            _ => Ok(Value::Nothing),
+        }
+    }
+
+    fn code(&mut self, code: &'p Code) -> Res<Flow> {
+        for s in code {
+            match self.st(s)? {
+                Flow::Next => {}
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn all(&mut self, es: &'p [Ex]) -> Res<Vec<Value>> {
+        let mut out = Vec::with_capacity(es.len());
+        for e in es {
+            out.push(self.ex(e)?);
+        }
+        Ok(out)
+    }
+
+    fn st(&mut self, s: &'p St) -> Res<Flow> {
+        match s {
+            St::Create(slot, e) => {
+                let v = self.ex(e)?;
+                let base = self.base;
+                self.stack[base + slot] = v;
+            }
+            St::Set(place, e) => {
+                let v = self.ex(e)?;
+                self.change(place, |spot| *spot = v)?;
+            }
+            St::Add(place, e) => {
+                let v = self.ex(e)?;
+                self.change(place, |spot| {
+                    if let Value::List(l) = spot {
+                        Rc::make_mut(l).push(v);
+                    }
+                })?;
+            }
+            St::If(arms, last) => {
+                for (c, code) in arms {
+                    if self.truth(c)? {
+                        return self.code(code);
+                    }
+                }
+                return self.code(last);
+            }
+            St::While(c, code) => {
+                while self.truth(c)? {
+                    match self.code(code)? {
+                        Flow::Stop => break,
+                        r @ Flow::Return(_) => return Ok(r),
+                        _ => {}
+                    }
+                }
+            }
+            St::ForRange(slot, a, z, code) => {
+                let a = self.whole(a)?;
+                let z = self.whole(z)?;
+                for n in a..=z {
+                    let base = self.base;
+                    self.stack[base + slot] = Value::Whole(n);
+                    match self.code(code)? {
+                        Flow::Stop => break,
+                        r @ Flow::Return(_) => return Ok(r),
+                        _ => {}
+                    }
+                }
+            }
+            St::ForEach(slot, e, code) => {
+                let list = items(self.ex(e)?);
+                for v in list.iter() {
+                    let base = self.base;
+                    self.stack[base + slot] = v.clone();
+                    match self.code(code)? {
+                        Flow::Stop => break,
+                        r @ Flow::Return(_) => return Ok(r),
+                        _ => {}
+                    }
+                }
+            }
+            St::Return(None) => return Ok(Flow::Return(Value::Nothing)),
+            St::Return(Some(e)) => return Ok(Flow::Return(self.ex(e)?)),
+            St::Stop => return Ok(Flow::Stop),
+            St::Skip => return Ok(Flow::Skip),
+            St::Link(from, signal, to) => {
+                let from = body(self.ex(from)?);
+                let dest = match to {
+                    Target::Handler(e, h) => Dest::Handler(body(self.ex(e)?), *h),
+                    Target::Screen(kind) => Dest::Screen(*kind),
+                };
+                self.bodies[from].links[*signal].push(dest);
+            }
+            St::Send(to, h, args) => {
+                let to = body(self.ex(to)?);
+                let args = self.all(args)?;
+                self.queue.push_back((to, *h, args));
+            }
+            St::Emit(signal, args) => {
+                let args = self.all(args)?;
+                for i in 0..self.bodies[self.current].links[*signal].len() {
+                    match self.bodies[self.current].links[*signal][i] {
+                        Dest::Handler(b, h) => self.queue.push_back((b, h, args.clone())),
+                        Dest::Screen(kind) => self.print(&args[0], kind == Dock::ScreenShow),
+                    }
+                }
+            }
+            St::Do(e) => {
+                self.ex(e)?;
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn change(&mut self, place: &'p Place, f: impl FnOnce(&mut Value)) -> Res<()> {
+        enum At {
+            Member(usize),
+            Item(i64, Pos),
+        }
+        let mut path = Vec::with_capacity(place.path.len());
+        for s in &place.path {
+            path.push(match s {
+                Step::Member(i) => At::Member(*i),
+                Step::Index(e, pos) => At::Item(self.whole(e)?, *pos),
+            });
+        }
+        let mut spot = match place.root {
+            Root::Local(n) => &mut self.stack[self.base + n],
+            Root::Field(n) => &mut self.bodies[self.current].fields[n],
+        };
+        for at in path {
+            let (Value::List(l) | Value::Shape(_, l)) = spot else { unreachable!("checked: has parts") };
+            let i = match at {
+                At::Member(i) => i,
+                At::Item(i, pos) => position(i, l.len(), pos)?,
+            };
+            spot = &mut Rc::make_mut(l)[i];
+        }
+        f(spot);
+        Ok(())
+    }
+
+    fn launch(&mut self, kind: usize, given: &'p [(usize, Ex)]) -> Res<Value> {
+        let b = &self.program.bodies[kind];
+        let mut fields = vec![Value::Nothing; b.fields.len()];
+        for (i, e) in given {
+            fields[*i] = self.ex(e)?;
+        }
+        for (i, f) in b.fields.iter().enumerate() {
+            if !given.iter().any(|g| g.0 == i) {
+                fields[i] = self.ex(&f.start)?;
+            }
+        }
+        self.bodies.push(Live { kind, fields, links: vec![vec![]; b.emits.len()] });
+        Ok(Value::Body(self.bodies.len() - 1))
+    }
+
+    /// Whole numbers take this direct path, which skips building a Value.
+    fn whole(&mut self, e: &'p Ex) -> Res<i64> {
+        match e {
+            Ex::Whole(n) => Ok(*n),
+            Ex::Local(n) => match &self.stack[self.base + n] {
+                Value::Whole(n) => Ok(*n),
+                _ => unreachable!("checked: whole"),
+            },
+            Ex::WholeOp(op, a, b, pos) => {
+                let a = self.whole(a)?;
+                let b = self.whole(b)?;
+                let r = match op {
+                    BinOp::Add => a.checked_add(b),
+                    BinOp::Sub => a.checked_sub(b),
+                    BinOp::Mul => a.checked_mul(b),
+                    _ if b == 0 => return err(*pos, "you can't divide by zero"),
+                    BinOp::Div => a.checked_div(b),
+                    _ => Some(a.wrapping_rem(b)),
+                };
+                match r {
+                    Some(n) => Ok(n),
+                    None => too_big(*pos),
+                }
+            }
+            _ => Ok(whole(self.ex(e)?)),
+        }
+    }
+
+    /// The same shortcut for conditions.
+    fn truth(&mut self, e: &'p Ex) -> Res<bool> {
+        Ok(match e {
+            Ex::WholeCmp(op, a, b) => compare(*op, self.whole(a)?, self.whole(b)?),
+            Ex::RealCmp(op, a, b) => {
+                let a = real(self.ex(a)?);
+                compare(*op, a, real(self.ex(b)?))
+            }
+            Ex::Not(x) => !self.truth(x)?,
+            Ex::And(a, b) => self.truth(a)? && self.truth(b)?,
+            Ex::Or(a, b) => self.truth(a)? || self.truth(b)?,
+            _ => truth(self.ex(e)?),
+        })
+    }
+
+    fn ex(&mut self, e: &'p Ex) -> Res<Value> {
+        Ok(match e {
+            Ex::Whole(n) => Value::Whole(*n),
+            Ex::Local(n) => self.stack[self.base + n].clone(),
+            Ex::Field(n) => self.bodies[self.current].fields[*n].clone(),
+            Ex::WholeOp(..) => Value::Whole(self.whole(e)?),
+            Ex::WholeCmp(..) | Ex::RealCmp(..) | Ex::Not(_) | Ex::And(..) | Ex::Or(..) => Value::Truth(self.truth(e)?),
+            Ex::RealOp(op, a, b, pos) => {
+                let a = real(self.ex(a)?);
+                let b = real(self.ex(b)?);
+                Value::Real(match op {
+                    BinOp::Add => a + b,
+                    BinOp::Sub => a - b,
+                    BinOp::Mul => a * b,
+                    _ if b == 0.0 => return err(*pos, "you can't divide by zero"),
+                    BinOp::Div => a / b,
+                    _ => a % b,
+                })
+            }
+            Ex::Call(f, args, pos) => {
+                let base = self.stack.len();
+                for a in args {
+                    let v = self.ex(a)?;
+                    self.stack.push(v);
+                }
+                return self.enter(&self.program.fns[*f], base, *pos);
+            }
+            Ex::Real(n) => Value::Real(*n),
+            Ex::Truth(b) => Value::Truth(*b),
+            Ex::Text(s) => Value::Text(s.clone()),
+            Ex::Join(es) => {
+                let mut s = String::new();
+                for e in es {
+                    let v = self.ex(e)?;
+                    self.write(&mut s, &v, false);
+                }
+                Value::Text(s.into())
+            }
+            Ex::SelfBody => Value::Body(self.current),
+            Ex::List(es) => Value::List(Rc::new(self.all(es)?)),
+            Ex::Shape(id, fs) => {
+                let mut out = vec![Value::Nothing; fs.len()];
+                for (i, e) in fs {
+                    out[*i] = self.ex(e)?;
+                }
+                Value::Shape(*id, Rc::new(out))
+            }
+            Ex::Launch(id, fs) => return self.launch(*id, fs),
+            Ex::NegWhole(x, pos) => match whole(self.ex(x)?).checked_neg() {
+                Some(n) => Value::Whole(n),
+                None => return too_big(*pos),
+            },
+            Ex::NegReal(x) => Value::Real(-real(self.ex(x)?)),
+            Ex::Same(yes, a, b) => {
+                let a = self.ex(a)?;
+                Value::Truth((a == self.ex(b)?) == *yes)
+            }
+            Ex::Member(x, i) => items(self.ex(x)?)[*i].clone(),
+            Ex::Index(x, i, pos) => {
+                let list = items(self.ex(x)?);
+                let i = self.whole(i)?;
+                list[position(i, list.len(), *pos)?].clone()
+            }
+            Ex::Builtin(b, args, pos) => {
+                let args = self.all(args)?;
+                return builtin(*b, args, *pos);
+            }
+            Ex::Dock(kind, args, pos) => {
+                let args = self.all(args)?;
+                match kind {
+                    Dock::ScreenShow | Dock::ScreenWrite => {
+                        self.print(&args[0], *kind == Dock::ScreenShow);
+                        Value::Nothing
+                    }
+                    Dock::ClockNow => {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                        Value::Whole(now.map(|d| d.as_millis() as i64).unwrap_or(0))
+                    }
+                    Dock::KeyboardAsk => {
+                        self.print(&args[0], false);
+                        let _ = self.out.flush();
+                        let mut line = String::new();
+                        match io::stdin().lock().read_line(&mut line) {
+                            Ok(0) => return err(*pos, "the keyboard input ended before an answer came"),
+                            Ok(_) => Value::Text(line.trim_end_matches(['\n', '\r']).into()),
+                            Err(e) => return err(*pos, format!("the keyboard could not be read: {e}")),
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    fn print(&mut self, v: &Value, end_line: bool) {
+        let mut s = String::new();
+        self.write(&mut s, v, false);
+        if end_line {
+            s.push('\n');
+        }
+        let ok = self.out.write_all(s.as_bytes()).and_then(|_| {
+            if self.live_screen { self.out.flush() } else { Ok(()) }
+        });
+        if ok.is_err() {
+            // Whoever was reading the output has gone away.
+            std::process::exit(0);
+        }
+    }
+
+    /// Text inside a list or shape gets quotes, so you can see where it ends.
+    fn write(&self, s: &mut String, v: &Value, quoted: bool) {
+        match v {
+            Value::Nothing => {}
+            Value::Whole(n) => *s += &n.to_string(),
+            Value::Real(n) => *s += &real_text(*n),
+            Value::Truth(b) => *s += if *b { "true" } else { "false" },
+            Value::Text(t) if quoted => *s += &format!("\"{}\"", escape(t)),
+            Value::Text(t) => *s += t,
+            Value::Body(b) => *s += &format!("{} #{}", self.program.bodies[self.bodies[*b].kind].name, b + 1),
+            Value::List(l) => {
+                s.push('[');
+                for (i, v) in l.iter().enumerate() {
+                    if i > 0 {
+                        *s += ", ";
+                    }
+                    self.write(s, v, true);
+                }
+                s.push(']');
+            }
+            Value::Shape(id, l) => {
+                let shape = &self.program.shapes[*id];
+                *s += &format!("{} {{ ", shape.name);
+                for (i, v) in l.iter().enumerate() {
+                    if i > 0 {
+                        *s += ", ";
+                    }
+                    *s += &format!("{} = ", shape.fields[i].0);
+                    self.write(s, v, true);
+                }
+                *s += if l.is_empty() { "}" } else { " }" };
+            }
+        }
+    }
+}
+
+fn compare<T: PartialOrd>(op: BinOp, a: T, b: T) -> bool {
+    match op {
+        BinOp::Eq => a == b,
+        BinOp::Ne => a != b,
+        BinOp::Lt => a < b,
+        BinOp::Le => a <= b,
+        BinOp::Gt => a > b,
+        _ => a >= b,
+    }
+}
+
+fn parse_real(s: &str) -> Option<f64> {
+    s.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+fn to_whole(n: f64, pos: Pos) -> Res<Value> {
+    // 2^63 is the first real that no longer fits.
+    if n >= -9223372036854775808.0 && n < 9223372036854775808.0 {
+        Ok(Value::Whole(n as i64))
+    } else {
+        too_big(pos)
+    }
+}
+
+fn builtin(b: Builtin, args: Vec<Value>, pos: Pos) -> Res<Value> {
+    let mut args = args.into_iter();
+    let a = args.next().unwrap();
+    let mut second = || args.next().unwrap();
+    let texts = |it: Vec<String>| Value::List(Rc::new(it.into_iter().map(|s| Value::Text(s.into())).collect()));
+    Ok(match b {
+        Builtin::Length => Value::Whole(match a {
+            Value::Text(s) => s.chars().count() as i64,
+            v => items(v).len() as i64,
+        }),
+        Builtin::Letters => texts(text(a).chars().map(String::from).collect()),
+        Builtin::Split => {
+            let sep = text(second());
+            if sep.is_empty() {
+                return err_hint(pos, "split needs something to split on", "to get single letters, use letters(...)");
+            }
+            texts(text(a).split(&*sep).map(String::from).collect())
+        }
+        Builtin::Join => {
+            let sep = text(second());
+            let all: Vec<Rc<str>> = items(a).iter().map(|v| text(v.clone())).collect();
+            Value::Text(all.join(&*sep).into())
+        }
+        Builtin::IsWhole => Value::Truth(text(a).trim().parse::<i64>().is_ok()),
+        Builtin::IsNumber => Value::Truth(parse_real(&text(a)).is_some()),
+        Builtin::TextToWhole => {
+            let s = text(a);
+            match s.trim().parse::<i64>() {
+                Ok(n) => Value::Whole(n),
+                Err(_) => return err_hint(pos, format!("\"{s}\" isn't a whole number"), "check it first with is_whole(...)"),
+            }
+        }
+        Builtin::TextToReal => {
+            let s = text(a);
+            match parse_real(&s) {
+                Some(n) => Value::Real(n),
+                None => return err_hint(pos, format!("\"{s}\" isn't a number"), "check it first with is_number(...)"),
+            }
+        }
+        Builtin::RealToWhole => return to_whole(real(a).trunc(), pos),
+        Builtin::Round => return to_whole(real(a).round(), pos),
+        Builtin::WholeToReal => Value::Real(whole(a) as f64),
+        Builtin::Sqrt => {
+            let n = real(a);
+            if n < 0.0 {
+                return err(pos, "a negative number has no square root");
+            }
+            Value::Real(n.sqrt())
+        }
+        Builtin::AbsWhole => match whole(a).checked_abs() {
+            Some(n) => Value::Whole(n),
+            None => return too_big(pos),
+        },
+        Builtin::AbsReal => Value::Real(real(a).abs()),
+        Builtin::MinWhole => Value::Whole(whole(a).min(whole(second()))),
+        Builtin::MaxWhole => Value::Whole(whole(a).max(whole(second()))),
+        Builtin::MinReal => Value::Real(real(a).min(real(second()))),
+        Builtin::MaxReal => Value::Real(real(a).max(real(second()))),
+    })
+}

@@ -1,0 +1,28 @@
+// A countdown where the body keeps itself going by sending to itself.
+dock screen, keyboard
+
+body Rocket {
+  count = 3
+  emits said(line: text)
+
+  on tick() {
+    if count == 0 {
+      emit said("Liftoff!")
+      return
+    }
+    emit said("{count}...")
+    set count = count - 1
+    send self.tick()
+  }
+}
+
+mission {
+  answer = keyboard.ask("Count down from? ")
+  if not is_whole(answer) or to_whole(answer) < 1 {
+    screen.show("That isn't a number I can count down from.")
+    return
+  }
+  rocket = launch Rocket { count = to_whole(answer) }
+  link rocket.said -> screen.show
+  send rocket.tick()
+}
