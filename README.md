@@ -12,18 +12,20 @@ mission {
 }
 ```
 
-**What it does now (v0.2.0)**
+**What it does now (v0.3.0)**
 
 - Checks types and names before a program runs
-- Runs programs with an interpreter on Linux and Windows
+- Compiles programs to machine code for 64-bit Linux, without using C, an assembler or a linker
+- Runs programs directly with an interpreter on Linux and Windows
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
 
 **What it doesn't do yet**
 
-- Compile to machine code, so it is slower than C++, Rust or Java
-- Run on Android, ESP32 or the web
+- Optimize much: compiled programs are far faster than interpreted ones, but slower than
+  optimized C++ or Rust
+- Compile for Windows, or run on Android, ESP32 or the web
 - Read or write files, use the network, or draw graphics
 
 **The space terms**
@@ -44,6 +46,7 @@ mission {
 
 ```
 perigee run examples/probe.peri      run a program
+perigee build <file>                 make a Linux program that runs by itself
 perigee check <file>                 look for mistakes without running
 perigee format <file>                tidy a file in place
 perigee core <file>                  show the program's Core
@@ -67,12 +70,24 @@ been released yet, GitHub Actions also publishes both programs as a release.
 
 ## How it works
 
-source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`) → `run.rs`
+source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and then either:
+
+- `run.rs` runs the Core directly, or
+- `native.rs` turns it into machine code, and `x64.rs` writes the instructions and the
+  program file
+
+`runtime.peri` is the support code inside every compiled program: memory, text, number
+formatting, signals and orbits. It is written in Perigee and compiled by our own compiler.
+
+On 64-bit Linux, the tests run programs both ways and require identical results.
+
+Compiled programs contain the text of any source line that could fail while running, so
+error messages can show it. Sealed builds, planned for v0.4.0, will leave it out.
 
 `format.rs` prints the parsed program back out in the one standard style.
 
 ## Plan
 
-- **v0.3.0** machine code for 64-bit Linux
+- **v0.3.x** faster machine code
 - **v0.4.0** the decompiler, with open and sealed builds
 - **Later** Windows, Android, ESP32, then a compiler written in Perigee

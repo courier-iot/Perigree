@@ -83,22 +83,27 @@ impl Error {
 
     /// Show the message, the line it happened on and a pointer to the spot.
     pub fn render(&self, file: &str, source: &str) -> String {
-        let mut out = format!("Problem: {}\n", self.message);
-        out += &format!("  in {}, line {}, column {}\n", file, self.pos.line, self.pos.col);
-        if let Some(line) = source.lines().nth(self.pos.line.saturating_sub(1) as usize) {
-            let number = self.pos.line.to_string();
-            // Keep tabs so the pointer lines up in any terminal.
-            let pad: String = line
-                .chars()
-                .take(self.pos.col.saturating_sub(1) as usize)
-                .map(|c| if c == '\t' { '\t' } else { ' ' })
-                .collect();
-            out += &format!("\n  {} | {}\n", number, line);
-            out += &format!("  {} | {}^\n", " ".repeat(number.len()), pad);
-        }
-        if let Some(hint) = &self.hint {
-            out += &format!("\nTry: {}\n", hint);
-        }
-        out
+        let hint = self.hint.as_ref().map(|h| format!("\nTry: {h}\n")).unwrap_or_default();
+        format!("Problem: {}{}{hint}", self.message, location(self.pos, file, source))
     }
+}
+
+/// Where a problem is, starting with the line break after its message.
+pub fn location(pos: Pos, file: &str, source: &str) -> String {
+    if pos.line == 0 {
+        return format!("\n  in {file}\n");
+    }
+    let mut out = format!("\n  in {file}, line {}, column {}\n", pos.line, pos.col);
+    if let Some(line) = source.lines().nth(pos.line as usize - 1) {
+        let number = pos.line.to_string();
+        // Keep tabs so the pointer lines up in any terminal.
+        let pad: String = line
+            .chars()
+            .take(pos.col.saturating_sub(1) as usize)
+            .map(|c| if c == '\t' { '\t' } else { ' ' })
+            .collect();
+        out += &format!("\n  {number} | {line}\n");
+        out += &format!("  {} | {pad}^\n", " ".repeat(number.len()));
+    }
+    out
 }

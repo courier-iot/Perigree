@@ -8,14 +8,43 @@ use std::sync::atomic::{AtomicU32, Ordering};
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 fn perigee(args: &[&str], input: &str) -> (i32, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_perigee"))
+    start(env!("CARGO_BIN_EXE_perigee"), args, input.as_bytes())
+}
+
+/// Build a program, run it, and make sure it does exactly what the interpreter does.
+fn same_when_built(path: &str, input: &[u8]) {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return;
+    }
+    let out = format!("{path}.{}.bin", NEXT.fetch_add(1, Ordering::SeqCst));
+    // Building in a separate process keeps the new file closed before it runs.
+    let (code, _, errors) = perigee(&["build", path, "-o", &out], "");
+    assert_eq!(code, 0, "{errors}");
+    // Another test may be starting a process just now, which holds the file briefly.
+    let built = loop {
+        match Command::new(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Err(e) if e.raw_os_error() == Some(26) => std::thread::yield_now(),
+            Err(e) => panic!("{e}"),
+            Ok(mut c) => {
+                let _ = c.wait();
+                break start(&out, &[], input);
+            }
+        }
+    };
+    std::fs::remove_file(&out).unwrap();
+    let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
+    assert_eq!(built, run, "built and interpreted programs differ:\n{}", std::fs::read_to_string(path).unwrap());
+}
+
+fn start(program: &str, args: &[&str], input: &[u8]) -> (i32, String, String) {
+    let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(input);
     let o = child.wait_with_output().unwrap();
     let s = |b: Vec<u8>| String::from_utf8(b).unwrap();
     (o.status.code().unwrap_or(-1), s(o.stdout), s(o.stderr))
@@ -31,6 +60,9 @@ fn temp(source: &str) -> PathBuf {
 fn command(cmd: &str, source: &str) -> (i32, String, String) {
     let p = temp(source);
     let r = perigee(&[cmd, p.to_str().unwrap()], "");
+    if cmd == "run" && perigee(&["check", p.to_str().unwrap()], "").0 == 0 {
+        same_when_built(p.to_str().unwrap(), b"");
+    }
     std::fs::remove_file(p).unwrap();
     r
 }
@@ -185,6 +217,9 @@ fn examples_work() {
         let (code, out, errors) = perigee(&["run", path], input);
         assert_eq!(code, 0, "{name}: {errors}");
         assert_eq!(out.lines().last(), Some(want), "{name}");
+        let copy = temp(&std::fs::read_to_string(path).unwrap());
+        same_when_built(copy.to_str().unwrap(), input.as_bytes());
+        std::fs::remove_file(copy).unwrap();
     }
 }
 
@@ -272,6 +307,11 @@ fn orbits() {
         &format!("{ECHO}mission {{\ne = launch Echo\nlink e.heard -> screen.write\norbit {{\near = launch Ear\nlink e.heard -> ear.hear\n}}\nother = launch Ear\nsend other.hear(7)\nsend e.say(1)\n}}\n"),
         "71",
     );
+    // Many links to bodies that come and go, with a live one in between.
+    program(
+        &format!("{ECHO}mission {{\ne = launch Echo\near = launch Ear\nlink e.heard -> ear.hear\nfor i in 1 to 1000 {{\norbit {{\nx = launch Ear\nlink e.heard -> x.hear\nif i mod 400 == 0 {{\nlink e.heard -> ear.hear\n}}\n}}\n}}\nlink e.heard -> screen.write\nsend e.say(5)\n}}\n"),
+        "5555",
+    );
     let gone = "this Echo is gone";
     fails(&format!("{ECHO}mission {{\nall = [] of Echo\norbit {{\nadd launch Echo to all\n}}\nx = launch Echo\nsend all[0].say(1)\n}}\n"), gone);
     fails(&format!("{ECHO}mission {{\near = launch Ear\norbit {{\ne = launch Echo\nsend ear.meet(e)\n}}\nsend ear.greet()\n}}\n"), gone);
@@ -308,6 +348,58 @@ fn problems_as_data() {
     std::fs::write(&p, "mission { }").unwrap();
     let (code, out, _) = perigee(&["check", "--json", path], "");
     assert!(code == 0 && out.contains("\"ok\": true") && out.contains("\"problems\": []"));
+    std::fs::remove_file(p).unwrap();
+}
+
+/// Things that are easy to get wrong in machine code.
+#[test]
+fn compiled_details() {
+    let min = "(-9223372036854775807 - 1)";
+    for bad in ["{m} - 1", "-{m}", "abs({m})", "{m} / minus", "{m} * minus", "zero / zero", "1 mod zero"] {
+        let e = bad.replace("{m}", min);
+        assert_eq!(command("run", &format!("dock screen\nmission {{\nminus = -1\nzero = 0\nscreen.show({e})\n}}\n")).0, 1, "{e}");
+    }
+    shows(&format!("m = -1\nscreen.show({min} mod m)\nscreen.show({min})"), "0\n-9223372036854775808");
+    shows("for i in 9223372036854775806 to 9223372036854775807 {\nscreen.show(i)\n}", "9223372036854775806\n9223372036854775807");
+    shows(
+        "big = to_real(\"1e308\") * 10.0\nscreen.show([big, -big, big - big])\nn = big - big\nscreen.show([n == n, n != n, n < n, n >= n, min(n, 1.0) == 1.0])",
+        "[inf, -inf, NaN]\n[false, true, false, false, true]",
+    );
+    shows("screen.show([7.5 mod 2.0, -7.5 mod 2.0, -0.0, 0.1 + 0.2, 1.0 / 3.0])", "[1.5, -1.5, -0.0, 0.30000000000000004, 0.3333333333333333]");
+    shows("screen.show([round(2.5), round(-2.5), round(0.49999999999999994), to_whole(-1.9)])", "[3, -3, 0, -1]");
+    step_fails("screen.show(to_whole(9223372036854775808.0))", "too large");
+    step_fails("screen.show(sqrt(-1.0))", "no square root");
+    step_fails("screen.show(split(\"a\", \"\"))", "something to split on");
+    step_fails("a = [[1], [2, 3]]\nset a[1][2] = 0", "numbered 0 to 1");
+    step_fails("a = [] of whole\nscreen.show(a[0])", "this list is empty");
+    shows(
+        "a = [[\"x\"], [] of text, [\"y\", \"z\"]]\nb = a\nadd \"new\" to b[1]\nset b[2][0] = b[0][0]\nscreen.show(a)\nscreen.show(b)\nscreen.show([] of text == b[1])\nscreen.show([[] of text, [\"x\"]])",
+        "[[\"x\"], [], [\"y\", \"z\"]]\n[[\"x\"], [\"new\"], [\"x\", \"z\"]]\nfalse\n[[], [\"x\"]]",
+    );
+    program(
+        "dock screen\nshape Tree {\nname: text\nkids: list of Tree\n}\nshape None { }\nfn grow(n: whole) -> Tree {\nt = Tree { kids = [] of Tree, name = \"n{n}\" }\nfor i in 1 to n {\nadd grow(i - 1) to t.kids\n}\nreturn t\n}\nmission {\nscreen.show(grow(2))\nscreen.show(grow(3) == grow(3))\nscreen.show(grow(2).kids[1].name)\nscreen.show(None { })\n}\n",
+        "Tree { name = \"n2\", kids = [Tree { name = \"n0\", kids = [] }, Tree { name = \"n1\", kids = [Tree { name = \"n0\", kids = [] }] }] }\ntrue\nn1\nNone { }",
+    );
+    // Leaving through orbits and loops at once.
+    program(
+        "dock screen\nbody B {\non hi(t: text) { screen.write(t) }\n}\nmission {\nfor w in [\"a\", \"b\", \"c\"] {\norbit {\nb = launch B\nsend b.hi(\"{w}1\")\norbit {\nc = launch B\nsend c.hi(\"{w}2\")\nif w == \"b\" { return }\nskip\n}\n}\n}\n}\n",
+        "a2a1b2b1",
+    );
+}
+
+#[test]
+fn keyboard_when_built() {
+    let p = temp("dock screen, keyboard\nmission {\nwhile true {\na = keyboard.ask(\"> \")\nscreen.show([a])\nscreen.show([is_whole(a), is_number(a)])\n}\n}\n");
+    let path = p.to_str().unwrap();
+    for input in [
+        &b"hello\r\n\xc2\xa0-12\xe2\x80\x83\n1e5\n.5\n5.\n.\n+\ninf\n1e999\n\n9223372036854775808\nlast"[..],
+        b"",
+        b"ok\n\xff\n",
+        b"\xed\xa0\x80\n",
+        b"\xf0\x9f\x9a\x80 go\n\xe3\x80\x807\xe2\x81\x9f\n",
+    ] {
+        same_when_built(path, input);
+    }
     std::fs::remove_file(p).unwrap();
 }
 

@@ -202,6 +202,13 @@ impl<'p> Machine<'p> {
         Ok(flow)
     }
 
+    /// Forget a signal's links to bodies that are gone.
+    fn tidy(&mut self, from: usize, signal: usize) {
+        let mut links = std::mem::take(&mut self.bodies[from].links[signal]);
+        links.retain(|d| !matches!(d, Dest::Handler(b, _) if !self.alive(*b)));
+        self.bodies[from].links[signal] = links;
+    }
+
     fn alive(&self, h: Handle) -> bool {
         self.bodies[h.spot as usize].serial == h.serial
     }
@@ -341,6 +348,10 @@ impl<'p> Machine<'p> {
                     Target::Handler(e, h) => Dest::Handler(self.body(e, *pos)?, *h),
                     Target::Screen(kind) => Dest::Screen(*kind),
                 };
+                let links = &self.bodies[from].links[*signal];
+                if links.len() == links.capacity() {
+                    self.tidy(from, *signal);
+                }
                 self.bodies[from].links[*signal].push(dest);
             }
             St::Send(to, h, args, pos) => {
@@ -355,7 +366,7 @@ impl<'p> Machine<'p> {
                     match dest {
                         Dest::Handler(b, _) if !self.alive(b) => {
                             // The receiver's orbit ended, so the link goes too.
-                            self.bodies[self.current].links[*signal].remove(i);
+                            self.tidy(self.current, *signal);
                             continue;
                         }
                         Dest::Handler(b, h) => self.post(b, h, args.clone()),
@@ -519,7 +530,7 @@ impl<'p> Machine<'p> {
                 Value::Text(s.into())
             }
             Ex::SelfBody => self.handle(self.current),
-            Ex::List(es) => Value::List(Rc::new(self.all(es)?)),
+            Ex::List(_, es) => Value::List(Rc::new(self.all(es)?)),
             Ex::Shape(id, fs) => {
                 let mut out = vec![Value::Nothing; fs.len()];
                 for (i, e) in fs {
@@ -704,7 +715,14 @@ fn builtin(b: Builtin, args: Vec<Value>, pos: Pos) -> Res<Value> {
         Builtin::AbsReal => Value::Real(real(a).abs()),
         Builtin::MinWhole => Value::Whole(whole(a).min(whole(second()))),
         Builtin::MaxWhole => Value::Whole(whole(a).max(whole(second()))),
-        Builtin::MinReal => Value::Real(real(a).min(real(second()))),
-        Builtin::MaxReal => Value::Real(real(a).max(real(second()))),
+        Builtin::MinReal => {
+            let (a, b) = (real(a), real(second()));
+            Value::Real(if a.is_nan() || b < a { b } else { a })
+        }
+        Builtin::MaxReal => {
+            let (a, b) = (real(a), real(second()));
+            Value::Real(if a.is_nan() || b > a { b } else { a })
+        }
+        Builtin::Raw(_) => unreachable!("checked: runtime only"),
     })
 }

@@ -1,0 +1,1197 @@
+// The support code inside every compiled program, written in Perigee itself.
+// It works with raw memory, through 'raw_' functions only this file may use.
+//
+// Memory layouts, in 8-byte steps:
+//   text:  uses, length in bytes, then the bytes
+//   list:  uses, length, room, then the items
+//   shape: uses, then the fields
+//   body:  uses, alive, size, serial, orbit, next in orbit, cleanup code,
+//          then the fields, then one list of links for each signal
+//   orbit: first message, last message, first body, outer orbit
+//   message: next, code to run, body, then the values
+//
+// Globals: 0 next free byte, 1 end of free bytes, 2 builder, 3 builder length,
+//   4 builder room, 5 waiting output, 6 current orbit, 7 bodies launched,
+//   8 input position, 9 input end, 10 screen is live, 12 last parsed number,
+//   16 on: free blocks by size, 256 on: output, then input
+
+// ---- memory ----
+
+fn rt_map(size: whole) -> whole {
+  p = raw_syscall(9, 0, size, 3, 34, -1, 0)
+  if p < 0 and p > -4096 {
+    rt_stop_with(raw_addr("Problem: this computer has run out of memory\n"))
+  }
+  return p
+}
+
+fn rt_room(size: whole) -> whole {
+  if size <= 1024 {
+    return raw_and(size + 15, -16)
+  }
+  room = 2048
+  while room < size {
+    set room = room * 2
+  }
+  return room
+}
+
+fn rt_shelf(room: whole) -> whole {
+  if room <= 1024 {
+    return raw_global(16) + raw_shr(room, 1)
+  }
+  shelf = raw_global(96)
+  size = 2048
+  while size < room {
+    set size = size * 2
+    set shelf = shelf + 8
+  }
+  return shelf
+}
+
+fn rt_alloc(size: whole) -> whole {
+  room = rt_room(size)
+  if room >= 1048576 {
+    return rt_map(room)
+  }
+  shelf = rt_shelf(room)
+  p = raw_load(shelf)
+  if p != 0 {
+    raw_store(shelf, raw_load(p))
+    return p
+  }
+  if raw_load(raw_global(1)) - raw_load(raw_global(0)) < room {
+    raw_store(raw_global(0), rt_map(4194304))
+    raw_store(raw_global(1), raw_load(raw_global(0)) + 4194304)
+  }
+  q = raw_load(raw_global(0))
+  raw_store(raw_global(0), q + room)
+  return q
+}
+
+fn rt_free(p: whole, size: whole) {
+  room = rt_room(size)
+  if room >= 1048576 {
+    raw_syscall(11, p, room, 0, 0, 0, 0)
+    return
+  }
+  shelf = rt_shelf(room)
+  raw_store(p, raw_load(shelf))
+  raw_store(shelf, p)
+}
+
+// ---- text builder ----
+
+fn rt_make_room(extra: whole) {
+  length = raw_load(raw_global(3))
+  room = raw_load(raw_global(4))
+  if length + extra <= room {
+    return
+  }
+  bigger = max(4096, max(room * 2, length + extra))
+  p = rt_alloc(bigger)
+  old = raw_load(raw_global(2))
+  if old != 0 {
+    raw_copy(p, old, length)
+    rt_free(old, room)
+  }
+  raw_store(raw_global(2), p)
+  raw_store(raw_global(4), bigger)
+}
+
+fn rt_put_bytes(p: whole, count: whole) {
+  rt_make_room(count)
+  length = raw_load(raw_global(3))
+  raw_copy(raw_load(raw_global(2)) + length, p, count)
+  raw_store(raw_global(3), length + count)
+}
+
+fn rt_put_byte(byte: whole) {
+  rt_make_room(1)
+  length = raw_load(raw_global(3))
+  raw_set_byte(raw_load(raw_global(2)) + length, byte)
+  raw_store(raw_global(3), length + 1)
+}
+
+fn rt_put(t: whole) {
+  rt_put_bytes(t + 16, raw_load(t + 8))
+}
+
+fn rt_put_quoted(t: whole) {
+  rt_put_byte(34)
+  for i in 0 to raw_load(t + 8) - 1 {
+    byte = raw_byte(t + 16 + i)
+    if byte == 10 {
+      rt_put(raw_addr("\\n"))
+    } else if byte == 9 {
+      rt_put(raw_addr("\\t"))
+    } else if byte == 13 {
+      rt_put(raw_addr("\\r"))
+    } else {
+      if byte == 34 or byte == 92 or byte == 123 or byte == 125 {
+        rt_put_byte(92)
+      }
+      rt_put_byte(byte)
+    }
+  }
+  rt_put_byte(34)
+}
+
+fn rt_put_whole(n: whole) {
+  if n < 0 {
+    rt_put_byte(45)
+  }
+  rt_make_room(48)
+  top = raw_load(raw_global(2)) + raw_load(raw_global(3)) + 48
+  p = top
+  left = n
+  if left > 0 {
+    set left = -left
+  }
+  while left <= -10 {
+    set p = p - 1
+    raw_set_byte(p, 48 - left mod 10)
+    set left = left / 10
+  }
+  set p = p - 1
+  raw_set_byte(p, 48 - left)
+  rt_put_bytes(p, top - p)
+}
+
+fn rt_put_truth(t: whole) {
+  if t == 0 {
+    rt_put(raw_addr("false"))
+  } else {
+    rt_put(raw_addr("true"))
+  }
+}
+
+fn rt_text(p: whole, count: whole) -> whole {
+  t = rt_alloc(count + 16)
+  raw_store(t, 1)
+  raw_store(t + 8, count)
+  raw_copy(t + 16, p, count)
+  return t
+}
+
+// Turn what was built since 'mark' into a text.
+fn rt_take(mark: whole) -> whole {
+  t = rt_text(raw_load(raw_global(2)) + mark, raw_load(raw_global(3)) - mark)
+  raw_store(raw_global(3), mark)
+  return t
+}
+
+// ---- screen, keyboard and clock ----
+
+fn rt_write(file: whole, start: whole, count: whole) {
+  p = start
+  left = count
+  while left > 0 {
+    done = raw_syscall(1, file, p, left, 0, 0, 0)
+    if done >= 0 {
+      set p = p + done
+      set left = left - done
+    } else if done != -4 {
+      raw_syscall(231, 0, 0, 0, 0, 0, 0)
+    }
+  }
+}
+
+fn rt_flush() {
+  count = raw_load(raw_global(5))
+  raw_store(raw_global(5), 0)
+  rt_write(1, raw_global(256), count)
+}
+
+// Show what was built since 'mark'.
+fn rt_print(mark: whole) {
+  p = raw_load(raw_global(2)) + mark
+  count = raw_load(raw_global(3)) - mark
+  raw_store(raw_global(3), mark)
+  if count > 65536 - raw_load(raw_global(5)) {
+    rt_flush()
+  }
+  if count > 65536 {
+    rt_write(1, p, count)
+    return
+  }
+  waiting = raw_load(raw_global(5))
+  raw_copy(raw_global(256) + waiting, p, count)
+  raw_store(raw_global(5), waiting + count)
+  if raw_load(raw_global(10)) != 0 {
+    rt_flush()
+  }
+}
+
+fn rt_print_line(mark: whole) {
+  rt_put_byte(10)
+  rt_print(mark)
+}
+
+// Read a line as a text. 0 means the input ended, 1 means it wasn't text.
+fn rt_ask() -> whole {
+  rt_flush()
+  mark = raw_load(raw_global(3))
+  any = false
+  while true {
+    p = raw_load(raw_global(8))
+    if p == raw_load(raw_global(9)) {
+      count = raw_syscall(0, 0, raw_global(8448), 65536, 0, 0, 0)
+      if count == -4 {
+        skip
+      }
+      if count <= 0 {
+        stop
+      }
+      set p = raw_global(8448)
+      raw_store(raw_global(9), p + count)
+    }
+    byte = raw_byte(p)
+    raw_store(raw_global(8), p + 1)
+    set any = true
+    rt_put_byte(byte)
+    if byte == 10 {
+      stop
+    }
+  }
+  if not any {
+    return 0
+  }
+  start = raw_load(raw_global(2)) + mark
+  end = raw_load(raw_global(2)) + raw_load(raw_global(3))
+  if not rt_is_text(start, end) {
+    return 1
+  }
+  while end > start and (raw_byte(end - 1) == 10 or raw_byte(end - 1) == 13) {
+    set end = end - 1
+  }
+  raw_store(raw_global(3), end - raw_load(raw_global(2)))
+  return rt_take(mark)
+}
+
+// Is this proper UTF-8?
+fn rt_is_text(start: whole, end: whole) -> truth {
+  p = start
+  while p < end {
+    a = raw_byte(p)
+    more = 0
+    low = 128
+    high = 191
+    if a < 128 {
+      set more = 0
+    } else if a >= 194 and a <= 223 {
+      set more = 1
+    } else if a >= 224 and a <= 239 {
+      set more = 2
+      if a == 224 {
+        set low = 160
+      }
+      if a == 237 {
+        set high = 159
+      }
+    } else if a >= 240 and a <= 244 {
+      set more = 3
+      if a == 240 {
+        set low = 144
+      }
+      if a == 244 {
+        set high = 143
+      }
+    } else {
+      return false
+    }
+    if p + more >= end {
+      return false
+    }
+    for i in 1 to more {
+      b = raw_byte(p + i)
+      if b < low or b > high {
+        return false
+      }
+      set low = 128
+      set high = 191
+    }
+    set p = p + more + 1
+  }
+  return true
+}
+
+fn rt_now() -> whole {
+  rt_make_room(16)
+  p = raw_load(raw_global(2)) + raw_load(raw_global(3))
+  raw_syscall(228, 0, p, 0, 0, 0, 0)
+  return raw_load(p) * 1000 + raw_load(p + 8) / 1000000
+}
+
+fn rt_start() {
+  p = rt_alloc(64)
+  if raw_syscall(16, 1, 21505, p, 0, 0, 0) == 0 {
+    raw_store(raw_global(10), 1)
+  }
+  rt_orbit_begin()
+}
+
+fn rt_finish() {
+  rt_orbit_end()
+  rt_flush()
+  raw_syscall(231, 0, 0, 0, 0, 0, 0)
+}
+
+// ---- problems ----
+
+fn rt_stop_with(t: whole) {
+  rt_flush()
+  rt_write(2, t + 16, raw_load(t + 8))
+  raw_syscall(231, 1, 0, 0, 0, 0, 0)
+}
+
+fn rt_bad_index(i: whole, length: whole, place: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: there is no item "))
+  rt_put_whole(i)
+  if length == 0 {
+    rt_put(raw_addr(", because this list is empty"))
+    rt_put(place)
+  } else {
+    rt_put(raw_addr(" in this list"))
+    rt_put(place)
+    rt_put(raw_addr("\nTry: it has "))
+    rt_put_whole(length)
+    if length == 1 {
+      rt_put(raw_addr(" item, numbered 0 to "))
+    } else {
+      rt_put(raw_addr(" items, numbered 0 to "))
+    }
+    rt_put_whole(length - 1)
+    rt_put_byte(10)
+  }
+  rt_stop_with(rt_take(mark))
+}
+
+fn rt_bad_text(t: whole, rest: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: \""))
+  rt_put(t)
+  rt_put(rest)
+  rt_stop_with(rt_take(mark))
+}
+
+// ---- text ----
+
+fn rt_text_free(t: whole) {
+  rt_free(t, raw_load(t + 8) + 16)
+}
+
+fn rt_same_bytes(a: whole, b: whole, count: whole) -> truth {
+  i = 0
+  while i + 8 <= count {
+    if raw_load(a + i) != raw_load(b + i) {
+      return false
+    }
+    set i = i + 8
+  }
+  while i < count {
+    if raw_byte(a + i) != raw_byte(b + i) {
+      return false
+    }
+    set i = i + 1
+  }
+  return true
+}
+
+fn rt_text_same(a: whole, b: whole) -> truth {
+  length = raw_load(a + 8)
+  return length == raw_load(b + 8) and rt_same_bytes(a + 16, b + 16, length)
+}
+
+fn rt_text_length(t: whole) -> whole {
+  count = 0
+  for i in 0 to raw_load(t + 8) - 1 {
+    if raw_and(raw_byte(t + 16 + i), 192) != 128 {
+      set count = count + 1
+    }
+  }
+  return count
+}
+
+fn rt_letters(t: whole) -> whole {
+  length = raw_load(t + 8)
+  out = rt_list(rt_text_length(t))
+  n = 0
+  i = 0
+  while i < length {
+    next = i + 1
+    while next < length and raw_and(raw_byte(t + 16 + next), 192) == 128 {
+      set next = next + 1
+    }
+    raw_store(out + 24 + n * 8, rt_text(t + 16 + i, next - i))
+    set n = n + 1
+    set i = next
+  }
+  return out
+}
+
+fn rt_find(t: whole, part: whole, from: whole) -> whole {
+  size = raw_load(part + 8)
+  i = from
+  while i + size <= raw_load(t + 8) {
+    if rt_same_bytes(t + 16 + i, part + 16, size) {
+      return i
+    }
+    set i = i + 1
+  }
+  return -1
+}
+
+fn rt_split(t: whole, part: whole) -> whole {
+  size = raw_load(part + 8)
+  count = 1
+  at = rt_find(t, part, 0)
+  while at >= 0 {
+    set count = count + 1
+    set at = rt_find(t, part, at + size)
+  }
+  out = rt_list(count)
+  from = 0
+  for n in 0 to count - 1 {
+    end = rt_find(t, part, from)
+    if end < 0 {
+      set end = raw_load(t + 8)
+    }
+    raw_store(out + 24 + n * 8, rt_text(t + 16 + from, end - from))
+    set from = end + size
+  }
+  return out
+}
+
+fn rt_join(items: whole, between: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  for i in 0 to raw_load(items + 8) - 1 {
+    if i > 0 {
+      rt_put(between)
+    }
+    rt_put(raw_load(items + 24 + i * 8))
+  }
+  return rt_take(mark)
+}
+
+// ---- reading numbers ----
+
+// How many bytes of blank space start here? 0 when it isn't blank.
+fn rt_blank(p: whole, end: whole) -> whole {
+  a = raw_byte(p)
+  if a == 32 or a >= 9 and a <= 13 {
+    return 1
+  }
+  if p + 1 < end and a == 194 and (raw_byte(p + 1) == 133 or raw_byte(p + 1) == 160) {
+    return 2
+  }
+  if p + 2 < end and a >= 225 and a <= 227 {
+    code = (a * 256 + raw_byte(p + 1)) * 256 + raw_byte(p + 2)
+    if code >= 14844032 and code <= 14844042 {
+      return 3
+    }
+    if code == 14785152 or code == 14844072 or code == 14844073 {
+      return 3
+    }
+    if code == 14844079 or code == 14844319 or code == 14909568 {
+      return 3
+    }
+  }
+  return 0
+}
+
+fn rt_trim_start(t: whole) -> whole {
+  p = t + 16
+  end = p + raw_load(t + 8)
+  while p < end and rt_blank(p, end) > 0 {
+    set p = p + rt_blank(p, end)
+  }
+  return p
+}
+
+fn rt_trim_end(t: whole, start: whole) -> whole {
+  end = t + 16 + raw_load(t + 8)
+  while end > start {
+    p = end - 1
+    while p > start and raw_and(raw_byte(p), 192) == 128 {
+      set p = p - 1
+    }
+    if rt_blank(p, end) == 0 {
+      return end
+    }
+    set end = p
+  }
+  return end
+}
+
+// True when this is a whole number, which is left in global 12.
+fn rt_read_whole(t: whole) -> truth {
+  p = rt_trim_start(t)
+  end = rt_trim_end(t, p)
+  negative = p < end and raw_byte(p) == 45
+  if p < end and (raw_byte(p) == 45 or raw_byte(p) == 43) {
+    set p = p + 1
+  }
+  if p == end {
+    return false
+  }
+  // Counting downwards leaves room for the smallest number.
+  smallest = -9223372036854775807 - 1
+  n = 0
+  while p < end {
+    digit = raw_byte(p) - 48
+    if digit < 0 or digit > 9 or n < smallest / 10 {
+      return false
+    }
+    set n = n * 10
+    if n < smallest + digit {
+      return false
+    }
+    set n = n - digit
+    set p = p + 1
+  }
+  if not negative {
+    if n == smallest {
+      return false
+    }
+    set n = -n
+  }
+  raw_store(raw_global(12), n)
+  return true
+}
+
+fn rt_read_real(t: whole) -> truth {
+  p = rt_trim_start(t)
+  end = rt_trim_end(t, p)
+  negative = p < end and raw_byte(p) == 45
+  if p < end and (raw_byte(p) == 45 or raw_byte(p) == 43) {
+    set p = p + 1
+  }
+  digits = rt_big()
+  kept = 0
+  power = 0
+  any = false
+  dot = false
+  extra = false
+  small = 0
+  while p < end {
+    byte = raw_byte(p)
+    if byte == 46 and not dot {
+      set dot = true
+    } else if byte >= 48 and byte <= 57 {
+      set any = true
+      if kept > 0 or byte > 48 {
+        if kept < 800 {
+          rt_big_times(digits, 10, byte - 48)
+          set kept = kept + 1
+          if kept <= 15 {
+            set small = small * 10 + byte - 48
+          }
+        } else {
+          set power = power + 1
+          set extra = extra or byte > 48
+        }
+      }
+      if dot {
+        set power = power - 1
+      }
+    } else {
+      stop
+    }
+    set p = p + 1
+  }
+  if any and p < end and (raw_byte(p) == 101 or raw_byte(p) == 69) {
+    set p = p + 1
+    down = p < end and raw_byte(p) == 45
+    if p < end and (raw_byte(p) == 45 or raw_byte(p) == 43) {
+      set p = p + 1
+    }
+    set any = p < end
+    n = 0
+    while p < end and raw_byte(p) >= 48 and raw_byte(p) <= 57 {
+      set n = min(n * 10 + raw_byte(p) - 48, 100000000)
+      set p = p + 1
+    }
+    if down {
+      set n = -n
+    }
+    set power = power + n
+  }
+  if not any or p != end {
+    rt_big_free(digits)
+    return false
+  }
+  value = 0.0
+  fits = true
+  if kept > 0 and kept <= 15 and power >= -22 and power <= 22 {
+    // Both parts are exact, so one step rounds correctly.
+    scale = 1.0
+    for i in 1 to abs(power) {
+      set scale = scale * 10.0
+    }
+    if power < 0 {
+      set value = to_real(small) / scale
+    } else {
+      set value = to_real(small) * scale
+    }
+  } else if kept > 0 {
+    if extra {
+      rt_big_times(digits, 10, 1)
+      set power = power - 1
+      set kept = kept + 1
+    }
+    if kept + power > 310 {
+      set fits = false
+    } else if kept + power > -330 {
+      bits = rt_round_ratio(digits, power)
+      set fits = bits < 9218868437227405312
+      set value = raw_real(bits)
+    }
+  }
+  rt_big_free(digits)
+  if negative {
+    set value = -value
+  }
+  raw_store(raw_global(12), raw_bits(value))
+  return fits
+}
+
+// The bits of the real closest to digits times ten to the power.
+fn rt_round_ratio(u: whole, power: whole) -> whole {
+  v = rt_big()
+  rt_big_times(v, 1, 1)
+  rt_big_tens(u, power)
+  rt_big_tens(v, -power)
+  // Shift until 1 <= u / v < 2.
+  exponent = rt_big_bits(u) - rt_big_bits(v)
+  rt_big_shift(v, exponent)
+  rt_big_shift(u, -exponent)
+  if rt_big_compare(u, v) < 0 {
+    rt_big_shift(u, 1)
+    set exponent = exponent - 1
+  }
+  want = 53
+  if exponent < -1022 {
+    set want = 1075 + exponent
+  }
+  q = 0
+  for i in 1 to want {
+    set q = q * 2
+    if rt_big_compare(u, v) >= 0 {
+      rt_big_subtract(u, v)
+      set q = q + 1
+    }
+    rt_big_shift(u, 1)
+  }
+  half = rt_big_compare(u, v)
+  if want >= 0 and (half > 0 or half == 0 and q mod 2 == 1) {
+    set q = q + 1
+  }
+  rt_big_free(v)
+  if exponent > 1023 {
+    return 9218868437227405312
+  }
+  if exponent < -1022 {
+    return q
+  }
+  return raw_shl(exponent + 1022, 52) + q
+}
+
+// ---- big numbers: length, then 30-bit pieces, lowest first ----
+
+fn rt_big() -> whole {
+  p = rt_alloc(4096)
+  raw_store(p, 0)
+  return p
+}
+
+fn rt_big_free(p: whole) {
+  rt_free(p, 4096)
+}
+
+fn rt_big_copy(from: whole) -> whole {
+  p = rt_alloc(4096)
+  raw_copy(p, from, raw_load(from) * 8 + 8)
+  return p
+}
+
+fn rt_big_times(p: whole, by: whole, plus: whole) {
+  carry = plus
+  for i in 1 to raw_load(p) {
+    n = raw_load(p + i * 8) * by + carry
+    raw_store(p + i * 8, raw_and(n, 1073741823))
+    set carry = raw_shr(n, 30)
+  }
+  while carry > 0 {
+    raw_store(p, raw_load(p) + 1)
+    raw_store(p + raw_load(p) * 8, raw_and(carry, 1073741823))
+    set carry = raw_shr(carry, 30)
+  }
+}
+
+fn rt_big_tens(p: whole, count: whole) {
+  left = count
+  while left >= 9 {
+    rt_big_times(p, 1000000000, 0)
+    set left = left - 9
+  }
+  for i in 1 to left {
+    rt_big_times(p, 10, 0)
+  }
+}
+
+fn rt_big_shift(p: whole, count: whole) {
+  left = count
+  while left >= 30 {
+    rt_big_times(p, 1073741824, 0)
+    set left = left - 30
+  }
+  if left > 0 {
+    rt_big_times(p, raw_shl(1, left), 0)
+  }
+}
+
+fn rt_big_bits(p: whole) -> whole {
+  length = raw_load(p)
+  top = raw_load(p + length * 8)
+  bits = (length - 1) * 30
+  while top > 0 {
+    set bits = bits + 1
+    set top = raw_shr(top, 1)
+  }
+  return bits
+}
+
+fn rt_big_compare(a: whole, b: whole) -> whole {
+  length = raw_load(a)
+  if length != raw_load(b) {
+    return length - raw_load(b)
+  }
+  while length > 0 {
+    gap = raw_load(a + length * 8) - raw_load(b + length * 8)
+    if gap != 0 {
+      return gap
+    }
+    set length = length - 1
+  }
+  return 0
+}
+
+// Take b from a. a must not be the smaller one.
+fn rt_big_subtract(a: whole, b: whole) {
+  borrow = 0
+  for i in 1 to raw_load(a) {
+    n = raw_load(a + i * 8) - borrow
+    if i <= raw_load(b) {
+      set n = n - raw_load(b + i * 8)
+    }
+    set borrow = 0
+    if n < 0 {
+      set n = n + 1073741824
+      set borrow = 1
+    }
+    raw_store(a + i * 8, n)
+  }
+  while raw_load(a) > 0 and raw_load(a + raw_load(a) * 8) == 0 {
+    raw_store(a, raw_load(a) - 1)
+  }
+}
+
+// Compare a + b with c.
+fn rt_big_sum_compare(a: whole, b: whole, c: whole) -> whole {
+  sum = rt_big()
+  carry = 0
+  length = max(raw_load(a), raw_load(b))
+  for i in 1 to length {
+    n = carry
+    if i <= raw_load(a) {
+      set n = n + raw_load(a + i * 8)
+    }
+    if i <= raw_load(b) {
+      set n = n + raw_load(b + i * 8)
+    }
+    raw_store(sum + i * 8, raw_and(n, 1073741823))
+    set carry = raw_shr(n, 30)
+  }
+  raw_store(sum, length)
+  if carry > 0 {
+    raw_store(sum, length + 1)
+    raw_store(sum + length * 8 + 8, carry)
+  }
+  result = rt_big_compare(sum, c)
+  rt_big_free(sum)
+  return result
+}
+
+// ---- writing reals: the fewest digits that read back as the same number ----
+
+fn rt_put_real(bits: whole) {
+  value = raw_real(bits)
+  if value != value {
+    rt_put(raw_addr("NaN"))
+    return
+  }
+  if bits < 0 {
+    rt_put_byte(45)
+    set value = -value
+  }
+  if value > 179769313486231560000000000000000000000.0 and value - value != 0.0 {
+    rt_put(raw_addr("inf"))
+    return
+  }
+  if value < 1000000000000000.0 {
+    if to_real(raw_trunc(value)) == value {
+      rt_put_whole(raw_trunc(value))
+      rt_put(raw_addr(".0"))
+      return
+    }
+    // Most numbers have few digits, and then this is exact and quick.
+    scale = 1.0
+    for places in 1 to 22 {
+      set scale = scale * 10.0
+      n = raw_trunc(value * scale + 0.5)
+      if n >= 1000000000000000 {
+        stop
+      }
+      if to_real(n) / scale == value {
+        rt_put_digits(n, places)
+        return
+      }
+    }
+  }
+  rt_put_exact(raw_and(raw_bits(value), 9223372036854775807))
+}
+
+// Write n with this many decimal places.
+fn rt_put_digits(n: whole, places: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_whole(n)
+  count = raw_load(raw_global(3)) - mark
+  digits = rt_take(mark)
+  rt_place_dot(digits, count - places)
+  rt_text_free(digits)
+}
+
+// Write digits with the dot after 'whole_part' of them.
+fn rt_place_dot(digits: whole, whole_part: whole) {
+  count = raw_load(digits + 8)
+  if whole_part <= 0 {
+    rt_put(raw_addr("0."))
+    for i in 1 to -whole_part {
+      rt_put_byte(48)
+    }
+    rt_put(digits)
+  } else if whole_part >= count {
+    rt_put(digits)
+    for i in 1 to whole_part - count {
+      rt_put_byte(48)
+    }
+    rt_put(raw_addr(".0"))
+  } else {
+    rt_put_bytes(digits + 16, whole_part)
+    rt_put_byte(46)
+    rt_put_bytes(digits + 16 + whole_part, count - whole_part)
+  }
+}
+
+fn rt_put_exact(bits: whole) {
+  exponent = raw_shr(bits, 52)
+  fraction = raw_and(bits, 4503599627370495)
+  edge = fraction == 0 and exponent > 1
+  if exponent == 0 {
+    set exponent = 1
+  } else {
+    set fraction = fraction + 4503599627370496
+  }
+  even = fraction mod 2 == 0
+  set exponent = exponent - 1075
+  // The number is r / s. Anything within 'below' and 'above' reads back the same.
+  r = rt_big()
+  s = rt_big()
+  below = rt_big()
+  above = rt_big()
+  rt_big_times(r, 1, raw_and(fraction, 1073741823))
+  if raw_load(r) == 0 {
+    raw_store(r, 1)
+    raw_store(r + 8, 0)
+  }
+  raw_store(r, 2)
+  raw_store(r + 16, raw_shr(fraction, 30))
+  if raw_load(r + 16) == 0 {
+    raw_store(r, 1)
+  }
+  rt_big_times(s, 1, 1)
+  rt_big_times(below, 1, 1)
+  rt_big_times(above, 1, 1)
+  size = rt_big_bits(r) + exponent
+  double = 1
+  if edge {
+    set double = 2
+  }
+  rt_big_shift(r, max(exponent, 0) + double)
+  rt_big_shift(s, max(-exponent, 0) + double)
+  rt_big_shift(below, max(exponent, 0))
+  rt_big_shift(above, max(exponent, 0) + double - 1)
+  // Estimate the power of ten; it is right or one too low.
+  power = (size - 1) * 30103 / 100000
+  if size - 1 < 0 {
+    set power = power - 1
+  }
+  rt_big_tens(s, power)
+  rt_big_tens(r, -power)
+  rt_big_tens(below, -power)
+  rt_big_tens(above, -power)
+  while true {
+    gap = rt_big_sum_compare(r, above, s)
+    if gap < 0 or gap == 0 and not even {
+      stop
+    }
+    rt_big_times(s, 10, 0)
+    set power = power + 1
+  }
+  mark = raw_load(raw_global(3))
+  while true {
+    rt_big_times(r, 10, 0)
+    rt_big_times(below, 10, 0)
+    rt_big_times(above, 10, 0)
+    digit = 0
+    while rt_big_compare(r, s) >= 0 {
+      rt_big_subtract(r, s)
+      set digit = digit + 1
+    }
+    gap_low = rt_big_compare(r, below)
+    gap_high = rt_big_sum_compare(r, above, s)
+    low = gap_low < 0 or gap_low == 0 and even
+    high = gap_high > 0 or gap_high == 0 and even
+    if low or high {
+      rt_big_shift(r, 1)
+      if high and (not low or rt_big_compare(r, s) >= 0) {
+        set digit = digit + 1
+      }
+      rt_put_byte(48 + digit)
+      stop
+    }
+    rt_put_byte(48 + digit)
+  }
+  // A last digit of ten carries into the ones before it.
+  start = raw_load(raw_global(2)) + mark
+  p = raw_load(raw_global(2)) + raw_load(raw_global(3)) - 1
+  while p > start and raw_byte(p) == 58 {
+    raw_store(raw_global(3), raw_load(raw_global(3)) - 1)
+    set p = p - 1
+    raw_set_byte(p, raw_byte(p) + 1)
+  }
+  if raw_byte(p) == 58 {
+    raw_set_byte(p, 49)
+    set power = power + 1
+  }
+  rt_big_free(r)
+  rt_big_free(s)
+  rt_big_free(below)
+  rt_big_free(above)
+  digits = rt_take(mark)
+  rt_place_dot(digits, power)
+  rt_text_free(digits)
+}
+
+// ---- numbers ----
+
+fn rt_fits(n: real) -> truth {
+  return n >= -9223372036854776000.0 and n < 9223372036854776000.0
+}
+
+fn rt_round(n: real) -> whole {
+  near = raw_trunc(n)
+  gap = n - to_real(near)
+  if gap >= 0.5 {
+    return near + 1
+  }
+  if gap <= -0.5 {
+    return near - 1
+  }
+  return near
+}
+
+fn rt_min_real(a: real, b: real) -> real {
+  if a != a or b < a {
+    return b
+  }
+  return a
+}
+
+fn rt_max_real(a: real, b: real) -> real {
+  if a != a or b > a {
+    return b
+  }
+  return a
+}
+
+// ---- lists and shapes ----
+
+fn rt_list(count: whole) -> whole {
+  p = rt_alloc(count * 8 + 24)
+  raw_store(p, 1)
+  raw_store(p + 8, count)
+  raw_store(p + 16, count)
+  return p
+}
+
+fn rt_list_free(p: whole) {
+  rt_free(p, raw_load(p + 16) * 8 + 24)
+}
+
+fn rt_list_copy(p: whole) -> whole {
+  count = raw_load(p + 8)
+  q = rt_list(count)
+  raw_copy(q + 24, p + 24, count * 8)
+  raw_store(p, raw_load(p) - 1)
+  return q
+}
+
+fn rt_list_grow(p: whole) -> whole {
+  room = max(raw_load(p + 16) * 2, 4)
+  q = rt_alloc(room * 8 + 24)
+  raw_copy(q, p, raw_load(p + 8) * 8 + 24)
+  raw_store(q + 16, room)
+  rt_list_free(p)
+  return q
+}
+
+fn rt_shape(size: whole) -> whole {
+  p = rt_alloc(size)
+  raw_store(p, 1)
+  return p
+}
+
+fn rt_keep(p: whole) {
+  raw_store(p, raw_load(p) + 1)
+}
+
+// ---- bodies, signals and orbits ----
+
+fn rt_body(size: whole, cleanup: whole) -> whole {
+  p = rt_alloc(size)
+  serial = raw_load(raw_global(7)) + 1
+  raw_store(raw_global(7), serial)
+  orbit_now = raw_load(raw_global(6))
+  // One use for the orbit, one for whoever launched it.
+  raw_store(p, 2)
+  raw_store(p + 8, 1)
+  raw_store(p + 16, size)
+  raw_store(p + 24, serial)
+  raw_store(p + 32, orbit_now)
+  raw_store(p + 40, raw_load(orbit_now + 16))
+  raw_store(orbit_now + 16, p)
+  raw_store(p + 48, cleanup)
+  return p
+}
+
+fn rt_body_drop(p: whole) {
+  uses = raw_load(p) - 1
+  raw_store(p, uses)
+  if uses == 0 {
+    rt_free(p, raw_load(p + 16))
+  }
+}
+
+fn rt_link(slot: whole, code: whole, target: whole) {
+  links = raw_load(slot)
+  if links == 0 {
+    set links = rt_list(0)
+    raw_store(slot, links)
+  }
+  if raw_load(links + 8) + 2 > raw_load(links + 16) {
+    rt_tidy(links)
+    // Growing whenever it is still half full keeps tidying rare.
+    if raw_load(links + 8) * 2 >= raw_load(links + 16) {
+      set links = rt_list_grow(links)
+      raw_store(slot, links)
+    }
+  }
+  count = raw_load(links + 8)
+  raw_store(links + 24 + count * 8, code)
+  raw_store(links + 32 + count * 8, target)
+  raw_store(links + 8, count + 2)
+}
+
+// Forget every link to a body that is gone, keeping the others in order.
+fn rt_tidy(links: whole) {
+  kept = 0
+  i = 0
+  while i < raw_load(links + 8) {
+    code = raw_load(links + 24 + i * 8)
+    target = raw_load(links + 32 + i * 8)
+    set i = i + 2
+    if target != 0 and raw_load(target + 8) == 0 {
+      rt_body_drop(target)
+    } else {
+      raw_store(links + 24 + kept * 8, code)
+      raw_store(links + 32 + kept * 8, target)
+      set kept = kept + 2
+    }
+  }
+  raw_store(links + 8, kept)
+}
+
+fn rt_links_free(links: whole) {
+  if links == 0 {
+    return
+  }
+  i = 0
+  while i < raw_load(links + 8) {
+    if raw_load(links + 32 + i * 8) != 0 {
+      rt_body_drop(raw_load(links + 32 + i * 8))
+    }
+    set i = i + 2
+  }
+  rt_list_free(links)
+}
+
+// Queue a message and give back the place for its values.
+fn rt_post(target: whole, code: whole, count: whole) -> whole {
+  m = rt_alloc(count * 8 + 24)
+  raw_store(m, 0)
+  raw_store(m + 8, code)
+  raw_store(m + 16, target)
+  its_orbit = raw_load(target + 32)
+  last = raw_load(its_orbit + 8)
+  if last == 0 {
+    raw_store(its_orbit, m)
+  } else {
+    raw_store(last, m)
+  }
+  raw_store(its_orbit + 8, m)
+  return m + 24
+}
+
+fn rt_orbit_begin() {
+  o = rt_alloc(32)
+  raw_store(o, 0)
+  raw_store(o + 8, 0)
+  raw_store(o + 16, 0)
+  raw_store(o + 24, raw_load(raw_global(6)))
+  raw_store(raw_global(6), o)
+}
+
+fn rt_orbit_end() {
+  o = raw_load(raw_global(6))
+  while raw_load(o) != 0 {
+    m = raw_load(o)
+    raw_store(o, raw_load(m))
+    if raw_load(m) == 0 {
+      raw_store(o + 8, 0)
+    }
+    raw_run(raw_load(m + 8), raw_load(m + 16), m)
+  }
+  p = raw_load(o + 16)
+  while p != 0 {
+    next = raw_load(p + 40)
+    raw_store(p + 8, 0)
+    raw_run(raw_load(p + 48), 0, p)
+    rt_body_drop(p)
+    set p = next
+  }
+  raw_store(raw_global(6), raw_load(o + 24))
+  rt_free(o, 32)
+}

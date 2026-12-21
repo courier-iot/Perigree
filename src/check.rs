@@ -17,8 +17,34 @@ const BUILTINS: &[&str] = &[
     "sqrt", "abs", "min", "max",
 ];
 
+/// Raw functions: name, type of each value, how many, result.
+const RAW: &[(&str, Type, usize, Type)] = &[
+    ("raw_load", Type::Whole, 1, Type::Whole),
+    ("raw_store", Type::Whole, 2, Type::Nothing),
+    ("raw_byte", Type::Whole, 1, Type::Whole),
+    ("raw_set_byte", Type::Whole, 2, Type::Nothing),
+    ("raw_copy", Type::Whole, 3, Type::Nothing),
+    ("raw_global", Type::Whole, 1, Type::Whole),
+    ("raw_and", Type::Whole, 2, Type::Whole),
+    ("raw_shl", Type::Whole, 2, Type::Whole),
+    ("raw_shr", Type::Whole, 2, Type::Whole),
+    ("raw_bits", Type::Real, 1, Type::Whole),
+    ("raw_real", Type::Whole, 1, Type::Real),
+    ("raw_trunc", Type::Real, 1, Type::Whole),
+    ("raw_addr", Type::Text, 1, Type::Whole),
+    ("raw_run", Type::Whole, 3, Type::Nothing),
+    ("raw_syscall", Type::Whole, 7, Type::Whole),
+];
+
 /// Marks an error caused only by an earlier one, which isn't worth reporting.
 const ECHO: &str = "echo";
+
+/// Check the compiler's own support code, which may use the raw functions.
+pub fn check_runtime(items: &[Item]) -> Result<Program, Vec<Error>> {
+    let mut c = Checker { raw: true, ..Checker::default() };
+    c.declare(items).map_err(|e| vec![*e])?;
+    c.program(items)
+}
 
 /// Check a program. Mistakes are gathered so they can all be shown at once.
 pub fn check(items: &[Item]) -> Result<Program, Vec<Error>> {
@@ -76,6 +102,7 @@ struct Checker {
     fns: Vec<FnSig>,
     bodies: Vec<BodySig>,
     problems: RefCell<Vec<Error>>,
+    raw: bool,
 }
 
 /// The closest known name, for "did you mean" hints.
@@ -861,14 +888,17 @@ impl Checker {
                 Where::Handler(id) => (Ex::SelfBody, Type::Body(id)),
                 _ => return err(pos, "'self' only works inside a body's 'on' block"),
             },
-            ExprKind::EmptyList(t) => (Ex::List(vec![]), Type::List(Box::new(self.resolve(t)?))),
+            ExprKind::EmptyList(t) => {
+                let t = self.resolve(t)?;
+                (Ex::List(t.clone(), vec![]), Type::List(Box::new(t)))
+            },
             ExprKind::List(es) => {
                 let (first, t) = self.value(ctx, &es[0])?;
                 let mut out = vec![first];
                 for e in &es[1..] {
                     out.push(self.need(ctx, e, &t, "every item in this list")?);
                 }
-                (Ex::List(out), Type::List(Box::new(t)))
+                (Ex::List(t.clone(), out), Type::List(Box::new(t)))
             }
             ExprKind::Shape(n, fs) => {
                 let id = match self.kinds.get(n) {
@@ -974,6 +1004,10 @@ impl Checker {
         if let Some(&id) = self.fn_ids.get(name) {
             let args = self.args(ctx, pos, name, &self.fns[id].params, args)?;
             return Ok((Ex::Call(id, args, pos), self.fns[id].ret.clone()));
+        }
+        if let Some(r) = RAW.iter().find(|r| self.raw && r.0 == name) {
+            let args = self.args(ctx, pos, name, &vec![r.1.clone(); r.2], args)?;
+            return Ok((Ex::Builtin(Builtin::Raw(r.0), args, pos), r.3.clone()));
         }
         if !BUILTINS.contains(&name) {
             let known = self.fn_ids.keys().map(|k| k.as_str()).chain(BUILTINS.iter().copied());

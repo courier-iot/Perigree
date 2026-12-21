@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.0
+
+**Added**
+- `perigee build`: compiles the whole language to machine code for 64-bit Linux
+- `runtime.peri`: the support code for compiled programs, written in Perigee
+- Tests that run programs both interpreted and compiled, and compare the results
+
+**Removed**
+- Nothing
+
+**Changed**
+- Links to freed bodies are now cleaned up in batches, which fixes a slowdown when many
+  bodies come and go
+- `min` and `max` give predictable results for `0.0` and `-0.0`
+
 ## v0.2.0
 
 **Added**

@@ -25,6 +25,8 @@ pub enum Type {
 pub enum Builtin {
     Length, Letters, Split, Join, IsWhole, IsNumber, TextToWhole, TextToReal, RealToWhole,
     WholeToReal, Round, Sqrt, AbsWhole, AbsReal, MinWhole, MinReal, MaxWhole, MaxReal,
+    /// Direct memory and system access, for runtime.peri only.
+    Raw(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +47,8 @@ pub enum Ex {
     Local(usize),
     Field(usize),
     SelfBody,
-    List(Vec<Ex>),
+    /// The type of the items, then the items.
+    List(Type, Vec<Ex>),
     Shape(usize, Vec<(usize, Ex)>),
     Launch(usize, Vec<(usize, Ex)>),
     NegWhole(Box<Ex>, Pos),
@@ -303,7 +306,8 @@ impl Program {
             Ex::Local(n) => format!("${n}"),
             Ex::Field(n) => format!("@{n}"),
             Ex::SelfBody => "self".into(),
-            Ex::List(es) => format!("(list{})", self.all(es)),
+            Ex::List(t, es) if es.is_empty() => format!("(list of {})", self.type_name(t)),
+            Ex::List(_, es) => format!("(list{})", self.all(es)),
             Ex::Shape(i, fs) => format!("(shape #{i}{})", pairs(fs)),
             Ex::Launch(i, fs) => format!("(launch #{i}{})", pairs(fs)),
             Ex::NegWhole(x, _) => format!("(whole.neg {})", self.ex(x)),

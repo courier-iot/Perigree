@@ -1,4 +1,4 @@
-# Perigee language reference, v0.2.0
+# Perigee language reference, v0.3.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -176,14 +176,18 @@ in return stop skip true false and or not mod list of self orbit`
 
 ## Commands
 
-`perigee run`, `check`, `format` and `core` each take a file. `perigee spec` prints this
-reference.
+`perigee run`, `build`, `check`, `format` and `core` each take a file. `perigee spec` prints
+this reference.
+
+`perigee build file.peri` makes a program for 64-bit Linux (x86-64), named `file` unless you
+add `-o name`. It behaves the same as `perigee run` and needs nothing else installed. The
+one difference is how deeply functions can call themselves before the program is stopped.
 
 `perigee check --json file.peri` prints problems as data:
 
 ```
 {
-  "perigee": "0.2.0",
+  "perigee": "0.3.0",
   "file": "file.peri",
   "ok": false,
   "problems": [

@@ -6,16 +6,21 @@ mod core;
 mod error;
 mod format;
 mod lexer;
+mod native;
 mod parser;
 mod run;
+mod x64;
 
 use error::Error;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
 Usage: perigee <command> <file.peri>
 
   run <file>              run a program
+  build <file>            make a program for 64-bit Linux that runs by itself
+  build <file> -o <name>  the same, choosing the program's name
   check <file>            look for mistakes without running
   format <file>           tidy a file in place
   format --check <file>   say whether a file is tidy, without changing it
@@ -56,8 +61,9 @@ fn command(args: &[String]) -> ExitCode {
             println!("Perigee v{}\n\n{HELP}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["format", "--check", file] => with_file("format-check", file, json),
-        [cmd @ ("run" | "check" | "format" | "core"), file] => with_file(cmd, file, json),
+        ["build", file, "-o", out] => with_file("build", file, json, Some(out)),
+        ["format", "--check", file] => with_file("format-check", file, json, None),
+        [cmd @ ("run" | "build" | "check" | "format" | "core"), file] => with_file(cmd, file, json, None),
         _ => {
             eprintln!("I don't understand that command.\n\n{HELP}");
             ExitCode::from(2)
@@ -65,7 +71,7 @@ fn command(args: &[String]) -> ExitCode {
     }
 }
 
-fn with_file(cmd: &str, file: &str, json: bool) -> ExitCode {
+fn with_file(cmd: &str, file: &str, json: bool, out: Option<&str>) -> ExitCode {
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
@@ -73,7 +79,7 @@ fn with_file(cmd: &str, file: &str, json: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match work(cmd, file, &source, json) {
+    match work(cmd, file, &source, json, out) {
         Ok(code) => code,
         Err(problems) => {
             if json && cmd == "check" {
@@ -99,7 +105,7 @@ fn show(file: &str, source: &str, problems: &[Error]) {
     }
 }
 
-fn work(cmd: &str, file: &str, source: &str, json: bool) -> Result<ExitCode, Vec<Error>> {
+fn work(cmd: &str, file: &str, source: &str, json: bool, out: Option<&str>) -> Result<ExitCode, Vec<Error>> {
     let items = parser::parse(source).map_err(|e| vec![*e.or_kind("syntax")])?;
     if cmd.starts_with("format") {
         let tidy = format::format(&items);
@@ -120,8 +126,34 @@ fn work(cmd: &str, file: &str, source: &str, json: bool) -> Result<ExitCode, Vec
     match cmd {
         "check" if json => print!("{}", error::to_json(file, source, &[])),
         "check" => println!("{file} looks good"),
+        "build" => return Ok(build(&program, file, source, out)),
         "core" => print!("{}", program.listing()),
         _ => run::run(&program).map_err(|e| vec![*e.or_kind("running")])?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn build(program: &core::Program, file: &str, source: &str, out: Option<&str>) -> ExitCode {
+    let out = out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
+    if out == Path::new(file) {
+        eprintln!("Problem: the program would replace {file}; choose a name with -o");
+        return ExitCode::from(2);
+    }
+    let bytes = native::build(program, file, source);
+    if let Err(e) = save_program(&out, &bytes) {
+        eprintln!("Problem: I can't write {}: {e}", out.display());
+        return ExitCode::from(2);
+    }
+    println!("built {} ({} KB) for 64-bit Linux", out.display(), bytes.len().div_ceil(1024));
+    ExitCode::SUCCESS
+}
+
+fn save_program(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(out, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
