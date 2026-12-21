@@ -17,6 +17,12 @@ fn os_unmap(p: whole, size: whole) {
   raw_syscall(sys_munmap(), p, size, 0, 0, 0, 0)
 }
 
+// Something that differs from one run to the next.
+fn os_mix() -> whole {
+  raw_syscall(sys_clock(), 1, raw_global(13), 0, 0, 0, 0)
+  return raw_load(raw_global(14))
+}
+
 // Milliseconds since 1970.
 fn os_now() -> whole {
   raw_syscall(sys_clock(), 0, raw_global(13), 0, 0, 0, 0)

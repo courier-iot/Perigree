@@ -7,6 +7,7 @@ mod check;
 mod core;
 mod error;
 mod format;
+mod inline;
 mod lexer;
 mod native;
 mod pack;
@@ -32,6 +33,7 @@ Usage: perigee <command> <file.peri>
                           --id <id>         its lasting name, like com.example.game
                           --version <1.2.3> its version
                           --key <file>      the key to sign it with
+                          --icon <file>     its picture: a square PNG
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -64,13 +66,13 @@ struct How<'a> {
     open: bool,
     system: System,
     out: Option<&'a str>,
-    /// For apps: name, id, version and key file.
-    app: [Option<&'a str>; 4],
+    /// For apps: name, id, version, key file and icon.
+    app: [Option<&'a str>; 5],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 4] };
+    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 5] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -89,7 +91,7 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon"].into_iter().enumerate() {
         // 'perigee --version' alone still shows Perigee's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         if how.system != System::Android || at + 1 == args.len() {
@@ -183,6 +185,11 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         return Ok(ExitCode::SUCCESS);
     }
     let program = check::check(&items)?;
+    if program.canvas && (cmd == "run" || cmd == "build" && how.system != System::Android) {
+        eprintln!("Problem: {file} uses the canvas dock, which only works in Android apps for now");
+        eprintln!("\nTry: perigee build --for android {file}");
+        return Ok(ExitCode::from(2));
+    }
     match cmd {
         "check" if how.json => print!("{}", error::to_json(file, source, &[])),
         "check" => println!("{file} looks good"),
@@ -232,7 +239,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// Wrap a compiled program as an Android app.
 fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
     let stem = Path::new(file).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let [name, id, version, key] = how.app;
+    let [name, id, version, key, icon] = how.app;
     let id = id.map_or_else(|| default_id(&stem), String::from);
     let part = |p: &str| {
         p.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -247,6 +254,16 @@ fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
     let version = match numbers[..] {
         [a, b, c] if a <= 2000 && b < 1000 && c < 1000 && a + b + c > 0 => (a, b, c),
         _ => return Err("a version is three numbers with dots, like 1.2.3, each below 1000".into()),
+    };
+    let icon = match icon {
+        Some(path) => {
+            let png = std::fs::read(path).map_err(|e| format!("I can't read {path}: {e}"))?;
+            if let Some(problem) = apk::icon_problem(&png) {
+                return Err(format!("{path} can't be the icon, because it {problem}"));
+            }
+            png
+        }
+        None => apk::PLAIN_ICON.to_vec(),
     };
     let key_path = match key {
         Some(k) => PathBuf::from(k),
@@ -263,7 +280,7 @@ fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
         println!("  if it is signed with the same key as before.");
     }
     println!("app {id}, version {}.{}.{}", version.0, version.1, version.2);
-    Ok(apk::make(&apk::App { name: name.unwrap_or(&stem), id: &id, version }, library, &key))
+    Ok(apk::make(&apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon }, library, &key))
 }
 
 /// An id made from the file's name, for when none is given.

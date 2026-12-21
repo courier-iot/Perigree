@@ -13,7 +13,7 @@
 //
 // Globals: 0 next free byte, 1 end of free bytes, 2 builder, 3 builder length,
 //   4 builder room, 5 waiting output, 6 current orbit, 7 bodies launched,
-//   8 input position, 9 input end, 10 screen is live, 12 last parsed number,
+//   8 input position, 9 input end, 10 screen is live, 11 dice, 12 last parsed number,
 //   13 and 14 short-lived results from the system, 15 names of files,
 //   16 on: free blocks by size, 256 on: output, then input
 
@@ -1196,6 +1196,78 @@ fn rt_round(n: real) -> whole {
   return near
 }
 
+// Sine and cosine, in degrees. run.rs does the same steps in the same order,
+// so both give the same answer to the last digit.
+fn rt_sin(degrees: real) -> real {
+  return rt_wave(degrees, 0)
+}
+
+fn rt_cos(degrees: real) -> real {
+  return rt_wave(degrees, 1)
+}
+
+fn rt_wave(degrees: real, ahead: whole) -> real {
+  if degrees - degrees != 0.0 {
+    return degrees - degrees
+  }
+  turn = degrees mod 360.0
+  nudge = 0.5
+  if turn < 0.0 {
+    set nudge = -0.5
+  }
+  quarter = raw_trunc(turn / 90.0 + nudge)
+  a = (turn - to_real(quarter) * 90.0) * 0.017453292519943295
+  square = a * a
+  which = (quarter + ahead + 8) mod 4
+  if which mod 2 == 0 {
+    sum = 1.0 / 1307674368000.0 * -1.0
+    set sum = sum * square + 1.0 / 6227020800.0
+    set sum = sum * square - 1.0 / 39916800.0
+    set sum = sum * square + 1.0 / 362880.0
+    set sum = sum * square - 1.0 / 5040.0
+    set sum = sum * square + 1.0 / 120.0
+    set sum = sum * square - 1.0 / 6.0
+    set sum = a + a * square * sum
+    if which == 2 {
+      return 0.0 - sum
+    }
+    return sum + 0.0
+  }
+  sum = 1.0 / 20922789888000.0
+  set sum = sum * square - 1.0 / 87178291200.0
+  set sum = sum * square + 1.0 / 479001600.0
+  set sum = sum * square - 1.0 / 3628800.0
+  set sum = sum * square + 1.0 / 40320.0
+  set sum = sum * square - 1.0 / 720.0
+  set sum = sum * square + 1.0 / 24.0
+  set sum = sum * square - 0.5
+  set sum = 1.0 + square * sum
+  if which == 3 {
+    return 0.0 - sum
+  }
+  return sum
+}
+
+// A whole number from low to high, any of them as likely as the others. Good
+// for games, but not for secrets.
+fn rt_roll(low: whole, high: whole) -> whole {
+  state = raw_load(raw_global(11))
+  if state == 0 {
+    set state = os_now() * 2862933555777941757 + os_mix()
+  }
+  set state = state + 7046029254386353131
+  raw_store(raw_global(11), state)
+  n = state
+  set n = raw_xor(n, raw_shr(n, 30)) * 4354685564936845355
+  set n = raw_xor(n, raw_shr(n, 27)) * 3935559000370003845
+  set n = raw_shr(raw_xor(n, raw_shr(n, 31)), 1)
+  span = high - low + 1
+  if span <= 0 {
+    return n
+  }
+  return low + n mod span
+}
+
 fn rt_min_real(a: real, b: real) -> real {
   if a != a or b < a {
     return b
@@ -1357,7 +1429,8 @@ fn rt_orbit_begin() {
   raw_store(raw_global(6), o)
 }
 
-fn rt_orbit_end() {
+// Deliver signals to the newest orbit's bodies until none are waiting.
+fn rt_deliver() {
   o = raw_load(raw_global(6))
   while raw_load(o) != 0 {
     m = raw_load(o)
@@ -1367,6 +1440,11 @@ fn rt_orbit_end() {
     }
     raw_run(raw_load(m + 8), raw_load(m + 16), m)
   }
+}
+
+fn rt_orbit_end() {
+  rt_deliver()
+  o = raw_load(raw_global(6))
   p = raw_load(o + 16)
   while p != 0 {
     next = raw_load(p + 40)

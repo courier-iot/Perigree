@@ -11,6 +11,11 @@ const DOCKS: &[(&str, &str)] = &[
     ("keyboard", "ask"),
     ("clock", "now"),
     ("files", "exists, read, save, append, remove and list"),
+    ("dice", "roll"),
+    (
+        "canvas",
+        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color and see_through",
+    ),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -23,9 +28,39 @@ const FILES: &[(&str, Dock, usize, Type)] = &[
     ("list", Dock::FilesList, 1, Type::Text), // really a list of text
 ];
 
+/// What the canvas dock can do: name, what it takes, result.
+const CANVAS: &[(&str, &[Type], Type)] = {
+    use Type::*;
+    &[
+        ("width", &[], Real),
+        ("height", &[], Real),
+        ("clear", &[Whole], Nothing),
+        ("box", &[Real, Real, Real, Real, Whole], Nothing),
+        ("round_box", &[Real, Real, Real, Real, Real, Whole], Nothing),
+        ("circle", &[Real, Real, Real, Whole], Nothing),
+        ("ring", &[Real, Real, Real, Real, Whole], Nothing),
+        ("line", &[Real, Real, Real, Real, Real, Whole], Nothing),
+        ("glow", &[Real, Real, Real, Whole], Nothing),
+        ("write", &[Text, Real, Real, Real, Whole], Nothing),
+        ("text_width", &[Text, Real], Real),
+        ("color", &[Whole, Whole, Whole], Whole),
+        ("see_through", &[Whole, Real], Whole),
+    ]
+};
+
+/// The signals the canvas sends, and what they carry. canvas.peri has them in
+/// the same order.
+pub const CANVAS_SIGNALS: &[(&str, &[Type])] = &[
+    ("touched", &[Type::Real, Type::Real]),
+    ("moved", &[Type::Real, Type::Real]),
+    ("released", &[Type::Real, Type::Real]),
+    ("frame", &[Type::Real]),
+    ("sized", &[Type::Real, Type::Real]),
+];
+
 const BUILTINS: &[&str] = &[
     "length", "letters", "split", "join", "is_whole", "is_number", "to_whole", "to_real", "round",
-    "sqrt", "abs", "min", "max",
+    "sqrt", "abs", "min", "max", "sin", "cos",
 ];
 
 /// Raw functions: name, type of each value, how many, result.
@@ -37,6 +72,8 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_copy", Type::Whole, 3, Type::Nothing),
     ("raw_global", Type::Whole, 1, Type::Whole),
     ("raw_and", Type::Whole, 2, Type::Whole),
+    ("raw_xor", Type::Whole, 2, Type::Whole),
+    ("sys_fcntl", Type::Whole, 0, Type::Whole),
     ("raw_shl", Type::Whole, 2, Type::Whole),
     ("raw_shr", Type::Whole, 2, Type::Whole),
     ("raw_bits", Type::Real, 1, Type::Whole),
@@ -304,6 +341,15 @@ impl Checker {
                 _ => {}
             }
         }
+        if let Some(item) = items.iter().find(|i| matches!(i.kind, ItemKind::Dock(_))) {
+            if ["canvas", "keyboard"].iter().all(|d| self.docks.iter().any(|x| x == d)) {
+                return err_hint(
+                    item.pos,
+                    "the canvas and keyboard docks can't be used together yet",
+                    "leave one of them out",
+                );
+            }
+        }
         let (mut shape, mut body) = (0, 0);
         for item in items {
             match &item.kind {
@@ -484,7 +530,8 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.line, e.pos.col));
             return Err(problems);
         }
-        Ok(Program { shapes: self.shapes, fns, bodies, mission })
+        let canvas = self.docks.iter().any(|d| d == "canvas");
+        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas })
     }
 
     fn routine(
@@ -745,6 +792,9 @@ impl Checker {
         let ExprKind::Member(target, name) = &to.kind else {
             return err_hint(to.pos, "a link ends at another body's 'on' or a dock", shape);
         };
+        if let Some(dock) = self.dock_name(ctx, source)? {
+            return self.link_dock(ctx, dock, signal, from.pos, target, name, to.pos);
+        }
         let (x, id) = self.body_value(ctx, source)?;
         let body = &self.bodies[id];
         let Some(sig) = body.emits.iter().position(|s| &s.0 == signal) else {
@@ -777,6 +827,41 @@ impl Checker {
             );
         }
         Ok(St::Link(x, sig, Target::Handler(y, h), from.pos))
+    }
+
+    /// Link one of the canvas's own signals to a body.
+    #[allow(clippy::too_many_arguments)]
+    fn link_dock(
+        &self,
+        ctx: &mut Ctx,
+        dock: &str,
+        signal: &str,
+        pos: Pos,
+        target: &Expr,
+        name: &str,
+        to: Pos,
+    ) -> Res<St> {
+        let found = CANVAS_SIGNALS.iter().position(|s| s.0 == signal && dock == "canvas");
+        let Some(sig) = found else {
+            let known: Vec<&str> = CANVAS_SIGNALS.iter().map(|s| s.0).collect();
+            let hint = (dock == "canvas").then(|| format!("it sends: {}", known.join(", ")));
+            return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
+        };
+        let (y, id) = self.body_value(ctx, target)?;
+        let h = self.handler(id, name, to)?;
+        let takes = &self.bodies[id].handlers[h].1;
+        if takes != CANVAS_SIGNALS[sig].1 {
+            let show = |ts: &[Type]| ts.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ");
+            return err(
+                to,
+                format!(
+                    "these don't fit: 'canvas.{signal}' sends ({}) but 'on {name}' takes ({})",
+                    show(CANVAS_SIGNALS[sig].1),
+                    show(takes)
+                ),
+            );
+        }
+        Ok(St::LinkDock(sig, y, h, pos))
     }
 
     /// If this is a dock rather than a variable, give its name.
@@ -1087,6 +1172,8 @@ impl Checker {
             "is_number" => Some((Builtin::IsNumber, vec![Type::Text], Type::Truth)),
             "round" => Some((Builtin::Round, vec![Type::Real], Type::Whole)),
             "sqrt" => Some((Builtin::Sqrt, vec![Type::Real], Type::Real)),
+            "sin" => Some((Builtin::Sin, vec![Type::Real], Type::Real)),
+            "cos" => Some((Builtin::Cos, vec![Type::Real], Type::Real)),
             _ => None,
         };
         if let Some((b, types, ret)) = fixed {
@@ -1140,6 +1227,15 @@ impl Checker {
             ("clock", "now") => {
                 let args = self.args(ctx, pos, "clock.now", &[], args)?;
                 Ok((Ex::Dock(Dock::ClockNow, args, pos), Type::Whole))
+            }
+            ("dice", "roll") => {
+                let args = self.args(ctx, pos, "dice.roll", &[Type::Whole, Type::Whole], args)?;
+                Ok((Ex::Dock(Dock::DiceRoll, args, pos), Type::Whole))
+            }
+            ("canvas", _) if CANVAS.iter().any(|c| c.0 == name) => {
+                let (name, takes, ret) = CANVAS.iter().find(|c| c.0 == name).unwrap();
+                let args = self.args(ctx, pos, &format!("canvas.{name}"), takes, args)?;
+                Ok((Ex::Dock(Dock::Canvas(name), args, pos), ret.clone()))
             }
             ("files", _) if FILES.iter().any(|f| f.0 == name) => {
                 let (_, kind, count, ret) = FILES.iter().find(|f| f.0 == name).unwrap();

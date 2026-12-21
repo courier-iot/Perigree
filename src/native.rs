@@ -7,16 +7,18 @@
 //!   a list or shape that has other uses copies it first.
 //! - Results arrive in VALUE. Values passed to a function are pushed in order and
 //!   belong to that function. In a body's code SELF is the body. Busy number
-//!   variables live in KEPT1 to KEPT3, and in SELF elsewhere.
+//!   variables live in KEPT1 to KEPT3 (ARM has more), and in SELF elsewhere.
 //!   Every function puts those registers back before it returns.
 //! - runtime.peri supplies the rest, with linux.peri or windows.peri, and is
 //!   compiled along with the program.
 
 use crate::ast::BinOp;
-use crate::check::check_runtime;
+use crate::check::{check_runtime, CANVAS_SIGNALS};
 use crate::core::*;
 use crate::error::{err_hint, err, location, Error, Pos, Res};
+use crate::inline::improve;
 use crate::parser::parse;
+use crate::run::bad_roll;
 use crate::asm::*;
 use std::collections::HashMap;
 
@@ -58,7 +60,9 @@ impl System {
 }
 /// Globals, the output and input buffers, then more globals for Android's
 /// screen; see runtime.peri and android.peri.
-const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 64 * 8;
+const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 128 * 8;
+/// The first global that holds links from the canvas; see canvas.peri.
+const CANVAS_LINKS: usize = 16640 + 69;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -67,6 +71,7 @@ const BODY: i32 = 56;
 /// `shown` is the file name and source to use in messages about problems.
 /// Without it, nothing from the source goes in except what the program needs.
 pub fn build(program: &Program, system: System, shown: Option<(&str, &str)>) -> Vec<u8> {
+    let program = &improve(program);
     let made = attempt(program, system, shown, false).or_else(|| attempt(program, system, shown, true));
     made.expect("far jumps always reach")
 }
@@ -112,19 +117,24 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
     for b in 0..program.bodies.len() {
         g.body_helpers(b);
     }
+    if system == System::Android {
+        for (n, (_, params)) in CANVAS_SIGNALS.iter().enumerate() {
+            g.emitter(&format!("cv_emit{n}"), params, false);
+        }
+    }
     g.type_helpers();
 
     let linux = include_str!("linux.peri");
     let os = match system {
         System::Linux | System::LinuxArm => [linux, include_str!("terminal.peri")].join("\n"),
         System::Windows => include_str!("windows.peri").into(),
-        System::Android => [linux, include_str!("android.peri")].join("\n"),
+        System::Android => [linux, include_str!("android.peri"), include_str!("canvas.peri")].join("\n"),
     };
     let arm = if system.chip() == Chip::Arm64 { include_str!("arm.peri") } else { "" };
     let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
-    g.runtime(&runtime);
+    g.runtime(&improve(&runtime));
     let mut created = None;
     if system == System::Android {
         created = Some(g.android_entries(&runtime));
@@ -194,10 +204,6 @@ struct Gen<'p> {
     in_runtime: bool,
 }
 
-fn counted(t: &Type) -> bool {
-    matches!(t, Type::Text | Type::List(_) | Type::Shape(_) | Type::Body(_))
-}
-
 /// Loops keep their place in extra slots; this many are needed.
 fn loops(code: &Code) -> usize {
     code.iter()
@@ -208,27 +214,6 @@ fn loops(code: &Code) -> usize {
             _ => 0,
         })
         .sum()
-}
-
-/// Look at each value directly inside another.
-fn parts(e: &Ex, f: &mut dyn FnMut(&Ex)) {
-    match e {
-        Ex::Whole(_) | Ex::Real(_) | Ex::Truth(_) | Ex::Text(_) => {}
-        Ex::Local(_) | Ex::Field(_) | Ex::SelfBody => {}
-        Ex::Join(es) | Ex::List(_, es) | Ex::Call(_, es, _) | Ex::Builtin(_, es, _) | Ex::Dock(_, es, _) => {
-            es.iter().for_each(f)
-        }
-        Ex::Shape(_, fs) | Ex::Launch(_, fs) => fs.iter().for_each(|x| f(&x.1)),
-        Ex::NegWhole(x, _) | Ex::NegReal(x) | Ex::Not(x) | Ex::Member(x, _) => f(x),
-        Ex::And(a, b) | Ex::Or(a, b) | Ex::Same(_, a, b) | Ex::Index(a, b, _) => {
-            f(a);
-            f(b);
-        }
-        Ex::WholeOp(_, a, b, _) | Ex::RealOp(_, a, b, _) | Ex::WholeCmp(_, a, b) | Ex::RealCmp(_, a, b) => {
-            f(a);
-            f(b);
-        }
-    }
 }
 
 /// The number that Linux on this chip gives a system call.
@@ -248,6 +233,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_unlinkat" => (263, 35),
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
+        "sys_fcntl" => (72, 25),
         // Not a call, but the flag that says to open only folders.
         "sys_folder" => (0x10000, 0x4000),
         _ => unreachable!("{name}"),
@@ -267,7 +253,10 @@ impl Uses {
         if let Ex::Local(n) = e {
             self.slot(*n, times);
         }
-        parts(e, &mut |x| self.ex(x, times));
+        if let Ex::With(first, _) = e {
+            first.iter().for_each(|x| self.slot(x.0, times));
+        }
+        e.parts(&mut |x| self.ex(x, times));
     }
 
     fn code(&mut self, code: &Code, times: u64) {
@@ -320,6 +309,7 @@ impl Uses {
                         self.ex(e, times);
                     }
                 }
+                St::LinkDock(_, e, _, _) => self.ex(e, times),
                 St::Send(e, _, args, _) => {
                     self.ex(e, times);
                     args.iter().for_each(|e| self.ex(e, times));
@@ -531,37 +521,28 @@ impl<'p> Gen<'p> {
         BODY + (self.p.bodies[body].fields.len() + signal) as i32 * 8
     }
 
-    /// Cleaning up a body when its orbit ends, and sending each of its signals.
-    fn body_helpers(&mut self, b: usize) {
-        let body = &self.p.bodies[b];
-        let mut clean = String::new();
-        for (n, f) in body.fields.iter().enumerate() {
-            if counted(&f.ty) {
-                clean += &format!("f{n} = raw_load(p + {})\n{}", BODY + n as i32 * 8, self.drop_source(&f.ty, &format!("f{n}")));
+    /// A function that sends a signal to everything linked to it.
+    fn emitter(&mut self, function: &str, params: &[Type], to_screen: bool) {
+        let names: String = (0..params.len()).map(|n| format!("v{n}: whole, ")).collect();
+        let mut keep = String::new();
+        let mut fill = String::new();
+        let mut drop = String::new();
+        for (n, t) in params.iter().enumerate() {
+            if counted(t) {
+                keep += &format!("rt_keep(v{n})\n");
             }
+            fill += &format!("raw_store(m + {}, v{n})\n", n * 8);
+            drop += &self.drop_source(t, &format!("v{n}"));
         }
-        for (s, sig) in body.emits.iter().enumerate() {
-            clean += &format!("rt_links_free(raw_load(p + {}))\n", self.links_at(b, s));
-            let names: String = (0..sig.params.len()).map(|n| format!("v{n}: whole, ")).collect();
-            let mut keep = String::new();
-            let mut fill = String::new();
-            let mut drop = String::new();
-            for (n, t) in sig.params.iter().enumerate() {
-                if counted(t) {
-                    keep += &format!("rt_keep(v{n})\n");
-                }
-                fill += &format!("raw_store(m + {}, v{n})\n", n * 8);
-                drop += &self.drop_source(t, &format!("v{n}"));
+        let screen = match params {
+            [t] if to_screen => {
+                let show = self.show_name(t, false);
+                format!("if code <= 2 {{\nmark = raw_load(raw_global(3))\n{show}(v0)\nif code == 1 {{\nrt_print_line(mark)\n}} else {{\nrt_print(mark)\n}}\n}} else ")
             }
-            let screen = match &sig.params[..] {
-                [t] if self.on_screen.contains(&(b, s)) => {
-                    let show = self.show_name(t, false);
-                    format!("if code <= 2 {{\nmark = raw_load(raw_global(3))\n{show}(v0)\nif code == 1 {{\nrt_print_line(mark)\n}} else {{\nrt_print(mark)\n}}\n}} else ")
-                }
-                _ => String::new(),
-            };
-            self.extra += &format!(
-                "fn b{b}_emit{s}({names}links: whole) {{
+            _ => String::new(),
+        };
+        self.extra += &format!(
+            "fn {function}({names}links: whole) {{
 if links != 0 {{
 i = 0
 while i < raw_load(links + 8) {{
@@ -578,8 +559,22 @@ set i = i + 2
 }}
 {drop}}}
 ",
-                sig.params.len()
-            );
+            params.len()
+        );
+    }
+
+    /// Cleaning up a body when its orbit ends, and sending each of its signals.
+    fn body_helpers(&mut self, b: usize) {
+        let body = &self.p.bodies[b];
+        let mut clean = String::new();
+        for (n, f) in body.fields.iter().enumerate() {
+            if counted(&f.ty) {
+                clean += &format!("f{n} = raw_load(p + {})\n{}", BODY + n as i32 * 8, self.drop_source(&f.ty, &format!("f{n}")));
+            }
+        }
+        for (s, sig) in body.emits.iter().enumerate() {
+            clean += &format!("rt_links_free(raw_load(p + {}))\n", self.links_at(b, s));
+            self.emitter(&format!("b{b}_emit{s}"), &sig.params, self.on_screen.contains(&(b, s)));
         }
         self.extra += &format!("fn b{b}_clean(p: whole) {{\n{clean}}}\n");
     }
@@ -599,7 +594,14 @@ set i = i + 2
         }
         self.a.set(SELF, 0);
         self.call("rt_start", 0);
+        let canvas = self.p.canvas && self.system == System::Android;
+        if canvas {
+            self.call("cv_open", 0);
+        }
         self.call("mission", 0);
+        if canvas {
+            self.call("cv_run", 0);
+        }
         self.call("rt_finish", 0);
         start
     }
@@ -649,7 +651,13 @@ set i = i + 2
             .collect();
         order.sort_by_key(|n| std::cmp::Reverse(uses.0[*n]));
         // In a body, SELF is the body.
-        let free: &[u8] = if self.body.is_some() { &[KEPT1, KEPT2, KEPT3] } else { &[SELF, KEPT1, KEPT2, KEPT3] };
+        let mut free = vec![KEPT1, KEPT2, KEPT3];
+        if self.body.is_none() {
+            free.insert(0, SELF);
+        }
+        if self.system.chip() == Chip::Arm64 {
+            free.extend(KEPT_ARM);
+        }
         let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
         let params = r.params.len();
         self.places = vec![];
@@ -860,6 +868,10 @@ set i = i + 2
     }
 
     fn type_of(&self, e: &Ex) -> Type {
+        self.type_of_in(e, None)
+    }
+
+    fn type_of_in(&self, e: &Ex, rt: Option<&Program>) -> Type {
         use Builtin::*;
         match e {
             Ex::Whole(_) | Ex::NegWhole(..) | Ex::WholeOp(..) => Type::Whole,
@@ -873,7 +885,7 @@ set i = i + 2
             Ex::List(t, _) => Type::List(Box::new(t.clone())),
             Ex::Shape(id, _) => Type::Shape(*id),
             Ex::Launch(id, _) => Type::Body(*id),
-            Ex::Call(f, ..) => self.p.fns[*f].ret.clone(),
+            Ex::Call(f, ..) => rt.unwrap_or(self.p).fns[*f].ret.clone(),
             Ex::Member(x, n) => match self.type_of(x) {
                 Type::Shape(id) => self.p.shapes[id].fields[*n].1.clone(),
                 _ => unreachable!("checked: shape"),
@@ -886,12 +898,20 @@ set i = i + 2
                 Letters | Split => Type::List(Box::new(Type::Text)),
                 Join => Type::Text,
                 IsWhole | IsNumber => Type::Truth,
-                TextToReal | WholeToReal | Sqrt | AbsReal | MinReal | MaxReal => Type::Real,
+                TextToReal | WholeToReal | Sin | Cos | Sqrt | AbsReal | MinReal | MaxReal => Type::Real,
                 _ => Type::Whole,
             },
+            Ex::Choose(_, a, _) => self.type_of_in(a, rt),
+            Ex::With(_, x) => self.type_of_in(x, rt),
             Ex::Dock(d, ..) => match d {
                 Dock::KeyboardAsk => Type::Text,
                 Dock::ClockNow => Type::Whole,
+                Dock::DiceRoll => Type::Whole,
+                Dock::Canvas(name) => match *name {
+                    "width" | "height" | "text_width" => Type::Real,
+                    "color" | "see_through" => Type::Whole,
+                    _ => Type::Nothing,
+                },
                 Dock::FilesExists => Type::Truth,
                 Dock::FilesRead => Type::Text,
                 Dock::FilesList => Type::List(Box::new(Type::Text)),
@@ -1068,13 +1088,6 @@ set i = i + 2
                 self.ex(e, rt);
                 counted(&self.type_of_in(e, rt))
             }
-        }
-    }
-
-    fn type_of_in(&self, e: &Ex, rt: Option<&Program>) -> Type {
-        match (e, rt) {
-            (Ex::Call(f, ..), Some(rt)) => rt.fns[*f].ret.clone(),
-            _ => self.type_of(e),
         }
     }
 
@@ -1262,6 +1275,22 @@ set i = i + 2
                 }
                 self.a.real_math(*op);
             }
+            Ex::Choose(c, a, b) => {
+                let (other, end) = (self.a.label(), self.a.label());
+                self.jump_unless(c, other, rt);
+                self.ex(a, rt);
+                self.a.jump(end);
+                self.a.here(other);
+                self.ex(b, rt);
+                self.a.here(end);
+            }
+            Ex::With(first, x) => {
+                for (slot, e) in first {
+                    self.ex(e, rt);
+                    self.replace(self.places[*slot], &Type::Whole);
+                }
+                self.ex(x, rt);
+            }
             Ex::Same(yes, a, b) => self.same(*yes, a, b, rt),
             Ex::Call(f, args, pos) => {
                 for a in args {
@@ -1283,6 +1312,16 @@ set i = i + 2
                 Dock::ScreenShow => self.print(&args[0], true),
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("os_now", 0),
+                Dock::Canvas(name) => self.call_looking(&format!("cv_{name}"), args),
+                Dock::DiceRoll => {
+                    self.push_value(&args[0], rt);
+                    self.push_value(&args[1], rt);
+                    let bad = self.problem(bad_roll(*pos));
+                    self.a.load(VALUE, TOP, 8);
+                    self.a.math_mem(Math::Compare, VALUE, TOP, 0);
+                    self.a.jump_if(G, bad);
+                    self.call("rt_roll", 2);
+                }
                 Dock::FilesExists => self.call_looking("os_exists", args),
                 Dock::FilesRead => self.files("rt_file_read", *d, args, *pos),
                 Dock::FilesSave => self.files("rt_file_save", *d, args, *pos),
@@ -1523,6 +1562,10 @@ set i = i + 2
                 let negative = self.problem(err(pos, "a negative number has no square root"));
                 self.a.square_root(negative);
             }
+            Builtin::Sin | Builtin::Cos => {
+                self.push_value(&args[0], rt);
+                self.call(if b == Builtin::Sin { "rt_sin" } else { "rt_cos" }, 1);
+            }
             Builtin::AbsWhole => {
                 self.ex(&args[0], rt);
                 let (big, end) = (self.too_big(pos), self.a.label());
@@ -1596,6 +1639,7 @@ set i = i + 2
             "raw_four" => self.a.load_four(),
             "raw_set_four" => self.a.store_four(),
             "raw_and" => self.a.and_pair(),
+            "raw_xor" => self.a.xor_pair(),
             "raw_shl" => self.a.shift_pair(true),
             "raw_shr" => self.a.shift_pair(false),
             "raw_bits" | "raw_real" | "raw_addr" => {}
@@ -1959,6 +2003,16 @@ set i = i + 2
                 self.a.push_mem(TOP, 16);
                 self.call("rt_link", 4);
                 self.drop_top(&Type::Body(id));
+            }
+            St::LinkDock(signal, to, h, pos) => {
+                let id = self.push_body(to, *pos);
+                self.a.global_address((CANVAS_LINKS + signal) * 8);
+                self.a.push(VALUE);
+                let l = self.name(&format!("deliver {id} {h}"));
+                self.a.code_address(l);
+                self.a.push(VALUE);
+                self.a.push_mem(TOP, 16);
+                self.call("rt_link", 4);
             }
             St::Send(to, h, args, pos) => {
                 let id = self.push_body(to, *pos);

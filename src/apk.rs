@@ -15,6 +15,27 @@ pub struct App<'a> {
     pub id: &'a str,
     /// Large, medium and small parts of the version.
     pub version: (u32, u32, u32),
+    /// A PNG picture.
+    pub icon: &'a [u8],
+}
+
+pub const PLAIN_ICON: &[u8] = include_bytes!("icon.png");
+
+/// Say what's wrong with a picture for an icon, if anything.
+pub fn icon_problem(png: &[u8]) -> Option<&'static str> {
+    let side = |at: usize| png.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()));
+    let (Some(wide), Some(high)) = (side(16), side(20)) else { return Some("isn't a PNG picture") };
+    if !png.starts_with(b"\x89PNG\r\n\x1A\n") || &png[12..16] != b"IHDR" {
+        Some("isn't a PNG picture")
+    } else if wide != high {
+        Some("isn't square")
+    } else if !(48..=1024).contains(&wide) {
+        Some("must be 48 to 1024 dots wide")
+    } else if png.len() > 4 << 20 {
+        Some("is larger than 4 MB")
+    } else {
+        None
+    }
 }
 
 /// Put an app together.
@@ -22,6 +43,9 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
     let mut zip = Zip::default();
     zip.add("AndroidManifest.xml", &manifest(app), 4);
     zip.add(LIBRARY, library, 16384);
+    zip.add("res/icon.xml", &round_icon(), 4);
+    zip.add("res/icon.png", app.icon, 4);
+    zip.add("resources.arsc", &resources(), 4);
     zip.add("assets/font-license.txt", include_bytes!("../font/OFL.txt"), 4);
     let start = zip.out.len();
     let end = Zip::ending(zip.count, zip.list.len(), start);
@@ -126,11 +150,13 @@ enum Is<'a> {
 const ATTRIBUTES: &[(&str, u32)] = &[
     ("theme", 0x01010000),
     ("label", 0x01010001),
+    ("icon", 0x01010002),
     ("name", 0x01010003),
     ("hasCode", 0x0101000C),
     ("exported", 0x01010010),
     ("configChanges", 0x0101001F),
     ("value", 0x01010024),
+    ("drawable", 0x01010199),
     ("minSdkVersion", 0x0101020C),
     ("versionCode", 0x0101021B),
     ("versionName", 0x0101021C),
@@ -191,27 +217,22 @@ impl Xml {
         self.piece(0x0103, 16, &[1, NONE, NONE, tag]);
     }
 
-    fn finish(self) -> Vec<u8> {
-        let mut pool: Vec<u8> = vec![];
-        let mut places = vec![];
-        for t in &self.texts {
-            places.push(pool.len() as u32);
-            let units: Vec<u16> = t.encode_utf16().collect();
-            for u in [units.len() as u16].iter().chain(&units).chain(&[0]) {
-                pool.extend(u.to_le_bytes());
-            }
-        }
-        pool.resize(pool.len().next_multiple_of(4), 0);
-        let count = self.texts.len() as u32;
-        let texts_at = 28 + count * 4;
-        let mut body: Vec<u8> = vec![];
-        for n in [0x001C0001, texts_at + pool.len() as u32, count, 0, 0, texts_at, 0] {
-            body.extend(n.to_le_bytes());
-        }
-        for n in places {
-            body.extend(n.to_le_bytes());
-        }
-        body.extend(&pool);
+    fn begin() -> Xml {
+        let mut x = Xml { texts: ATTRIBUTES.iter().map(|a| a.0.into()).collect(), out: vec![] };
+        x.edge(0x0100);
+        x
+    }
+
+    /// The start or end of everything that uses Android's names.
+    fn edge(&mut self, kind: u16) {
+        let prefix = self.text("android");
+        let space = self.text("http://schemas.android.com/apk/res/android");
+        self.piece(kind, 16, &[1, NONE, prefix, space]);
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        self.edge(0x0101);
+        let mut body = text_pool(&self.texts);
         for n in [0x00080180, 8 + ATTRIBUTES.len() as u32 * 4] {
             body.extend(n.to_le_bytes());
         }
@@ -229,10 +250,7 @@ impl Xml {
 fn manifest(app: &App) -> Vec<u8> {
     let (large, medium, small) = app.version;
     let code = large * 1_000_000 + medium * 1000 + small;
-    let mut x = Xml { texts: ATTRIBUTES.iter().map(|a| a.0.into()).collect(), out: vec![] };
-    let prefix = x.text("android");
-    let space = x.text("http://schemas.android.com/apk/res/android");
-    x.piece(0x0100, 16, &[1, NONE, prefix, space]);
+    let mut x = Xml::begin();
     x.open(
         "manifest",
         &[
@@ -246,7 +264,12 @@ fn manifest(app: &App) -> Vec<u8> {
     x.close("uses-sdk");
     x.open(
         "application",
-        &[("label", Is::Text(app.name)), ("hasCode", Is::Truth(false)), ("extractNativeLibs", Is::Truth(true))],
+        &[
+            ("label", Is::Text(app.name)),
+            ("icon", Is::Built(ICON)),
+            ("hasCode", Is::Truth(false)),
+            ("extractNativeLibs", Is::Truth(true)),
+        ],
     );
     x.open(
         "activity",
@@ -269,8 +292,96 @@ fn manifest(app: &App) -> Vec<u8> {
     for tag in ["intent-filter", "activity", "application", "manifest"] {
         x.close(tag);
     }
-    x.piece(0x0101, 16, &[1, NONE, prefix, space]);
     x.finish()
+}
+
+// ---- the icon ----
+
+/// How the app refers to its icon, and the icon to its picture.
+const ICON: u32 = 0x7F010000;
+const PICTURE: u32 = 0x7F010001;
+
+/// Since Android 8, phones cut icons to a shape of their own. This lets the
+/// picture fill that shape.
+fn round_icon() -> Vec<u8> {
+    let mut x = Xml::begin();
+    x.open("adaptive-icon", &[]);
+    x.open("background", &[("drawable", Is::Built(PICTURE))]);
+    x.close("background");
+    x.open("foreground", &[("drawable", Is::Built(0x0106000D))]); // nothing at all
+    x.close("foreground");
+    x.close("adaptive-icon");
+    x.finish()
+}
+
+/// The table that says which files the icon and picture are.
+fn resources() -> Vec<u8> {
+    let four = |n: usize| (n as u32).to_le_bytes();
+    let chunk = |kind: u16, header: u16, body: &[u8]| {
+        [&kind.to_le_bytes()[..], &header.to_le_bytes(), &four(body.len() + 8), body].concat()
+    };
+    let files = text_pool(&["res/icon.png".into(), "res/icon.xml".into()]);
+    let kinds = text_pool(&["mipmap".into()]);
+    let names = text_pool(&["icon".into(), "picture".into()]);
+
+    // Which file each has, for screens of some density and Android versions from some version.
+    let version = |density: u16, from: u16, files: [Option<usize>; 2]| {
+        let mut about = vec![0u8; 64];
+        about[0] = 64;
+        about[14..16].copy_from_slice(&density.to_le_bytes());
+        about[24..26].copy_from_slice(&from.to_le_bytes());
+        let mut places = vec![];
+        let mut entries: Vec<u8> = vec![];
+        for (name, file) in files.iter().enumerate() {
+            let Some(file) = file else {
+                places.extend(four(NONE as usize));
+                continue;
+            };
+            places.extend(four(entries.len()));
+            entries.extend([8, 0, 0, 0]);
+            entries.extend(four(name));
+            entries.extend([8, 0, 0, 3]);
+            entries.extend(four(*file));
+        }
+        let start = 84 + places.len();
+        chunk(0x0201, 84, &[&[1, 0, 0, 0][..], &four(2), &four(start), &about, &places, &entries].concat())
+    };
+    let mut package = four(0x7F).to_vec();
+    package.resize(4 + 256, 0);
+    for (i, c) in "app".encode_utf16().enumerate() {
+        package[4 + i * 2..6 + i * 2].copy_from_slice(&c.to_le_bytes());
+    }
+    for n in [288, 1, 288 + kinds.len(), 2, 0] {
+        package.extend(four(n));
+    }
+    package.extend(&kinds);
+    package.extend(&names);
+    package.extend(chunk(0x0202, 16, &[&[1, 0, 0, 0][..], &four(2), &four(0x500), &four(0)].concat()));
+    package.extend(version(640, 0, [Some(0), Some(0)]));
+    package.extend(version(0xFFFE, 26, [Some(1), None]));
+    chunk(2, 12, &[&four(1)[..], &files, &chunk(0x0200, 288, &package)].concat())
+}
+
+/// A list of texts, as both kinds of file above store them.
+fn text_pool(texts: &[String]) -> Vec<u8> {
+    let mut pool: Vec<u8> = vec![];
+    let mut places = vec![];
+    for t in texts {
+        places.push(pool.len() as u32);
+        let units: Vec<u16> = t.encode_utf16().collect();
+        for u in [units.len() as u16].iter().chain(&units).chain(&[0]) {
+            pool.extend(u.to_le_bytes());
+        }
+    }
+    pool.resize(pool.len().next_multiple_of(4), 0);
+    let count = texts.len() as u32;
+    let texts_at = 28 + count * 4;
+    let mut out: Vec<u8> = vec![];
+    for n in [0x001C0001, texts_at + pool.len() as u32, count, 0, 0, texts_at, 0].iter().chain(&places) {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(&pool);
+    out
 }
 
 // ---- the signing key ----

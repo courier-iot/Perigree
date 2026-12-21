@@ -78,6 +78,7 @@ struct Machine<'p> {
     orbit: usize,
     out: io::BufWriter<io::Stdout>,
     live_screen: bool,
+    dice: i64,
 }
 
 pub fn run(program: &Program) -> Res<()> {
@@ -96,6 +97,7 @@ pub fn run(program: &Program) -> Res<()> {
         orbit: 0,
         out: io::BufWriter::new(io::stdout()),
         live_screen: io::stdout().is_terminal(),
+        dice: 0,
     };
     let result = m.main();
     let _ = m.out.flush();
@@ -354,6 +356,7 @@ impl<'p> Machine<'p> {
                 }
                 self.bodies[from].links[*signal].push(dest);
             }
+            St::LinkDock(..) => unreachable!("checked before running"),
             St::Send(to, h, args, pos) => {
                 let to = self.body(to, *pos)?;
                 let args = self.all(args)?;
@@ -518,6 +521,7 @@ impl<'p> Machine<'p> {
                 }
                 return self.enter(&self.program.fns[*f], base, *pos);
             }
+            Ex::Choose(..) | Ex::With(..) => unreachable!("only for compiled programs"),
             Ex::Real(n) => Value::Real(*n),
             Ex::Truth(b) => Value::Truth(*b),
             Ex::Text(s) => Value::Text(s.clone()),
@@ -561,6 +565,14 @@ impl<'p> Machine<'p> {
             Ex::Dock(kind, args, pos) => {
                 let args = self.all(args)?;
                 match kind {
+                    Dock::Canvas(_) => unreachable!("checked before running"),
+                    Dock::DiceRoll => {
+                        let [Value::Whole(low), Value::Whole(high)] = args[..] else { unreachable!() };
+                        if low > high {
+                            return bad_roll(*pos);
+                        }
+                        Value::Whole(self.roll(low, high))
+                    }
                     Dock::FilesExists
                     | Dock::FilesRead
                     | Dock::FilesSave
@@ -588,6 +600,23 @@ impl<'p> Machine<'p> {
                 }
             }
         })
+    }
+
+    /// See rt_roll in runtime.peri.
+    fn roll(&mut self, low: i64, high: i64) -> i64 {
+        if self.dice == 0 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            self.dice = now.map_or(1, |d| d.as_nanos() as i64).wrapping_mul(2862933555777941757);
+        }
+        self.dice = self.dice.wrapping_add(7046029254386353131);
+        let shifted = |n: i64, by: u32| n ^ (n as u64 >> by) as i64;
+        let mut n = shifted(self.dice, 30).wrapping_mul(4354685564936845355);
+        n = shifted(n, 27).wrapping_mul(3935559000370003845);
+        n = (shifted(n, 31) as u64 >> 1) as i64;
+        match high.wrapping_sub(low).wrapping_add(1) {
+            span if span > 0 => low.wrapping_add(n % span),
+            _ => n,
+        }
     }
 
     fn print(&mut self, v: &Value, end_line: bool) {
@@ -688,6 +717,47 @@ fn list_folder(path: &str) -> io::Result<Value> {
     Ok(Value::List(Rc::new(names.into_iter().map(|n| Value::Text(n.into())).collect())))
 }
 
+pub fn bad_roll<T>(pos: Pos) -> Res<T> {
+    err(pos, "the first number for the dice must not be larger than the second")
+}
+
+/// Sine (or cosine, a quarter ahead) of an angle in degrees. rt_wave in
+/// runtime.peri does the same steps, so answers match to the last digit.
+fn wave(degrees: f64, ahead: i64) -> f64 {
+    if degrees - degrees != 0.0 {
+        return degrees - degrees;
+    }
+    let turn = degrees % 360.0;
+    let quarter = (turn / 90.0 + if turn < 0.0 { -0.5 } else { 0.5 }) as i64;
+    let a = (turn - quarter as f64 * 90.0) * 0.017453292519943295;
+    let square = a * a;
+    let which = (quarter + ahead + 8) % 4;
+    let sum = |first: f64, rest: &[f64]| rest.iter().fold(first, |sum, r| sum * square + r);
+    if which % 2 == 0 {
+        let rest = [
+            1.0 / 6227020800.0,
+            -(1.0 / 39916800.0),
+            1.0 / 362880.0,
+            -(1.0 / 5040.0),
+            1.0 / 120.0,
+            -(1.0 / 6.0),
+        ];
+        let s = a + a * square * sum(1.0 / 1307674368000.0 * -1.0, &rest);
+        return if which == 2 { 0.0 - s } else { s + 0.0 };
+    }
+    let rest = [
+        -(1.0 / 87178291200.0),
+        1.0 / 479001600.0,
+        -(1.0 / 3628800.0),
+        1.0 / 40320.0,
+        -(1.0 / 720.0),
+        1.0 / 24.0,
+        -0.5,
+    ];
+    let s = 1.0 + square * sum(1.0 / 20922789888000.0, &rest);
+    if which == 3 { 0.0 - s } else { s }
+}
+
 fn compare<T: PartialOrd>(op: BinOp, a: T, b: T) -> bool {
     match op {
         BinOp::Eq => a == b,
@@ -761,6 +831,8 @@ fn builtin(b: Builtin, args: Vec<Value>, pos: Pos) -> Res<Value> {
             }
             Value::Real(n.sqrt())
         }
+        Builtin::Sin => Value::Real(wave(real(a), 0)),
+        Builtin::Cos => Value::Real(wave(real(a), 1)),
         Builtin::AbsWhole => match whole(a).checked_abs() {
             Some(n) => Value::Whole(n),
             None => return too_big(pos),

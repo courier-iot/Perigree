@@ -24,7 +24,7 @@ pub enum Type {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Builtin {
     Length, Letters, Split, Join, IsWhole, IsNumber, TextToWhole, TextToReal, RealToWhole,
-    WholeToReal, Round, Sqrt, AbsWhole, AbsReal, MinWhole, MinReal, MaxWhole, MaxReal,
+    WholeToReal, Round, Sqrt, AbsWhole, AbsReal, MinWhole, MinReal, MaxWhole, MaxReal, Sin, Cos,
     /// Direct memory and system access, for runtime.peri only.
     Raw(&'static str),
 }
@@ -41,6 +41,9 @@ pub enum Dock {
     FilesAppend,
     FilesRemove,
     FilesList,
+    DiceRoll,
+    /// Something on the canvas, by name.
+    Canvas(&'static str),
 }
 
 impl Dock {
@@ -55,7 +58,7 @@ impl Dock {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Ex {
     Whole(i64),
     Real(f64),
@@ -85,27 +88,85 @@ pub enum Ex {
     Dock(Dock, Vec<Ex>, Pos),
     Member(Box<Ex>, usize),
     Index(Box<Ex>, Box<Ex>, Pos),
+    /// Only made by inline.rs: work out one of two values, by a condition.
+    Choose(Box<Ex>, Box<Ex>, Box<Ex>),
+    /// Only made by inline.rs: fill some variables, then work out a value.
+    With(Vec<(usize, Ex)>, Box<Ex>),
 }
 
-#[derive(Debug)]
+/// Whether values of a type count how many uses they have.
+pub fn counted(t: &Type) -> bool {
+    matches!(t, Type::Text | Type::List(_) | Type::Shape(_) | Type::Body(_))
+}
+
+macro_rules! visit_parts {
+    ($e:expr, $f:expr, $iter:ident) => {
+        match $e {
+            Ex::Whole(_) | Ex::Real(_) | Ex::Truth(_) | Ex::Text(_) => {}
+            Ex::Local(_) | Ex::Field(_) | Ex::SelfBody => {}
+            Ex::Join(es) | Ex::List(_, es) | Ex::Call(_, es, _) | Ex::Builtin(_, es, _) | Ex::Dock(_, es, _) => {
+                es.$iter().for_each($f)
+            }
+            Ex::Shape(_, fs) | Ex::Launch(_, fs) => {
+                for (_, x) in fs {
+                    $f(x);
+                }
+            }
+            Ex::NegWhole(x, _) | Ex::NegReal(x) | Ex::Not(x) | Ex::Member(x, _) => $f(x),
+            Ex::And(a, b) | Ex::Or(a, b) | Ex::Same(_, a, b) | Ex::Index(a, b, _) => {
+                $f(a);
+                $f(b);
+            }
+            Ex::WholeOp(_, a, b, _) | Ex::RealOp(_, a, b, _) | Ex::WholeCmp(_, a, b) | Ex::RealCmp(_, a, b) => {
+                $f(a);
+                $f(b);
+            }
+            Ex::Choose(c, a, b) => {
+                $f(c);
+                $f(a);
+                $f(b);
+            }
+            Ex::With(first, x) => {
+                for (_, e) in first {
+                    $f(e);
+                }
+                $f(x);
+            }
+        }
+    };
+}
+
+impl Ex {
+    /// Look at each value directly inside this one.
+    pub fn parts(&self, f: &mut dyn FnMut(&Ex)) {
+        visit_parts!(self, f, iter)
+    }
+
+    /// The same, but they can be changed.
+    pub fn parts_mut(&mut self, f: &mut dyn FnMut(&mut Ex)) {
+        visit_parts!(self, f, iter_mut)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum Root {
     Local(usize),
     Field(usize),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Step {
     Member(usize),
     Index(Ex, Pos),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     pub root: Root,
     pub path: Vec<Step>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Target {
     Handler(Ex, usize),
     Screen(Dock),
@@ -113,7 +174,7 @@ pub enum Target {
 
 pub type Code = Vec<St>;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum St {
     Create(usize, Ex),
     Set(Place, Ex),
@@ -128,13 +189,15 @@ pub enum St {
     Stop,
     Skip,
     Link(Ex, usize, Target, Pos),
+    /// A signal from the canvas: which one, the body, and its 'on'.
+    LinkDock(usize, Ex, usize, Pos),
     Send(Ex, usize, Vec<Ex>, Pos),
     Emit(usize, Vec<Ex>),
     Do(Ex),
 }
 
 /// Something that runs: its slots hold parameters first, then variables.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Routine {
     pub name: String,
     pub params: Vec<Type>,
@@ -143,26 +206,26 @@ pub struct Routine {
     pub code: Code,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Shape {
     pub name: String,
     pub fields: Vec<(String, Type)>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Signal {
     pub name: String,
     pub params: Vec<Type>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Field {
     pub name: String,
     pub ty: Type,
     pub start: Ex,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Body {
     pub name: String,
     pub fields: Vec<Field>,
@@ -170,12 +233,14 @@ pub struct Body {
     pub handlers: Vec<Routine>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Program {
     pub shapes: Vec<Shape>,
     pub fns: Vec<Routine>,
     pub bodies: Vec<Body>,
     pub mission: Routine,
+    /// Whether it uses the canvas dock.
+    pub canvas: bool,
 }
 
 // ---- readable listing ----
@@ -286,6 +351,7 @@ impl Program {
                 *o += &format!("link {} {sig} {} {h}\n", self.ex(e), self.ex(t))
             }
             St::Link(e, sig, Target::Screen(k), _) => *o += &format!("link {} {sig} dock.{k:?}\n", self.ex(e)),
+            St::LinkDock(sig, to, h, _) => *o += &format!("link canvas {sig} {} {h}\n", self.ex(to)),
             St::Send(e, h, args, _) => *o += &format!("send {} {h}{}\n", self.ex(e), self.all(args)),
             St::Emit(sig, args) => *o += &format!("emit {sig}{}\n", self.all(args)),
             St::Do(e) => *o += &format!("do {}\n", self.ex(e)),
@@ -341,6 +407,7 @@ impl Program {
             Ex::Dock(k, args, _) => format!("(dock.{k:?}{})", self.all(args)),
             Ex::Member(x, n) => format!("(member {} {n})", self.ex(x)),
             Ex::Index(x, i, _) => two("index", x, i),
+            Ex::Choose(..) | Ex::With(..) => unreachable!("made after this"),
         }
     }
 }

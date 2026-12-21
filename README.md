@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.8.1)**
+**What it does now (v0.9.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -22,17 +22,18 @@ mission {
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
 - Reads, saves and lists files
+- Draws shapes, glows and letters and follows touch in Android apps, for games and screens
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
 
 **What it doesn't do yet**
 
-- Match optimized C++ or Rust: in our tests, compiled programs take from 1.4 to 5 times as
-  long as optimized C
+- Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
+  times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
 - Run on ESP32 or the web
-- Give apps an icon, buttons or pictures; they show text and take typed answers
-- Use the network or draw graphics
+- Draw on Linux or Windows, show pictures from files, or play sound
+- Use the network
 
 **The space terms**
 
@@ -83,14 +84,16 @@ been released yet, GitHub Actions also publishes both programs as a release.
 source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and then either:
 
 - `run.rs` runs the Core directly, or
-- `native.rs` turns it into machine code. `asm.rs` writes each instruction for Intel and
+- `inline.rs` writes small functions out where they are used, and `native.rs` turns the
+  result into machine code. `asm.rs` writes each instruction for Intel and
   AMD (x86-64) or ARM chips, and `program.rs` writes the program file: ELF for Linux and
   Android, PE for Windows. For Android, `apk.rs` then makes and signs the app
 
 `runtime.peri` is the support code inside every compiled program: memory, text, number
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
 which system they run on, and `arm.peri` adds what ARM chips lack. All are written in
-Perigee and compiled by our own compiler.
+Perigee and compiled by our own compiler. So are `android.peri` and `canvas.peri`, which draw
+everything in an app.
 
 On 64-bit Linux and Windows, the tests run programs both ways and require identical results.
 
@@ -126,7 +129,7 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **v0.9.0** a dock for drawing and touch, plus app icons
+- **v0.10.0** sound, and access to the music on a phone
 - **Later** ESP32, then a compiler written in Perigee
 
 ## Made with

@@ -1,0 +1,201 @@
+//! Makes compiled programs faster by writing small functions out where they are
+//! used, instead of calling them. The interpreter doesn't do this, so tests
+//! still compare two different ways of running a program.
+//!
+//! A function qualifies if it only works out a value: 'return', 'if' with
+//! returns, and variables that never change. Functions that call themselves
+//! are written out a few levels deep, which saves most of the calls.
+
+use crate::core::*;
+
+/// The largest function to write out, in parts of its calculation.
+const SMALL: usize = 40;
+/// How much one routine may grow in total.
+const GROWTH: usize = 500;
+/// How many times a function may appear inside itself.
+const LEVELS: usize = 3;
+
+pub fn improve(p: &Program) -> Program {
+    let ready: Vec<Option<Ready>> = p.fns.iter().map(Ready::from).collect();
+    let mut out = p.clone();
+    let mut routines: Vec<&mut Routine> = out.fns.iter_mut().collect();
+    routines.extend(out.bodies.iter_mut().flat_map(|b| b.handlers.iter_mut()));
+    routines.push(&mut out.mission);
+    for r in routines {
+        let mut code = std::mem::take(&mut r.code);
+        let mut w = Writer { ready: &ready, slots: &mut r.slots, room: GROWTH, inside: vec![] };
+        each_value(&mut code, &mut |e| w.expand(e));
+        r.code = code;
+    }
+    out
+}
+
+/// A function as one calculation.
+struct Ready {
+    params: usize,
+    slots: Vec<(String, Type)>,
+    value: Ex,
+    size: usize,
+}
+
+impl Ready {
+    fn from(r: &Routine) -> Option<Ready> {
+        let value = match &r.code[..] {
+            // A function that only does one thing gives nothing back.
+            [St::Do(e)] if r.ret == Type::Nothing => e.clone(),
+            code => as_value(code, &r.slots)?,
+        };
+        let size = size(&value);
+        (size <= SMALL).then(|| Ready { params: r.params.len(), slots: r.slots.clone(), value, size })
+    }
+}
+
+fn as_value(code: &[St], slots: &[(String, Type)]) -> Option<Ex> {
+    match code {
+        [St::Return(Some(e)), ..] => Some(e.clone()),
+        [St::Create(n, e), rest @ ..] if !counted(&slots[*n].1) => {
+            Some(Ex::With(vec![(*n, e.clone())], Box::new(as_value(rest, slots)?)))
+        }
+        [St::If(arms, last), rest @ ..] => {
+            let mut value = as_value(if last.is_empty() { rest } else { last }, slots)?;
+            for (c, code) in arms.iter().rev() {
+                value = Ex::Choose(Box::new(c.clone()), Box::new(as_value(code, slots)?), Box::new(value));
+            }
+            Some(value)
+        }
+        _ => None,
+    }
+}
+
+fn size(e: &Ex) -> usize {
+    let mut n = 1;
+    e.parts(&mut |x| n += size(x));
+    n
+}
+
+/// Values that can be repeated freely: they cost nothing and can't change
+/// while a calculation runs.
+fn repeatable(e: &Ex) -> bool {
+    match e {
+        Ex::Whole(_) | Ex::Real(_) | Ex::Truth(_) | Ex::Text(_) | Ex::Local(_) | Ex::Field(_) | Ex::SelfBody => true,
+        Ex::Member(x, _) => repeatable(x),
+        _ => false,
+    }
+}
+
+struct Writer<'a> {
+    ready: &'a [Option<Ready>],
+    slots: &'a mut Vec<(String, Type)>,
+    room: usize,
+    /// The functions we are in the middle of writing out.
+    inside: Vec<usize>,
+}
+
+impl Writer<'_> {
+    fn expand(&mut self, e: &mut Ex) {
+        e.parts_mut(&mut |x| self.expand(x));
+        let Ex::Call(f, args, _) = e else { return };
+        let f = *f;
+        let Some(ready) = &self.ready[f] else { return };
+        let levels = self.inside.iter().filter(|i| **i == f).count();
+        if ready.size > self.room || levels >= LEVELS {
+            return;
+        }
+        // Counted values may only be repeated, never kept in a new variable.
+        let fine = |(n, a): (usize, &Ex)| repeatable(a) || !counted(&ready.slots[n].1);
+        if !args.iter().enumerate().all(fine) {
+            return;
+        }
+        self.room -= ready.size;
+        let mut first = vec![];
+        let mut now: Vec<Ex> = vec![];
+        for (n, (name, t)) in ready.slots.iter().enumerate() {
+            if n < ready.params && repeatable(&args[n]) {
+                now.push(args[n].clone());
+                continue;
+            }
+            self.slots.push((name.clone(), t.clone()));
+            let new = self.slots.len() - 1;
+            now.push(Ex::Local(new));
+            if n < ready.params {
+                first.push((new, args[n].clone()));
+            }
+        }
+        let mut value = ready.value.clone();
+        rename(&mut value, &now);
+        self.inside.push(f);
+        value.parts_mut(&mut |x| self.expand(x));
+        // The whole value may itself be a call.
+        self.expand_top(&mut value);
+        self.inside.pop();
+        *e = if first.is_empty() { value } else { Ex::With(first, Box::new(value)) };
+    }
+
+    fn expand_top(&mut self, e: &mut Ex) {
+        if matches!(e, Ex::Call(..)) {
+            self.expand(e);
+        }
+    }
+}
+
+/// Swap a function's own variables for the ones they become.
+fn rename(e: &mut Ex, now: &[Ex]) {
+    if let Ex::With(first, _) = e {
+        for (n, _) in first {
+            let Ex::Local(new) = now[*n] else { unreachable!("made above") };
+            *n = new;
+        }
+    }
+    if let Ex::Local(n) = e {
+        *e = now[*n].clone();
+        return;
+    }
+    e.parts_mut(&mut |x| rename(x, now));
+}
+
+/// Visit every calculation in some code.
+fn each_value(code: &mut Code, f: &mut dyn FnMut(&mut Ex)) {
+    for s in code {
+        match s {
+            St::Create(_, e) | St::Do(e) | St::Return(Some(e)) => f(e),
+            St::Set(p, e) | St::Add(p, e) => {
+                f(e);
+                for step in &mut p.path {
+                    if let Step::Index(e, _) = step {
+                        f(e);
+                    }
+                }
+            }
+            St::If(arms, last) => {
+                for (c, code) in arms {
+                    f(c);
+                    each_value(code, f);
+                }
+                each_value(last, f);
+            }
+            St::While(c, code) | St::ForEach(_, c, code) => {
+                f(c);
+                each_value(code, f);
+            }
+            St::Orbit(_, _, code) => each_value(code, f),
+            St::ForRange(_, a, z, code) => {
+                f(a);
+                f(z);
+                each_value(code, f);
+            }
+            St::Return(None) | St::Stop | St::Skip => {}
+            St::Link(from, _, to, _) => {
+                f(from);
+                if let Target::Handler(e, _) = to {
+                    f(e);
+                }
+            }
+            St::LinkDock(_, to, _, _) => f(to),
+            St::Send(e, _, args, _) => {
+                f(e);
+                args.iter_mut().for_each(&mut *f);
+            }
+            St::Emit(_, args) => args.iter_mut().for_each(&mut *f),
+        }
+    }
+}

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.9.0
+
+**Added**
+- The `canvas` dock for Android apps: shapes, glows, letters, touch and animation
+- The `dice` dock, and `sin` and `cos`
+- App icons: `--icon`, and a planet for apps without one
+- `examples/star_catch.peri`, a small game
+
+**Removed**
+- Nothing
+
+**Changed**
+- Compiled programs call functions faster, because small ones are written out in place
+- ARM programs keep more variables in registers
+
 ## v0.8.1
 
 **Added**

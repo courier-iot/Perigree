@@ -1,0 +1,153 @@
+// A small game for phones: move the ship with a finger, catch the stars and
+// avoid the red rocks. Build it with: perigee build --for android
+dock canvas, dice
+
+shape Thing {
+  x: real
+  y: real
+  speed: real
+  size: real
+  rock: truth
+}
+
+body Game {
+  ship = 180.0
+  aim = 180.0
+  score = 0
+  best = 0
+  lives = 3
+  time = 0.0
+  next_in = 0.5
+  things = [] of Thing
+  dust = [] of Thing
+
+  on begin() {
+    set ship = canvas.width() / 2.0
+    set aim = ship
+    for i in 1 to 60 {
+      add Thing {
+        x = random(0, 1000) / 1000.0,
+        y = random(0, 1000) / 1000.0,
+        speed = random(10, 60) / 1000.0,
+        size = random(5, 14) / 10.0,
+        rock = false,
+      } to dust
+    }
+  }
+
+  on point(x: real, y: real) {
+    set aim = x
+  }
+
+  on tap(x: real, y: real) {
+    set aim = x
+    if lives == 0 {
+      set lives = 3
+      set score = 0
+      set time = 0.0
+      set things = [] of Thing
+    }
+  }
+
+  on frame(seconds: real) {
+    if lives > 0 {
+      set time = time + seconds
+      set next_in = next_in - seconds
+      if next_in <= 0.0 {
+        set next_in = max(0.22, 0.8 - time / 90.0)
+        add Thing {
+          x = random(30, round(canvas.width()) - 30),
+          y = -30.0,
+          speed = random(140, 240) + time * 3.0,
+          size = 13.0,
+          rock = dice.roll(1, 3) == 1,
+        } to things
+      }
+    }
+    set ship = ship + (aim - ship) * min(1.0, seconds * 14.0)
+
+    floor = canvas.height() - 90.0
+    kept = [] of Thing
+    for thing in things {
+      moved = thing
+      set moved.y = thing.y + thing.speed * seconds
+      hit = abs(moved.x - ship) < 34.0 and abs(moved.y - floor) < 26.0
+      if hit and lives > 0 {
+        if thing.rock {
+          set lives = lives - 1
+        } else {
+          set score = score + 1
+          set best = max(best, score)
+        }
+      } else if moved.y < canvas.height() + 40.0 {
+        add moved to kept
+      }
+    }
+    set things = kept
+    for i in 0 to length(dust) - 1 {
+      set dust[i].y = (dust[i].y + dust[i].speed * seconds) mod 1.0
+    }
+    send self.draw(floor)
+  }
+
+  on draw(floor: real) {
+    wide = canvas.width()
+    white = canvas.color(235, 240, 255)
+    cyan = canvas.color(90, 209, 255)
+    gold = canvas.color(255, 214, 110)
+    red = canvas.color(255, 84, 96)
+    canvas.clear(canvas.color(8, 10, 24))
+    canvas.glow(wide * 0.8, canvas.height() * 0.25, 220.0, canvas.color(58, 34, 110))
+    canvas.glow(wide * 0.1, canvas.height() * 0.7, 200.0, canvas.color(16, 52, 96))
+    for star in dust {
+      canvas.circle(star.x * wide, star.y * canvas.height(), star.size, canvas.color(120, 134, 180))
+    }
+
+    for thing in things {
+      if thing.rock {
+        canvas.glow(thing.x, thing.y, 32.0, canvas.see_through(red, 0.45))
+        canvas.circle(thing.x, thing.y, thing.size, canvas.color(120, 30, 48))
+        canvas.ring(thing.x, thing.y, thing.size, 2.5, red)
+      } else {
+        canvas.glow(thing.x, thing.y, 36.0, canvas.see_through(gold, 0.55))
+        for i in 0 to 2 {
+          turn = to_real(i) * 60.0 + thing.y
+          across = cos(turn) * thing.size
+          down = sin(turn) * thing.size
+          canvas.line(thing.x - across, thing.y - down, thing.x + across, thing.y + down, 3.0, gold)
+        }
+      }
+    }
+
+    canvas.glow(ship, floor + 22.0, 46.0, canvas.see_through(cyan, 0.8))
+    canvas.line(ship - 24.0, floor + 14.0, ship, floor - 16.0, 7.0, cyan)
+    canvas.line(ship + 24.0, floor + 14.0, ship, floor - 16.0, 7.0, cyan)
+    canvas.circle(ship, floor + 2.0, 6.0, white)
+
+    canvas.write("{score}", 18.0, 10.0, 40.0, white)
+    canvas.write("best {best}", 20.0, 60.0, 14.0, canvas.color(150, 164, 210))
+    for i in 1 to lives {
+      canvas.circle(wide - 4.0 - to_real(i) * 24.0, 34.0, 7.0, red)
+    }
+    if lives == 0 {
+      middle = canvas.height() / 2.0
+      canvas.round_box(wide / 2.0 - 130.0, middle - 60.0, 260.0, 110.0, 22.0, canvas.see_through(canvas.color(38, 47, 82), 0.92))
+      title = "Game over"
+      canvas.write(title, (wide - canvas.text_width(title, 30.0)) / 2.0, middle - 48.0, 30.0, white)
+      hint = "tap to play again"
+      canvas.write(hint, (wide - canvas.text_width(hint, 16.0)) / 2.0, middle + 4.0, 16.0, cyan)
+    }
+  }
+}
+
+fn random(low: whole, high: whole) -> real {
+  return to_real(dice.roll(low, high))
+}
+
+mission {
+  game = launch Game
+  link canvas.frame -> game.frame
+  link canvas.touched -> game.tap
+  link canvas.moved -> game.point
+  send game.begin()
+}

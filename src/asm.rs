@@ -29,6 +29,8 @@ pub const FRAME: u8 = 5; // rbp, x29
 pub const KEPT1: u8 = 12; // r12, x20
 pub const KEPT2: u8 = 13; // r13, x21
 pub const KEPT3: u8 = 14; // r14, x22
+/// Four more that only ARM has to spare: x24 to x27.
+pub const KEPT_ARM: [u8; 4] = [16, 17, 18, 19];
 
 fn arm(reg: u8) -> u32 {
     match reg {
@@ -36,7 +38,7 @@ fn arm(reg: u8) -> u32 {
         SELF => 19,
         TOP => 28,
         FRAME => 29,
-        KEPT1..=KEPT3 => reg as u32 + 8,
+        KEPT1..=KEPT3 | 16..=19 => reg as u32 + 8,
         _ => unreachable!("register {reg}"),
     }
 }
@@ -747,6 +749,14 @@ impl Asm {
             self.put(&[0x48, 0x21, 0xC8]);
         } else {
             self.a64_regs(0x8A000000, 0, 0, 1);
+        }
+    }
+
+    pub fn xor_pair(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x31, 0xC8]);
+        } else {
+            self.a64_regs(0xCA000000, 0, 0, 1);
         }
     }
 

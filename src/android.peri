@@ -6,7 +6,8 @@
 // whose names start with 'ui_'. Those never touch the program's memory.
 //
 // Bytes that can't appear in text carry messages: 255 the program wants
-// something typed, 254 the program is done, 253 what follows is a problem.
+// something typed, 254 the program is done, 253 what follows is a problem,
+// 252 a picture is ready, 251 the program uses the canvas.
 //
 // Numbers kept by ui_get and ui_set:
 //   0 window, 1 and 2 character width and height, 3 character pictures,
@@ -18,7 +19,7 @@
 //   23 and 24 width and height, 25 where a drag began, 26 scroll at that time,
 //   27 dragging, 28 looper, 29 and 30 output pipe, 31 and 32 input pipe,
 //   33 room for reading, 34 to 49 colors, 50 touch queue, 52 on: short-lived,
-//   60 screen density, 61 the program has reported a problem
+//   60 screen density, 61 the program has reported a problem; canvas.peri has more
 
 // ---- the program's side ----
 
@@ -121,6 +122,8 @@ fn ui_create(activity: whole) {
     ui_set(29 + i * 2, raw_four(raw_global(16692)))
     ui_set(30 + i * 2, raw_four(raw_global(16692) + 4))
   }
+  // Android's thread must never have to wait for the program.
+  raw_syscall(sys_fcntl(), ui_get(32), 4, 2048, 0, 0, 0)
   ui_set(28, ndk_ALooper_forThread())
   ndk_ALooper_addFd(ui_get(28), ui_get(29), -2, 1, entry_ui_output(), 0)
   ndk_pthread_create(raw_global(16692), 0, entry_program(), 0)
@@ -210,6 +213,7 @@ fn ui_space(activity: whole, space: whole) {
   for i in 0 to 3 {
     ui_set(17 + i, raw_four(space + i * 4))
   }
+  ui_set(77, 1)
   ui_paint()
 }
 
@@ -231,7 +235,9 @@ fn ui_input(file: whole, events: whole, data: whole) -> whole {
     }
     ndk_AInputQueue_finishEvent(ui_get(50), e, ours)
   }
-  ui_paint()
+  if ui_get(62) == 0 {
+    ui_paint()
+  }
   return 1
 }
 
@@ -242,7 +248,7 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
   from = 0
   for i in 0 to got - 1 {
     byte = raw_byte(room + i)
-    if byte >= 253 {
+    if byte >= 251 {
       ui_add(room + from, i - from)
       set from = i + 1
       if byte == 255 {
@@ -251,13 +257,21 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
         ui_set(10, 0)
       } else if byte == 254 {
         ui_finish()
-      } else {
+      } else if byte == 253 {
+        // Problems are always shown as text.
         ui_set(15, ui_get(6))
+        ui_set(62, 0)
+      } else if byte == 252 {
+        ui_set(63, 1)
+      } else {
+        ui_set(62, 1)
       }
     }
   }
   ui_add(room + from, max(got, 0) - from)
-  ui_paint()
+  if ui_get(62) == 0 or ui_get(63) != 0 or ui_get(66) == 0 {
+    ui_paint()
+  }
   return 1
 }
 
@@ -527,6 +541,11 @@ fn ui_paint() {
     ui_set(19, ui_get(23))
     ui_set(20, ui_get(24))
   }
+  if ui_get(62) != 0 {
+    ui_tell_size()
+    ui_show_picture()
+    return
+  }
   ui_fill(0, 0, ui_get(23), ui_get(24), ui_background())
 
   wide = ui_get(1)
@@ -777,6 +796,19 @@ fn ui_keyboard() {
 }
 
 fn ui_touch(action: whole, x: whole, y: whole) {
+  if ui_get(62) != 0 {
+    // The canvas follows one finger: the first.
+    if action <= 3 {
+      kind = 3
+      if action == 0 {
+        set kind = 1
+      } else if action == 2 {
+        set kind = 2
+      }
+      ui_message(kind, x - ui_get(17), y - ui_get(18))
+    }
+    return
+  }
   if action == 0 or action == 5 {
     if ui_get(11) != 0 and y >= ui_keyboard_top() {
       ui_press_at(x, y)

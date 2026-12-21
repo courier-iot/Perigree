@@ -1,4 +1,4 @@
-# Perigee language reference, v0.8.1
+# Perigee language reference, v0.9.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -154,7 +154,9 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
 | `clock` | `clock.now()` gives milliseconds since 1970 as `whole` |
+| `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
+| `canvas` | see The canvas |
 
 | Files action | What it does |
 |---|---|
@@ -169,6 +171,61 @@ Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so wri
 a line should end. If an action fails, the program stops and says why. Only `files.exists`
 never stops the program, so use it first when a file might be missing.
 
+## The canvas
+
+`dock canvas` gives a program a screen to draw on. For now it only works in Android apps, and
+not together with `keyboard`. What `screen` shows is only seen if the program stops with a
+problem.
+
+Places and sizes are `real`, in points: 160 to an inch on every phone. The top left is 0, 0,
+and down is larger. Later drawings cover earlier ones, and stay until something covers them.
+
+| Canvas action | What it does |
+|---|---|
+| `canvas.width()`, `canvas.height()` | the size, as `real` |
+| `canvas.color(red, green, blue)` | gives a color; each part is a `whole` from 0 to 255 |
+| `canvas.see_through(color, amount)` | gives a color that covers partly, from 0.0 to 1.0 |
+| `canvas.clear(color)` | fills everything |
+| `canvas.box(x, y, width, height, color)` | a filled box from its top left corner |
+| `canvas.round_box(x, y, width, height, corner, color)` | the same with round corners |
+| `canvas.circle(x, y, radius, color)` | a filled circle around x, y |
+| `canvas.ring(x, y, radius, thickness, color)` | a ring, thickness going inward |
+| `canvas.line(x1, y1, x2, y2, thickness, color)` | a line with round ends |
+| `canvas.glow(x, y, radius, color)` | soft light that fades to nothing at the radius |
+| `canvas.write(text, x, y, size, color)` | one row of letters from its top left corner |
+| `canvas.text_width(text, size)` | how wide those letters are, as `real` |
+
+The canvas also sends signals, which are linked like a body's:
+
+| Signal | When |
+|---|---|
+| `canvas.frame(seconds: real)` | before each new picture; seconds since the last one, at most 0.1 |
+| `canvas.touched(x: real, y: real)` | a finger comes down |
+| `canvas.moved(x: real, y: real)` | it moves |
+| `canvas.released(x: real, y: real)` | it goes up |
+| `canvas.sized(width: real, height: real)` | the size changed, for example because the phone was turned |
+
+```
+dock canvas
+
+body Dot {
+  on follow(x: real, y: real) {
+    canvas.clear(canvas.color(8, 10, 24))
+    canvas.circle(x, y, 40.0, canvas.color(90, 209, 255))
+  }
+}
+
+mission {
+  dot = launch Dot
+  link canvas.touched -> dot.follow
+  link canvas.moved -> dot.follow
+}
+```
+
+A drawing appears once every waiting signal has been handled, so half-finished ones are never
+seen. The program keeps running while a living body is linked to the canvas. Link `frame` only
+when something moves by itself, because it keeps the phone busy.
+
 ## Built-in functions
 
 | Function | Gives |
@@ -181,6 +238,7 @@ never stops the program, so use it first when a file might be missing.
 | `to_real(whole or text)` | `real` |
 | `round(real)` | `whole`; halves go away from zero |
 | `sqrt(real)` | `real` |
+| `sin(degrees)`, `cos(degrees)` | `real` from `real` |
 | `abs(n)`, `min(a, b)`, `max(a, b)` | same number type as given |
 
 ## Reserved words
@@ -217,6 +275,7 @@ The `files` dock works in the app's private folder.
 | `--name "My Game"` | the name under its icon | the file's name |
 | `--id com.example.game` | the id phones know it by; never change it later | made from the file's name |
 | `--version 1.2.3` | its version; phones refuse an older one as an update | `1.0.0` |
+| `--icon picture.png` | its picture: a square PNG, 48 to 1024 dots wide; phones may cut off the edges | a planet |
 | `--key my.key` | the file with your signing key | `.perigee/android.key` in your home folder |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed
@@ -238,7 +297,7 @@ Builds are sealed unless you ask for an open one:
 
 ```
 {
-  "perigee": "0.8.1",
+  "perigee": "0.9.0",
   "file": "file.peri",
   "ok": false,
   "problems": [

@@ -711,6 +711,47 @@ fn file_problems() {
     fails("dock files\nmission { files.open(\"a\") }", "it has: exists, read, save");
 }
 
+#[test]
+fn angles() {
+    shows("screen.show([sin(0.0), sin(90.0), sin(180.0), sin(270.0), sin(-90.0), sin(36000.0)])", "[0.0, 1.0, 0.0, -1.0, -1.0, 0.0]");
+    shows("screen.show([cos(0.0), cos(90.0), cos(180.0), cos(270.0), cos(-180.0)])", "[1.0, 0.0, -1.0, 0.0, -1.0]");
+    shows("screen.show([abs(sin(30.0) - 0.5) < 0.000000000000001, abs(cos(60.0) - 0.5) < 0.000000000000001])", "[true, true]");
+    // Compiled and interpreted answers must match to the last digit.
+    let steps = "far = 0.0\nfor i in -4000 to 4000 {\na = to_real(i) * 0.37\nscreen.write([sin(a), cos(a)])\noff = abs(sin(a) * sin(a) + cos(a) * cos(a) - 1.0)\nset far = max(far, off)\n}\nn = to_real(\"1e308\") * 10.0\nscreen.show([sin(n), cos(1000000000.0)])\nscreen.show(far < 0.000000000000001)";
+    let (code, out, errors) = command("run", &format!("dock screen\nmission {{\n{steps}\n}}\n"));
+    assert!(code == 0 && out.ends_with("true\n"), "{errors}");
+}
+
+#[test]
+fn dice() {
+    // Every side comes up, about as often as the others, and nothing else does.
+    let steps = "counts = [0, 0, 0, 0, 0, 0, 0]\nfor i in 1 to 60000 {\nr = dice.roll(1, 6)\nset counts[r] = counts[r] + 1\n}\nfair = counts[0] == 0\nfor i in 1 to 6 {\nset fair = fair and counts[i] > 9000 and counts[i] < 11000\n}\nwide = dice.roll(-9223372036854775807, 9223372036854775807)\nscreen.show([fair, dice.roll(5, 5) == 5, dice.roll(-3, -2) < -1, wide == wide])";
+    program(&format!("dock screen, dice\nmission {{\n{steps}\n}}\n"), "[true, true, true, true]");
+    fails("dock dice\nmission { x = dice.roll(2, 1) }", "must not be larger");
+}
+
+#[test]
+fn canvas_programs() {
+    let ok = "dock canvas\nbody B {\non t(x: real, y: real) { canvas.circle(x, y, 5.0, canvas.color(1, 2, 3)) }\n}\nmission {\nb = launch B\nlink canvas.touched -> b.t\n}\n";
+    let p = temp(ok);
+    let path = p.to_str().unwrap();
+    assert_eq!(perigee(&["check", path], "").0, 0);
+    for args in [&["run", path][..], &["build", path]] {
+        let (code, _, errors) = perigee(args, "");
+        assert!(code == 2 && errors.contains("only works in Android apps"), "{errors}");
+    }
+    std::fs::remove_file(p).unwrap();
+    let body = "body B {\non t(x: real) { }\n}\nmission {\nb = launch B\n";
+    fails(&format!("dock canvas\n{body}link canvas.touched -> b.t\n}}"), "'canvas.touched' sends (real, real)");
+    fails(&format!("dock canvas\n{body}link canvas.tuoched -> b.t\n}}"), "it sends: touched, moved");
+    fails(&format!("dock screen\n{body}link screen.show -> b.t\n}}"), "the screen dock doesn't send");
+    fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
+    fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
+    let game = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/star_catch.peri");
+    assert_eq!(perigee(&["format", "--check", game], "").0, 0);
+    assert_eq!(perigee(&["check", game], "").0, 0);
+}
+
 /// Android's own tools check apps on GitHub too; see build.yml.
 #[test]
 fn android_apps() {
@@ -729,20 +770,38 @@ fn android_apps() {
     let first = std::fs::read(&out).unwrap();
     // The library must start on a page of its own.
     assert!(first.starts_with(b"PK\x03\x04") && first[16384..].starts_with(b"\x7fELF"));
-    assert!(!String::from_utf8_lossy(&first).contains("zq"), "a name got into a sealed app");
+    // The planet icon's packed bytes happen to spell one of the names, so it is left out.
+    let picture = include_bytes!("../src/icon.png");
+    let names: Vec<String> = secrets()
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| w.starts_with("zq"))
+        .map(String::from)
+        .collect();
+    let leaked = |app: &[u8]| {
+        let at = app.windows(picture.len()).position(|w| w == picture).unwrap();
+        let rest = [&app[..at], &app[at + picture.len()..]].concat();
+        let text = String::from_utf8_lossy(&rest).to_lowercase();
+        names.iter().filter(|n| text.contains(*n)).count()
+    };
+    assert!(names.len() > 5 && leaked(&first) == 0, "a name got into a sealed app");
     assert!(perigee(&["decompile", &out], "").2.contains("sealed build"));
     // The same key gives the same app, down to the last byte.
     let (_, text, _) = build(&["--name", "Test é", "--id", "com.example.test_1", "--version", "1.2.3"]);
     assert!(!text.contains("made a signing key"));
     assert!(first == std::fs::read(&out).unwrap());
     assert_eq!(build(&["--open"]).0, 0);
+    assert_eq!(leaked(&std::fs::read(&out).unwrap()), names.len());
     gives_source_back(path, &out);
+    let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/src/icon.png");
+    assert_eq!(build(&["--icon", icon]).0, 0);
     for (more, want) in [
         (&["--id", "game"][..], "can't be an app's id"),
         (&["--id", "com.1.x"], "can't be an app's id"),
         (&["--version", "1.2"], "three numbers"),
         (&["--version", "0.0.0"], "three numbers"),
         (&["--name"], "--name needs something after it"),
+        (&["--icon", path], "isn't a PNG picture"),
     ] {
         let (code, _, errors) = build(more);
         assert!(code == 2 && errors.contains(want), "{more:?} {errors}");
