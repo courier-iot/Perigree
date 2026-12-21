@@ -34,6 +34,7 @@ Usage: perigee <command> <file.peri>
                           --version <1.2.3> its version
                           --key <file>      the key to sign it with
                           --icon <file>     its picture: a square PNG
+                          --with <folder>   pictures and sounds to pack in
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -66,13 +67,13 @@ struct How<'a> {
     open: bool,
     system: System,
     out: Option<&'a str>,
-    /// For apps: name, id, version, key file and icon.
-    app: [Option<&'a str>; 5],
+    /// For apps: name, id, version, key file, icon and folder to pack in.
+    app: [Option<&'a str>; 6],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 5] };
+    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 6] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -91,7 +92,7 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with"].into_iter().enumerate() {
         // 'perigee --version' alone still shows Perigee's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         if how.system != System::Android || at + 1 == args.len() {
@@ -185,8 +186,9 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         return Ok(ExitCode::SUCCESS);
     }
     let program = check::check(&items)?;
-    if program.canvas && (cmd == "run" || cmd == "build" && how.system != System::Android) {
-        eprintln!("Problem: {file} uses the canvas dock, which only works in Android apps for now");
+    let phone = program.phone.first().filter(|_| cmd == "run" || cmd == "build" && how.system != System::Android);
+    if let Some(dock) = phone {
+        eprintln!("Problem: {file} uses the {dock} dock, which only works in Android apps for now");
         eprintln!("\nTry: perigee build --for android {file}");
         return Ok(ExitCode::from(2));
     }
@@ -219,7 +221,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
     if how.system == System::Android {
-        bytes = match make_app(file, &bytes, how) {
+        bytes = match make_app(program, file, &bytes, how) {
             Ok(apk) => apk,
             Err(e) => {
                 eprintln!("Problem: {e}");
@@ -237,9 +239,9 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 }
 
 /// Wrap a compiled program as an Android app.
-fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
+fn make_app(program: &core::Program, file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
     let stem = Path::new(file).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let [name, id, version, key, icon] = how.app;
+    let [name, id, version, key, icon, with] = how.app;
     let id = id.map_or_else(|| default_id(&stem), String::from);
     let part = |p: &str| {
         p.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -265,6 +267,18 @@ fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
         }
         None => apk::PLAIN_ICON.to_vec(),
     };
+    let mut files = vec![];
+    if let Some(folder) = with {
+        gather(Path::new(folder), "", &mut files)?;
+        files.sort();
+    }
+    let mut needs = vec![];
+    if program.phone.contains(&"music") {
+        needs.push(apk::Need::Music);
+    }
+    if program.phone.contains(&"phone") {
+        needs.push(apk::Need::Buzz);
+    }
     let key_path = match key {
         Some(k) => PathBuf::from(k),
         None => {
@@ -280,7 +294,31 @@ fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
         println!("  if it is signed with the same key as before.");
     }
     println!("app {id}, version {}.{}.{}", version.0, version.1, version.2);
-    Ok(apk::make(&apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon }, library, &key))
+    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files: &files };
+    Ok(apk::make(&app, library, &key))
+}
+
+/// Read all files in a folder and the folders in it. Hidden ones stay out.
+fn gather(folder: &Path, inside: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
+    const MOST: usize = 500 << 20;
+    let sorry = |path: &Path, e: std::io::Error| format!("I can't read {}: {e}", path.display());
+    for entry in std::fs::read_dir(folder).map_err(|e| sorry(folder, e))? {
+        let path = entry.map_err(|e| sorry(folder, e))?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let name = format!("{inside}{name}");
+        if path.is_dir() {
+            gather(&path, &format!("{name}/"), files)?;
+        } else {
+            files.push((name, std::fs::read(&path).map_err(|e| sorry(&path, e))?));
+        }
+        if files.len() > 5000 || files.iter().map(|f| f.1.len()).sum::<usize>() > MOST {
+            return Err("that folder is too large to pack in; the most is 5000 files and 500 MB".into());
+        }
+    }
+    Ok(())
 }
 
 /// An id made from the file's name, for when none is given.

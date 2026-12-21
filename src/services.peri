@@ -1,0 +1,1134 @@
+// Sound, music, pictures and the phone itself, through Android's own services.
+// Those are made for Java, so this part looks up what it needs by name, the way
+// every fully native app does. Only the program's thread runs what is here.
+//
+// More numbers for ui_get and ui_set:
+//   81 our way into Java, 82 Java itself, 83 and 84 the app's window for
+//   native code and for Java, 85 room for values and names, 86 pictures,
+//   87 the last picture that was shown, 88 the app is out of sight (as Android's
+//   thread knows it), 89 sounds, 90 number of the picture to show, 91 waiting
+//   for an answer about music, 92 the app was paused, 93 the program wants the
+//   back button, 94 out of sight (as the program knows it), 95 last look at the
+//   player, 96 to 105 links of all signals, 106 the player, 107 what it does:
+//   0 nothing, 1 playing, 2 paused, 3 ended; 108 loudness, 109 songs, 110 how
+//   many, 111 last song asked about, 112 covers made so far, 113 sounds played,
+//   114 player of short files, 115 Android's version, 116 repeating,
+//   117 number of picture files
+
+// ---- calling Java ----
+
+fn jv_do(n: whole, a: whole, b: whole, c: whole, d: whole) -> whole {
+  env = ui_get(81)
+  return raw_call(raw_load(raw_load(env) + n * 8), env, a, b, c, d)
+}
+
+// Get ready, with a clean slate for the things Java lends us. Needs jv_end().
+fn jv_begin() {
+  if ui_get(81) == 0 {
+    ui_set(85, os_map(8192))
+    java = ui_get(82)
+    raw_call(raw_load(raw_load(java) + 32), java, ui_get(85), 0)
+    ui_set(81, raw_load(ui_get(85)))
+  }
+  jv_do(19, 64, 0, 0, 0)
+}
+
+fn jv_end() {
+  jv_do(20, 0, 0, 0, 0)
+}
+
+// Whether the last call went well. If not, its complaint is dropped.
+fn jv_well() -> truth {
+  if raw_and(jv_do(228, 0, 0, 0, 0), 255) == 0 {
+    return true
+  }
+  jv_do(17, 0, 0, 0, 0)
+  return false
+}
+
+fn jv_checked(result: whole) -> whole {
+  if jv_well() {
+    return result
+  }
+  return 0
+}
+
+// A copy of a text that ends with a zero byte.
+fn jv_name(t: whole, at: whole) -> whole {
+  p = ui_get(85) + at
+  raw_copy(p, t + 16, raw_load(t + 8))
+  raw_set_byte(p + raw_load(t + 8), 0)
+  return p
+}
+
+fn jv_class(name: whole) -> whole {
+  return jv_checked(jv_do(6, jv_name(name, 1024), 0, 0, 0))
+}
+
+fn jv_put(n: whole, value: whole) {
+  raw_store(ui_get(85) + n * 8, value)
+}
+
+fn jv_result(kind: whole, value: whole) -> whole {
+  if not jv_well() {
+    return 0
+  }
+  if kind == 39 {
+    return raw_and(value, 255)
+  }
+  if kind == 51 or kind == 131 {
+    low = ui_low(value)
+    if low >= 2147483648 {
+      return low - 4294967296
+    }
+    return low
+  }
+  return value
+}
+
+// Call something, with the values from jv_put. Kinds: 36 gives a thing, 39 a
+// truth, 51 a small number, 54 a large one and 63 nothing.
+fn jv_call(kind: whole, thing: whole, name: whole, takes: whole) -> whole {
+  return jv_use(kind, thing, jv_find(thing, name, takes))
+}
+
+// The same in two steps, for what is called again and again.
+fn jv_find(thing: whole, name: whole, takes: whole) -> whole {
+  if thing == 0 {
+    return 0
+  }
+  class = jv_do(31, thing, 0, 0, 0)
+  method = jv_checked(jv_do(33, class, jv_name(name, 1024), jv_name(takes, 2048), 0))
+  jv_do(23, class, 0, 0, 0)
+  return method
+}
+
+fn jv_use(kind: whole, thing: whole, method: whole) -> whole {
+  if method == 0 {
+    return 0
+  }
+  return jv_result(kind, jv_do(kind, thing, method, ui_get(85), 0))
+}
+
+// The same for what belongs to a class: 116 gives a thing.
+fn jv_static(kind: whole, class: whole, name: whole, takes: whole) -> whole {
+  if class == 0 {
+    return 0
+  }
+  method = jv_checked(jv_do(113, class, jv_name(name, 1024), jv_name(takes, 2048), 0))
+  if method == 0 {
+    return 0
+  }
+  return jv_result(kind, jv_do(kind, class, method, ui_get(85), 0))
+}
+
+fn jv_new(name: whole, takes: whole) -> whole {
+  class = jv_class(name)
+  if class == 0 {
+    return 0
+  }
+  method = jv_checked(jv_do(33, class, jv_name(raw_addr("<init>"), 1024), jv_name(takes, 2048), 0))
+  if method == 0 {
+    return 0
+  }
+  return jv_checked(jv_do(30, class, method, ui_get(85), 0))
+}
+
+// Hold on to a thing for longer.
+fn jv_keep(thing: whole) -> whole {
+  if thing == 0 {
+    return 0
+  }
+  return jv_do(21, thing, 0, 0, 0)
+}
+
+// Java's kind of text from the end of the builder, which it takes off again.
+fn jv_take(mark: whole) -> whole {
+  rt_put_byte(0)
+  raw_store(raw_global(3), mark)
+  return jv_checked(jv_do(167, raw_load(raw_global(2)) + mark, 0, 0, 0))
+}
+
+fn jv_text(t: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(t)
+  return jv_take(mark)
+}
+
+// Our kind of text from Java's, whose letters are numbers of two bytes.
+fn jv_read(thing: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  if thing != 0 {
+    count = min(ui_low(jv_do(164, thing, 0, 0, 0)), 10000)
+    room = rt_alloc(count * 2 + 8)
+    jv_do(220, thing, 0, count, room)
+    jv_well()
+    i = 0
+    while i < count {
+      code = raw_byte(room + i * 2) + raw_byte(room + i * 2 + 1) * 256
+      set i = i + 1
+      if code >= 55296 and code < 57344 {
+        // Rare letters come as two halves.
+        low = 0
+        if i < count {
+          set low = raw_byte(room + i * 2) + raw_byte(room + i * 2 + 1) * 256
+        }
+        if code < 56320 and low >= 56320 and low < 57344 {
+          set code = 65536 + (code - 55296) * 1024 + low - 56320
+          set i = i + 1
+        } else {
+          set code = 65533
+        }
+      }
+      jv_put_letter(code)
+    }
+    rt_free(room, count * 2 + 8)
+  }
+  return rt_take(mark)
+}
+
+fn jv_put_letter(code: whole) {
+  if code < 128 {
+    rt_put_byte(code)
+  } else {
+    if code < 2048 {
+      rt_put_byte(192 + raw_shr(code, 6))
+    } else {
+      if code < 65536 {
+        rt_put_byte(224 + raw_shr(code, 12))
+      } else {
+        rt_put_byte(240 + raw_shr(code, 18))
+        rt_put_byte(128 + raw_and(raw_shr(code, 12), 63))
+      }
+      rt_put_byte(128 + raw_and(raw_shr(code, 6), 63))
+    }
+    rt_put_byte(128 + raw_and(code, 63))
+  }
+}
+
+// A real from 0 to 1 in four bytes.
+fn jv_part(n: real) -> whole {
+  part = max(0.0, min(1.0, n))
+  if not part > 0.0001 {
+    return 0
+  }
+  bits = raw_bits(part)
+  return (raw_shr(bits, 52) - 896) * 8388608 + raw_and(raw_shr(bits, 29), 8388607)
+}
+
+fn jv_service(name: whole) -> whole {
+  jv_put(0, jv_text(name))
+  return jv_call(36, ui_get(84), raw_addr("getSystemService"), raw_addr("(Ljava/lang/String;)Ljava/lang/Object;"))
+}
+
+// A file that was packed into the app, for Android's players. 0 if missing.
+fn jv_packed(name: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("files/"))
+  rt_put(name)
+  path = jv_take(mark)
+  all = jv_call(36, ui_get(84), raw_addr("getAssets"), raw_addr("()Landroid/content/res/AssetManager;"))
+  jv_put(0, path)
+  return jv_call(36, all, raw_addr("openFd"), raw_addr("(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;"))
+}
+
+// ---- the phone dock ----
+
+fn ph_buzz(seconds: real) {
+  jv_begin()
+  shaker = jv_service(raw_addr("vibrator"))
+  time = raw_trunc(max(0.0, min(10.0, seconds)) * 1000.0)
+  if time > 0 {
+    jv_put(0, time)
+    jv_call(63, shaker, raw_addr("vibrate"), raw_addr("(J)V"))
+  }
+  jv_end()
+}
+
+fn ph_stay_awake(yes: truth) {
+  if yes {
+    ndk_ANativeActivity_setWindowFlags(ui_get(83), 128, 0)
+  } else {
+    ndk_ANativeActivity_setWindowFlags(ui_get(83), 0, 128)
+  }
+}
+
+fn ph_close() {
+  ndk_ANativeActivity_finish(ui_get(83))
+}
+
+// ---- the sound dock ----
+//
+// Sounds that were made are kept: 12 places of 6 numbers, which are what it
+// was made from (4), the sound, and when it was last played. After those come
+// the packed files, 2 numbers each: name and number.
+
+fn sd_room() -> whole {
+  if ui_get(89) == 0 {
+    ui_set(89, os_map(8192))
+  }
+  return ui_get(89)
+}
+
+fn sd_tone(pitch: real, seconds: real, volume: real) {
+  sd_made(1, pitch, pitch, seconds, volume)
+}
+
+fn sd_slide(from: real, until: real, seconds: real, volume: real) {
+  sd_made(1, from, until, seconds, volume)
+}
+
+fn sd_noise(seconds: real, volume: real) {
+  sd_made(2, 0.0, 0.0, seconds, volume)
+}
+
+fn sd_made(kind: whole, from: real, until: real, seconds: real, volume: real) {
+  room = sd_room()
+  place = room
+  for i in 0 to 11 {
+    p = room + i * 48
+    same = raw_load(p) == kind and raw_load(p + 8) == raw_bits(from) and raw_load(p + 16) == raw_bits(until)
+    if same and raw_load(p + 24) == raw_bits(seconds) and raw_load(p + 32) != 0 {
+      jv_begin()
+      jv_call(63, raw_load(p + 32), raw_addr("stop"), raw_addr("()V"))
+      jv_call(51, raw_load(p + 32), raw_addr("reloadStaticData"), raw_addr("()I"))
+      sd_start(p, volume)
+      jv_end()
+      return
+    }
+    if raw_load(p + 40) < raw_load(place + 40) {
+      set place = p
+    }
+  }
+  count = raw_trunc(max(0.0, min(5.0, seconds)) * 44100.0)
+  if count < 100 {
+    return
+  }
+  jv_begin()
+  if raw_load(place + 32) != 0 {
+    jv_call(63, raw_load(place + 32), raw_addr("release"), raw_addr("()V"))
+    jv_do(22, raw_load(place + 32), 0, 0, 0)
+  }
+  raw_store(place, kind)
+  raw_store(place + 8, raw_bits(from))
+  raw_store(place + 16, raw_bits(until))
+  raw_store(place + 24, raw_bits(seconds))
+  // For music, 44100 a second, one side, two bytes each, all at once.
+  jv_put(0, 3)
+  jv_put(1, 44100)
+  jv_put(2, 4)
+  jv_put(3, 2)
+  jv_put(4, count * 2)
+  jv_put(5, 0)
+  track = jv_new(raw_addr("android/media/AudioTrack"), raw_addr("(IIIIII)V"))
+  waves = rt_alloc(count * 2)
+  sd_draw(waves, count, kind, from, until)
+  data = jv_checked(jv_do(178, count, 0, 0, 0))
+  if data != 0 {
+    jv_do(210, data, 0, count, waves)
+    jv_put(0, data)
+    jv_put(1, 0)
+    jv_put(2, count)
+    jv_call(51, track, raw_addr("write"), raw_addr("([SII)I"))
+  }
+  rt_free(waves, count * 2)
+  raw_store(place + 32, jv_keep(track))
+  sd_start(place, volume)
+  jv_end()
+}
+
+fn sd_start(place: whole, volume: real) {
+  ui_set(113, ui_get(113) + 1)
+  raw_store(place + 40, ui_get(113))
+  jv_put(0, jv_part(volume))
+  jv_call(51, raw_load(place + 32), raw_addr("setVolume"), raw_addr("(F)I"))
+  jv_call(63, raw_load(place + 32), raw_addr("play"), raw_addr("()V"))
+}
+
+// Work out the sound itself. It starts softly and fades away, without clicks.
+fn sd_draw(waves: whole, count: whole, kind: whole, from: real, until: real) {
+  low = max(20.0, min(16000.0, from))
+  high = max(20.0, min(16000.0, until))
+  turn = 0.0
+  noise = 88172645463325252
+  for i in 0 to count - 1 {
+    along = to_real(i) / to_real(count)
+    loud = min(1.0, to_real(i) / 200.0) * (1.0 - along) * (1.0 - along * 0.5)
+    level = 0.0
+    if kind == 1 {
+      set level = rt_sin(turn) * 0.8 + rt_sin(turn * 2.0) * 0.2
+      set turn = turn + (low + (high - low) * along) * 360.0 / 44100.0
+      if turn > 360.0 {
+        set turn = turn - 360.0
+      }
+    } else {
+      set noise = raw_xor(noise, raw_shl(noise, 13))
+      set noise = raw_xor(noise, raw_shr(noise, 7))
+      set noise = raw_xor(noise, raw_shl(noise, 17))
+      set level = to_real(raw_and(noise, 65535) - 32768) / 32768.0
+    }
+    n = raw_trunc(level * loud * 30000.0)
+    raw_set_byte(waves + i * 2, raw_and(n, 255))
+    raw_set_byte(waves + i * 2 + 1, raw_and(raw_shr(n, 8), 255))
+  }
+}
+
+// Play a short sound that was packed into the app.
+fn sd_play(name: whole, volume: real) -> whole {
+  first = sd_room() + 576
+  p = first
+  while raw_load(p) != 0 and not rt_text_same(raw_load(p), name) {
+    set p = p + 16
+  }
+  jv_begin()
+  if raw_load(p) == 0 {
+    file = jv_packed(name)
+    if file == 0 {
+      jv_end()
+      return -1004
+    }
+    if ui_get(114) == 0 {
+      jv_put(0, 12)
+      jv_put(1, 3)
+      jv_put(2, 0)
+      ui_set(114, jv_keep(jv_new(raw_addr("android/media/SoundPool"), raw_addr("(III)V"))))
+    }
+    jv_put(0, file)
+    jv_put(1, 1)
+    number = jv_call(51, ui_get(114), raw_addr("load"), raw_addr("(Landroid/content/res/AssetFileDescriptor;I)I"))
+    jv_call(63, file, raw_addr("close"), raw_addr("()V"))
+    if p + 32 > ui_get(89) + 8192 {
+      jv_end()
+      return -1003
+    }
+    rt_keep(name)
+    raw_store(p, name)
+    raw_store(p + 8, number)
+  }
+  // The first time, it may still be getting ready for a moment.
+  playing = 0
+  tries = 0
+  while playing == 0 and tries < 50 {
+    if tries > 0 {
+      cv_wait(5, false)
+    }
+    set tries = tries + 1
+    jv_put(0, raw_load(p + 8))
+    jv_put(1, jv_part(volume))
+    jv_put(2, jv_part(volume))
+    jv_put(3, 1)
+    jv_put(4, 0)
+    jv_put(5, 1065353216)
+    set playing = jv_call(51, ui_get(114), raw_addr("play"), raw_addr("(IFFIIF)I"))
+  }
+  jv_end()
+  return 0
+}
+
+// ---- the music dock ----
+
+fn mu_permission() -> whole {
+  if ui_get(115) >= 33 {
+    return jv_text(raw_addr("android.permission.READ_MEDIA_AUDIO"))
+  }
+  return jv_text(raw_addr("android.permission.READ_EXTERNAL_STORAGE"))
+}
+
+fn mu_allowed() -> truth {
+  jv_begin()
+  // 0 means yes, but also that something went wrong, so rule that out.
+  jv_put(0, mu_permission())
+  answer = jv_call(51, ui_get(84), raw_addr("checkSelfPermission"), raw_addr("(Ljava/lang/String;)I"))
+  jv_end()
+  return answer == 0
+}
+
+fn mu_ask() {
+  if mu_allowed() {
+    cv_emit6(1, ui_get(102))
+    return
+  }
+  jv_begin()
+  wanted = mu_permission()
+  asked = jv_do(172, 1, jv_class(raw_addr("java/lang/String")), wanted, 0)
+  ui_set(91, 1)
+  jv_put(0, asked)
+  jv_put(1, 1)
+  jv_call(63, ui_get(84), raw_addr("requestPermissions"), raw_addr("([Ljava/lang/String;I)V"))
+  jv_end()
+}
+
+// Where Android keeps a song.
+fn mu_address(song: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("content://media/external/audio/media"))
+  if song >= 0 {
+    rt_put_byte(47)
+    rt_put_whole(song)
+  }
+  jv_put(0, jv_take(mark))
+  return jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+}
+
+// Look up all songs. Each takes five numbers: its own, title, artist, album
+// and length in milliseconds.
+fn mu_songs() -> whole {
+  for i in 0 to ui_get(110) - 1 {
+    for n in 1 to 3 {
+      rt_text_free(raw_load(ui_get(109) + i * 40 + n * 8))
+    }
+  }
+  if ui_get(110) > 0 {
+    rt_free(ui_get(109), ui_get(110) * 40)
+  }
+  ui_set(110, 0)
+  ui_set(111, 0)
+  if not mu_allowed() {
+    return rt_list(0)
+  }
+  jv_begin()
+  wanted = jv_do(172, 5, jv_class(raw_addr("java/lang/String")), 0, 0)
+  jv_do(174, wanted, 0, jv_text(raw_addr("_id")), 0)
+  jv_do(174, wanted, 1, jv_text(raw_addr("title")), 0)
+  jv_do(174, wanted, 2, jv_text(raw_addr("artist")), 0)
+  jv_do(174, wanted, 3, jv_text(raw_addr("album")), 0)
+  jv_do(174, wanted, 4, jv_text(raw_addr("duration")), 0)
+  where = mu_address(-1)
+  only = jv_text(raw_addr("is_music != 0"))
+  order = jv_text(raw_addr("title COLLATE NOCASE ASC"))
+  library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
+  jv_put(0, where)
+  jv_put(1, wanted)
+  jv_put(2, only)
+  jv_put(3, 0)
+  jv_put(4, order)
+  rows = jv_call(36, library, raw_addr("query"), raw_addr("(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;"))
+  count = max(0, jv_call(51, rows, raw_addr("getCount"), raw_addr("()I")))
+  songs = 0
+  if count > 0 {
+    set songs = rt_alloc(count * 40)
+  }
+  next = jv_find(rows, raw_addr("moveToNext"), raw_addr("()Z"))
+  get_number = jv_find(rows, raw_addr("getLong"), raw_addr("(I)J"))
+  get_text = jv_find(rows, raw_addr("getString"), raw_addr("(I)Ljava/lang/String;"))
+  done = 0
+  while done < count and jv_use(39, rows, next) != 0 {
+    p = songs + done * 40
+    jv_put(0, 0)
+    raw_store(p, jv_use(54, rows, get_number))
+    for n in 1 to 3 {
+      jv_put(0, n)
+      t = jv_use(36, rows, get_text)
+      ours = jv_read(t)
+      if t != 0 {
+        jv_do(23, t, 0, 0, 0)
+      }
+      if rt_text_same(ours, raw_addr("<unknown>")) {
+        rt_text_free(ours)
+        set ours = rt_text(0, 0)
+      }
+      raw_store(p + n * 8, ours)
+    }
+    jv_put(0, 4)
+    raw_store(p + 32, jv_use(54, rows, get_number))
+    set done = done + 1
+  }
+  while done < count {
+    // The list got shorter while we were reading it.
+    p = songs + done * 40
+    raw_store(p, -1)
+    for n in 1 to 3 {
+      raw_store(p + n * 8, rt_text(0, 0))
+    }
+    raw_store(p + 32, 0)
+    set done = done + 1
+  }
+  jv_call(63, rows, raw_addr("close"), raw_addr("()V"))
+  jv_end()
+  ui_set(109, songs)
+  ui_set(110, count)
+  out = rt_list(count)
+  for i in 0 to count - 1 {
+    raw_store(out + 24 + i * 8, raw_load(songs + i * 40))
+  }
+  return out
+}
+
+// What we know about a song, or 0. Programs mostly ask in order.
+fn mu_find(song: whole) -> whole {
+  count = ui_get(110)
+  for i in 0 to count - 1 {
+    n = (ui_get(111) + i) mod count
+    p = ui_get(109) + n * 40
+    if raw_load(p) == song {
+      ui_set(111, n)
+      return p
+    }
+  }
+  return 0
+}
+
+fn mu_about(song: whole, n: whole) -> whole {
+  p = mu_find(song)
+  if p == 0 {
+    return rt_text(0, 0)
+  }
+  t = raw_load(p + n * 8)
+  rt_keep(t)
+  return t
+}
+
+fn mu_title(song: whole) -> whole {
+  return mu_about(song, 1)
+}
+
+fn mu_artist(song: whole) -> whole {
+  return mu_about(song, 2)
+}
+
+fn mu_album(song: whole) -> whole {
+  return mu_about(song, 3)
+}
+
+fn mu_seconds(song: whole) -> real {
+  p = mu_find(song)
+  if p == 0 {
+    return 0.0
+  }
+  return to_real(raw_load(p + 32)) / 1000.0
+}
+
+fn mu_player(name: whole, takes: whole) {
+  jv_call(63, ui_get(106), name, takes)
+}
+
+// Get the player ready for something else.
+fn mu_fresh() {
+  if ui_get(106) == 0 {
+    ui_set(106, jv_keep(jv_new(raw_addr("android/media/MediaPlayer"), raw_addr("()V"))))
+    if ui_get(108) == 0 {
+      ui_set(108, 1065353216)
+    }
+  }
+  mu_player(raw_addr("reset"), raw_addr("()V"))
+  jv_put(0, 3)
+  mu_player(raw_addr("setAudioStreamType"), raw_addr("(I)V"))
+}
+
+fn mu_begin() {
+  mu_player(raw_addr("prepare"), raw_addr("()V"))
+  jv_put(0, max(0, ui_get(108)))
+  jv_put(1, max(0, ui_get(108)))
+  mu_player(raw_addr("setVolume"), raw_addr("(FF)V"))
+  jv_put(0, ui_get(116))
+  mu_player(raw_addr("setLooping"), raw_addr("(Z)V"))
+  mu_go()
+}
+
+// Ask other apps to be quiet, then play.
+fn mu_go() {
+  sounds = jv_service(raw_addr("audio"))
+  jv_put(0, 0)
+  jv_put(1, 3)
+  jv_put(2, 1)
+  jv_call(51, sounds, raw_addr("requestAudioFocus"), raw_addr("(Landroid/media/AudioManager$OnAudioFocusChangeListener;II)I"))
+  mu_player(raw_addr("start"), raw_addr("()V"))
+  // A song that can't be played counts as finished straight away.
+  ui_set(107, 1)
+}
+
+fn mu_play(song: whole) {
+  jv_begin()
+  mu_fresh()
+  where = mu_address(song)
+  jv_put(0, ui_get(84))
+  jv_put(1, where)
+  mu_player(raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
+  mu_begin()
+  jv_end()
+}
+
+fn mu_play_file(name: whole) -> whole {
+  jv_begin()
+  file = jv_packed(name)
+  if file == 0 {
+    jv_end()
+    return -1004
+  }
+  mu_fresh()
+  start = jv_call(54, file, raw_addr("getStartOffset"), raw_addr("()J"))
+  length = jv_call(54, file, raw_addr("getLength"), raw_addr("()J"))
+  inside = jv_call(36, file, raw_addr("getFileDescriptor"), raw_addr("()Ljava/io/FileDescriptor;"))
+  jv_put(0, inside)
+  jv_put(1, start)
+  jv_put(2, length)
+  mu_player(raw_addr("setDataSource"), raw_addr("(Ljava/io/FileDescriptor;JJ)V"))
+  jv_call(63, file, raw_addr("close"), raw_addr("()V"))
+  mu_begin()
+  jv_end()
+  return 0
+}
+
+fn mu_pause() {
+  if ui_get(107) == 1 {
+    jv_begin()
+    mu_player(raw_addr("pause"), raw_addr("()V"))
+    jv_end()
+    ui_set(107, 2)
+  }
+}
+
+fn mu_resume() {
+  if ui_get(107) >= 2 {
+    jv_begin()
+    mu_go()
+    jv_end()
+  }
+}
+
+fn mu_seek(seconds: real) {
+  if ui_get(107) != 0 {
+    jv_begin()
+    jv_put(0, raw_trunc(max(0.0, min(2000000.0, seconds)) * 1000.0))
+    mu_player(raw_addr("seekTo"), raw_addr("(I)V"))
+    jv_end()
+  }
+}
+
+fn mu_time(name: whole) -> real {
+  if ui_get(107) == 0 {
+    return 0.0
+  }
+  jv_begin()
+  time = jv_call(51, ui_get(106), name, raw_addr("()I"))
+  jv_end()
+  return to_real(max(0, time)) / 1000.0
+}
+
+fn mu_position() -> real {
+  return mu_time(raw_addr("getCurrentPosition"))
+}
+
+fn mu_length() -> real {
+  return mu_time(raw_addr("getDuration"))
+}
+
+fn mu_playing() -> truth {
+  if ui_get(107) != 1 {
+    return false
+  }
+  jv_begin()
+  yes = jv_call(39, ui_get(106), raw_addr("isPlaying"), raw_addr("()Z"))
+  jv_end()
+  return yes != 0
+}
+
+fn mu_volume(amount: real) {
+  ui_set(108, jv_part(amount))
+  if ui_get(108) == 0 {
+    // 0 stands for not chosen yet.
+    ui_set(108, -1)
+  }
+  if ui_get(107) != 0 {
+    jv_begin()
+    jv_put(0, max(0, ui_get(108)))
+    jv_put(1, max(0, ui_get(108)))
+    mu_player(raw_addr("setVolume"), raw_addr("(FF)V"))
+    jv_end()
+  }
+}
+
+fn mu_repeat(yes: truth) {
+  ui_set(116, 0)
+  if yes {
+    ui_set(116, 1)
+  }
+  if ui_get(107) != 0 {
+    jv_begin()
+    jv_put(0, ui_get(116))
+    mu_player(raw_addr("setLooping"), raw_addr("(Z)V"))
+    jv_end()
+  }
+}
+
+// Whether someone wants to know when the music ends.
+fn mu_watched() -> truth {
+  return ui_get(107) == 1 and cv_linked(5)
+}
+
+// See whether it has ended, five times a second. Says so if it has.
+fn mu_check() -> truth {
+  if not mu_watched() {
+    return false
+  }
+  now = cv_nanoseconds()
+  if now - ui_get(95) < 200000000 {
+    return false
+  }
+  ui_set(95, now)
+  if mu_playing() {
+    return false
+  }
+  ui_set(107, 3)
+  cv_emit5(ui_get(101))
+  return true
+}
+
+// ---- pictures ----
+//
+// A picture is kept in several sizes, each half the one before, so that small
+// ones look smooth too: how many sizes, then dots, width and height of each.
+// Slot 86 holds 16 covers of 3 numbers (picture number, song, picture), and
+// then the files, of 2 numbers each: name and picture.
+
+fn pc_room() -> whole {
+  if ui_get(86) == 0 {
+    ui_set(86, os_map(16384))
+  }
+  return ui_get(86)
+}
+
+fn cv_load(name: whole) -> whole {
+  p = pc_room() + 384
+  count = ui_get(117)
+  for i in 0 to count - 1 {
+    if rt_text_same(raw_load(p + i * 16), name) {
+      return i + 1
+    }
+  }
+  if count == 900 {
+    return -1003
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("files/"))
+  rt_put(name)
+  rt_put_byte(0)
+  raw_store(raw_global(3), mark)
+  file = ndk_AAssetManager_open(raw_load(ui_get(83) + 64), raw_load(raw_global(2)) + mark, 3)
+  if file == 0 {
+    return -1004
+  }
+  size = ndk_AAsset_getLength(file)
+  picture = 0
+  jv_begin()
+  data = jv_checked(jv_do(176, size, 0, 0, 0))
+  if data != 0 {
+    jv_do(208, data, 0, size, ndk_AAsset_getBuffer(file))
+    set picture = pc_decode(data, 2048)
+  }
+  jv_end()
+  ndk_AAsset_close(file)
+  if picture == 0 {
+    return -1002
+  }
+  rt_keep(name)
+  raw_store(p + count * 16, name)
+  raw_store(p + count * 16 + 8, picture)
+  ui_set(117, count + 1)
+  return count + 1
+}
+
+// The picture on a song's album, or 0 if it has none.
+fn mu_cover(song: whole) -> whole {
+  room = pc_room()
+  for i in 0 to min(16, ui_get(112)) - 1 {
+    if raw_load(room + i * 24 + 8) == song {
+      return raw_load(room + i * 24)
+    }
+  }
+  place = room + ui_get(112) mod 16 * 24
+  ui_set(112, ui_get(112) + 1)
+  pc_drop(raw_load(place + 16))
+  jv_begin()
+  where = mu_address(song)
+  reader = jv_new(raw_addr("android/media/MediaMetadataRetriever"), raw_addr("()V"))
+  jv_put(0, ui_get(84))
+  jv_put(1, where)
+  jv_call(63, reader, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
+  data = jv_call(36, reader, raw_addr("getEmbeddedPicture"), raw_addr("()[B"))
+  picture = 0
+  if data != 0 {
+    set picture = pc_decode(data, 512)
+  }
+  jv_call(63, reader, raw_addr("release"), raw_addr("()V"))
+  jv_end()
+  number = 0
+  if picture != 0 {
+    set number = 1000000 + ui_get(112)
+  }
+  raw_store(place, number)
+  raw_store(place + 8, song)
+  raw_store(place + 16, picture)
+  return number
+}
+
+fn pc_find(number: whole) -> whole {
+  if number >= 1000000 {
+    place = pc_room() + (number - 1000001) mod 16 * 24
+    if raw_load(place) == number {
+      return raw_load(place + 16)
+    }
+  } else if number >= 1 and number <= ui_get(117) {
+    return raw_load(pc_room() + 384 + number * 16 - 8)
+  }
+  return 0
+}
+
+fn pc_field(class: whole, name: whole, kind: whole) -> whole {
+  return jv_checked(jv_do(94, class, jv_name(name, 1024), jv_name(kind, 2048), 0))
+}
+
+// Let Android unpack a PNG, JPEG or WebP picture, no larger than 'most' dots.
+fn pc_decode(data: whole, most: whole) -> whole {
+  size = ui_low(jv_do(171, data, 0, 0, 0))
+  factory = jv_class(raw_addr("android/graphics/BitmapFactory"))
+  options = jv_new(raw_addr("android/graphics/BitmapFactory$Options"), raw_addr("()V"))
+  class = jv_class(raw_addr("android/graphics/BitmapFactory$Options"))
+  if factory == 0 or options == 0 {
+    return 0
+  }
+  // First only ask how large it is.
+  only_size = pc_field(class, raw_addr("inJustDecodeBounds"), raw_addr("Z"))
+  jv_do(105, options, only_size, 1, 0)
+  pc_unpack(factory, data, size, options)
+  wide = ui_low(jv_do(100, options, pc_field(class, raw_addr("outWidth"), raw_addr("I")), 0, 0))
+  high = ui_low(jv_do(100, options, pc_field(class, raw_addr("outHeight"), raw_addr("I")), 0, 0))
+  if wide < 1 or high < 1 or wide > 100000 or high > 100000 {
+    return 0
+  }
+  part = 1
+  while max(wide, high) / part > most {
+    set part = part * 2
+  }
+  jv_do(105, options, only_size, 0, 0)
+  jv_do(109, options, pc_field(class, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
+  image = pc_unpack(factory, data, size, options)
+  if image == 0 {
+    return 0
+  }
+  set wide = jv_call(51, image, raw_addr("getWidth"), raw_addr("()I"))
+  set high = jv_call(51, image, raw_addr("getHeight"), raw_addr("()I"))
+  numbers = jv_checked(jv_do(179, wide * high, 0, 0, 0))
+  if numbers == 0 or wide < 2 or high < 2 {
+    return 0
+  }
+  jv_put(0, numbers)
+  jv_put(1, 0)
+  jv_put(2, wide)
+  jv_put(3, 0)
+  jv_put(4, 0)
+  jv_put(5, wide)
+  jv_put(6, high)
+  jv_call(63, image, raw_addr("getPixels"), raw_addr("([IIIIIII)V"))
+  dots = rt_alloc(wide * high * 4)
+  jv_do(203, numbers, 0, wide * high, dots)
+  jv_well()
+  jv_call(63, image, raw_addr("recycle"), raw_addr("()V"))
+  // Java puts red and blue the other way around.
+  p = dots
+  while p < dots + wide * high * 4 {
+    n = raw_four(p)
+    raw_set_four(p, raw_and(n, 4278255360) + raw_and(raw_shr(n, 16), 255) + raw_shl(raw_and(n, 255), 16))
+    set p = p + 4
+  }
+  return pc_sizes(dots, wide, high)
+}
+
+fn pc_unpack(factory: whole, data: whole, size: whole, options: whole) -> whole {
+  jv_put(0, data)
+  jv_put(1, 0)
+  jv_put(2, size)
+  jv_put(3, options)
+  return jv_static(116, factory, raw_addr("decodeByteArray"), raw_addr("([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"))
+}
+
+// Make the smaller sizes.
+fn pc_sizes(dots: whole, wide: whole, high: whole) -> whole {
+  picture = rt_alloc(400)
+  raw_store(picture, 1)
+  raw_store(picture + 8, dots)
+  raw_store(picture + 16, wide)
+  raw_store(picture + 24, high)
+  from = dots
+  across = wide
+  down = high
+  while min(across, down) >= 16 {
+    half = across / 2
+    into = rt_alloc(half * (down / 2) * 4)
+    for y in 0 to down / 2 - 1 {
+      p = from + y * 2 * across * 4
+      q = into + y * half * 4
+      for x in 1 to half {
+        one = pc_spread(raw_four(p)) + pc_spread(raw_four(p + 4))
+        two = pc_spread(raw_four(p + across * 4)) + pc_spread(raw_four(p + across * 4 + 4))
+        raw_set_four(q, pc_pack(raw_and(raw_shr(one + two, 2), 71777214294589695)))
+        set p = p + 8
+        set q = q + 4
+      }
+    }
+    set from = into
+    set across = half
+    set down = down / 2
+    n = raw_load(picture)
+    raw_store(picture + 8 + n * 24, from)
+    raw_store(picture + 16 + n * 24, across)
+    raw_store(picture + 24 + n * 24, down)
+    raw_store(picture, n + 1)
+  }
+  return picture
+}
+
+fn pc_drop(picture: whole) {
+  if picture != 0 {
+    for n in 0 to raw_load(picture) - 1 {
+      p = picture + 8 + n * 24
+      rt_free(raw_load(p), raw_load(p + 8) * raw_load(p + 16) * 4)
+    }
+    rt_free(picture, 400)
+  }
+}
+
+// Give the four parts of a dot two bytes each, to work on all of them at once.
+fn pc_spread(dot: whole) -> whole {
+  return raw_and(dot, 16711935) + raw_shl(raw_and(dot, 4278255360), 24)
+}
+
+fn pc_pack(parts: whole) -> whole {
+  return raw_and(parts, 16711935) + raw_and(raw_shr(parts, 24), 4278255360)
+}
+
+// The smallest size that is still as large as what will be drawn.
+fn pc_fitting(picture: whole, wide: real, high: real) -> whole {
+  n = 0
+  while n + 1 < raw_load(picture) and to_real(raw_load(picture + 40 + n * 24)) >= wide and to_real(raw_load(picture + 48 + n * 24)) >= high {
+    set n = n + 1
+  }
+  return picture + 8 + n * 24
+}
+
+// Draw a row of dots taken from a picture, blending the four nearest. Places
+// in the picture count 65536 for each dot.
+fn pc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole, much: whole) {
+  dots = raw_load(from)
+  step = raw_load(from + 8) * 4
+  at = p
+  stop_at = p + count * 4
+  across = u
+  along = v
+  while at < stop_at {
+    q = dots + raw_shr(along, 16) * step + raw_shr(across, 16) * 4
+    a = raw_and(raw_shr(across, 8), 255)
+    b = raw_and(raw_shr(along, 8), 255)
+    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
+    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
+    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
+    if dot >= 4278190080 and much == 256 {
+      raw_set_four(at, dot)
+    } else {
+      cv_dot(at, dot, raw_shr(cv_strength(dot) * much, 8))
+    }
+    set at = at + 4
+    set across = across + right
+    set along = along + down
+  }
+}
+
+fn cv_picture(number: whole, x: real, y: real, width: real, height: real) {
+  picture = pc_find(number)
+  left = cv_floor(cv_dots(x) + 0.5)
+  top = cv_floor(cv_dots(y) + 0.5)
+  wide = cv_floor(cv_dots(x + width) + 0.5) - left
+  high = cv_floor(cv_dots(y + height) + 0.5) - top
+  if picture == 0 or wide < 1 or high < 1 {
+    return
+  }
+  from = pc_fitting(picture, to_real(wide), to_real(high))
+  right = (raw_load(from + 8) - 1) * 65536 / wide
+  down = (raw_load(from + 16) - 1) * 65536 / high
+  ours = ui_get(64)
+  first = max(0, -left)
+  last = min(wide, raw_load(ours + 8) - left)
+  if first < last {
+    for row in max(0, -top) to min(high, raw_load(ours + 16) - top) - 1 {
+      pc_row(cv_line_at(top + row) + (left + first) * 4, last - first, from, first * right + right / 2, row * down + down / 2, right, 0, 256)
+    }
+  }
+  ui_set(68, 1)
+}
+
+// A round piece from the middle of a picture, turned by some degrees.
+fn cv_disc(number: whole, x: real, y: real, radius: real, degrees: real) {
+  picture = pc_find(number)
+  size = cv_dots(radius)
+  if picture == 0 or size < 1.0 {
+    return
+  }
+  cx = cv_dots(x)
+  cy = cv_dots(y)
+  from = pc_fitting(picture, size * 2.0, size * 2.0)
+  side = to_real(min(raw_load(from + 8), raw_load(from + 16)))
+  // Stay a dot away from the edge, where there is nothing left to blend.
+  scale = (side / 2.0 - 1.0) / (size + 1.0) * 65536.0
+  right = rt_cos(degrees) * scale
+  down = -(rt_sin(degrees) * scale)
+  middle = to_real(raw_load(from + 8) - 1) * 32768.0
+  center = to_real(raw_load(from + 16) - 1) * 32768.0
+  ours = ui_get(64)
+  for line in max(0, cv_floor(cy - size)) to min(raw_load(ours + 16) - 1, cv_floor(cy + size)) {
+    up = to_real(line) + 0.5 - cy
+    reach = size * size - up * up
+    if reach <= 0.0 {
+      skip
+    }
+    set reach = sqrt(reach)
+    first = max(0, cv_floor(cx - reach))
+    last = min(raw_load(ours + 8) - 1, cv_floor(cx + reach))
+    if first > last {
+      skip
+    }
+    across = to_real(first) + 0.5 - cx
+    u = raw_trunc(middle + across * right - up * down)
+    v = raw_trunc(center + across * down + up * right)
+    go = raw_trunc(right * 256.0)
+    sink = raw_trunc(down * 256.0)
+    p = cv_line_at(line)
+    // Soften the first and last dot.
+    start = max(0.0, min(1.0, to_real(first + 1) - (cx - reach)))
+    pc_row(p + first * 4, 1, from, u, v, 0, 0, raw_trunc(start * 256.0))
+    if last > first {
+      n = last - first
+      if n > 1 {
+        pc_disc_row(p + first * 4 + 4, n - 1, from, u * 256 + go, v * 256 + sink, go, sink)
+      }
+      end = max(0.0, min(1.0, cx + reach - to_real(last)))
+      pc_row(p + last * 4, 1, from, u + n * go / 256, v + n * sink / 256, 0, 0, raw_trunc(end * 256.0))
+    }
+  }
+  ui_set(68, 1)
+}
+
+// Like pc_row, but counting 256 times finer, for long rows at an angle.
+fn pc_disc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole) {
+  dots = raw_load(from)
+  step = raw_load(from + 8) * 4
+  at = p
+  stop_at = p + count * 4
+  across = u
+  along = v
+  while at < stop_at {
+    q = dots + raw_shr(along, 24) * step + raw_shr(across, 24) * 4
+    a = raw_and(raw_shr(across, 16), 255)
+    b = raw_and(raw_shr(along, 16), 255)
+    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
+    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
+    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
+    if dot >= 4278190080 {
+      raw_set_four(at, dot)
+    } else {
+      cv_dot(at, dot, cv_strength(dot))
+    }
+    set at = at + 4
+    set across = across + right
+    set along = along + down
+  }
+}

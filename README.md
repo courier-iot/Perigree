@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.9.0)**
+**What it does now (v0.10.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -22,7 +22,8 @@ mission {
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
 - Reads, saves and lists files
-- Draws shapes, glows and letters and follows touch in Android apps, for games and screens
+- Draws shapes, glows, letters and pictures and follows touch in Android apps
+- Makes sounds, plays the music on your phone, and shakes it
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
@@ -32,7 +33,9 @@ mission {
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
 - Run on ESP32 or the web
-- Draw on Linux or Windows, show pictures from files, or play sound
+- Draw or play sound on Linux or Windows
+- Go on to the next song while an app is out of sight for long, or show media buttons
+- Show letters like Japanese or emoji on the canvas
 - Use the network
 
 **The space terms**
@@ -93,7 +96,7 @@ source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and t
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
 which system they run on, and `arm.peri` adds what ARM chips lack. All are written in
 Perigee and compiled by our own compiler. So are `android.peri` and `canvas.peri`, which draw
-everything in an app.
+everything in an app, and `services.peri`, which reaches Android's sound and music.
 
 On 64-bit Linux and Windows, the tests run programs both ways and require identical results.
 
@@ -129,7 +132,7 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **v0.10.0** sound, and access to the music on a phone
+- **v0.11.0** music that keeps going in the background, with media buttons
 - **Later** ESP32, then a compiler written in Perigee
 
 ## Made with

@@ -508,6 +508,12 @@ fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
     rt_put(raw_addr("it isn't text"))
   } else if problem == -1001 {
     rt_put(raw_addr("its name isn't allowed"))
+  } else if problem == -1002 {
+    rt_put(raw_addr("it isn't a picture"))
+  } else if problem == -1003 {
+    rt_put(raw_addr("too many files are in use already"))
+  } else if problem == -1004 {
+    rt_put(raw_addr("it isn't in the app; build with --with and its folder"))
   } else {
     rt_put(raw_addr("the system gave error "))
     if problem < -100000 {

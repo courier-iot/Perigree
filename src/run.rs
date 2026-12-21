@@ -565,7 +565,7 @@ impl<'p> Machine<'p> {
             Ex::Dock(kind, args, pos) => {
                 let args = self.all(args)?;
                 match kind {
-                    Dock::Canvas(_) => unreachable!("checked before running"),
+                    Dock::Phone(..) => unreachable!("checked before running"),
                     Dock::DiceRoll => {
                         let [Value::Whole(low), Value::Whole(high)] = args[..] else { unreachable!() };
                         if low > high {

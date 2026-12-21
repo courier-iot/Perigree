@@ -14,8 +14,14 @@ const DOCKS: &[(&str, &str)] = &[
     ("dice", "roll"),
     (
         "canvas",
-        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color and see_through",
+        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture and disc",
     ),
+    ("sound", "play, tone, slide and noise"),
+    (
+        "music",
+        "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume and repeat",
+    ),
+    ("phone", "buzz, stay_awake and close"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -28,34 +34,79 @@ const FILES: &[(&str, Dock, usize, Type)] = &[
     ("list", Dock::FilesList, 1, Type::Text), // really a list of text
 ];
 
-/// What the canvas dock can do: name, what it takes, result.
-const CANVAS: &[(&str, &[Type], Type)] = {
+/// What the docks that only phones have can do: the function in canvas.peri
+/// or services.peri, dock, name, what it takes, result.
+pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
     use Type::*;
     &[
-        ("width", &[], Real),
-        ("height", &[], Real),
-        ("clear", &[Whole], Nothing),
-        ("box", &[Real, Real, Real, Real, Whole], Nothing),
-        ("round_box", &[Real, Real, Real, Real, Real, Whole], Nothing),
-        ("circle", &[Real, Real, Real, Whole], Nothing),
-        ("ring", &[Real, Real, Real, Real, Whole], Nothing),
-        ("line", &[Real, Real, Real, Real, Real, Whole], Nothing),
-        ("glow", &[Real, Real, Real, Whole], Nothing),
-        ("write", &[Text, Real, Real, Real, Whole], Nothing),
-        ("text_width", &[Text, Real], Real),
-        ("color", &[Whole, Whole, Whole], Whole),
-        ("see_through", &[Whole, Real], Whole),
+        ("cv_width", "canvas", "width", &[], Real),
+        ("cv_height", "canvas", "height", &[], Real),
+        ("cv_clear", "canvas", "clear", &[Whole], Nothing),
+        ("cv_box", "canvas", "box", &[Real, Real, Real, Real, Whole], Nothing),
+        ("cv_round_box", "canvas", "round_box", &[Real, Real, Real, Real, Real, Whole], Nothing),
+        ("cv_circle", "canvas", "circle", &[Real, Real, Real, Whole], Nothing),
+        ("cv_ring", "canvas", "ring", &[Real, Real, Real, Real, Whole], Nothing),
+        ("cv_line", "canvas", "line", &[Real, Real, Real, Real, Real, Whole], Nothing),
+        ("cv_glow", "canvas", "glow", &[Real, Real, Real, Whole], Nothing),
+        ("cv_write", "canvas", "write", &[Text, Real, Real, Real, Whole], Nothing),
+        ("cv_text_width", "canvas", "text_width", &[Text, Real], Real),
+        ("cv_color", "canvas", "color", &[Whole, Whole, Whole], Whole),
+        ("cv_see_through", "canvas", "see_through", &[Whole, Real], Whole),
+        ("cv_load", "canvas", "load", &[Text], Whole),
+        ("cv_picture", "canvas", "picture", &[Whole, Real, Real, Real, Real], Nothing),
+        ("cv_disc", "canvas", "disc", &[Whole, Real, Real, Real, Real], Nothing),
+        ("sd_play", "sound", "play", &[Text, Real], Nothing),
+        ("sd_tone", "sound", "tone", &[Real, Real, Real], Nothing),
+        ("sd_slide", "sound", "slide", &[Real, Real, Real, Real], Nothing),
+        ("sd_noise", "sound", "noise", &[Real, Real], Nothing),
+        ("mu_ask", "music", "ask", &[], Nothing),
+        ("mu_allowed", "music", "allowed", &[], Truth),
+        ("mu_songs", "music", "songs", &[], Whole), // really a list of whole
+        ("mu_title", "music", "title", &[Whole], Text),
+        ("mu_artist", "music", "artist", &[Whole], Text),
+        ("mu_album", "music", "album", &[Whole], Text),
+        ("mu_seconds", "music", "seconds", &[Whole], Real),
+        ("mu_cover", "music", "cover", &[Whole], Whole),
+        ("mu_play", "music", "play", &[Whole], Nothing),
+        ("mu_play_file", "music", "play_file", &[Text], Nothing),
+        ("mu_pause", "music", "pause", &[], Nothing),
+        ("mu_resume", "music", "resume", &[], Nothing),
+        ("mu_seek", "music", "seek", &[Real], Nothing),
+        ("mu_position", "music", "position", &[], Real),
+        ("mu_length", "music", "length", &[], Real),
+        ("mu_playing", "music", "playing", &[], Truth),
+        ("mu_volume", "music", "volume", &[Real], Nothing),
+        ("mu_repeat", "music", "repeat", &[Truth], Nothing),
+        ("ph_buzz", "phone", "buzz", &[Real], Nothing),
+        ("ph_stay_awake", "phone", "stay_awake", &[Truth], Nothing),
+        ("ph_close", "phone", "close", &[], Nothing),
     ]
 };
 
-/// The signals the canvas sends, and what they carry. canvas.peri has them in
+/// What a function for phones gives.
+pub fn phone_result(function: &str) -> Type {
+    match function {
+        "mu_songs" => Type::List(Box::new(Type::Whole)),
+        _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
+    }
+}
+
+/// Those that look for a file packed into the app.
+const NEEDS_FILE: &[&str] = &["cv_load", "sd_play", "mu_play_file"];
+
+/// The signals that docks send, and what they carry. canvas.peri has them in
 /// the same order.
-pub const CANVAS_SIGNALS: &[(&str, &[Type])] = &[
-    ("touched", &[Type::Real, Type::Real]),
-    ("moved", &[Type::Real, Type::Real]),
-    ("released", &[Type::Real, Type::Real]),
-    ("frame", &[Type::Real]),
-    ("sized", &[Type::Real, Type::Real]),
+pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
+    ("canvas", "touched", &[Type::Real, Type::Real]),
+    ("canvas", "moved", &[Type::Real, Type::Real]),
+    ("canvas", "released", &[Type::Real, Type::Real]),
+    ("canvas", "frame", &[Type::Real]),
+    ("canvas", "sized", &[Type::Real, Type::Real]),
+    ("music", "finished", &[]),
+    ("music", "allowed", &[Type::Truth]),
+    ("phone", "hidden", &[]),
+    ("phone", "shown", &[]),
+    ("phone", "back", &[]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -95,6 +146,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_faccessat", Type::Whole, 0, Type::Whole),
     ("sys_unlinkat", Type::Whole, 0, Type::Whole),
     ("sys_folder", Type::Whole, 0, Type::Whole),
+    ("sys_ppoll", Type::Whole, 0, Type::Whole),
     ("sys_pipe", Type::Whole, 0, Type::Whole),
     ("sys_chdir", Type::Whole, 0, Type::Whole),
     ("raw_four", Type::Whole, 1, Type::Whole),
@@ -111,11 +163,19 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("entry_ui_space", Type::Whole, 0, Type::Whole),
     ("entry_ui_output", Type::Whole, 0, Type::Whole),
     ("entry_ui_input", Type::Whole, 0, Type::Whole),
+    ("entry_ui_start", Type::Whole, 0, Type::Whole),
+    ("entry_ui_stop", Type::Whole, 0, Type::Whole),
+    ("entry_ui_pause", Type::Whole, 0, Type::Whole),
+    ("entry_ui_resume", Type::Whole, 0, Type::Whole),
 ];
 
 /// Functions in the system that windows.peri and android.peri use: 'win_' or
-/// 'ndk_' and the name, or 'ndkf_' if the result is a real of 4 bytes.
+/// 'ndk_' and the name, or 'ndkf_' if the result is a real of 4 bytes. The
+/// first value of 'raw_call' is the address of the function to call.
 const SYSTEM: &[&str] = &[
+    "raw_call", "ndk_AAssetManager_open", "ndk_AAsset_close", "ndk_AAsset_getBuffer",
+    "ndk_AAsset_getLength", "ndk_AKeyEvent_getAction", "ndk_AKeyEvent_getKeyCode",
+    "ndk_ANativeActivity_finish", "ndk_ANativeActivity_setWindowFlags",
     "ndk_AConfiguration_new", "ndk_AConfiguration_delete", "ndk_AConfiguration_fromAssetManager",
     "ndk_AConfiguration_getDensity", "ndk_AInputEvent_getType", "ndk_AInputQueue_attachLooper",
     "ndk_AInputQueue_detachLooper", "ndk_AInputQueue_finishEvent", "ndk_AInputQueue_getEvent",
@@ -530,8 +590,11 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let canvas = self.docks.iter().any(|d| d == "canvas");
-        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas })
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone"]
+            .into_iter()
+            .filter(|p| self.docks.iter().any(|d| d == p))
+            .collect();
+        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone })
     }
 
     fn routine(
@@ -829,7 +892,7 @@ impl Checker {
         Ok(St::Link(x, sig, Target::Handler(y, h), from.pos))
     }
 
-    /// Link one of the canvas's own signals to a body.
+    /// Link one of a dock's own signals to a body.
     #[allow(clippy::too_many_arguments)]
     fn link_dock(
         &self,
@@ -841,22 +904,30 @@ impl Checker {
         name: &str,
         to: Pos,
     ) -> Res<St> {
-        let found = CANVAS_SIGNALS.iter().position(|s| s.0 == signal && dock == "canvas");
+        let found = DOCK_SIGNALS.iter().position(|s| s.0 == dock && s.1 == signal);
         let Some(sig) = found else {
-            let known: Vec<&str> = CANVAS_SIGNALS.iter().map(|s| s.0).collect();
-            let hint = (dock == "canvas").then(|| format!("it sends: {}", known.join(", ")));
+            let known: Vec<&str> = DOCK_SIGNALS.iter().filter(|s| s.0 == dock).map(|s| s.1).collect();
+            let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
+        if !self.docks.iter().any(|d| d == "canvas") {
+            return err_hint(
+                pos,
+                format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
+                "add this at the top: dock canvas",
+            );
+        }
         let (y, id) = self.body_value(ctx, target)?;
         let h = self.handler(id, name, to)?;
         let takes = &self.bodies[id].handlers[h].1;
-        if takes != CANVAS_SIGNALS[sig].1 {
+        let sends = DOCK_SIGNALS[sig].2;
+        if takes != sends {
             let show = |ts: &[Type]| ts.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ");
             return err(
                 to,
                 format!(
-                    "these don't fit: 'canvas.{signal}' sends ({}) but 'on {name}' takes ({})",
-                    show(CANVAS_SIGNALS[sig].1),
+                    "these don't fit: '{dock}.{signal}' sends ({}) but 'on {name}' takes ({})",
+                    show(sends),
                     show(takes)
                 ),
             );
@@ -1232,10 +1303,10 @@ impl Checker {
                 let args = self.args(ctx, pos, "dice.roll", &[Type::Whole, Type::Whole], args)?;
                 Ok((Ex::Dock(Dock::DiceRoll, args, pos), Type::Whole))
             }
-            ("canvas", _) if CANVAS.iter().any(|c| c.0 == name) => {
-                let (name, takes, ret) = CANVAS.iter().find(|c| c.0 == name).unwrap();
-                let args = self.args(ctx, pos, &format!("canvas.{name}"), takes, args)?;
-                Ok((Ex::Dock(Dock::Canvas(name), args, pos), ret.clone()))
+            _ if PHONE.iter().any(|p| p.1 == dock && p.2 == name) => {
+                let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
+                let args = self.args(ctx, pos, &format!("{dock}.{name}"), takes, args)?;
+                Ok((Ex::Dock(Dock::Phone(function, NEEDS_FILE.contains(function)), args, pos), phone_result(function)))
             }
             ("files", _) if FILES.iter().any(|f| f.0 == name) => {
                 let (_, kind, count, ret) = FILES.iter().find(|f| f.0 == name).unwrap();

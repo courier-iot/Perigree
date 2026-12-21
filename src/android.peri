@@ -19,7 +19,8 @@
 //   23 and 24 width and height, 25 where a drag began, 26 scroll at that time,
 //   27 dragging, 28 looper, 29 and 30 output pipe, 31 and 32 input pipe,
 //   33 room for reading, 34 to 49 colors, 50 touch queue, 52 on: short-lived,
-//   60 screen density, 61 the program has reported a problem; canvas.peri has more
+//   60 screen density, 61 the program has reported a problem; canvas.peri and
+//   services.peri have more
 
 // ---- the program's side ----
 
@@ -81,6 +82,10 @@ fn ui_background() -> whole {
 
 fn ui_create(activity: whole) {
   calls = raw_load(activity)
+  raw_store(calls, entry_ui_start())
+  raw_store(calls + 8, entry_ui_resume())
+  raw_store(calls + 24, entry_ui_pause())
+  raw_store(calls + 32, entry_ui_stop())
   raw_store(calls + 40, entry_ui_destroy())
   raw_store(calls + 56, entry_ui_window())
   raw_store(calls + 64, entry_ui_redraw())
@@ -92,6 +97,10 @@ fn ui_create(activity: whole) {
   if ui_get(5) != 0 {
     return
   }
+  ui_set(82, raw_load(activity + 8))
+  ui_set(83, activity)
+  ui_set(84, raw_load(activity + 24))
+  ui_set(115, raw_four(activity + 48))
 
   // Files the program saves go in the app's own folder.
   raw_syscall(sys_chdir(), raw_load(activity + 32), 0, 0, 0, 0, 0)
@@ -184,6 +193,33 @@ fn ui_destroy(activity: whole) {
   raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
 }
 
+// The app came into sight.
+fn ui_start(activity: whole) {
+  ui_set(88, 0)
+  if ui_get(62) != 0 {
+    ui_message(8, 0, 0)
+  }
+}
+
+fn ui_stop(activity: whole) {
+  ui_set(88, 1)
+  if ui_get(62) != 0 {
+    ui_message(7, 0, 0)
+  }
+}
+
+fn ui_pause(activity: whole) {
+  ui_set(92, 1)
+}
+
+// Questions from Android itself pause the app, so any answer is in now.
+fn ui_resume(activity: whole) {
+  if ui_get(92) != 0 and ui_get(62) != 0 {
+    ui_message(9, 0, 0)
+  }
+  ui_set(92, 0)
+}
+
 fn ui_window(activity: whole, window: whole) {
   ui_set(0, window)
   ndk_ANativeWindow_setBuffersGeometry(window, 0, 0, 1)
@@ -232,6 +268,12 @@ fn ui_input(file: whole, events: whole, data: whole) -> whole {
       y = ndkf_AMotionEvent_getY(e, finger)
       ui_touch(raw_and(action, 255), x, y)
       set ours = 1
+    } else if ui_get(93) != 0 and ui_low(ndk_AKeyEvent_getKeyCode(e)) == 4 {
+      // The back button, which otherwise closes the app.
+      if ui_low(ndk_AKeyEvent_getAction(e)) == 1 {
+        ui_message(10, 0, 0)
+      }
+      set ours = 1
     }
     ndk_AInputQueue_finishEvent(ui_get(50), e, ours)
   }
@@ -265,6 +307,9 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
         ui_set(63, 1)
       } else {
         ui_set(62, 1)
+        if ui_get(88) != 0 {
+          ui_message(7, 0, 0)
+        }
       }
     }
   }
@@ -528,6 +573,12 @@ fn ui_room_for_rows() -> whole {
 fn ui_paint() {
   buffer = raw_global(16694)
   if ui_get(0) == 0 {
+    return
+  }
+  if ui_get(62) != 0 and ui_get(63) == 0 and ui_get(64) != 0 and ui_get(16) < 0 {
+    // The program may be halfway through its picture, so ask for a whole one.
+    ui_tell_size()
+    ui_message(11, 0, 0)
     return
   }
   if ui_low(ndk_ANativeWindow_lock(ui_get(0), buffer, 0)) != 0 {

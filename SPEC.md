@@ -1,4 +1,4 @@
-# Perigee language reference, v0.9.0
+# Perigee language reference, v0.10.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -157,6 +157,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
 | `canvas` | see The canvas |
+| `sound`, `music`, `phone` | see Sound, music and the phone |
 
 | Files action | What it does |
 |---|---|
@@ -195,6 +196,14 @@ and down is larger. Later drawings cover earlier ones, and stay until something 
 | `canvas.write(text, x, y, size, color)` | one row of letters from its top left corner |
 | `canvas.text_width(text, size)` | how wide those letters are, as `real` |
 
+Pictures are PNG, JPEG or WebP files from the folder given to `--with` when building:
+
+| Canvas action | What it does |
+|---|---|
+| `canvas.load(name)` | gives a picture, as a `whole`; loading it again costs nothing |
+| `canvas.picture(picture, x, y, width, height)` | draws it, from its top left corner |
+| `canvas.disc(picture, x, y, radius, degrees)` | draws a round piece from its middle, turned |
+
 The canvas also sends signals, which are linked like a body's:
 
 | Signal | When |
@@ -225,6 +234,47 @@ mission {
 A drawing appears once every waiting signal has been handled, so half-finished ones are never
 seen. The program keeps running while a living body is linked to the canvas. Link `frame` only
 when something moves by itself, because it keeps the phone busy.
+
+## Sound, music and the phone
+
+These docks only work in Android apps for now. Loudness goes from 0.0 to 1.0. Names are of
+files from the folder given to `--with`; using one that isn't there stops the program.
+
+| Action | What it does |
+|---|---|
+| `sound.tone(pitch, seconds, loudness)` | a note that fades away; 440.0 is an A |
+| `sound.slide(from, to, seconds, loudness)` | the same, but the pitch moves |
+| `sound.noise(seconds, loudness)` | a hiss, for crashes and wind |
+| `sound.play(name, loudness)` | a short sound file |
+| `music.ask()` | asks to see the phone's music; the answer comes as `music.allowed` |
+| `music.allowed()` | whether that is allowed, as `truth` |
+| `music.songs()` | every song by title, as `list of whole`; empty if not allowed |
+| `music.title(song)`, `artist`, `album` | `text`, empty if unknown; first use `songs()` |
+| `music.seconds(song)` | how long it is, as `real` |
+| `music.cover(song)` | its picture for the canvas, or 0; only the last 16 are kept |
+| `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on |
+| `music.pause()`, `music.resume()` | `resume` starts over if it had ended |
+| `music.seek(seconds)` | moves to that place |
+| `music.position()`, `music.length()` | in seconds, as `real` |
+| `music.playing()` | `truth` |
+| `music.volume(loudness)`, `music.repeat(truth)` | also for what is played later |
+| `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
+| `phone.stay_awake(truth)` | keeps the screen on while the app is open |
+| `phone.close()` | closes the app |
+
+Tones last at most 5 seconds. The first use of a sound can take a moment.
+
+Programs that also use the canvas can link these signals:
+
+| Signal | When |
+|---|---|
+| `music.allowed(yes: truth)` | after `music.ask()` |
+| `music.finished()` | the music ended, or could not be played |
+| `phone.hidden()`, `phone.shown()` | the app went out of sight, or came back |
+| `phone.back()` | the back button; without a link it closes the app |
+
+No frames are sent while the app is out of sight. Music plays on, but Android may stop the
+program itself after a while, so the next song may not start until the app is back.
 
 ## Built-in functions
 
@@ -276,6 +326,7 @@ The `files` dock works in the app's private folder.
 | `--id com.example.game` | the id phones know it by; never change it later | made from the file's name |
 | `--version 1.2.3` | its version; phones refuse an older one as an update | `1.0.0` |
 | `--icon picture.png` | its picture: a square PNG, 48 to 1024 dots wide; phones may cut off the edges | a planet |
+| `--with folder` | pictures and sounds to pack in, also from folders inside it | nothing |
 | `--key my.key` | the file with your signing key | `.perigee/android.key` in your home folder |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed
@@ -297,7 +348,7 @@ Builds are sealed unless you ask for an open one:
 
 ```
 {
-  "perigee": "0.9.0",
+  "perigee": "0.10.0",
   "file": "file.peri",
   "ok": false,
   "problems": [

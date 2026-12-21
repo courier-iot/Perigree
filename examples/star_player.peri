@@ -1,0 +1,391 @@
+// A music player for phones: your songs, a spinning disc and a bar to move
+// through the song. Build it with: perigee build --for android
+dock canvas, dice, music, phone
+
+shape Song {
+  id: whole
+  title: text
+  artist: text
+  seconds: real
+}
+
+body Player {
+  songs = [] of Song
+  allowed = false
+  asked = false
+  // The song that is on, or -1.
+  current = -1
+  open = false
+  shuffle = false
+  turn = 0.0
+  // How far the list was moved, how fast it still moves, and the finger on it.
+  scroll = 0.0
+  speed = 0.0
+  down = false
+  start_x = 0.0
+  start_y = 0.0
+  last_y = 0.0
+  dragged = false
+  seeking = false
+  aim = 0.0
+
+  on begin() {
+    if music.allowed() {
+      send self.answer(true)
+    }
+  }
+
+  on answer(yes: truth) {
+    set allowed = yes
+    set songs = [] of Song
+    if yes {
+      for id in music.songs() {
+        add Song {
+          id = id,
+          title = music.title(id),
+          artist = music.artist(id),
+          seconds = music.seconds(id),
+        } to songs
+      }
+    }
+  }
+
+  on begin_song(n: whole) {
+    if n >= 0 and n < length(songs) {
+      set current = n
+      music.play(songs[n].id)
+    }
+  }
+
+  on step(by: whole) {
+    count = length(songs)
+    if count == 0 {
+      return
+    }
+    if shuffle and by > 0 and count > 1 {
+      send self.begin_song((current + dice.roll(1, count - 1)) mod count)
+    } else {
+      send self.begin_song((current + by + count) mod count)
+    }
+  }
+
+  on finished() {
+    send self.step(1)
+  }
+
+  on back() {
+    if open {
+      set open = false
+    } else {
+      phone.close()
+    }
+  }
+
+  on touched(x: real, y: real) {
+    set down = true
+    set dragged = false
+    set speed = 0.0
+    set start_x = x
+    set start_y = y
+    set last_y = y
+    if open and abs(y - bar_y()) < 26.0 {
+      set seeking = true
+      set aim = along_bar(x)
+    }
+  }
+
+  on moved(x: real, y: real) {
+    if seeking {
+      set aim = along_bar(x)
+      return
+    }
+    if abs(y - start_y) > 8.0 or abs(x - start_x) > 8.0 {
+      set dragged = true
+    }
+    if not open and dragged {
+      set scroll = scroll - (y - last_y)
+      set speed = (last_y - y) * 60.0
+    }
+    set last_y = y
+  }
+
+  on released(x: real, y: real) {
+    set down = false
+    if seeking {
+      set seeking = false
+      music.seek(aim * music.length())
+    } else if dragged {
+      if open and y - start_y > 80.0 {
+        set open = false
+      }
+    } else {
+      set speed = 0.0
+      send self.tapped(x, y)
+    }
+  }
+
+  on tapped(x: real, y: real) {
+    middle = canvas.width() / 2.0
+    if open {
+      if abs(y - buttons_y()) < 44.0 {
+        if abs(x - middle) < 44.0 {
+          send self.toggle()
+        } else if abs(x - middle) < 130.0 {
+          if x < middle {
+            send self.step(-1)
+          } else {
+            send self.step(1)
+          }
+        } else if x > middle {
+          set shuffle = not shuffle
+        }
+      } else if y < 60.0 {
+        set open = false
+      }
+    } else if not allowed {
+      set asked = true
+      music.ask()
+    } else if current >= 0 and y > canvas.height() - 72.0 {
+      if x > canvas.width() - 72.0 {
+        send self.toggle()
+      } else {
+        set open = true
+      }
+    } else if y > 76.0 {
+      send self.begin_song(round((y - 76.0 + scroll) / 58.0 - 0.5))
+    }
+  }
+
+  on toggle() {
+    if music.playing() {
+      music.pause()
+    } else {
+      music.resume()
+    }
+  }
+
+  on frame(seconds: real) {
+    if music.playing() {
+      set turn = (turn + seconds * 40.0) mod 360.0
+    }
+    if not down {
+      set scroll = scroll + speed * seconds
+      set speed = speed * max(0.0, 1.0 - seconds * 3.0)
+    }
+    most = to_real(length(songs)) * 58.0 + 160.0 - canvas.height()
+    set scroll = max(0.0, min(max(0.0, most), scroll))
+    canvas.clear(canvas.color(8, 10, 24))
+    if open and current >= 0 {
+      send self.draw_player()
+    } else {
+      send self.draw_list()
+    }
+  }
+
+  on draw_list() {
+    wide = canvas.width()
+    white = canvas.color(235, 240, 255)
+    cyan = canvas.color(90, 209, 255)
+    gray = canvas.color(140, 154, 200)
+    canvas.glow(wide * 0.9, 40.0, 240.0, canvas.color(48, 30, 100))
+    if not allowed {
+      center("Star Player", canvas.height() * 0.36, 34.0, white)
+      center("Tap to let it see the music", canvas.height() * 0.36 + 60.0, 16.0, cyan)
+      center("on this phone.", canvas.height() * 0.36 + 82.0, 16.0, cyan)
+      if asked {
+        center("If Android doesn't ask, allow it in", canvas.height() * 0.36 + 130.0, 13.0, gray)
+        center("Settings, Apps, Star Player.", canvas.height() * 0.36 + 150.0, 13.0, gray)
+      }
+      return
+    }
+    if length(songs) == 0 {
+      center("There are no songs on this phone.", canvas.height() * 0.4, 16.0, gray)
+    }
+
+    first = max(0, to_whole(scroll / 58.0) - 1)
+    last = min(length(songs), first + to_whole(canvas.height() / 58.0) + 3) - 1
+    for n in first to last {
+      song = songs[n]
+      y = 76.0 + to_real(n) * 58.0 - scroll
+      ink = white
+      if n == current {
+        set ink = cyan
+        canvas.round_box(8.0, y + 2.0, wide - 16.0, 54.0, 14.0, canvas.see_through(canvas.color(60, 80, 160), 0.35))
+      }
+      canvas.write(fitting(song.title, 17.0, wide - 100.0), 22.0, y + 5.0, 17.0, ink)
+      artist = song.artist
+      if artist == "" {
+        set artist = "Unknown artist"
+      }
+      canvas.write(fitting(artist, 13.0, wide - 100.0), 22.0, y + 31.0, 13.0, gray)
+      time = clock_text(song.seconds)
+      canvas.write(time, wide - 22.0 - canvas.text_width(time, 13.0), y + 18.0, 13.0, gray)
+    }
+
+    canvas.box(0.0, 0.0, wide, 72.0, canvas.see_through(canvas.color(12, 14, 34), 0.95))
+    canvas.write("Star Player", 22.0, 14.0, 26.0, white)
+    count = "{length(songs)} songs"
+    canvas.write(count, wide - 22.0 - canvas.text_width(count, 13.0), 28.0, 13.0, gray)
+
+    if current >= 0 {
+      top = canvas.height() - 72.0
+      canvas.box(0.0, top, wide, 72.0, canvas.color(20, 25, 54))
+      if music.length() > 0.0 {
+        canvas.box(0.0, top, wide * music.position() / music.length(), 2.0, cyan)
+      }
+      send self.draw_disc(40.0, top + 36.0, 26.0)
+      canvas.write(fitting(songs[current].title, 16.0, wide - 160.0), 80.0, top + 14.0, 16.0, white)
+      canvas.write(fitting(songs[current].artist, 12.0, wide - 160.0), 80.0, top + 40.0, 12.0, gray)
+      draw_button(wide - 36.0, top + 36.0, 0.55, music.playing(), white)
+    }
+  }
+
+  on draw_player() {
+    wide = canvas.width()
+    middle = wide / 2.0
+    song = songs[current]
+    white = canvas.color(235, 240, 255)
+    cyan = canvas.color(90, 209, 255)
+    gray = canvas.color(140, 154, 200)
+    size = min(wide * 0.4, canvas.height() * 0.24)
+    canvas.line(middle - 14.0, 22.0, middle, 34.0, 4.0, gray)
+    canvas.line(middle + 14.0, 22.0, middle, 34.0, 4.0, gray)
+    canvas.glow(middle, size + 76.0, size * 1.5, canvas.color(70, 40, 140))
+    send self.draw_disc(middle, size + 76.0, size)
+
+    under = size * 2.0 + 106.0
+    center(fitting(song.title, 22.0, wide - 40.0), under, 22.0, white)
+    center(fitting(song.artist, 15.0, wide - 40.0), under + 38.0, 15.0, gray)
+
+    full = music.length()
+    place = music.position()
+    if seeking {
+      set place = aim * full
+    }
+    part = 0.0
+    if full > 0.0 {
+      set part = min(1.0, place / full)
+    }
+    y = bar_y()
+    canvas.line(32.0, y, wide - 32.0, y, 5.0, canvas.color(40, 48, 90))
+    canvas.line(32.0, y, 32.0 + (wide - 64.0) * part, y, 5.0, cyan)
+    canvas.circle(32.0 + (wide - 64.0) * part, y, 9.0, white)
+    canvas.write(clock_text(place), 28.0, y + 14.0, 13.0, gray)
+    time = clock_text(full)
+    canvas.write(time, wide - 28.0 - canvas.text_width(time, 13.0), y + 14.0, 13.0, gray)
+
+    row = buttons_y()
+    canvas.circle(middle, row, 36.0, canvas.color(34, 42, 86))
+    canvas.ring(middle, row, 36.0, 2.0, cyan)
+    draw_button(middle, row, 1.0, music.playing(), white)
+    draw_skip(middle - 88.0, row, -1.0, white)
+    draw_skip(middle + 88.0, row, 1.0, white)
+    ink = gray
+    if shuffle {
+      set ink = cyan
+    }
+    x = middle + min(156.0, wide / 2.0 - 26.0)
+    canvas.line(x - 11.0, row - 7.0, x + 11.0, row + 7.0, 3.0, ink)
+    canvas.line(x - 11.0, row + 7.0, x + 11.0, row - 7.0, 3.0, ink)
+    canvas.circle(x + 11.0, row - 7.0, 3.5, ink)
+    canvas.circle(x + 11.0, row + 7.0, 3.5, ink)
+  }
+
+  on draw_disc(x: real, y: real, size: real) {
+    cover = music.cover(songs[current].id)
+    if cover != 0 {
+      canvas.disc(cover, x, y, size, turn)
+    } else {
+      canvas.circle(x, y, size, canvas.color(22, 26, 58))
+      for i in 1 to 4 {
+        canvas.ring(x, y, size * (0.35 + to_real(i) * 0.14), 1.0, canvas.color(56, 66, 130))
+      }
+      for i in 0 to 2 {
+        angle = turn + to_real(i) * 120.0
+        far = size * 0.68
+        canvas.circle(x + cos(angle) * far, y + sin(angle) * far, size * 0.07, canvas.color(90, 209, 255))
+      }
+    }
+    canvas.ring(x, y, size, max(1.0, size / 60.0), canvas.see_through(canvas.color(90, 209, 255), 0.7))
+    canvas.circle(x, y, size * 0.16, canvas.color(8, 10, 24))
+    canvas.ring(x, y, size * 0.16, max(1.0, size / 70.0), canvas.color(90, 209, 255))
+  }
+}
+
+fn bar_y() -> real {
+  return canvas.height() - 176.0
+}
+
+fn buttons_y() -> real {
+  return canvas.height() - 82.0
+}
+
+// How far along the bar a finger is, from 0 to 1.
+fn along_bar(x: real) -> real {
+  return max(0.0, min(1.0, (x - 32.0) / (canvas.width() - 64.0)))
+}
+
+fn center(t: text, y: real, size: real, color: whole) {
+  canvas.write(t, (canvas.width() - canvas.text_width(t, size)) / 2.0, y, size, color)
+}
+
+// The text, or as much of it as fits.
+fn fitting(t: text, size: real, room: real) -> text {
+  if canvas.text_width(t, size) <= room {
+    return t
+  }
+  most = to_whole(room / canvas.text_width("a", size)) - 1
+  short = [] of text
+  for letter in letters(t) {
+    if length(short) < most {
+      add letter to short
+    }
+  }
+  add "…" to short
+  return join(short, "")
+}
+
+fn clock_text(seconds: real) -> text {
+  all = to_whole(seconds)
+  rest = all mod 60
+  if rest < 10 {
+    return "{all / 60}:0{rest}"
+  }
+  return "{all / 60}:{rest}"
+}
+
+// Two bars while music plays, and a triangle while it doesn't.
+fn draw_button(x: real, y: real, size: real, playing: truth, ink: whole) {
+  if playing {
+    canvas.round_box(x - 11.0 * size, y - 13.0 * size, 8.0 * size, 26.0 * size, 2.0 * size, ink)
+    canvas.round_box(x + 3.0 * size, y - 13.0 * size, 8.0 * size, 26.0 * size, 2.0 * size, ink)
+  } else {
+    draw_triangle(x - 7.0 * size, y, 20.0 * size, 12.0 * size, ink)
+  }
+}
+
+fn draw_skip(x: real, y: real, way: real, ink: whole) {
+  draw_triangle(x - 9.0 * way, y, 16.0 * way, 10.0, ink)
+  canvas.line(x + 10.0 * way, y - 9.0, x + 10.0 * way, y + 9.0, 3.5, ink)
+}
+
+// A triangle that points sideways, from its flat side at x.
+fn draw_triangle(x: real, y: real, long: real, half: real, ink: whole) {
+  for i in 0 to 12 {
+    part = to_real(i) / 12.0
+    canvas.line(x, y - half * part, x + long, y, 2.5, ink)
+    canvas.line(x, y + half * part, x + long, y, 2.5, ink)
+  }
+}
+
+mission {
+  player = launch Player
+  link canvas.frame -> player.frame
+  link canvas.touched -> player.touched
+  link canvas.moved -> player.moved
+  link canvas.released -> player.released
+  link music.allowed -> player.answer
+  link music.finished -> player.finished
+  link phone.back -> player.back
+  send player.begin()
+}

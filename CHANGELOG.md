@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.10.0
+
+**Added**
+- The `sound` dock: tones, slides, noise and sound files
+- The `music` dock: the songs on a phone, their covers, and playing them
+- The `phone` dock: shaking, staying awake, the back button, and going out of sight
+- Pictures on the canvas, also round and turning, and `--with` to pack files into an app
+- `examples/star_player.peri`, a music player
+
+**Removed**
+- Nothing
+
+**Changed**
+- Star Catch has sounds, shows lives as ships and remembers the best score
+- Apps draw nothing while out of sight, and never show a half-finished picture on return
+
 ## v0.9.0
 
 **Added**

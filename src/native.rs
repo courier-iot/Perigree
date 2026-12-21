@@ -13,7 +13,7 @@
 //!   compiled along with the program.
 
 use crate::ast::BinOp;
-use crate::check::{check_runtime, CANVAS_SIGNALS};
+use crate::check::{check_runtime, phone_result, DOCK_SIGNALS};
 use crate::core::*;
 use crate::error::{err_hint, err, location, Error, Pos, Res};
 use crate::inline::improve;
@@ -61,8 +61,8 @@ impl System {
 /// Globals, the output and input buffers, then more globals for Android's
 /// screen; see runtime.peri and android.peri.
 const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 128 * 8;
-/// The first global that holds links from the canvas; see canvas.peri.
-const CANVAS_LINKS: usize = 16640 + 69;
+/// The first global that holds links from docks; see services.peri.
+const DOCK_LINKS: usize = 16640 + 96;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -118,7 +118,7 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
         g.body_helpers(b);
     }
     if system == System::Android {
-        for (n, (_, params)) in CANVAS_SIGNALS.iter().enumerate() {
+        for (n, (_, _, params)) in DOCK_SIGNALS.iter().enumerate() {
             g.emitter(&format!("cv_emit{n}"), params, false);
         }
     }
@@ -128,7 +128,7 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
     let os = match system {
         System::Linux | System::LinuxArm => [linux, include_str!("terminal.peri")].join("\n"),
         System::Windows => include_str!("windows.peri").into(),
-        System::Android => [linux, include_str!("android.peri"), include_str!("canvas.peri")].join("\n"),
+        System::Android => [linux, include_str!("android.peri"), include_str!("canvas.peri"), include_str!("services.peri")].join("\n"),
     };
     let arm = if system.chip() == Chip::Arm64 { include_str!("arm.peri") } else { "" };
     let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
@@ -233,6 +233,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_unlinkat" => (263, 35),
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
+        "sys_ppoll" => (271, 73),
         "sys_fcntl" => (72, 25),
         // Not a call, but the flag that says to open only folders.
         "sys_folder" => (0x10000, 0x4000),
@@ -616,7 +617,7 @@ set i = i + 2
             self.a.android_entry(r.params.len(), function);
             l
         };
-        for name in ["destroy", "window", "redraw", "no_window", "queue", "no_queue", "space", "output", "input"] {
+        for name in ["destroy", "window", "redraw", "no_window", "queue", "no_queue", "space", "output", "input", "start", "stop", "pause", "resume"] {
             entry(&format!("ui_{name}"));
         }
         entry("ui_create")
@@ -907,11 +908,7 @@ set i = i + 2
                 Dock::KeyboardAsk => Type::Text,
                 Dock::ClockNow => Type::Whole,
                 Dock::DiceRoll => Type::Whole,
-                Dock::Canvas(name) => match *name {
-                    "width" | "height" | "text_width" => Type::Real,
-                    "color" | "see_through" => Type::Whole,
-                    _ => Type::Nothing,
-                },
+                Dock::Phone(name, _) => phone_result(name),
                 Dock::FilesExists => Type::Truth,
                 Dock::FilesRead => Type::Text,
                 Dock::FilesList => Type::List(Box::new(Type::Text)),
@@ -1312,7 +1309,8 @@ set i = i + 2
                 Dock::ScreenShow => self.print(&args[0], true),
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("os_now", 0),
-                Dock::Canvas(name) => self.call_looking(&format!("cv_{name}"), args),
+                Dock::Phone(name, true) => self.files(name, *d, args, *pos),
+                Dock::Phone(name, false) => self.call_looking(name, args),
                 Dock::DiceRoll => {
                     self.push_value(&args[0], rt);
                     self.push_value(&args[1], rt);
@@ -1611,6 +1609,12 @@ set i = i + 2
                 self.push_value(a, rt);
             }
             return self.a.call_android(import, args.len(), name.starts_with("ndkf_"));
+        }
+        if name == "raw_call" {
+            for a in args {
+                self.push_value(a, rt);
+            }
+            return self.a.call_address(args.len() - 1);
         }
         if name.starts_with("entry_") {
             let l = self.name(name);
@@ -2006,7 +2010,7 @@ set i = i + 2
             }
             St::LinkDock(signal, to, h, pos) => {
                 let id = self.push_body(to, *pos);
-                self.a.global_address((CANVAS_LINKS + signal) * 8);
+                self.a.global_address((DOCK_LINKS + signal) * 8);
                 self.a.push(VALUE);
                 let l = self.name(&format!("deliver {id} {h}"));
                 self.a.code_address(l);

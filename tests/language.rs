@@ -747,9 +747,50 @@ fn canvas_programs() {
     fails(&format!("dock screen\n{body}link screen.show -> b.t\n}}"), "the screen dock doesn't send");
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
-    let game = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/star_catch.peri");
-    assert_eq!(perigee(&["format", "--check", game], "").0, 0);
-    assert_eq!(perigee(&["check", game], "").0, 0);
+    for name in ["star_catch", "star_player"] {
+        let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(perigee(&["format", "--check", &file], "").0, 0);
+        assert_eq!(perigee(&["check", &file], "").0, 0);
+    }
+}
+
+#[test]
+fn phone_docks() {
+    let body = "body B {\non t(yes: truth) { }\non f() { }\n}\nmission {\nb = launch B\n";
+    fails(&format!("dock music\n{body}link music.finished -> b.f\n}}"), "also uses the canvas dock");
+    fails(&format!("dock canvas, music\n{body}link music.allowed -> b.f\n}}"), "'music.allowed' sends (truth)");
+    fails(&format!("dock canvas, phone\n{body}link phone.gone -> b.f\n}}"), "it sends: hidden, shown, back");
+    fails("dock sound\nmission { sound.beep() }", "it has: play, tone, slide and noise");
+    fails("dock sound\nmission { sound.tone(1, 2, 3) }", "must be real");
+    fails("mission { phone.close() }", "hasn't asked for the phone dock");
+    let ok = "dock canvas, music, phone, sound\nmission {\nfor s in music.songs() {\nt = \"{music.title(s)} {music.seconds(s) + 0.5}\"\nif music.playing() and length(t) > to_whole(\"1\") { music.repeat(true) }\n}\ncanvas.disc(canvas.load(\"a.png\"), 1.0, 1.0, 1.0, 1.0)\nsound.play(\"b.wav\", 1.0)\n}\n";
+    let p = temp(ok);
+    let path = p.to_str().unwrap();
+    assert_eq!(perigee(&["check", path], "").0, 0);
+    assert!(perigee(&["run", path], "").2.contains("only works in Android apps"));
+
+    // Files are packed in, except hidden ones, and permissions are asked for.
+    let folder = format!("{path}.pack");
+    std::fs::create_dir_all(format!("{folder}/deep")).unwrap();
+    std::fs::write(format!("{folder}/a.png"), "first file").unwrap();
+    std::fs::write(format!("{folder}/deep/é.wav"), "second file").unwrap();
+    std::fs::write(format!("{folder}/.hidden"), "third file").unwrap();
+    let (out, key) = (format!("{path}.apk"), format!("{path}.key"));
+    let build = |with: &str| perigee(&["build", "--for", "android", path, "-o", &out, "--key", &key, "--with", with], "");
+    let (code, _, errors) = build(&folder);
+    assert_eq!(code, 0, "{errors}");
+    let app = std::fs::read(&out).unwrap();
+    let has = |t: &str| app.windows(t.len()).any(|w| w == t.as_bytes());
+    assert!(has("assets/files/a.png") && has("first file") && has("assets/files/deep/é.wav") && has("second file"));
+    assert!(!has("third file"));
+    let wide: String = "READ_MEDIA_AUDIO".chars().flat_map(|c| [c, '\0']).collect();
+    assert!(has("android.permission.VIBRATE") || has(&"VIBRATE".chars().flat_map(|c| [c, '\0']).collect::<String>()));
+    assert!(has("READ_MEDIA_AUDIO") || has(&wide));
+    assert!(build("nowhere").2.contains("I can't read nowhere"));
+    std::fs::remove_dir_all(&folder).unwrap();
+    for f in [path, &out, &key] {
+        std::fs::remove_file(f).unwrap();
+    }
 }
 
 /// Android's own tools check apps on GitHub too; see build.yml.

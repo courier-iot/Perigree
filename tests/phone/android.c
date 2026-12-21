@@ -5,10 +5,11 @@
 #include <stdio.h>
 int W=1080,H=2400,STRIDE=1088,DENS=420; uint32_t*px; int locked,painted,smash;
 struct cb{int fd;int(*f)(int,int,void*);void*d;}; struct cb cbs[8]; int ncb;
-typedef struct{int action;float x,y;}ev; ev q[64]; int qn,qi; int (*qf)(int,int,void*);
+typedef struct{int action;float x,y;int key;}ev; ev q[64]; int qn,qi; int (*qf)(int,int,void*);
 // overwrite every register a real function may use, to catch code that relies on them
 #define SMASH() __asm__ volatile("mov x1,#-1\nmov x2,#-1\nmov x3,#-1\nmov x4,#-1\nmov x5,#-1\nmov x6,#-1\nmov x7,#-1\nmov x8,#-1\nmov x9,#-1\nmov x10,#-1\nmov x11,#-1\nmov x12,#-1\nmov x13,#-1\nmov x14,#-1\nmov x15,#-1\nmov x16,#-1\nmov x17,#-1\n":::"x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17")
 #define R(v) {long r_=(long)(v);SMASH();return r_;}
+extern int handled;
 #define HI(v) (0xdead00000000L|(uint32_t)(v)) // 4-byte results have junk above
 long AConfiguration_new(){R(malloc(64))}
 void AConfiguration_delete(void*p){free(p);SMASH();}
@@ -27,8 +28,11 @@ void AInputQueue_attachLooper(void*q_,void*l,int id,void*f,void*d){if(q_!=(void*
 void AInputQueue_detachLooper(void*q_){qf=0;SMASH();}
 long AInputQueue_getEvent(void*q_,ev**o){if(qi>=qn){qi=qn=0;R(HI(-1))}*o=(ev*)((uintptr_t)&q[qi++]|0xb400000000000000UL);R(HI(0))}
 long AInputQueue_preDispatchEvent(void*q_,void*e){R(HI(0))}
-void AInputQueue_finishEvent(void*q_,void*e,int h){if(h!=1)abort();SMASH();}
-long AInputEvent_getType(ev*e){R(HI(2))}
+void AInputQueue_finishEvent(void*q_,void*e,int h){ev*x=(ev*)((uintptr_t)e&0xffffffffffffffUL);if(h!=1&&!x->key)abort();handled=h;SMASH();}
+long AInputEvent_getType(ev*e){R(HI(e->key?1:2))}
+
+long AKeyEvent_getKeyCode(ev*e){R(HI(e->key))}
+long AKeyEvent_getAction(ev*e){R(HI(e->action))}
 long AMotionEvent_getAction(ev*e){R(HI(e->action))}
 float AMotionEvent_getX(ev*e,long i){float v=e->x;SMASH();return v;}
 float AMotionEvent_getY(ev*e,long i){float v=e->y;SMASH();return v;}

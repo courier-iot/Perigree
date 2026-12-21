@@ -17,6 +17,17 @@ pub struct App<'a> {
     pub version: (u32, u32, u32),
     /// A PNG picture.
     pub icon: &'a [u8],
+    /// What it must be allowed to do.
+    pub needs: &'a [Need],
+    /// Names and contents of files to pack in.
+    pub files: &'a [(String, Vec<u8>)],
+}
+
+/// Something an app may only do if its description says so.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Need {
+    Music,
+    Buzz,
 }
 
 pub const PLAIN_ICON: &[u8] = include_bytes!("icon.png");
@@ -47,6 +58,9 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
     zip.add("res/icon.png", app.icon, 4);
     zip.add("resources.arsc", &resources(), 4);
     zip.add("assets/font-license.txt", include_bytes!("../font/OFL.txt"), 4);
+    for (name, data) in app.files {
+        zip.add(&format!("assets/files/{name}"), data, 4);
+    }
     let start = zip.out.len();
     let end = Zip::ending(zip.count, zip.list.len(), start);
     let block = signature(&[&zip.out, &zip.list, &end], key);
@@ -100,7 +114,8 @@ impl Zip {
         let padding = (at + 30 + name.len()).wrapping_neg() % align;
         let mut about: Vec<u8> = vec![];
         // Version needed, flags, no compression, then the first moment zips know: 1 January 1980.
-        for n in [10u16, 0, 0, 0, 0x21] {
+        let letters = if name.is_ascii() { 0 } else { 0x800 }; // the name is UTF-8
+        for n in [10u16, letters, 0, 0, 0x21] {
             about.extend(n.to_le_bytes());
         }
         for n in [checksum(data), data.len() as u32, data.len() as u32] {
@@ -161,6 +176,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("versionCode", 0x0101021B),
     ("versionName", 0x0101021C),
     ("targetSdkVersion", 0x01010270),
+    ("maxSdkVersion", 0x01010271),
     ("extractNativeLibs", 0x010104EA),
 ];
 
@@ -262,6 +278,20 @@ fn manifest(app: &App) -> Vec<u8> {
     // Works from Android 7 on.
     x.open("uses-sdk", &[("minSdkVersion", Is::Number(24)), ("targetSdkVersion", Is::Number(34))]);
     x.close("uses-sdk");
+    let mut permission = |name: &str, until: Option<u32>| {
+        let name = format!("android.permission.{name}");
+        let mut about = vec![("name", Is::Text(&name))];
+        about.extend(until.map(|n| ("maxSdkVersion", Is::Number(n))));
+        x.open("uses-permission", &about);
+        x.close("uses-permission");
+    };
+    if app.needs.contains(&Need::Music) {
+        permission("READ_MEDIA_AUDIO", None);
+        permission("READ_EXTERNAL_STORAGE", Some(32));
+    }
+    if app.needs.contains(&Need::Buzz) {
+        permission("VIBRATE", None);
+    }
     x.open(
         "application",
         &[

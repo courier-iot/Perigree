@@ -56,10 +56,14 @@ jobs:
             -o probe.apk --key "$RUNNER_TEMP/test.key"
           target/${{ matrix.target }}/release/perigee build --for android examples/star_catch.peri \
             -o game.apk --key "$RUNNER_TEMP/test.key"
+          target/${{ matrix.target }}/release/perigee build --for android examples/star_player.peri \
+            --with src -o player.apk --key "$RUNNER_TEMP/test.key"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
           if [ -x "$tools/apksigner" ]; then
             "$tools/apksigner" verify --verbose probe.apk
             "$tools/apksigner" verify --verbose game.apk
+            "$tools/apksigner" verify --verbose player.apk
+            "$tools/aapt" dump badging player.apk
             "$tools/aapt" dump badging game.apk
           else
             echo "Android's tools aren't on this machine, so this check was skipped"

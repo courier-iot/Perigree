@@ -42,8 +42,9 @@ pub enum Dock {
     FilesRemove,
     FilesList,
     DiceRoll,
-    /// Something on the canvas, by name.
-    Canvas(&'static str),
+    /// Something only phones do: the function for it in canvas.peri or
+    /// services.peri. The truth says whether it can fail to find a file.
+    Phone(&'static str, bool),
 }
 
 impl Dock {
@@ -53,6 +54,7 @@ impl Dock {
             Dock::FilesRead => "read",
             Dock::FilesRemove => "removed",
             Dock::FilesList => "listed",
+            Dock::Phone(..) => "used",
             _ => "saved",
         }
     }
@@ -189,7 +191,7 @@ pub enum St {
     Stop,
     Skip,
     Link(Ex, usize, Target, Pos),
-    /// A signal from the canvas: which one, the body, and its 'on'.
+    /// A signal from a dock: which one, the body, and its 'on'.
     LinkDock(usize, Ex, usize, Pos),
     Send(Ex, usize, Vec<Ex>, Pos),
     Emit(usize, Vec<Ex>),
@@ -241,6 +243,8 @@ pub struct Program {
     pub mission: Routine,
     /// Whether it uses the canvas dock.
     pub canvas: bool,
+    /// The docks it uses that only phones have.
+    pub phone: Vec<&'static str>,
 }
 
 // ---- readable listing ----
@@ -351,7 +355,7 @@ impl Program {
                 *o += &format!("link {} {sig} {} {h}\n", self.ex(e), self.ex(t))
             }
             St::Link(e, sig, Target::Screen(k), _) => *o += &format!("link {} {sig} dock.{k:?}\n", self.ex(e)),
-            St::LinkDock(sig, to, h, _) => *o += &format!("link canvas {sig} {} {h}\n", self.ex(to)),
+            St::LinkDock(sig, to, h, _) => *o += &format!("link dock {sig} {} {h}\n", self.ex(to)),
             St::Send(e, h, args, _) => *o += &format!("send {} {h}{}\n", self.ex(e), self.all(args)),
             St::Emit(sig, args) => *o += &format!("emit {sig}{}\n", self.all(args)),
             St::Do(e) => *o += &format!("do {}\n", self.ex(e)),

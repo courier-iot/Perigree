@@ -1202,6 +1202,16 @@ impl Asm {
         }
     }
 
+    /// Call a function by its address, which is below its values on our stack.
+    pub fn call_address(&mut self, count: usize) {
+        assert!(!self.x64() && count <= 8);
+        for reg in (0..count as u32).rev() {
+            self.a64_pop(reg);
+        }
+        self.a64_pop(T1);
+        self.a64(0xD63F0000 | T1 << 5); // blr x16
+    }
+
     /// Let Android call one of our functions, which takes up to 4 values. This
     /// saves what Android's code expects to keep, and lends 256 KB of stack.
     pub fn android_entry(&mut self, count: usize, function: Label) {

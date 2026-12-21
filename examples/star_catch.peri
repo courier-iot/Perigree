@@ -1,6 +1,6 @@
 // A small game for phones: move the ship with a finger, catch the stars and
 // avoid the red rocks. Build it with: perigee build --for android
-dock canvas, dice
+dock canvas, dice, files, phone, sound
 
 shape Thing {
   x: real
@@ -17,13 +17,22 @@ body Game {
   best = 0
   lives = 3
   time = 0.0
+  shake = 0.0
   next_in = 0.5
+  notes = [523.3, 587.3, 659.3, 784.0, 880.0, 1046.5]
   things = [] of Thing
   dust = [] of Thing
 
   on begin() {
     set ship = canvas.width() / 2.0
     set aim = ship
+    phone.stay_awake(true)
+    if files.exists("best.txt") {
+      saved = files.read("best.txt")
+      if is_whole(saved) {
+        set best = to_whole(saved)
+      }
+    }
     for i in 1 to 60 {
       add Thing {
         x = random(0, 1000) / 1000.0,
@@ -46,6 +55,7 @@ body Game {
       set score = 0
       set time = 0.0
       set things = [] of Thing
+      sound.slide(300.0, 900.0, 0.35, 0.5)
     }
   }
 
@@ -75,15 +85,24 @@ body Game {
       if hit and lives > 0 {
         if thing.rock {
           set lives = lives - 1
+          set shake = 1.0
+          phone.buzz(0.12)
+          sound.noise(0.35, 0.7)
+          if lives == 0 {
+            sound.slide(500.0, 90.0, 0.9, 0.7)
+            files.save("best.txt", "{best}")
+          }
         } else {
           set score = score + 1
           set best = max(best, score)
+          sound.tone(notes[score mod length(notes)], 0.22, 0.45)
         }
       } else if moved.y < canvas.height() + 40.0 {
         add moved to kept
       }
     }
     set things = kept
+    set shake = max(0.0, shake - seconds * 3.0)
     for i in 0 to length(dust) - 1 {
       set dust[i].y = (dust[i].y + dust[i].speed * seconds) mod 1.0
     }
@@ -120,14 +139,15 @@ body Game {
     }
 
     canvas.glow(ship, floor + 22.0, 46.0, canvas.see_through(cyan, 0.8))
-    canvas.line(ship - 24.0, floor + 14.0, ship, floor - 16.0, 7.0, cyan)
-    canvas.line(ship + 24.0, floor + 14.0, ship, floor - 16.0, 7.0, cyan)
-    canvas.circle(ship, floor + 2.0, 6.0, white)
+    if shake > 0.0 {
+      canvas.glow(ship, floor, 90.0, canvas.see_through(red, shake * 0.7))
+    }
+    draw_ship(ship, floor, 1.0)
 
     canvas.write("{score}", 18.0, 10.0, 40.0, white)
     canvas.write("best {best}", 20.0, 60.0, 14.0, canvas.color(150, 164, 210))
     for i in 1 to lives {
-      canvas.circle(wide - 4.0 - to_real(i) * 24.0, 34.0, 7.0, red)
+      draw_ship(wide + 4.0 - to_real(i) * 32.0, 34.0, 0.45)
     }
     if lives == 0 {
       middle = canvas.height() / 2.0
@@ -138,6 +158,13 @@ body Game {
       canvas.write(hint, (wide - canvas.text_width(hint, 16.0)) / 2.0, middle + 4.0, 16.0, cyan)
     }
   }
+}
+
+fn draw_ship(x: real, y: real, size: real) {
+  cyan = canvas.color(90, 209, 255)
+  canvas.line(x - 24.0 * size, y + 14.0 * size, x, y - 16.0 * size, 7.0 * size, cyan)
+  canvas.line(x + 24.0 * size, y + 14.0 * size, x, y - 16.0 * size, 7.0 * size, cyan)
+  canvas.circle(x, y + 2.0 * size, 6.0 * size, canvas.color(235, 240, 255))
 }
 
 fn random(low: whole, high: whole) -> real {

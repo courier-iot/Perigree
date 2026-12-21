@@ -7,13 +7,14 @@
 //   62 the canvas is in use, 63 the program waits for its picture to show,
 //   64 the picture: its dots, width and height, 65 bytes it can hold,
 //   66 the size last told to the program (width, then 67 height),
-//   68 something was drawn, 69 to 73 links of touched, moved, released, frame
-//   and sized, 74 time of the last frame, 75 room for a message, 76 letters,
+//   68 something was drawn, 74 time of the last frame, 75 room for a message, 76 letters,
 //   77 Android said which space is ours, 78 and 79 the picture resting and its room,
 //   80 how bright a glow is at each distance
 //
 // Messages from Android's thread are three numbers: the kind, and two more.
-// 1 touched, 2 moved and 3 released, with a place; 5 the size; 6 it's showing.
+// 1 touched, 2 moved and 3 released, with a place; 5 the size; 6 it's showing;
+// 7 the app is out of sight, 8 back in sight, 9 back from a question, 10 the
+// back button, 11 please show the picture again. services.peri has the rest of the numbers.
 
 // ---- the program's side ----
 
@@ -32,22 +33,68 @@ fn cv_scale() -> real {
   return to_real(ui_get(60)) / 160.0
 }
 
+// Wait some milliseconds, or until a message comes if 'listen' is true. Says
+// whether one came.
+fn cv_wait(time: whole, listen: truth) -> truth {
+  p = ui_get(75) + 64
+  raw_store(p, ui_get(31) + 4294967296)
+  raw_store(p + 8, 0)
+  raw_store(p + 16, time * 1000000)
+  count = 0
+  if listen {
+    set count = 1
+  }
+  return raw_syscall(sys_ppoll(), p, count, p + 8, 0, 0, 0) > 0
+}
+
+// Handle the next message, and give its kind. Meanwhile, watch the music.
 fn cv_message() -> whole {
+  while mu_watched() and not cv_wait(200, true) {
+    if mu_check() {
+      return 0
+    }
+  }
   p = ui_get(75)
   os_get(ui_get(31), p, 24)
   kind = raw_load(p)
-  if kind == 5 {
-    cv_resize(raw_load(p + 8), raw_load(p + 16))
-  } else if kind < 5 {
+  if kind <= 3 {
     x = raw_bits(to_real(raw_load(p + 8)) / cv_scale())
     y = raw_bits(to_real(raw_load(p + 16)) / cv_scale())
     if kind == 1 {
-      cv_emit0(x, y, ui_get(69))
+      cv_emit0(x, y, ui_get(96))
     } else if kind == 2 {
-      cv_emit1(x, y, ui_get(70))
+      cv_emit1(x, y, ui_get(97))
     } else {
-      cv_emit2(x, y, ui_get(71))
+      cv_emit2(x, y, ui_get(98))
     }
+  } else if kind == 5 {
+    cv_resize(raw_load(p + 8), raw_load(p + 16))
+  } else if kind == 6 {
+    ui_set(87, raw_load(p + 8))
+  } else if kind == 7 {
+    if ui_get(94) == 0 {
+      ui_set(94, 1)
+      cv_emit7(ui_get(103))
+    }
+  } else if kind == 8 {
+    if ui_get(94) != 0 {
+      ui_set(94, 0)
+      ui_set(68, 1)
+      cv_emit8(ui_get(104))
+    }
+  } else if kind == 9 {
+    if ui_get(91) != 0 {
+      ui_set(91, 0)
+      answer = 0
+      if mu_allowed() {
+        set answer = 1
+      }
+      cv_emit6(answer, ui_get(102))
+    }
+  } else if kind == 10 {
+    cv_emit9(ui_get(105))
+  } else if kind == 11 {
+    ui_set(68, 1)
   }
   return kind
 }
@@ -83,11 +130,11 @@ fn cv_resize(wide: whole, high: whole) {
   ui_set(65, room)
   ui_set(64, picture)
   ui_set(68, 1)
-  cv_emit4(raw_bits(cv_width()), raw_bits(cv_height()), ui_get(73))
+  cv_emit4(raw_bits(cv_width()), raw_bits(cv_height()), ui_get(100))
 }
 
 fn cv_linked(n: whole) -> truth {
-  links = ui_get(69 + n)
+  links = ui_get(96 + n)
   if links == 0 {
     return false
   }
@@ -97,8 +144,12 @@ fn cv_linked(n: whole) -> truth {
 
 fn cv_present() {
   ui_set(68, 0)
+  number = ui_get(90) + 1
+  ui_set(90, number)
   os_tell(252)
-  while cv_message() != 6 { }
+  while ui_get(87) != number and ui_get(94) == 0 {
+    cv_message()
+  }
 }
 
 fn cv_nanoseconds() -> whole {
@@ -106,12 +157,28 @@ fn cv_nanoseconds() -> whole {
   return raw_load(raw_global(13)) * 1000000000 + raw_load(raw_global(14))
 }
 
-// Keep the program going for as long as something listens to the canvas.
+fn cv_any_linked() -> truth {
+  for n in 0 to 9 {
+    if cv_linked(n) {
+      return true
+    }
+  }
+  return false
+}
+
+// Keep the program going for as long as something listens to the canvas, the
+// music or the phone.
 fn cv_run() {
   while true {
     rt_deliver()
-    frames = cv_linked(3)
-    if ui_get(68) != 0 or frames {
+    mu_check()
+    ui_set(93, 0)
+    if cv_linked(9) {
+      ui_set(93, 1)
+    }
+    // Nothing is drawn while the app is out of sight.
+    frames = cv_linked(3) and ui_get(94) == 0
+    if frames or ui_get(68) != 0 and ui_get(94) == 0 {
       cv_present()
     }
     if frames {
@@ -119,9 +186,9 @@ fn cv_run() {
       passed = to_real(now - ui_get(74)) / 1000000000.0
       ui_set(74, now)
       // After a pause, carry on gently instead of jumping ahead.
-      cv_emit3(raw_bits(min(passed, 0.1)), ui_get(72))
+      cv_emit3(raw_bits(min(passed, 0.1)), ui_get(99))
     } else if raw_load(raw_load(raw_global(6))) == 0 {
-      if not (cv_linked(0) or cv_linked(1) or cv_linked(2) or cv_linked(4)) {
+      if not cv_any_linked() {
         return
       }
       cv_message()
@@ -573,6 +640,6 @@ fn ui_show_picture() {
   ndk_ANativeWindow_unlockAndPost(ui_get(0))
   if ui_get(63) != 0 {
     ui_set(63, 0)
-    ui_message(6, 0, 0)
+    ui_message(6, ui_get(90), 0)
   }
 }
