@@ -357,3 +357,12 @@ fn wn_packed(name: whole) -> whole {
   }
   return 0
 }
+
+// Reals in memory, counted in steps of 8 bytes.
+fn tu_r(p: whole, i: whole) -> real {
+  return raw_real(raw_load(p + i * 8))
+}
+
+fn tu_w(p: whole, i: whole, v: real) {
+  raw_store(p + i * 8, raw_bits(v))
+}

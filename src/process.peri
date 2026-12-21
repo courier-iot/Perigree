@@ -202,3 +202,64 @@ fn os_find_tool(tool: whole, p: whole) -> truth {
   }
   return os_find_program(tool, p)
 }
+
+fn os_curl_stop(r: whole) {
+  os_close(raw_load(r + 72))
+  raw_syscall(sys_kill(), raw_load(r + 64), 9, 0, 0, 0, 0)
+  raw_syscall(sys_wait4(), raw_load(r + 64), 0, 0, 0, 0, 0)
+}
+
+fn os_size(file: whole) -> whole {
+  return raw_syscall(sys_lseek(), file, 0, 2, 0, 0, 0)
+}
+
+fn os_go_to(file: whole, at: whole) {
+  raw_syscall(sys_lseek(), file, at, 0, 0, 0, 0)
+}
+
+// The folder that the desktop has for music. It has another name in each language,
+// so look it up.
+fn os_music_folder() -> whole {
+  room = os_map(65536)
+  home = os_setting(raw_addr("HOME="))
+  if home == 0 {
+    os_unmap(room, 65536)
+    return rt_text(0, 0)
+  }
+  os_join_text(os_join(room, home), raw_addr("/.config/user-dirs.dirs"))
+  text_ = room + 8192
+  os_slurp(room, text_, 50000)
+  mark = raw_load(raw_global(3))
+  p = text_
+  found = false
+  while raw_byte(p) != 0 and not found {
+    if rt_same_bytes(p, raw_addr("XDG_MUSIC_DIR=\"") + 16, 15) {
+      set found = true
+      set p = p + 15
+      if rt_same_bytes(p, raw_addr("$HOME") + 16, 5) {
+        os_put_setting(home)
+        set p = p + 5
+      }
+      while raw_byte(p) != 0 and raw_byte(p) != 34 {
+        rt_put_byte(raw_byte(p))
+        set p = p + 1
+      }
+    } else {
+      set p = p + 1
+    }
+  }
+  if not found {
+    os_put_setting(home)
+    rt_put(raw_addr("/Music"))
+  }
+  os_unmap(room, 65536)
+  return rt_take(mark)
+}
+
+fn os_put_setting(p: whole) {
+  end = p
+  while raw_byte(end) != 0 {
+    set end = end + 1
+  }
+  rt_put_bytes(p, end - p)
+}

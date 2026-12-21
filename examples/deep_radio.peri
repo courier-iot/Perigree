@@ -1,5 +1,5 @@
 // Radio from space, with sound effects. The stations are SomaFM's; you can put any
-// address of an MP3 or AAC stream there. Only for phones.
+// address of an MP3 or AAC stream there.
 dock canvas, music, fx
 
 shape Station {

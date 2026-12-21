@@ -438,6 +438,9 @@ fn mu_permission() -> whole {
   return jv_text(raw_addr("android.permission.READ_EXTERNAL_STORAGE"))
 }
 
+// Android has one list of all songs, wherever they are.
+fn mu_folder(path: whole) { }
+
 fn mu_allowed() -> truth {
   jv_begin()
   // 0 means yes, but also that something went wrong, so rule that out.

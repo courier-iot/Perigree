@@ -81,6 +81,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("sd_noise", "sound", "noise", &[Real, Real], Nothing),
         ("mu_ask", "music", "ask", &[], Nothing),
         ("mu_allowed", "music", "allowed", &[], Truth),
+        ("mu_folder", "music", "folder", &[Text], Nothing),
         ("mu_songs", "music", "songs", &[], Whole), // really a list of whole
         ("mu_title", "music", "title", &[Whole], Text),
         ("mu_artist", "music", "artist", &[Whole], Text),
@@ -89,6 +90,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_cover", "music", "cover", &[Whole], Whole),
         ("mu_play", "music", "play", &[Whole], Nothing),
         ("mu_play_file", "music", "play_file", &[Text], Nothing),
+        ("mu_save_wav", "music", "save_wav", &[Text, Text], Whole),
         ("mu_radio", "music", "radio", &[Text], Nothing),
         ("mu_pause", "music", "pause", &[], Nothing),
         ("mu_resume", "music", "resume", &[], Nothing),
@@ -202,7 +204,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_open_file", "sd_play", "mu_play_file"];
@@ -265,6 +267,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_and", Type::Whole, 2, Type::Whole),
     ("raw_xor", Type::Whole, 2, Type::Whole),
     ("sys_fcntl", Type::Whole, 0, Type::Whole),
+    ("sys_lseek", Type::Whole, 0, Type::Whole),
     ("raw_shl", Type::Whole, 2, Type::Whole),
     ("raw_shr", Type::Whole, 2, Type::Whole),
     ("raw_bits", Type::Real, 1, Type::Whole),
@@ -371,7 +374,7 @@ const SYSTEM: &[&str] = &[
     "win_SetProcessDPIAware", "win_SetWindowPos", "win_Sleep",
     "win_timeBeginPeriod", "win_waveOutClose", "win_waveOutOpen",
     "win_waveOutPrepareHeader", "win_waveOutReset", "win_waveOutUnprepareHeader",
-    "win_waveOutWrite",
+    "win_waveOutWrite", "win_SetFilePointerEx", "win_SHGetFolderPathW",
 ];
 
 /// Marks an error caused only by an earlier one, which isn't worth reporting.

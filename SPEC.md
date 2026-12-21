@@ -321,7 +321,7 @@ and down is larger. Later drawings cover earlier ones, and stay until something 
 | `canvas.everywhere()` | draws everywhere again |
 | `canvas.typing(truth)` | on a phone, shows or hides a keyboard that Perigree draws; does nothing on a computer |
 
-Pictures are PNG files, or on phones also JPEG and WebP, from the folder given to `--with` when building:
+Pictures are PNG or JPEG files, or on phones also WebP, from the folder given to `--with` when building:
 
 | Canvas action | What it does |
 |---|---|
@@ -381,7 +381,7 @@ when something moves by itself, because it keeps the phone busy.
 
 ## Sound, music and the phone
 
-`music` only works in Android apps for now. On a computer, `sound`, `phone.open()` and
+`music` and `fx` work on phones, Linux and Windows. On a computer, `sound`, `phone.open()` and
 `phone.close()`, `notify`, `pick` and `export` work, and the other actions of `phone` do nothing. Loudness goes from 0.0 to 1.0. Names are of
 files from the folder given to `--with`; using one that isn't there stops the program.
 
@@ -394,11 +394,13 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.ask()` | asks to see the phone's music; the answer comes as `music.allowed` |
 | `music.allowed()` | whether that is allowed, as `truth` |
 | `music.songs()` | every song by title, as `list of whole`; empty if not allowed |
+| `music.folder(path)` | where `songs()` looks on a computer, instead of the system's folder for music; nothing on phones |
 | `music.title(song)`, `artist`, `album` | `text`, empty if unknown; first use `songs()` |
 | `music.seconds(song)` | how long it is, as `real` |
 | `music.cover(song)` | its picture for the canvas, or 0; only the last 16 are kept |
 | `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on |
 | `music.radio(address)` | plays an MP3 or AAC stream from the web; the answer comes as `music.tuned` |
+| `music.save_wav(from, path)` | turns a song file into a WAV file, and gives its size; a problem if it isn't music |
 | `music.pause()`, `music.resume()` | `resume` starts over if it had ended; a radio goes on with what is live by then |
 | `music.seek(seconds)` | moves to that place |
 | `music.position()`, `music.length()` | in seconds, as `real` |
@@ -459,10 +461,15 @@ have them.
 Playlists (`.m3u`, `.pls`) aren't stations: get them with the web dock and give `music.radio` an address
 from inside. `examples/deep_radio.peri` is a whole radio.
 
+On computers, Perigree takes songs apart by itself: MP3, M4A with AAC, FLAC and WAV, and MP3 or AAC for radio.
+Of AAC files made to be very small (HE-AAC), the highest tones are missing, and Ogg, Opus and Apple Lossless
+don't work yet. `music.background` and `music.label` do nothing there, and `music.ask` always says yes. If there
+is no sound card, songs still run and end as if there were.
+
 ## Sound effects
 
-`dock fx` changes how the `music` dock sounds. It only works in Android apps. What you set stays for
-all songs after it. Phones without one of these effects leave it out.
+`dock fx` changes how the `music` dock sounds. What you set stays for all songs after it. Phones without one
+of these effects leave it out; computers have them all.
 
 | Fx action | What it does |
 |---|---|
@@ -542,7 +549,7 @@ sight, the camera stops, and it starts again by itself. The picture is upright w
 
 | Codes action | What it does |
 |---|---|
-| `codes.read(path)` | the text of a QR code in a PNG or, on phones, JPEG picture; a problem if there is none |
+| `codes.read(path)` | the text of a QR code in a PNG or JPEG picture; a problem if there is none |
 | `codes.rows(text)` | makes a QR code: a list of rows, with `#` for each dark part and a space for each light one |
 
 A code can hold up to 2331 bytes. Leave an edge of four light parts around it, or cameras won't find it.

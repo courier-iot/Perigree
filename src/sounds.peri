@@ -28,3 +28,20 @@ fn sd_draw(waves: whole, count: whole, kind: whole, from: real, until: real) {
     raw_set_byte(waves + i * 2 + 1, raw_and(raw_shr(n, 8), 255))
   }
 }
+
+fn sd_two(p: whole) -> whole {
+  n = raw_byte(p) + raw_byte(p + 1) * 256
+  if n >= 32768 {
+    return n - 65536
+  }
+  return n
+}
+
+fn sd_set_two(p: whole, n: whole) {
+  raw_set_byte(p, raw_and(n, 255))
+  raw_set_byte(p + 1, raw_and(raw_shr(n, 8), 255))
+}
+
+fn sd_four(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256 + raw_byte(p + 2) * 65536 + raw_byte(p + 3) * 16777216
+}

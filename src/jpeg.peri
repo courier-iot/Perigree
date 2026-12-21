@@ -1,0 +1,681 @@
+// Reading JPEG pictures, the ordinary kind and the kind that gets sharper while it
+// loads. Phones let Android do this.
+//
+// A picture is cut into squares of 8 by 8 dots, and each square into waves; large
+// numbers stand for the waves that can be seen. The colors are light, and how blue
+// and red it is, often with half as many dots.
+//
+// Our notes, in 8-byte steps: 0 the next byte, 1 the end, 2 bits waiting and 3 how
+// many, 4 a mark was found, 5 width, 6 height, 7 parts (1 or 3), 8 it gets sharper,
+// 9 squares until a fresh start, 10 empty squares to go, 11 largest across and 12
+// down, 13 something is wrong. At 256 about each part (128 bytes): 0 its number, 1
+// across, 2 down, 3 its table, 4 its squares, 5 squares in a row and 6 rows, 7 the last
+// first number, 8 and 9 its codes. At 1024 four tables of 64 numbers, at 4096 eight
+// tables of codes (2560 bytes), at 24576 room for a square, at 25600 the order.
+
+fn jp_decode(start: whole, size: whole) -> whole {
+  z = os_map(65536)
+  raw_store(z, start + 2)
+  raw_store(z + 8, start + size)
+  jp_order(z)
+  picture = -1002
+  if jp_parts(z) {
+    set picture = jp_picture(z)
+  }
+  for i in 0 to 2 {
+    a = z + 256 + i * 128
+    if raw_load(a + 32) != 0 {
+      os_unmap(raw_load(a + 32), raw_load(a + 40) * raw_load(a + 48) * 512)
+    }
+  }
+  os_unmap(z, 65536)
+  return picture
+}
+
+// Along the diagonals, to and fro.
+fn jp_order(z: whole) {
+  x = 0
+  y = 0
+  up = true
+  for i in 0 to 63 {
+    raw_store(z + 25600 + i * 8, y * 8 + x)
+    if up {
+      if x == 7 {
+        set y = y + 1
+        set up = false
+      } else if y == 0 {
+        set x = x + 1
+        set up = false
+      } else {
+        set x = x + 1
+        set y = y - 1
+      }
+    } else {
+      if y == 7 {
+        set x = x + 1
+        set up = true
+      } else if x == 0 {
+        set y = y + 1
+        set up = true
+      } else {
+        set x = x - 1
+        set y = y + 1
+      }
+    }
+  }
+  // Damage may point a little further.
+  for i in 64 to 127 {
+    raw_store(z + 25600 + i * 8, 63)
+  }
+}
+
+fn jp_two(p: whole) -> whole {
+  return raw_byte(p) * 256 + raw_byte(p + 1)
+}
+
+fn jp_parts(z: whole) -> truth {
+  end = raw_load(z + 8)
+  p = raw_load(z)
+  seen = false
+  while p + 4 <= end {
+    if raw_byte(p) != 255 {
+      set p = p + 1
+    } else {
+      kind = raw_byte(p + 1)
+      if kind == 255 {
+        set p = p + 1
+      } else if kind == 0 or kind == 1 or kind >= 208 and kind <= 216 {
+        set p = p + 2
+      } else if kind == 217 {
+        return seen
+      } else {
+        size = jp_two(p + 2)
+        next = p + 2 + size
+        if size < 2 or next > end {
+          return seen
+        }
+        set p = p + 4
+        if kind == 219 {
+          jp_tables(z, p, next)
+        } else if kind == 196 {
+          if not jp_codes(z, p, next) {
+            return seen
+          }
+        } else if kind == 221 {
+          raw_store(z + 72, jp_two(p))
+        } else if kind == 192 or kind == 193 or kind == 194 {
+          if raw_load(z + 56) != 0 or not jp_begin(z, p, next, kind == 194) {
+            return false
+          }
+        } else if kind == 218 {
+          if raw_load(z + 56) == 0 {
+            return false
+          }
+          if not jp_scan(z, p, next) {
+            return seen
+          }
+          set seen = true
+          set next = raw_load(z)
+        } else if kind >= 195 and kind <= 207 {
+          return false
+        }
+        set p = next
+      }
+    }
+  }
+  return seen
+}
+
+fn jp_tables(z: whole, start: whole, end: whole) {
+  p = start
+  while p + 65 <= end {
+    n = raw_and(raw_byte(p), 3)
+    wide = raw_byte(p) / 16
+    set p = p + 1
+    if wide > 0 and p + 128 > end {
+      return
+    }
+    for i in 0 to 63 {
+      v = raw_byte(p)
+      if wide > 0 {
+        set v = jp_two(p)
+        set p = p + 1
+      }
+      set p = p + 1
+      raw_store(z + 1024 + n * 512 + raw_load(z + 25600 + i * 8) * 8, v)
+    }
+  }
+}
+
+// For each length: the first code, how many there are, and where their values are.
+// Behind that the values.
+fn jp_codes(z: whole, start: whole, end: whole) -> truth {
+  p = start
+  while p + 17 <= end {
+    n = raw_and(raw_byte(p), 3) + raw_and(raw_byte(p) / 16, 1) * 4
+    t = z + 4096 + n * 2560
+    code = 0
+    at = 0
+    for i in 1 to 16 {
+      count = raw_byte(p + i)
+      raw_store(t + i * 24, code)
+      raw_store(t + i * 24 + 8, count)
+      raw_store(t + i * 24 + 16, at)
+      set code = (code + count) * 2
+      set at = at + count
+    }
+    if at > 256 or p + 17 + at > end {
+      return false
+    }
+    for i in 0 to at - 1 {
+      raw_store(t + 512 + i * 8, raw_byte(p + 17 + i))
+    }
+    set p = p + 17 + at
+  }
+  return true
+}
+
+fn jp_begin(z: whole, p: whole, end: whole, sharper: truth) -> truth {
+  high = jp_two(p + 1)
+  wide = jp_two(p + 3)
+  parts = raw_byte(p + 5)
+  if raw_byte(p) != 8 or wide < 2 or high < 2 or wide > 16384 or high > 16384 or wide * high > 100000000 {
+    return false
+  }
+  if parts != 1 and parts != 3 or p + 6 + parts * 3 > end {
+    return false
+  }
+  raw_store(z + 40, wide)
+  raw_store(z + 48, high)
+  raw_store(z + 64, 0)
+  if sharper {
+    raw_store(z + 64, 1)
+  }
+  most_x = 1
+  most_y = 1
+  for i in 0 to parts - 1 {
+    a = z + 256 + i * 128
+    q = p + 6 + i * 3
+    raw_store(a, raw_byte(q))
+    raw_store(a + 8, raw_byte(q + 1) / 16)
+    raw_store(a + 16, raw_byte(q + 1) mod 16)
+    raw_store(a + 24, raw_and(raw_byte(q + 2), 3))
+    if raw_load(a + 8) < 1 or raw_load(a + 8) > 4 or raw_load(a + 16) < 1 or raw_load(a + 16) > 4 {
+      return false
+    }
+    set most_x = max(most_x, raw_load(a + 8))
+    set most_y = max(most_y, raw_load(a + 16))
+  }
+  if parts == 1 {
+    set most_x = 1
+    set most_y = 1
+    raw_store(z + 264, 1)
+    raw_store(z + 272, 1)
+  }
+  raw_store(z + 88, most_x)
+  raw_store(z + 96, most_y)
+  for i in 0 to parts - 1 {
+    a = z + 256 + i * 128
+    raw_store(a + 40, (wide + most_x * 8 - 1) / (most_x * 8) * raw_load(a + 8))
+    raw_store(a + 48, (high + most_y * 8 - 1) / (most_y * 8) * raw_load(a + 16))
+    raw_store(a + 32, os_map(raw_load(a + 40) * raw_load(a + 48) * 512))
+  }
+  raw_store(z + 56, parts)
+  return true
+}
+
+// ---- bits ----
+
+fn jp_bits(z: whole, count: whole) -> whole {
+  while raw_load(z + 24) < count {
+    byte = 0
+    p = raw_load(z)
+    if raw_load(z + 32) == 0 and p < raw_load(z + 8) {
+      set byte = raw_byte(p)
+      if byte == 255 {
+        next = 217
+        if p + 1 < raw_load(z + 8) {
+          set next = raw_byte(p + 1)
+        }
+        if next == 0 {
+          raw_store(z, p + 2)
+        } else {
+          // Something else begins here. From now on, there are only zeros.
+          raw_store(z + 32, 1)
+          set byte = 0
+        }
+      } else {
+        raw_store(z, p + 1)
+      }
+    } else {
+      raw_store(z + 112, raw_load(z + 112) + 1)
+    }
+    raw_store(z + 16, raw_and(raw_load(z + 16), 16777215) * 256 + byte)
+    raw_store(z + 24, raw_load(z + 24) + 8)
+  }
+  left = raw_load(z + 24) - count
+  raw_store(z + 24, left)
+  return raw_and(raw_shr(raw_load(z + 16), left), raw_shl(1, count) - 1)
+}
+
+fn jp_code(z: whole, t: whole) -> whole {
+  code = 0
+  for i in 1 to 16 {
+    set code = code * 2 + jp_bits(z, 1)
+    first = raw_load(t + i * 24)
+    if code - first < raw_load(t + i * 24 + 8) and code >= first {
+      return raw_load(t + 512 + (raw_load(t + i * 24 + 16) + code - first) * 8)
+    }
+  }
+  raw_store(z + 104, 1)
+  return 0
+}
+
+// A number with this many bits; the lower half stands for those below zero.
+fn jp_number(z: whole, bits: whole) -> whole {
+  if bits == 0 {
+    return 0
+  }
+  n = jp_bits(z, bits)
+  if n < raw_shl(1, bits - 1) {
+    return n - raw_shl(1, bits) + 1
+  }
+  return n
+}
+
+// ---- squares ----
+
+fn jp_scan(z: whole, p: whole, next: whole) -> truth {
+  count = raw_byte(p)
+  if count < 1 or count > 3 or p + 4 + count * 2 > next {
+    return false
+  }
+  parts = raw_load(z + 56)
+  chosen = z + 200
+  for i in 0 to count - 1 {
+    found = 0
+    for k in 0 to parts - 1 {
+      a = z + 256 + k * 128
+      if raw_load(a) == raw_byte(p + 1 + i * 2) {
+        set found = a
+      }
+    }
+    if found == 0 {
+      return false
+    }
+    raw_store(chosen + i * 8, found)
+    n = raw_byte(p + 2 + i * 2)
+    raw_store(found + 64, z + 4096 + raw_and(n / 16, 3) * 2560)
+    raw_store(found + 72, z + 14336 + raw_and(n, 3) * 2560)
+  }
+  q = p + 1 + count * 2
+  first = raw_byte(q)
+  last = min(63, raw_byte(q + 1))
+  high = raw_byte(q + 2) / 16
+  low = raw_byte(q + 2) mod 16
+  if raw_load(z + 64) == 0 {
+    set first = 0
+    set last = 63
+    set high = 0
+    set low = 0
+  } else if low > 13 or first > last or first > 0 and count > 1 {
+    return false
+  }
+  raw_store(z, next)
+  jp_fresh(z)
+  a = raw_load(chosen)
+  across = (raw_load(z + 40) + raw_load(z + 88) * 8 - 1) / (raw_load(z + 88) * 8)
+  down = (raw_load(z + 48) + raw_load(z + 96) * 8 - 1) / (raw_load(z + 96) * 8)
+  if count == 1 {
+    // Only the squares that can be seen.
+    set across = ((raw_load(z + 40) * raw_load(a + 8) + raw_load(z + 88) - 1) / raw_load(z + 88) + 7) / 8
+    set down = ((raw_load(z + 48) * raw_load(a + 16) + raw_load(z + 96) - 1) / raw_load(z + 96) + 7) / 8
+  }
+  done = 0
+  every = raw_load(z + 72)
+  for y in 0 to down - 1 {
+    for x in 0 to across - 1 {
+      if every > 0 and done > 0 and done mod every == 0 {
+        jp_mark(z)
+      }
+      set done = done + 1
+      if raw_load(z + 112) < 64 {
+        if count == 1 {
+          jp_square(z, a, raw_load(a + 32) + (y * raw_load(a + 40) + x) * 512, first, last, high, low)
+        } else {
+          for i in 0 to count - 1 {
+            b = raw_load(chosen + i * 8)
+            for v in 0 to raw_load(b + 16) - 1 {
+              for h in 0 to raw_load(b + 8) - 1 {
+                jp_square(z, b, raw_load(b + 32) + ((y * raw_load(b + 16) + v) * raw_load(b + 40) + x * raw_load(b + 8) + h) * 512, first, last, high, low)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return true
+}
+
+fn jp_fresh(z: whole) {
+  raw_store(z + 16, 0)
+  raw_store(z + 24, 0)
+  raw_store(z + 32, 0)
+  raw_store(z + 80, 0)
+  raw_store(z + 112, 0)
+  for i in 0 to 2 {
+    raw_store(z + 256 + i * 128 + 56, 0)
+  }
+}
+
+// After some squares comes a mark, where everything begins anew.
+fn jp_mark(z: whole) {
+  p = raw_load(z)
+  end = raw_load(z + 8)
+  going = true
+  while going and p + 2 <= end {
+    kind = raw_byte(p + 1)
+    if raw_byte(p) == 255 and kind != 0 and kind != 255 {
+      set going = false
+      if kind >= 208 and kind <= 215 {
+        set p = p + 2
+      }
+    } else {
+      set p = p + 1
+    }
+  }
+  raw_store(z, p)
+  jp_fresh(z)
+}
+
+fn jp_square(z: whole, a: whole, s: whole, first: whole, last: whole, high: whole, low: whole) {
+  order = z + 25600
+  k = first
+  if first == 0 {
+    if high == 0 {
+      n = jp_number(z, min(16, jp_code(z, raw_load(a + 64))))
+      set n = n + raw_load(a + 56)
+      raw_store(a + 56, n)
+      raw_store(s, n * raw_shl(1, low))
+    } else if jp_bits(z, 1) == 1 {
+      raw_store(s, raw_load(s) + raw_shl(1, low))
+    }
+    set k = 1
+  }
+  if last == 0 {
+    return
+  }
+  t = raw_load(a + 72)
+  if high > 0 {
+    jp_refine(z, t, s, k, last, low)
+    return
+  }
+  if raw_load(z + 80) > 0 {
+    raw_store(z + 80, raw_load(z + 80) - 1)
+    return
+  }
+  while k <= last {
+    n = jp_code(z, t)
+    bits = n mod 16
+    zeros = n / 16
+    if bits == 0 {
+      if zeros == 15 {
+        set k = k + 16
+      } else {
+        // Nothing more here, and in some squares after this one.
+        if raw_load(z + 64) == 1 and zeros > 0 {
+          raw_store(z + 80, raw_shl(1, zeros) - 1 + jp_bits(z, zeros))
+        }
+        return
+      }
+    } else {
+      set k = k + zeros
+      raw_store(s + raw_load(order + min(k, 127) * 8) * 8, jp_number(z, bits) * raw_shl(1, low))
+      set k = k + 1
+    }
+  }
+}
+
+// One more bit for numbers that are there already, and new ones in between.
+fn jp_refine(z: whole, t: whole, s: whole, start: whole, last: whole, low: whole) {
+  order = z + 25600
+  one = raw_shl(1, low)
+  k = start
+  if raw_load(z + 80) == 0 {
+    going = true
+    while going and k <= last {
+      n = jp_code(z, t)
+      zeros = n / 16
+      new = 0
+      if n mod 16 != 0 {
+        set new = -one
+        if jp_bits(z, 1) == 1 {
+          set new = one
+        }
+      } else if zeros < 15 {
+        raw_store(z + 80, raw_shl(1, zeros))
+        if zeros > 0 {
+          raw_store(z + 80, raw_load(z + 80) + jp_bits(z, zeros))
+        }
+        set going = false
+      }
+      looking = going
+      while looking and k <= last {
+        q = s + raw_load(order + k * 8) * 8
+        if raw_load(q) != 0 {
+          jp_sharpen(z, q, one)
+        } else {
+          if zeros == 0 {
+            if new != 0 {
+              raw_store(q, new)
+            }
+            set looking = false
+          }
+          set zeros = zeros - 1
+        }
+        set k = k + 1
+      }
+    }
+  }
+  if raw_load(z + 80) > 0 {
+    while k <= last {
+      q = s + raw_load(order + k * 8) * 8
+      if raw_load(q) != 0 {
+        jp_sharpen(z, q, one)
+      }
+      set k = k + 1
+    }
+    raw_store(z + 80, raw_load(z + 80) - 1)
+  }
+}
+
+fn jp_sharpen(z: whole, q: whole, one: whole) {
+  if jp_bits(z, 1) == 1 {
+    n = raw_load(q)
+    if n > 0 {
+      raw_store(q, n + one)
+    } else {
+      raw_store(q, n - one)
+    }
+  }
+}
+
+// ---- from waves to dots ----
+
+// One row or column of eight, with the steps of Arai, Agui and Nakajima.
+fn jp_eight(p: whole, step: whole) {
+  a = tu_r(p, 0)
+  b = tu_r(p, step * 4)
+  c = tu_r(p, step * 2)
+  d = tu_r(p, step * 6)
+  t0 = a + b
+  t1 = a - b
+  t3 = c + d
+  t2 = (c - d) * 1.414213562373095 - t3
+  e0 = t0 + t3
+  e3 = t0 - t3
+  e1 = t1 + t2
+  e2 = t1 - t2
+  f = tu_r(p, step)
+  g = tu_r(p, step * 3)
+  h = tu_r(p, step * 5)
+  i = tu_r(p, step * 7)
+  z3 = h + g
+  z0 = h - g
+  z1 = f + i
+  z2 = f - i
+  o7 = z1 + z3
+  o1 = (z1 - z3) * 1.414213562373095
+  z5 = (z0 + z2) * 1.847759065022573
+  o0 = 1.082392200292394 * z2 - z5
+  o2 = -2.613125929752753 * z0 + z5
+  u6 = o2 - o7
+  u5 = o1 - u6
+  u4 = o0 + u5
+  tu_w(p, 0, e0 + o7)
+  tu_w(p, step * 7, e0 - o7)
+  tu_w(p, step, e1 + u6)
+  tu_w(p, step * 6, e1 - u6)
+  tu_w(p, step * 2, e2 + u5)
+  tu_w(p, step * 5, e2 - u5)
+  tu_w(p, step * 4, e3 + u4)
+  tu_w(p, step * 3, e3 - u4)
+}
+
+// Turn all squares of a part into dots, one byte each.
+fn jp_plane(z: whole, a: whole) -> whole {
+  across = raw_load(a + 40)
+  down = raw_load(a + 48)
+  out = os_map(across * down * 64)
+  table = z + 1024 + raw_load(a + 24) * 512
+  factors = z + 26624
+  for i in 0 to 63 {
+    x = 1.0
+    if i mod 8 > 0 {
+      set x = rt_cos(to_real(i mod 8) * 11.25) * 1.414213562373095
+    }
+    y = 1.0
+    if i >= 8 {
+      set y = rt_cos(to_real(i / 8) * 11.25) * 1.414213562373095
+    }
+    tu_w(factors, i, to_real(raw_load(table + i * 8)) * x * y / 8.0)
+  }
+  room = z + 24576
+  for by in 0 to down - 1 {
+    for bx in 0 to across - 1 {
+      s = raw_load(a + 32) + (by * across + bx) * 512
+      q = out + (by * across * 8 + bx) * 8
+      flat = true
+      for i in 0 to 63 {
+        n = raw_load(s + i * 8)
+        if n != 0 and i > 0 {
+          set flat = false
+        }
+        tu_w(room, i, to_real(max(-32768, min(32767, n))) * tu_r(factors, i))
+      }
+      if flat {
+        n = jp_byte(tu_r(room, 0))
+        for y in 0 to 7 {
+          for x in 0 to 7 {
+            raw_set_byte(q + y * across * 8 + x, n)
+          }
+        }
+      } else {
+        for i in 0 to 7 {
+          jp_eight(room + i * 8, 8)
+        }
+        for i in 0 to 7 {
+          jp_eight(room + i * 64, 1)
+        }
+        for y in 0 to 7 {
+          for x in 0 to 7 {
+            raw_set_byte(q + y * across * 8 + x, jp_byte(tu_r(room, y * 8 + x)))
+          }
+        }
+      }
+    }
+  }
+  return out
+}
+
+fn jp_byte(v: real) -> whole {
+  return raw_trunc(max(0.0, min(255.0, v + 128.0)) + 0.5)
+}
+
+fn jp_picture(z: whole) -> whole {
+  wide = raw_load(z + 40)
+  high = raw_load(z + 48)
+  parts = raw_load(z + 56)
+  planes = z + 28672
+  for i in 0 to parts - 1 {
+    raw_store(planes + i * 8, jp_plane(z, z + 256 + i * 128))
+  }
+  // Pictures much larger than a screen only take room.
+  shrink = 1
+  while wide / shrink > 4096 or high / shrink > 4096 {
+    set shrink = shrink * 2
+  }
+  across = wide / shrink
+  down = high / shrink
+  dots = rt_alloc(across * down * 4)
+  most_x = raw_load(z + 88)
+  most_y = raw_load(z + 96)
+  light = raw_load(planes)
+  light_row = raw_load(z + 296) * 8
+  if parts == 1 {
+    for y in 0 to down - 1 {
+      for x in 0 to across - 1 {
+        n = raw_byte(light + y * shrink * light_row + x * shrink)
+        raw_set_four(dots + (y * across + x) * 4, n * 65793 + 4278190080)
+      }
+    }
+  } else {
+    b = z + 384
+    c = z + 512
+    for y in 0 to down - 1 {
+      for x in 0 to across - 1 {
+        n = raw_byte(light + y * shrink * raw_load(z + 272) / most_y * light_row + x * shrink * raw_load(z + 264) / most_x) * 65536
+        u = jp_near(raw_load(planes + 8), b, x * shrink, y * shrink, most_x, most_y) - 32768
+        v = jp_near(raw_load(planes + 16), c, x * shrink, y * shrink, most_x, most_y) - 32768
+        red = max(0, min(255, (n + v * 359 + 32768) / 65536))
+        green = max(0, min(255, (n - u * 88 - v * 183 + 32768) / 65536))
+        blue = max(0, min(255, (n + u * 454 + 32768) / 65536))
+        raw_set_four(dots + (y * across + x) * 4, red + green * 256 + blue * 65536 + 4278190080)
+      }
+    }
+  }
+  for i in 0 to parts - 1 {
+    a = z + 256 + i * 128
+    os_unmap(raw_load(planes + i * 8), raw_load(a + 40) * raw_load(a + 48) * 64)
+  }
+  return pc_sizes(dots, across, down)
+}
+
+// A color between the dots around this place, times 256.
+fn jp_near(plane: whole, a: whole, x: whole, y: whole, most_x: whole, most_y: whole) -> whole {
+  row = raw_load(a + 40) * 8
+  if raw_load(a + 8) == most_x and raw_load(a + 16) == most_y {
+    return raw_byte(plane + y * row + x) * 256
+  }
+  // In sixteenths, from the middle of one dot to the middle of the next.
+  across_ = max(0, (x * 2 + 1) * raw_load(a + 8) * 8 / most_x - 8)
+  down_ = max(0, (y * 2 + 1) * raw_load(a + 16) * 8 / most_y - 8)
+  px = across_ / 16
+  py = down_ / 16
+  far_x = across_ mod 16
+  far_y = down_ mod 16
+  nx = min(row - 1, px + 1)
+  ny = min(raw_load(a + 48) * 8 - 1, py + 1)
+  top = raw_byte(plane + py * row + px) * (16 - far_x) + raw_byte(plane + py * row + nx) * far_x
+  low = raw_byte(plane + ny * row + px) * (16 - far_x) + raw_byte(plane + ny * row + nx) * far_x
+  return top * (16 - far_y) + low * far_y
+}
+
+// A PNG or JPEG picture in memory.
+fn pc_unpack(start: whole, size: whole) -> whole {
+  if size > 100 and raw_byte(start) == 255 and raw_byte(start + 1) == 216 {
+    return jp_decode(start, size)
+  }
+  return pn_decode(start, size)
+}

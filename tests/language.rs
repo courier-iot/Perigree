@@ -616,7 +616,8 @@ fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String,
         files.sort();
         let errors = String::from_utf8(o.stderr).unwrap();
         // Sealed builds say less about where, so compare only what went wrong.
-        let what = errors.lines().next().unwrap_or("").to_string();
+        // Wine, which tests the Windows version on Linux, may say that there is no sound card.
+        let what = errors.lines().find(|l| !l.starts_with("ALSA lib")).unwrap_or("").to_string();
         results.push((o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap(), what, files));
     }
     settle(|| std::fs::remove_dir_all(&base));
@@ -859,7 +860,9 @@ fn phone_docks() {
     let p = temp(ok);
     let path = p.to_str().unwrap();
     assert_eq!(perigree(&["check", path], "").0, 0);
-    assert!(perigree(&["run", path], "").2.contains("only works in Android apps"));
+    let q = temp("dock canvas, photos\nmission { photos.ask() }");
+    assert!(perigree(&["run", q.to_str().unwrap()], "").2.contains("only works in Android apps"));
+    std::fs::remove_file(q).unwrap();
 
     // Files are packed in, except hidden ones, and permissions are asked for.
     let folder = format!("{path}.pack");
@@ -1366,7 +1369,7 @@ fn camera_and_radio() {
     let (out, key) = (format!("{path}.apk"), format!("{path}.key"));
     let has = |dock: &str, steps: &str| {
         std::fs::write(path, format!("dock canvas, {dock}\nmission {{\n{steps}\n}}\n")).unwrap();
-        assert!(perigree(&["run", path], "").2.contains("only works in Android apps"));
+        assert!(dock.starts_with("music") || perigree(&["run", path], "").2.contains("only works in Android apps"));
         let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
         assert_eq!(code, 0, "{errors}");
         let app = std::fs::read(&out).unwrap();
@@ -1384,6 +1387,50 @@ fn camera_and_radio() {
     for f in [path, &out, &key] {
         std::fs::remove_file(f).unwrap();
     }
+}
+
+/// Songs, on computers. The sums are of what our own code makes of them, and must be the
+/// same on every system; they were compared with what FFmpeg makes of them.
+#[test]
+fn songs() {
+    let source = r##"dock screen, music, files, vault, fx
+mission {
+  music.folder("songs")
+  all = music.songs()
+  for s in all { screen.show("{music.title(s)}, {music.artist(s)}, {music.album(s)}, {round(music.seconds(s) * 10.0)}, {music.cover(s)}") }
+  for name in files.list("songs") {
+    size = music.save_wav("songs/{name}", "new.wav") else 0
+    screen.show("{name} {size}")
+    if size > 0 { screen.show(vault.hash_file("new.wav")) }
+  }
+  screen.show(music.save_wav("nothing.mp3", "new.wav") else 7)
+  files.remove("new.wav")
+  screen.show(fx.bands())
+  fx.room(2)
+  fx.speed(2.0)
+  music.play(all[1])
+  screen.show("{music.playing()} {round(music.length() * 10.0)}")
+  music.pause()
+  screen.show(music.playing())
+  music.resume()
+}
+"##;
+    let (code, out, errors) = with_files(source, &|folder| {
+        let songs = folder.join("songs");
+        std::fs::create_dir_all(songs.join("deep")).unwrap();
+        for (name, data) in [
+            ("a.mp3", &include_bytes!("songs/a.mp3")[..]),
+            ("b.m4a", include_bytes!("songs/b.m4a")),
+            ("c.flac", include_bytes!("songs/c.flac")),
+            ("d.wav", include_bytes!("songs/d.wav")),
+        ] {
+            std::fs::write(songs.join(name), data).unwrap();
+        }
+        std::fs::write(songs.join("broken.mp3"), "this isn't music".repeat(99)).unwrap();
+        std::fs::write(songs.join("deep/a.mp3"), include_bytes!("songs/a.mp3")).unwrap();
+    });
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, include_str!("songs/want.txt"));
 }
 
 /// The encryption gives the same as well known programs do, and refuses the rest.

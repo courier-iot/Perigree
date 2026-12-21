@@ -1,0 +1,3121 @@
+// Music files on computers: WAV, FLAC, MP3 and AAC, taken apart by our own code.
+// Phones use Android's own decoders for this.
+//
+// A tune, in 8-byte steps: 0 its kind (1 WAV, 2 FLAC, 3 MP3, 4 AAC in an MP4 file,
+// 5 AAC frames one after another), 1 the file in memory, 2 its size, 3 room to give
+// back, 4 samples a second, 5 sides, 6 the next byte to look at, 7 how far we are in
+// samples, 8 how many there are or 0 if unknown, 9 and 10 where the music begins and
+// ends, 11 what was taken apart last (reals, the sides taking turns), 12 how many
+// samples that is, 13 how many of those were used, 14 notes of the decoder, 15 how
+// many samples to leave out, 16 it is a radio, 17 on: the kind's own.
+//
+// The MP3 part follows minimp3 and the AAC tables come from JAADec, which their
+// writers gave to everyone (public domain).
+
+// 2 to the power of n / 4.
+fn tu_quarter(n: whole) -> real {
+  up = max(0, min(7999, n + 4000))
+  part = up mod 4
+  v = raw_real(raw_shl(max(1, min(2046, 23 + up / 4)), 52))
+  if part >= 2 {
+    set v = v * 1.4142135623730951
+  }
+  if raw_and(part, 1) == 1 {
+    return v * 1.189207115002721
+  }
+  return v
+}
+
+// ---- bits, the highest first ----
+//
+// A reader: 0 where the bytes are, 1 how many bits were read, 2 how many there are.
+// There must be 8 zero bytes after them.
+
+fn tu_bits(b: whole, count: whole) -> whole {
+  at = min(raw_load(b + 8), raw_load(b + 16))
+  raw_store(b + 8, at + count)
+  if count == 0 {
+    return 0
+  }
+  p = raw_load(b) + raw_shr(at, 3)
+  w = pn_big(p) * 256 + raw_byte(p + 4)
+  return raw_and(raw_shr(w, 40 - raw_and(at, 7) - count), raw_shl(1, count) - 1)
+}
+
+// Follow the bits through a tree, until there is a value.
+fn tu_code(b: whole, tree: whole) -> whole {
+  at = min(raw_load(b + 8), raw_load(b + 16))
+  p = raw_load(b) + raw_shr(at, 3)
+  w = pn_big(p) * 256 + raw_byte(p + 4)
+  shift = 39 - raw_and(at, 7)
+  n = tree
+  first = shift
+  while n >= 0 {
+    set n = raw_load(n + raw_and(raw_shr(w, shift), 1) * 8)
+    set shift = shift - 1
+  }
+  raw_store(b + 8, at + first - shift)
+  return -1 - n
+}
+
+fn tu_over(b: whole) -> truth {
+  return raw_load(b + 8) > raw_load(b + 16)
+}
+
+// ---- tables ----
+//
+// Made once, at ui slot 398: 0 the next free place, 1 where we are in a text, 2 on:
+// the trees for MP3 (32), 34 and 35 for groups of four, 36 on for AAC (12). At 1024
+// MP3's bands (8 times 23, 40 and 40), at 8192 its window, at 10240 the powers.
+
+fn tu_read(z: whole) -> whole {
+  p = raw_load(z + 8)
+  raw_store(z + 8, p + 2)
+  return (raw_byte(p) - 35) * 57 + raw_byte(p + 1) - 35
+}
+
+fn tu_grow(z: whole) -> whole {
+  if raw_byte(raw_load(z + 8)) != 97 {
+    return -1 - tu_read(z)
+  }
+  raw_store(z + 8, raw_load(z + 8) + 1)
+  node = raw_load(z)
+  raw_store(z, node + 16)
+  raw_store(node, tu_grow(z))
+  raw_store(node + 8, tu_grow(z))
+  return node
+}
+
+fn tu_tree(z: whole, i: whole, t: whole) {
+  raw_store(z + 8, t + 16)
+  raw_store(z + 16 + i * 8, tu_grow(z))
+}
+
+fn tu_list(z: whole, into: whole, count: whole, t: whole) {
+  raw_store(z + 8, t + 16)
+  for i in 0 to count - 1 {
+    raw_store(into + i * 8, tu_read(z))
+  }
+}
+
+fn tu_tables() -> whole {
+  if ui_get(398) != 0 {
+    return ui_get(398)
+  }
+  z = os_map(262144)
+  ui_set(398, z)
+  // Numbers to the power of 4 / 3, each from a guess at the root of the one before.
+  root = 1.0
+  tu_w(z + 10240, 0, 0.0)
+  for i in 1 to 8206 {
+    n = to_real(i)
+    for again in 1 to 4 {
+      set root = root - (root * root * root - n) / (3.0 * root * root)
+    }
+    tu_w(z + 10240, i, root * n)
+  }
+  raw_store(z, z + 81920)
+  tu_tree(z, 1, raw_addr("aaa#4#3#$##"))
+  tu_tree(z, 2, raw_addr("aaaaaa#E#C#Da#5#%#4a#3#$##"))
+  tu_tree(z, 3, raw_addr("aaaaaa#E#C#Da#5#%#$#4a#3##"))
+  tu_tree(z, 5, raw_addr("aaaaaaaa#V#U#F#6aa#T#Sa#&#Eaa#D#5a#C#%#4a#3#$##"))
+  tu_tree(z, 6, raw_addr("aaaaaaa#V#S#Ua#F#&a#T#6aa#E#C#Daa#5#%#3a#4a#$##"))
+  tu_tree(z, 7, raw_addr("aaaaaaaaaa$?$>a$/#Xa$=$.aa$<#H$;aa#8a$:$-a#(a#W#Vaaa$,#G$+a#7#'aaaa$*#Ua#F#Sa#T#6aa#&#E#Daa#5a#C#%#4a#3#$##"))
+  tu_tree(z, 8, raw_addr("aaaaaaaaaaa$?$/$>#Xaa$=$.$<aa#H$:$;aa#8a$-#Waa#(#V$,aaa#G$+#7aa$*#'a#U#Faaaa#T#6a#S#&#Ea#C#%a#D#5#4aa#3#$##"))
+  tu_tree(z, 9, raw_addr("aaaaaaaaa$?$>$=a#Xa$/$:aa$.$<a#H$;aa#8$-a#Wa#($*aaa$,#Ga#V#'a$+#7aaa#U#F#Ta#6a#S#&aaa#E#C#Da#5#%aa#4#3a#$##"))
+  tu_tree(z, 10, raw_addr("aaaaaaaaaaa%(%'a$Q%&aa$A$P%%aa$1$Oa$@%$aaa#Z$Naa$?$/#Ya%##Jaaaa$0$Z#*a#Ia$>$=aa$Ja#X$.$[aaa#:a$M$Laaa$<#H$;a#8a$-#Waa$K#9a#)a$:#(aaaaa$,#Ga#V$*a$+#7aa#'#Ua#F#Saa#T#6a#&#Eaaa#D#5a#C#%#4a#3#$##"))
+  tu_tree(z, 11, raw_addr("aaaaaaaaaa%(%'a$Q$Aaa$P%%a$1a%&$?aaa$O$@%$a#Z$Naaaa$>$/a$=#X%#a#Ja$0$Zaa#:a$[#*aa$M#Ya#)a$.$<aaaaa#H$:$;#Iaa$L$J$Kaa#9a#8$-aa#(a#W#Va$,#Gaaaaa$+#7a$*#'a#U#Fa#T#6aaa#S#&#E#5aa#Da#C#%#4aa#3#$##"))
+  tu_tree(z, 12, raw_addr("aaaaaaaaaa%(%'$Qa%&$Aaa$P%%a$1$@aa$O%$aa#Z$?%#aaa#J$Na$0$[aa#:a$Z#*a$M#Yaaaa$>$/a$.a$J$:a$L#Iaa#9a$K#)aa$=#Xa$<#Haaaa$;#8a$-#Waaa#($*$,a#G$+aa#V#7a#U#Faaaaa#'#S#&#Ta#6#Ea#D#5aaaa#C#%###4a#3#$"))
+  tu_tree(z, 13, raw_addr("aaaaaaaaaaaaaaaaaaa'.&G&W&V'>a'='<aa'-';a',':aaa&7'+a&Ea'9%Oa&F&Uaaaa&'&T'*a&6'8aa%P&&a&S&5aaaa'7%@a&Da')'(aa''a'6'&%0aa&%a&R&Caa&4$Y'5aaaa%?'4a&Q%Naa$I%/a&B&3aaa'3$9aa&$$X$)a'2a&P%>aaaa'1#Raa'%&A'/aaa%M'$&2aa&O%.'#aaaa%=$W&[a%La&1%[a'0#Baaaa#2a&#$Haa$8&@a&N$(aa#Qa&Z&Xa&Y#Aaaaa#1&Ma$G&?aa%-&La&0%<aaa$7%Za%K&>a$V&Kaaaaaa$'&/&Ja#P&Iaa%,a&=$Faa%J%X$&aaaa%+%*&,#@aa&H#0a%Y%;aaaa&<$6a&.$Ua&;&:aa#O&-aa$E%I&9aaaaa#?a%:&8a#/a$5%Waaa$T%H&+a$%a%9%Vaaa&*a$D%Ga$4a%8%)aa$3a%($Q#Naaa&)#>aa&(#.a$S%Uaaa%T$$a%F$Ca%S#Maaaaa%R#=aa%Q%7#-aaa$R%E$#aa%D%6a$B%'aaa%C#Laa%&$A%4aa#[a$P%%aa$1$Oa$@#Zaaa%B#<aa%A#,a%5$2aaa#Ja$N$0%3a#K%2aaaaaa%$%#$[a#:a$?$Zaaa#*$Ma#Y$>aa$/$La#I$=aa#;a%1#+aa$K#9a$J#)aaaaa#X$.$<a#H$:a$;#8aaa$-#Wa#($,aa#G#V$+aaaa#7a$*#'aa#U#F#Taa#6#Sa#&#Eaa#D#5a#C#%aa#4#3#$##"))
+  tu_tree(z, 15, raw_addr("aaaaaaaaaaaaa'>'=a'.'<a'-a&W';aaa&G',a&V':a&7a'+&Faaa&U'9a&''*aa&6&Ta&E'8aaaa%P&&a&S&5aa'7%@a&D'(aaa%O'6a%0&Raa&%&Ca'5a')'/aaaa&4$Yaa''%?a'4&Qaa$I'&a%/&Baaa&$&3aa%N&P'3aa$9'2a$)%>aaaaa$X'1a#Ra'%#2aa'0#Ba&A%Maaa'$&2a&#$Haa&O%.a'#$8aaaa&@%=a&[&Naa$W$(a&1%Laaa&Z%[a#Q&Yaa#Aa&X#1a&M$Gaaaaaa&?%-a&L&0a$7a%<%Zaaa%K&>a$V&Ka$'#Paaaa&J&H&Ia&/%,aa#@a&=#0a$F%Yaaaa%;&<a$6&.aa$Ua%J&8a&;$&aaa%X%+a$Ta#/&(a#Oa&:&-aaaaaa$E&9a%I%:aa#?&,a$5%Waaa&+%H$%aa%*%9a&*%Vaaa#Na$D&)a#>a#.%Gaaa$S%Ua$4%8aa%)%T$$aaaa%F$Ca%S#Maa%R#=aa%Q#-%7aaa$R%Ea$3%Daa$#a%(%Aa%6$Baaaaaa%C%'a$Q#La#<a%B#,aaa%5$2a%&$Aaa%4#[a$P%%aaa%3#Ka%2#;aaa$1%1a#+$Oaa$@%$a#Z$Naaaa%##Ja$0$[aa$?#:aa$Z#*$Maaa#Y$>a$/$Laa#I$Kaa$J#)$=aaaaa#9a#X$.a$<#Haa$;#8aa$:#($-aaa#W$,a#G#Va#7a$+$*aaa#U#Faa#'#S#Taa#6#&#Eaaaa#D#5a#C#%#4aa#3#$##"))
+  tu_tree(z, 16, raw_addr("aaaaaaaaaaa'='.a'<&Waa';&Ga':&7aa'9a&''8aa%P%@'7aaa'6%0a'5$Y'>aaaa'4$I'3a$9$)aa#2a'2aaaaaa'+a&F&U',a%Oa&&%Na'-a&V&6aa'*&Taa&E&5')aaa&Da&R&%aa'&&B&$aaa%M&O'$&S#Raaaa'1'/'0a#Baaaaa'(a&C&4aa''%?a&Q%/aaa&3&Pa%>'%a$X&Aaaaa&2&#a$H%.a'#a$8&@aa%=&[a&Na$W&1aaaaa%L%[#Aa$7a%<%Kaa&/a%,#0$(aaa&X#1a&M$Gaa&?%-a&L&0aaaaaaa%Z&>a$V&Kaa&=$F&Haaa%Y%;a%J&<aa$U%X&;aaaa&-%I&9a#/a%:%Ha#Qa&Z&Yaaaa$'&Ja#P#@aa&+a%*%9&Iaaa$6&.a$&%+a&:a#O$Eaaaaa#?&8a&,$5aa%W$T$%aaa%V$D&*a#N&)aaa#>a&(#.aa%G$Sa%U$4aaa%8%)$$aa%T%F%Saaaaaaaa$C%7#=aa$R%($3aaa%E%&%'#Maa%Ra%Q#-aa%D$#a%6$Baaa%C#Laa$Q%A%Baa#<a#,%5aa$2$Aa%4#[aaaaa$P%3#Kaa%%$1%2aa#;#+aa%1$O%$aaa#Za$@$Na%##Jaaa$0$?$Z$[aaaa#:a#*$Maa#Y$>a$/$Laa#I$Ka#9a$J#)aaa#Xa$=$.a$<#Ha#8a$;$:aaaaaa$-#Wa#($,aa#G#V$+aa#7a$*#'a#U#Faa#T#6aa#S#&#Eaa#D#5a#C#%aa#4#3#$##"))
+  tu_tree(z, 24, raw_addr("aaaaaaaa'='.a'<&Waa';&Ga':&7aa&'a'9'8a%P%@aaaa'7'6%0a'5$Yaa'4$Ia'3$9aaaa'2$)a'1#Raa#Ba'0#2aaa'/aa'-',a&V'+aaa&F&Ua'*&6aa&T&Ea')&&aaaa&S&5a&D'(aa%O&Ra&%&Caaa&4''a%?&Qaa%N'&a%/&B'>aaaaaaaaa&$&3a&P%>aaa&X#1&H$Xaaa'%&A%Ma'$&#aaa$Ha&2&Oa%.$8aa&@%=aa'#&Z&[aaaa&N$Wa$(&1aa%L%[a#Q&Yaaa#A&Ma$G&?aa%-&La&0%<aaaaa$7%Za%K&>aa$V&Ka$'&Jaaa#P&Ia&/%,aa#@&=a$F%Yaaaa%;%Ja&<$6aa&.$Uaa#0&8&;aaa$&%Xa%+&:aa#O&-a$E&9aaaaaa%I%:a#?&,aaa#/&(&+aa#.%Q%Raa$5a%W$Taa%H%*aa#-%A#,aaa$%%9aa&*%V#Naaa$D&)a#>%Ga$S$4aaaaa%U%8%)a%T$$aa%F$Ca%S#Maaa#=%7a$R%(aa%E$3a%D$#aaaaaa%6$Ba%C%'aa$Q#La%B#<aaa%5$2a%&$Aaa%4#[a$P%3aaaa#K%2a%%$1aa#;a%1#+a$O$@aaa$[a$Z#*#Zaa%$%##Jaaaa$N$0a$?#:aa$M#Ya$>$/aaa$L#Ia$K#9aaa$J#)$=a#X$.aaaaaaa$<#Ha$;a$:#(a#8a$-#Waa$,#Ga#V$+aaa#7a$*#'a#U#Fa#T#6aaaa#S#&#E#Da#5a#C#%aa#4#3a#$##"))
+  tu_tree(z, 34, raw_addr("aaaaaa#.#2a#0#1aa#*#(#,aa#)#&a#-#/aa#%#$a#'#+##"))
+  tu_tree(z, 35, raw_addr("aaaa#2#1a#0#/aa#.#-a#,#+aaa#*#)a#(#'aa#&#%a#$##"))
+  tu_tree(z, 36, raw_addr("a$&aa$%a$'$$aa$(a$#$)aaa#[$*a#Z$+aaa$,#Ya$-a#X$.aaa#W$/a#Va$0#Uaaa#T$1aa$2#Sa$3#Raaa$4#Qaa$6$5a$7$8aaa#P#Naa#O$9a#M#Laaa$:#Kaa$;#Ja$<#Iaaa$=a#H#Faa$?#Da#G#Eaaa$>#Caa$A$Ca#A#Baaaa$@#@a#=#>aa#?#;a$Ba#<#9aaaa#:a$D#8aa#6#&a#$#%aaa##a$L$Maa$N$Oa$P%&aaa$K$Ea$F$Gaa$H$Ia$J$Raaaaa$Y$Za$[%#aa%$%%a$X$Saaa$T$Ua$V$Waa%'#)a#+#,aaaa#-#(a$Q%)aa%(#'a#*#2aaa#3#5a#7#4aa#.#/a#1#0"))
+  tu_tree(z, 37, raw_addr("a$?aaaa%F#8a$>$Oaa$@$;a$C$/aaaaa%6#Ha$<$Kaa$3$Ba%V$:aaa#($+a%B$Naa#<$Da%J$0aaaa$S$Pa#4%Gaa#7%Ea#9$.aaaaa%R#Da%:$Raa$L$4a$2%2aaa%C$Ja#L#;aa#,$,a%7%5aaaa#G#$a$*$Taa%I%Wa#I%Zaaaa#)#3a%U%Aaa#5#'a#=%Kaaaa%9#Ea#K%3aa%[#-a%Q#+aaa##%Sa%;#Maa#C#%a%1%Y"))
+  tu_tree(z, 38, raw_addr("aaa$?a%Fa#8$@aaa$;$>a$/$Caa$Oa$3#Haa$K$Ba$N$<aaaaa#7%6a%B#(aa$:%Ja%G$0aaa#<$Pa$+#9aa$.#4a%V$Saaaa$D%Eaa$L%Ca#D$2aaa%:%Ua%K#Laa$,%Za#;#$aaaa#5%2a%Ra%7#Gaaa#,#=a#)#'aa$*%Ia%A$Jaaaa$T#Ia#3$Raa%5$4a%W%9aaa#Ea%3##aa#K#Ma%[#+aaa%;#Ca#-%Qaa%1#%a%S%Y"))
+  tu_tree(z, 39, raw_addr("a$?aaa%F$@a$O$Caaa%V$Daa$S$Pa%J$Taaa%G%Zaa%[%Ka%Wa&M$Aaaaa$E'$a&1a$H$Xaaa&-$Ua'($Gaa%*$Wa%&$Qaaaa&Q&2a%+&%aa&&a&.%Naa%O%'a')&#aaaa'%%La$I$Yaa'8&5a%H&Naaa%/a'4&6aa%X&Ra&''9aaa%.%,aa%P'5a','<aaa%0'=a'-&3aa&7a%(&Uaa&/a&V'*aa'&a'>':aa'.&Sa&Oa'6&W"))
+  tu_tree(z, 40, raw_addr("aaaa%[$Ta%W%Zaa%K%Fa%V$?aaa$D%Jaa%G$Sa$@$Paaa$C$Oaaa')&&a&2&#aa'('%a&1&Raaaa$Xa$U&%aa%+%La&.%Xaaa%O'$a&Q&-aa&N$Qa%*$Eaaaa$W%'a%H$Haa%N&Ma$Aa%&$Gaaaa&6'9a'-&'aa&3'*aa&5'8a',%/aaaa$Y'5a%,&Vaa%P'=a&/&Saaa'&&7aa'.':a%.'4aaa$I&Ua%(&Oaa'>%0a'<a'6&W"))
+  tu_tree(z, 41, raw_addr("a$Baaa$-$Wa$C$Aaaa$V$.a$,$Xaaaa#Q$Da%3$@aaa#P%4a$+$Yaa#R%2a$/$Uaaaa#<%Ha$?$Eaaa#;$Za%I$*aa#=%Ga$T$0aaaa#S%5a#O%1aaa#:%Fa#T%0aa%J%6a#>#Naaaa$>#'a&%&$aaa#&$Fa&#$)aa$[$1a#($Saaaa%E#9a#?#Uaa#%&&a%/%7aaa%K#)aa#M%[a%D#$aaa#*%La#@&'aa%Z#8aa%Y#+a&(##"))
+  tu_tree(z, 42, raw_addr("aaaa$B$Wa$A$Caa$-$Xa$.$Vaaa$,aa%2%4a#R#Paaa#Q$/a%3$Uaa$Y$@a$+$Daaaa%1#Sa#O%5aaa#=%Ia%G$0aa#;$Za$T$*aaaa%H#<a$?$Eaa%Ja#:#Taa%6%Fa%0#Naaaa#>%Kaa%E#9a#?$Saaa$)&%a#(#&aa$[&#a$1$>aaaa#)#%a%7#Maa#'&&a%[#Uaaa&$%/a$Fa#8#@aaa%D%Za%L&'aa#*#$aa&(#+a##%Y"))
+  tu_tree(z, 43, raw_addr("a$Baa$W$Caa$Xaa%4$Ya%3$Daaaa%I$Za%5%Haa$Ea%6%Jaa$[&%a%#&:aaaa%K%7a$F&$aaa&&%8a&;$Gaa&O&9a%$&'aaaa%M%La&<%9aa&P%%aa%N$Ha&N&(aaaa'+&)a',&=aa&Q%:a'-&Raaa&>&*a%Oa'*$Iaaa&S&?a'.&+aa&@'/aa'0&Ta&U'1"))
+  tu_tree(z, 44, raw_addr("aaa$Xa%4$Waa$Y$Ca%5a$B%3aaaa$D%Ia$Z%Jaa%6a%K&%aa$[&&a%7%Haaaa$E&'a%L&;aaa&:%8a%#&<aa%M&(a&=$Faaaa&)&$a%9&Paa&O%$aa%N&Qa&>&9aaaa&R$Ga&*'+aa',%:a&S'-aaa%%&?a%Oa&T'.aaa&N&+a$H'/aa'0&Uaa&@'*a$I'1"))
+  tu_tree(z, 45, raw_addr("a$Baa$W$Caa$Xaa%4$Ya%3$Daaaa%I%5a$Za%H$Eaaa%6%Ja$[&%aa%7%#aa&&%Ka$F&$aaaaa&:%8a%$%Laa&;&Oa&'a$G%9aaaa&9%%a%M%&aa'@&(a&<&Paaa'+$Ha'A%;aa%N%:a&)'Uaaaaa%'',aa&N&=a&Q'Baaa$I'Va%P&*aa%O$Ja(1&Raaaa%<&>a'?'*aa'-(2a'W'Caaa%('.a&S&?aa&,&+a%Q(Faaaaa&A'Ta'Da(3%=aaa$K(Ga'X&Taa([&-a'E%)aaaa'Y(4a&@'/aa%>%*a)#(Haaa%R&Ba&U'Faa(I$La'0)$aaaaa(0(5a&.&Vaa%?'Za'[&/aaa(E&Wa%S&Caaa'G'2a)&%Taa(J'1a)%(Kaaaaa(6&0a'3&Daa$M)'a&X(Zaaa(7&Ea'4(#aa$N(La'H($aaaa(8'5a)(&Yaa'J(Ma'6&Zaaaa'I(9a'K(%aa(&('a(;)*aaa(:(Na))(Oaa)+),aa(<(Pa(Q)-"))
+  tu_tree(z, 46, raw_addr("aaaa$X$Ya%4a%5$Waaa$C$Za%J%Iaa%6%Kaa%3$Da%7&&aaaaa$[&%a$B&'aa%L%Ha$E&(aaa%8&;aa%#&:a&<%Maaa&=&)a&P%9aa&Q&$a&O$Faaaaa%$%Na&>&Raa&*a&S',aa%O%:a&?'Aaaaa'-&9a'+$Gaa'@%%a'B'.aaa&+%;a&T'/aa%&%Pa'C&,aaaaa&@'Da&Aa'0&Uaaa'V&Na&V'Waa%Q'Ua%<$Haaaa'E'Xa&-(2aa%''1a'F'Yaaa'2(3a&B(4aa%=(1a%R'Zaaaaa&W'?a&.'*aa(Ga'3(Haa(6%(a(F'[aaaa$I'Ga(5%Saa&C'Ha(J$Jaaa(I%>a'4&Xaa(7&/a%))#aaaaa(#)$a(K&Daa)%(La)&%Taaa&Y'Ta(8(0aa([$Ka&0($aaaa)'%?a'Ia(%%*aaa(M)(a'5&Eaa&Z(9a'J))aaaa$L'6a(E(:aa(N(Oa$M(Paaa(&(;a(Z'Kaaa)*(<a('(Qaa),$Na)+)-"))
+  tu_tree(z, 47, raw_addr("aaaa$B$Xaa*L$Wa$C%4aaa$Y%5aa$Z%Ia%J%3aaa%6$Da%Ka&%$[aaa&&%7a&'%Laa%H$Ea&:&;aaaaaa%8&(a%#&<aa%M&=aa&)&Pa%9&Oaaaa&Q%Na%$&4aa%X*Aa*?*@aaa&R*Ba&$&*aa$F%Ca&>&Iaaaaa*C*>a*D%:aa',%Oa&S&?aaa'%*Fa'-'+aa*E':a%.%%aaaa&+*Ga'.*Haa'O*=a&T(+aaa%;&@a(@*Iaa'B'Aa%P&9aaaaaa*J(Ua'/&,aa&U'0a$Ga'C*Kaaaa)1%&a'@)[aa&A)Fa%Q'Daaa'1%<a'E'Vaa'W*7a&-&Vaaaaa&N'Xa&B'Faa'2%'a(3$Haaa(2'Ua'Y&.aa%='Za%R&Waaaa(4'Ga(5'[aa(H%(a'*(6aaa'3%Sa&C(1aa&/(Ga)8&Xaaaaaa)9%>a*<&Daa(Ja(I(#aa'4'Ha$R&1aaaa$I%Ua(K)7aa):)$a%@);aaa'I&Ya(8(7aa)M)%a%)&0aaaaa(F%Ta%+)#aa'5%Va&E&Faaa)O&2a(L)Naa)&)<a)''?aaaa(M%?a($)Paa&[(:a*)'Jaaa(%)Qa(9&Gaa(N)La%A&Zaaaaaa%*)>a$J)=aa'6)(a'7**aaa(['#a%B*,aa*+%,a(&&3aaaa)R'La)?'Kaa&H%Wa(;(Oaaa))*-a*.'Maa*('8a'T$Kaaaaa((('a)*)Saa(=)Ta)+'$aaa'9a()*/aa(P(Sa%-(<aaa(>)Aa)@(Raa(Q'Na)V)Baaaaa).*0a)U(0aa),(*a$L)-aaa(E)/a(?)Caa$O)Wa*1*2aaaa(T)Xa)6$Maa)D*3a*4)0aaa)K)Ya)E(Zaa)Za$P$Naa*5*'a$Q*6"))
+  for i in 17 to 31 {
+    if i != 24 {
+      raw_store(z + 16 + i * 8, raw_load(z + 16 + 16 * 8))
+    }
+  }
+  for i in 24 to 31 {
+    raw_store(z + 16 + i * 8, raw_load(z + 16 + 24 * 8))
+  }
+  tu_list(z, z + 1024, 184, raw_addr("#)#)#)#)#)#)#+#-#/#1#3#7#;#?#C#I#Q#W$&$.$$#Y###/#/#/#/#/#/#3#7#;#?#C#K#S#[$*$6$D#%#%#%#%#%###)#)#)#)#)#)#+#-#/#1#3#7#;#?#C#I#Q#W$&$.$$#Y###)#)#)#)#)#)#+#-#/#1#3#5#9#=#C#I#Q#Y$($0$6#G###)#)#)#)#)#)#+#-#/#1#3#7#;#?#C#I#Q#W$&$.$$#Y###'#'#'#'#'#'#)#)#+#+#-#/#3#7#;#?#E#M#U#Y$6%O###'#'#'#'#'#'#)#)#)#+#-#/#3#5#9#?#E#K#Q#Y#Y&8###'#'#'#'#'#'#)#)#+#-#/#3#7#;#A#I#Q#[$.$>$P#=##"))
+  tu_list(z, z + 2496, 320, raw_addr("#'#'#'#'#'#'#'#'#'#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#;#;#;#A#A#A#K#K#K#5#5#5###+#+#+#+#+#+#+#+#+#/#/#/#3#3#3#7#7#7#;#;#;#?#?#?#G#G#G#%#%#%#%#%#%#%#%#%#=#=#=###'#'#'#'#'#'#'#'#'#)#)#)#)#)#)#+#+#+#-#-#-#1#1#1#5#5#5#=#=#=#C#C#C#M#M#M#5#5#5###'#'#'#'#'#'#'#'#'#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#;#;#;#C#C#C#O#O#O#/#/#/###'#'#'#'#'#'#'#'#'#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#;#;#;#A#A#A#K#K#K#5#5#5###'#'#'#'#'#'#'#'#'#'#'#'#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#9#9#9#A#A#A#[#[#[###'#'#'#'#'#'#'#'#'#'#'#'#)#)#)#)#)#)#-#-#-#/#/#/#1#1#1#3#3#3#7#7#7#=#=#=$,$,$,###'#'#'#'#'#'#'#'#'#'#'#'#)#)#)#+#+#+#/#/#/#3#3#3#7#7#7#=#=#=#E#E#E#M#M#M#/#/#/##"))
+  tu_list(z, z + 5056, 320, raw_addr("#)#)#)#)#)#)#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#;#;#;#A#A#A#K#K#K#5#5#5#########/#/#/#'#'#'#+#+#+#/#/#/#3#3#3#7#7#7#;#;#;#?#?#?#G#G#G#%#%#%#%#%#%#%#%#%#=#=#=###)#)#)#)#)#)#)#)#)#)#)#)#+#+#+#-#-#-#1#1#1#5#5#5#=#=#=#C#C#C#M#M#M#5#5#5#########)#)#)#)#)#)#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#;#;#;#C#C#C#O#O#O#/#/#/#########)#)#)#)#)#)#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#;#;#;#A#A#A#K#K#K#5#5#5#########'#'#'#'#'#'#)#)#'#'#'#)#)#)#+#+#+#-#-#-#/#/#/#1#1#1#5#5#5#9#9#9#A#A#A#[#[#[#####'#'#'#'#'#'#)#)#'#'#'#)#)#)#)#)#)#-#-#-#/#/#/#1#1#1#3#3#3#7#7#7#=#=#=$,$,$,#####'#'#'#'#'#'#)#)#'#'#'#)#)#)#+#+#+#/#/#/#3#3#3#7#7#7#=#=#=#E#E#E#M#M#M#/#/#/####"))
+  raw_store(z + 8, raw_addr("?5$?5??4??8J?8T?<'?+X?Y0?X*@P%=F1A@.A+DJ343.XV9J?5$?5=?4;?8D?8X?;*?*S?YA?W3@II=?VAI'@XQIKT2GHV74?5$?5:?48?8>?8[?:.?)L?YH?V1@C5=9FAQ#@L&I+@2'BV36?5$?58?45?88?9$?95?(C?YF?U#@=%=3<AX$@>3HD51@KV-O?5$?56?41?81?9%?8??'8?Y<?SB@6R=-8B%*@/AH$60Z.V&I?5$?55?4-?8*?9%?7L?&,?Y*?QU@0M='>B*8?XOG=G0;(UW$?5#?53?4)?8#?9$?6[?$W?XJ?OZ@*N<ZNB.N?H$FW2/U<ULS?5#?52?4$?7T?8Z?64?#H?X+?MS@$W<U2B25?62F84/76UA,?5#?50?3X?7M?8W?5I>[8?W=?K??X0<P$B5(?#AERO.RSU4$?5#?5/?3S?7F?8Q?5'>Z(?VK?HU?RL<K'B7'>HQE4N.6#U%=?4[?5.?3N?7>?8J?4A>XQ?US?F&?M9<F<B86>4+DP4-RXTN>?4[?5-?3H?77?8B?4%>WA?TW?BZ?H1<B-B8U=W@D3=-7HT=,?4Z?5,?3B?70?87?3D>V1?SV??H?C5<>4B8N=@ZCP2,V1T*@?4Z?5,?3<?7(?8+?3->T[?RR?<(?>E<:SB8#=)AC4N,<PSOE?4Y?5+?36?6[?7V?2Q>SN?QK?83?:(<7UB6G<J/BS#,$5S:>") + 16)
+  for i in 0 to 239 {
+    n = tu_read(z)
+    raw_store(z + 8, raw_load(z + 8) + 1)
+    tu_w(z + 8192, i, to_real(n * 57 + raw_byte(raw_load(z + 8) - 1) - 35 - 92000))
+  }
+  places = z + 245760
+  tu_list(z, places, 427, raw_addr("#L###'#+#/#3#7#;#?#C#G#K#O#S#W#[$*$2$:$B$J$V%)%5%A%M&$&4&L'/'S(F)M*T+[-).0/70>1E2L3S4Z#R###'#+#/#3#7#;#?#C#G#K#O#S#W#[$*$2$:$B$N$Z%-%=%M&$&8&P'/'K(6)%)M*<+++S,B-1-Y.H/70&0N1=2,2T3C424Z#T###'#+#/#3#7#;#?#C#G#K#S#[$*$2$:$B$J$V%)%5%A%Q&(&<&P'/'G(*(F)-)M*4*T+;+[,B-)-I.0.P/7/W0>1%1E2,2L334Z#V###'#+#/#3#7#;#?#C#G#K#S#[$*$2$:$B$J$V%)%5%A%Q&(&<&P'/'G(*(F)-)M*4*T+;+[,B-)-I.0.P/7/W0>1%1E2,2L333S4:4Z#R###'#+#/#3#7#;#?#C#G#K#O#W$&$.$6$>$F$N$V%%%-%9%E%Q&$&4&D&T'/'C'[(:(V)9)Y*D+/+W,J-A.</70>1E2L3S4Z#N###+#3#;#C#K#S#[$*$2$:$B$N$Z%-%9%E%Q&$&0&<&L'#'3'C'W(2(F)%)=)Y*<+#+G,6-%-Q.H/C0B1E2L3S4Z#K###/#;#G#S$&$2$>$J$V%)%5%A%M&$&4&D&T'+';'K(&(:(N)))A)Y*8*T+7+W,B---U.H/?0:192<3C4Z#/###'#+#/#3#7#;#C#K#S$*$F%1#/###'#+#/#3#7#;#C#K#S$*$F%1#1###'#+#/#3#7#?#G#O#[$.$:$J$Z%1#2###'#+#/#3#7#;#?#G#O#W$*$6$F$V%1#2###'#+#/#3#7#;#?#C#K#S$&$2$B$V%1#2###'#+#/#3#7#;#?#G#O#W$&$2$B$V%1"))
+  for i in 0 to 23 {
+    raw_store(z + 400 + i * 8, places + tu_pair(raw_addr("#$#$#O$G$G%A&=&='5'5'5()(S(S)()6)6)6)F)F)W)W)W*/"), i) * 8)
+  }
+  return z
+}
+
+// ---- MP3 ----
+//
+// Our notes: 0 the last header, 1 bytes kept from frames before; at 1024 what
+// overlaps with the next block, at 8192 the filter's memory, at 16384 the bytes
+// kept, at 17408 the bytes of this frame, at 20992 about each block (256 bytes), at
+// 24576 the sound's parts, at 34816 the scales, at 35328 places between the sides,
+// at 36096 whole scales, at 36864 readers, at 40960 room for the filter, at 60000 on
+// room for whatever.
+//
+// About a block, in 8-byte steps: 0 its bits, 1 pairs with large values, 2 its
+// gain, 3 how scales are packed, 4 its kind, 5 mixed, 6 long and 7 short bands, 8 to
+// 10 trees, 11 to 13 bands for each, 14 to 16 gains of the short blocks, 17 to 20
+// flags, 21 the bands' sizes.
+
+fn m3_valid(h: whole) -> truth {
+  b = raw_byte(h + 1)
+  c = raw_byte(h + 2)
+  return raw_byte(h) == 255 and (b >= 240 or raw_and(b, 254) == 226) and raw_and(b, 6) == 2 and c >= 16 and c < 240 and raw_and(c, 12) != 12
+}
+
+// Whether two headers can belong to the same song.
+fn m3_same(h: whole, i: whole) -> truth {
+  return m3_valid(i) and raw_and(raw_xor(raw_byte(h + 1), raw_byte(i + 1)), 254) == 0 and raw_and(raw_xor(raw_byte(h + 2), raw_byte(i + 2)), 12) == 0
+}
+
+fn m3_rate(h: whole) -> whole {
+  n = raw_and(raw_byte(h + 2) / 4, 3)
+  rate = 32000
+  if n == 0 {
+    set rate = 44100
+  } else if n == 1 {
+    set rate = 48000
+  }
+  if raw_and(raw_byte(h + 1), 8) == 0 {
+    set rate = rate / 2
+  }
+  if raw_and(raw_byte(h + 1), 16) == 0 {
+    set rate = rate / 2
+  }
+  return rate
+}
+
+// Thousands of bits a second.
+fn m3_speed(h: whole) -> whole {
+  n = raw_byte(h + 2) / 16
+  if raw_and(raw_byte(h + 1), 8) != 0 {
+    if n <= 4 {
+      return 24 + n * 8
+    }
+    step = (n - 5) / 4
+    return raw_shl(64 + (n - 5) mod 4 * 16, step)
+  }
+  if n <= 8 {
+    return n * 8
+  }
+  return (n - 4) * 16
+}
+
+fn m3_samples(h: whole) -> whole {
+  if raw_and(raw_byte(h + 1), 8) != 0 {
+    return 1152
+  }
+  return 576
+}
+
+fn m3_size(h: whole) -> whole {
+  return m3_samples(h) * m3_speed(h) * 125 / m3_rate(h) + raw_and(raw_byte(h + 2) / 2, 1)
+}
+
+fn m3_sides(h: whole) -> whole {
+  if raw_byte(h + 3) >= 192 {
+    return 1
+  }
+  return 2
+}
+
+// Find a frame from here on. Gives its place, or 'end' if there is none.
+fn m3_find(p: whole, end: whole) -> whole {
+  while p + 4 <= end {
+    if m3_valid(p) {
+      next = p + m3_size(p)
+      if next == end {
+        return p
+      }
+      if next + 4 <= end {
+        if m3_same(p, next) {
+          return p
+        }
+      }
+    }
+    set p = p + 1
+  }
+  return end
+}
+
+fn m3_side_info(m: whole, b: whole, h: whole) -> whole {
+  z = tu_tables()
+  one = raw_and(raw_byte(h + 1), 8) != 0
+  mono = m3_sides(h) == 1
+  count = m3_sides(h)
+  band = raw_and(raw_byte(h + 2) / 4, 3) + (raw_and(raw_byte(h + 1) / 8, 1) + raw_and(raw_byte(h + 1) / 16, 1)) * 3
+  if band > 0 {
+    set band = band - 1
+  }
+  before = 0
+  shared = 0
+  if one {
+    set count = count * 2
+    set before = tu_bits(b, 9)
+    set shared = tu_bits(b, 7 + count)
+  } else {
+    set before = raw_shr(tu_bits(b, 8 + count), count)
+  }
+  sum = 0
+  for i in 0 to count - 1 {
+    g = m + 20992 + i * 256
+    if mono {
+      set shared = shared * 16
+    }
+    raw_store(g, tu_bits(b, 12))
+    set sum = sum + raw_load(g)
+    raw_store(g + 8, tu_bits(b, 9))
+    if raw_load(g + 8) > 288 {
+      return -1
+    }
+    raw_store(g + 16, tu_bits(b, 8))
+    if one {
+      raw_store(g + 24, tu_bits(b, 4))
+    } else {
+      raw_store(g + 24, tu_bits(b, 9))
+    }
+    raw_store(g + 48, 22)
+    raw_store(g + 56, 0)
+    raw_store(g + 168, z + 1024 + band * 184)
+    if tu_bits(b, 1) == 1 {
+      kind = tu_bits(b, 2)
+      if kind == 0 {
+        return -1
+      }
+      raw_store(g + 32, kind)
+      raw_store(g + 40, tu_bits(b, 1))
+      raw_store(g + 88, 7)
+      raw_store(g + 96, 255)
+      if kind == 2 {
+        set shared = raw_and(shared, 3855)
+        if raw_load(g + 40) == 0 {
+          raw_store(g + 88, 8)
+          raw_store(g + 168, z + 2496 + band * 320)
+          raw_store(g + 48, 0)
+          raw_store(g + 56, 39)
+        } else {
+          raw_store(g + 168, z + 5056 + band * 320)
+          raw_store(g + 48, 6)
+          if one {
+            raw_store(g + 48, 8)
+          }
+          raw_store(g + 56, 30)
+        }
+      }
+      raw_store(g + 64, tu_bits(b, 5))
+      raw_store(g + 72, tu_bits(b, 5))
+      raw_store(g + 80, 0)
+      raw_store(g + 104, 0)
+      for k in 0 to 2 {
+        raw_store(g + 112 + k * 8, tu_bits(b, 3))
+      }
+    } else {
+      raw_store(g + 32, 0)
+      raw_store(g + 40, 0)
+      for k in 0 to 2 {
+        raw_store(g + 64 + k * 8, tu_bits(b, 5))
+        raw_store(g + 112 + k * 8, 0)
+      }
+      raw_store(g + 88, tu_bits(b, 4))
+      raw_store(g + 96, tu_bits(b, 3))
+      raw_store(g + 104, 255)
+    }
+    if one {
+      raw_store(g + 136, tu_bits(b, 1))
+    } else {
+      raw_store(g + 136, 0)
+      if raw_load(g + 24) >= 500 {
+        raw_store(g + 136, 1)
+      }
+    }
+    raw_store(g + 144, tu_bits(b, 1))
+    raw_store(g + 152, tu_bits(b, 1))
+    raw_store(g + 160, raw_and(raw_shr(shared, 12), 15))
+    set shared = shared * 16
+  }
+  if sum + raw_load(b + 8) > raw_load(b + 16) + before * 8 {
+    return -1
+  }
+  return before
+}
+
+fn m3_char(t: whole, i: whole) -> whole {
+  return raw_byte(t + 16 + i) - 48
+}
+
+fn m3_scales(m: whole, b: whole, g: whole, h: whole, side: whole) {
+  place = m + 35328 + side * 320
+  scale = m + 36096
+  sizes = m + 36800
+  // How many bands share a size.
+  parts = 0
+  if raw_load(g + 56) != 0 {
+    set parts = parts + 28
+  }
+  if raw_load(g + 48) == 0 {
+    set parts = parts + 28
+  }
+  shared = raw_load(g + 160)
+  one = raw_and(raw_byte(h + 1), 8) != 0
+  if one {
+    k = m3_char(raw_addr("0123<5679:;=>?BC"), raw_load(g + 24))
+    raw_store(sizes, k / 4)
+    raw_store(sizes + 8, k / 4)
+    raw_store(sizes + 16, raw_and(k, 3))
+    raw_store(sizes + 24, raw_and(k, 3))
+  } else {
+    left = raw_load(g + 24)
+    k = 0
+    if raw_and(raw_byte(h + 3), 16) != 0 and side == 1 {
+      set left = left / 2
+      set k = 12
+    }
+    while left >= 0 {
+      all = 1
+      for i in 0 to 3 {
+        n = m3_char(raw_addr("554455414311566144414311"), k + 3 - i)
+        raw_store(sizes + (3 - i) * 8, left / all mod n)
+        set all = all * n
+      }
+      set left = left - all
+      set k = k + 4
+    }
+    set parts = parts + k
+    set shared = -16
+  }
+  into = scale
+  for i in 0 to 3 {
+    count = m3_partition(parts + i)
+    if count > 0 {
+      if shared > 0 and raw_and(shared, 8) != 0 {
+        raw_copy(into, place, count * 8)
+      } else {
+        bits = raw_load(sizes + i * 8)
+        top = -1
+        if shared < 0 {
+          set top = raw_shl(1, bits) - 1
+        }
+        for k in 0 to count - 1 {
+          n = tu_bits(b, bits)
+          raw_store(into + k * 8, n)
+          raw_store(place + k * 8, n)
+          if n == top and bits > 0 {
+            raw_store(place + k * 8, 255)
+          }
+        }
+      }
+      set into = into + count * 8
+      set place = place + count * 8
+      set shared = shared * 2
+    }
+  }
+  raw_store(into, 0)
+  raw_store(into + 8, 0)
+  raw_store(into + 16, 0)
+  shift = raw_load(g + 144) + 1
+  long = raw_load(g + 48)
+  short = raw_load(g + 56)
+  if short != 0 {
+    for i in 0 to short - 1 {
+      q = scale + (long + i) * 8
+      raw_store(q, raw_load(q) + raw_shl(raw_load(g + 112 + i mod 3 * 8), 3 - shift))
+    }
+  } else if raw_load(g + 136) != 0 {
+    for i in 0 to 9 {
+      q = scale + (11 + i) * 8
+      raw_store(q, raw_load(q) + m3_char(raw_addr("1111223332"), i))
+    }
+  }
+  gain = raw_load(g + 16) - 214
+  if raw_and(raw_byte(h + 3), 224) == 96 {
+    set gain = gain - 2
+  }
+  for i in 0 to long + short - 1 {
+    tu_w(m + 34816, i, tu_quarter(gain - raw_shl(raw_load(scale + i * 8), shift)))
+  }
+}
+
+fn m3_partition(i: whole) -> whole {
+  return m3_char(raw_addr("655565556573;:00777066638850896<699969<6?B006?<06<966B90996<999999<6BB00<<<0<996?<90"), i)
+}
+
+// Take the sound's parts out of the bits.
+fn m3_parts(m: whole, b: whole, g: whole, into: whole, limit: whole) {
+  z = tu_tables()
+  powers = z + 10240
+  scale = m + 34816
+  band = raw_load(g + 168)
+  left = raw_load(g + 8)
+  region = 0
+  n = 0
+  while left > 0 and raw_load(b + 8) <= limit {
+    kind = raw_load(g + 64 + region * 8)
+    bands = raw_load(g + 88 + region * 8)
+    set region = region + 1
+    tree = raw_load(z + 16 + kind * 8)
+    extra = 0
+    if kind >= 16 {
+      set extra = m3_char(raw_addr("123468:=456789;="), kind - 16)
+    }
+    going = true
+    while going {
+      set n = raw_load(band) / 2
+      set band = band + 8
+      one = tu_r(scale, 0)
+      set scale = scale + 8
+      pairs = min(left, n)
+      if tree == 0 {
+        set into = into + pairs * 16
+        set pairs = 0
+      }
+      while pairs > 0 {
+        if raw_load(b + 8) > limit {
+          set pairs = 0
+        } else {
+          leaf = tu_code(b, tree)
+          for j in 0 to 1 {
+            v = raw_and(leaf, 15)
+            set leaf = leaf / 16
+            if v == 15 and extra > 0 {
+              set v = v + tu_bits(b, extra)
+            }
+            if v != 0 {
+              x = tu_r(powers, v) * one
+              if tu_bits(b, 1) == 1 {
+                set x = -x
+              }
+              tu_w(into, j, x)
+            }
+          }
+          set into = into + 16
+          set pairs = pairs - 1
+        }
+      }
+      set left = left - n
+      set bands = bands - 1
+      set going = left > 0 and bands >= 0
+    }
+  }
+  // Then groups of four small ones, until the bits end.
+  set n = 1 - left
+  tree = raw_load(z + 288 + raw_load(g + 152) * 8)
+  one = 0.0
+  if raw_load(g + 8) > 0 {
+    set one = tu_r(scale, -1)
+  }
+  end = m + 24576 + 4608
+  if into >= end {
+    set end = end + 4608
+  }
+  going = true
+  while going and into + 32 <= end {
+    leaf = tu_code(b, tree)
+    if raw_load(b + 8) > limit {
+      set going = false
+    }
+    for j in 0 to 3 {
+      if raw_and(j, 1) == 0 and going {
+        set n = n - 1
+        if n == 0 {
+          set n = raw_load(band) / 2
+          set band = band + 8
+          if n == 0 {
+            set going = false
+          } else {
+            set one = tu_r(scale, 0)
+            set scale = scale + 8
+          }
+        }
+      }
+      if going and raw_and(raw_shr(leaf, 3 - j), 1) == 1 {
+        x = one
+        if tu_bits(b, 1) == 1 {
+          set x = -x
+        }
+        tu_w(into, j, x)
+      }
+    }
+    set into = into + 32
+  }
+  raw_store(b + 8, limit)
+}
+
+fn m3_mix(p: whole, count: whole) {
+  for i in 0 to count - 1 {
+    x = tu_r(p, i)
+    y = tu_r(p, i + 576)
+    tu_w(p, i, x + y)
+    tu_w(p, i + 576, x - y)
+  }
+}
+
+// One side is made from the other, above where the second one ends.
+fn m3_between(m: whole, g: whole, h: whole) {
+  place = m + 35328 + 320
+  bands = raw_load(g + 168)
+  all = raw_load(g + 48) + raw_load(g + 56)
+  one = raw_and(raw_byte(h + 1), 8) != 0
+  both = raw_and(raw_byte(h + 3), 32) != 0
+  blocks = 1
+  if raw_load(g + 56) != 0 {
+    set blocks = 3
+  }
+  top = m + 36800
+  for i in 0 to 2 {
+    raw_store(top + i * 8, -1)
+  }
+  p = m + 24576 + 4608
+  for i in 0 to all - 1 {
+    size = raw_load(bands + i * 8)
+    for k in 0 to size - 1 {
+      if tu_r(p, k) != 0.0 {
+        raw_store(top + i mod 3 * 8, i)
+      }
+    }
+    set p = p + size * 8
+  }
+  if raw_load(g + 48) != 0 {
+    highest = max(raw_load(top), max(raw_load(top + 8), raw_load(top + 16)))
+    for i in 0 to 2 {
+      raw_store(top + i * 8, highest)
+    }
+  }
+  for i in 0 to blocks - 1 {
+    last = all - blocks + i
+    before = last - blocks
+    if raw_load(top + i * 8) >= before {
+      raw_store(place + last * 8, 0)
+      if one {
+        raw_store(place + last * 8, 3)
+      }
+    } else {
+      raw_store(place + last * 8, raw_load(place + before * 8))
+    }
+  }
+  most = 64
+  if one {
+    set most = 7
+  }
+  shift = raw_and(raw_load(g + 256 + 24), 1)
+  set p = m + 24576
+  for i in 0 to all - 1 {
+    size = raw_load(bands + i * 8)
+    n = raw_load(place + i * 8)
+    if i > raw_load(top + i mod 3 * 8) and n < most {
+      left = 1.0
+      right = 1.0
+      if one {
+        // From the left to the right in 6 steps.
+        s = rt_sin(to_real(n) * 15.0)
+        c = rt_cos(to_real(n) * 15.0)
+        set left = s / (s + c)
+        set right = c / (s + c)
+      } else {
+        set right = tu_quarter(-raw_shl((n + 1) / 2, shift))
+        if raw_and(n, 1) == 1 {
+          set left = right
+          set right = 1.0
+        }
+      }
+      if both {
+        set left = left * 1.4142135623730951
+        set right = right * 1.4142135623730951
+      }
+      for k in 0 to size - 1 {
+        x = tu_r(p, k)
+        tu_w(p, k + 576, x * right)
+        tu_w(p, k, x * left)
+      }
+    } else if both {
+      m3_mix(p, size)
+    }
+    set p = p + size * 8
+  }
+}
+
+fn m3_order(m: whole, p: whole, bands: whole) {
+  room = m + 40960
+  into = room
+  from = p
+  size = raw_load(bands)
+  while size != 0 {
+    for i in 0 to size - 1 {
+      raw_store(into, raw_load(from + i * 8))
+      raw_store(into + 8, raw_load(from + (i + size) * 8))
+      raw_store(into + 16, raw_load(from + (i + size * 2) * 8))
+      set into = into + 24
+    }
+    set from = from + size * 24
+    set bands = bands + 24
+    set size = raw_load(bands)
+  }
+  raw_copy(p, room, into - room)
+}
+
+fn m3_smooth(p: whole, c: real, s: real, i: whole) {
+  u = tu_r(p, 18 + i)
+  d = tu_r(p, 17 - i)
+  tu_w(p, 18 + i, u * c - d * s)
+  tu_w(p, 17 - i, u * s + d * c)
+}
+
+fn m3_nine(y: whole) {
+  y0 = tu_r(y, 0)
+  y2 = tu_r(y, 2)
+  y4 = tu_r(y, 4)
+  y6 = tu_r(y, 6)
+  y8 = tu_r(y, 8)
+  t0 = y0 + y6 * 0.5
+  a0 = y0 - y6
+  t4 = (y4 + y2) * 0.9396926207859084
+  t2 = (y8 + y2) * 0.766044443118978
+  a6 = (y4 - y8) * 0.17364817766693033
+  a4 = y4 + y8 - y2
+  b2 = a0 - a4 * 0.5
+  b8 = t0 - t2 + a6
+  b0 = t0 - t4 + t2
+  b4 = t0 + t4 - a6
+  y1 = tu_r(y, 1)
+  y3 = tu_r(y, 3) * 0.8660254037844386
+  y5 = tu_r(y, 5)
+  y7 = tu_r(y, 7)
+  u0 = (y5 + y1) * 0.984807753012208
+  u4 = (y5 - y7) * 0.3420201433256687
+  u2 = (y1 + y7) * 0.6427876096865393
+  c1 = (y1 - y5 - y7) * 0.8660254037844386
+  c5 = u0 - y3 - u2
+  c7 = u4 - y3 - u0
+  c3 = u4 + y3 - u2
+  tu_w(y, 0, b4 - c7)
+  tu_w(y, 1, b2 + c1)
+  tu_w(y, 2, b0 - c3)
+  tu_w(y, 3, b8 + c5)
+  tu_w(y, 4, a4 + a0)
+  tu_w(y, 5, b8 - c5)
+  tu_w(y, 6, b0 + c3)
+  tu_w(y, 7, b2 - c1)
+  tu_w(y, 8, b4 + c7)
+}
+
+// Long blocks. The window is at 61440: 18 for ordinary ones, 18 for those after
+// short ones, and 18 to turn with.
+fn m3_long(m: whole, p: whole, over: whole, window: whole, count: whole) {
+  co = m + 60416
+  si = m + 60544
+  turn = m + 61440 + 288
+  for band in 1 to count {
+    tu_w(co, 0, -tu_r(p, 0))
+    tu_w(si, 0, tu_r(p, 17))
+    for i in 0 to 3 {
+      tu_w(si, 8 - 2 * i, tu_r(p, 4 * i + 1) - tu_r(p, 4 * i + 2))
+      tu_w(co, 1 + 2 * i, tu_r(p, 4 * i + 1) + tu_r(p, 4 * i + 2))
+      tu_w(si, 7 - 2 * i, tu_r(p, 4 * i + 4) - tu_r(p, 4 * i + 3))
+      tu_w(co, 2 + 2 * i, -(tu_r(p, 4 * i + 3) + tu_r(p, 4 * i + 4)))
+    }
+    m3_nine(co)
+    m3_nine(si)
+    for i in 0 to 8 {
+      c = tu_r(co, i)
+      s = tu_r(si, i)
+      if raw_and(i, 1) == 1 {
+        set s = -s
+      }
+      old = tu_r(over, i)
+      sum = c * tu_r(turn, 9 + i) + s * tu_r(turn, i)
+      tu_w(over, i, c * tu_r(turn, i) - s * tu_r(turn, 9 + i))
+      tu_w(p, i, old * tu_r(window, i) - sum * tu_r(window, 9 + i))
+      tu_w(p, 17 - i, old * tu_r(window, 9 + i) + sum * tu_r(window, i))
+    }
+    set p = p + 144
+    set over = over + 72
+  }
+}
+
+fn m3_three(x0: real, x1: real, x2: real, into: whole) {
+  m1 = x1 * 0.8660254037844386
+  a1 = x0 - x2 * 0.5
+  tu_w(into, 1, x0 + x2)
+  tu_w(into, 0, a1 + m1)
+  tu_w(into, 2, a1 - m1)
+}
+
+fn m3_twelve(m: whole, x: whole, into: whole, over: whole) {
+  co = m + 60416
+  si = m + 60544
+  turn = m + 61440 + 432
+  m3_three(-tu_r(x, 0), tu_r(x, 6) + tu_r(x, 3), tu_r(x, 12) + tu_r(x, 9), co)
+  m3_three(tu_r(x, 15), tu_r(x, 12) - tu_r(x, 9), tu_r(x, 6) - tu_r(x, 3), si)
+  tu_w(si, 1, -tu_r(si, 1))
+  for i in 0 to 2 {
+    old = tu_r(over, i)
+    c = tu_r(co, i)
+    s = tu_r(si, i)
+    sum = c * tu_r(turn, 3 + i) + s * tu_r(turn, i)
+    tu_w(over, i, c * tu_r(turn, i) - s * tu_r(turn, 3 + i))
+    tu_w(into, i, old * tu_r(turn, 2 - i) - sum * tu_r(turn, 5 - i))
+    tu_w(into, 5 - i, old * tu_r(turn, 5 - i) + sum * tu_r(turn, 2 - i))
+  }
+}
+
+fn m3_short(m: whole, p: whole, over: whole, count: whole) {
+  room = m + 60672
+  for band in 1 to count {
+    raw_copy(room, p, 144)
+    raw_copy(p, over, 48)
+    m3_twelve(m, room, p + 48, over + 48)
+    m3_twelve(m, room + 8, p + 96, over + 48)
+    m3_twelve(m, room + 16, over, over + 48)
+    set p = p + 144
+    set over = over + 72
+  }
+}
+
+// The windows of the blocks, made once for each song.
+fn m3_windows(m: whole) {
+  w = m + 61440
+  for i in 0 to 8 {
+    far = to_real(i) * 5.0 + 2.5
+    tu_w(w, i, rt_cos(far))
+    tu_w(w, 9 + i, rt_sin(far))
+    // After short blocks.
+    c = 1.0
+    s = 0.0
+    if i >= 6 {
+      set c = rt_cos(to_real(i - 6) * 15.0 + 7.5)
+      set s = rt_sin(to_real(i - 6) * 15.0 + 7.5)
+    }
+    tu_w(w + 144, i, c)
+    tu_w(w + 144, 9 + i, s)
+    tu_w(w + 288, i, rt_cos(42.5 - to_real(i) * 5.0))
+    tu_w(w + 288, 9 + i, rt_sin(42.5 - to_real(i) * 5.0))
+  }
+  for i in 0 to 2 {
+    tu_w(w + 432, i, rt_cos(37.5 - to_real(i) * 15.0))
+    tu_w(w + 432, 3 + i, rt_sin(37.5 - to_real(i) * 15.0))
+  }
+  // For the filter: 24 factors.
+  for i in 0 to 7 {
+    n = to_real(i)
+    tu_w(w + 512, i * 3, 0.5 / rt_cos(90.0 - (2.0 * n + 1.0) * 2.8125))
+    tu_w(w + 512, i * 3 + 1, 0.5 / rt_cos((2.0 * n + 1.0) * 2.8125))
+    tu_w(w + 512, i * 3 + 2, 0.5 / rt_cos((2.0 * n + 1.0) * 5.625))
+  }
+}
+
+fn m3_one(m: whole, g: whole, side: whole, rate: whole) {
+  p = m + 24576 + side * 4608
+  long = 0
+  if raw_load(g + 40) != 0 {
+    set long = 2
+    if rate == 8000 {
+      set long = 4
+    }
+  }
+  smooth = 31
+  if raw_load(g + 56) != 0 {
+    set smooth = long - 1
+    m3_order(m, p + long * 144, raw_load(g + 168) + raw_load(g + 48) * 8)
+  }
+  q = p
+  for i in 1 to smooth {
+    m3_smooth(q, 0.857492925712544, 0.514495755427527, 0)
+    m3_smooth(q, 0.881741997317705, 0.471731968564972, 1)
+    m3_smooth(q, 0.949628649102733, 0.313377454203902, 2)
+    m3_smooth(q, 0.98331459249179, 0.181913199610981, 3)
+    m3_smooth(q, 0.995517816067586, 0.094574192526421, 4)
+    m3_smooth(q, 0.999160558178148, 0.040965582885304, 5)
+    m3_smooth(q, 0.999899195244447, 0.014198568572471, 6)
+    m3_smooth(q, 0.99999315507028, 0.00369997467376, 7)
+    set q = q + 144
+  }
+  over = m + 1024 + side * 2304
+  window = m + 61440
+  if long > 0 {
+    m3_long(m, p, over, window, long)
+  }
+  if raw_load(g + 32) == 2 {
+    m3_short(m, p + long * 144, over + long * 72, 32 - long)
+  } else {
+    if raw_load(g + 32) == 3 {
+      set window = window + 144
+    }
+    m3_long(m, p + long * 144, over + long * 72, window, 32 - long)
+  }
+  set q = p + 144
+  for i in 1 to 16 {
+    for k in 0 to 8 {
+      tu_w(q, k * 2 + 1, -tu_r(q, k * 2 + 1))
+    }
+    set q = q + 288
+  }
+}
+
+// ---- from 32 parts to sound ----
+
+fn m3_waves(m: whole, p: whole) {
+  t = m + 60416
+  f = m + 61440 + 512
+  for k in 0 to 17 {
+    y = p + k * 8
+    for i in 0 to 7 {
+      x0 = tu_r(y, i * 18)
+      x1 = tu_r(y, (15 - i) * 18)
+      x2 = tu_r(y, (16 + i) * 18)
+      x3 = tu_r(y, (31 - i) * 18)
+      t0 = x0 + x3
+      t1 = x1 + x2
+      t2 = (x1 - x2) * tu_r(f, 3 * i)
+      t3 = (x0 - x3) * tu_r(f, 3 * i + 1)
+      far = tu_r(f, 3 * i + 2)
+      tu_w(t, i, t0 + t1)
+      tu_w(t, i + 8, (t0 - t1) * far)
+      tu_w(t, i + 16, t3 + t2)
+      tu_w(t, i + 24, (t3 - t2) * far)
+    }
+    for i in 0 to 3 {
+      m3_eight(t + i * 64)
+    }
+    for i in 0 to 6 {
+      a = tu_r(t, 24 + i) + tu_r(t, 25 + i)
+      tu_w(y, 0, tu_r(t, i))
+      tu_w(y, 18, tu_r(t, 16 + i) + a)
+      tu_w(y, 36, tu_r(t, 8 + i) + tu_r(t, 9 + i))
+      tu_w(y, 54, tu_r(t, 17 + i) + a)
+      set y = y + 576
+    }
+    tu_w(y, 0, tu_r(t, 7))
+    tu_w(y, 18, tu_r(t, 23) + tu_r(t, 31))
+    tu_w(y, 36, tu_r(t, 15))
+    tu_w(y, 54, tu_r(t, 31))
+  }
+}
+
+fn m3_eight(x: whole) {
+  a0 = tu_r(x, 0) + tu_r(x, 7)
+  far = tu_r(x, 0) - tu_r(x, 7)
+  a1 = tu_r(x, 1) + tu_r(x, 6)
+  a7 = tu_r(x, 1) - tu_r(x, 6)
+  a2 = tu_r(x, 2) + tu_r(x, 5)
+  a6 = tu_r(x, 2) - tu_r(x, 5)
+  a3 = tu_r(x, 3) + tu_r(x, 4)
+  a5 = tu_r(x, 3) - tu_r(x, 4)
+  b4 = a0 - a3
+  b0 = a0 + a3
+  b3 = a1 - a2
+  b1 = a1 + a2
+  tu_w(x, 0, b0 + b1)
+  tu_w(x, 4, (b0 - b1) * 0.7071067811865476)
+  c5 = a5 + a6
+  c6 = (a6 + a7) * 0.7071067811865476
+  c7 = a7 + far
+  c3 = (b3 + b4) * 0.7071067811865476
+  set c5 = c5 - c7 * 0.198912367379658
+  set c7 = c7 + c5 * 0.38268343236508984
+  set c5 = c5 - c7 * 0.198912367379658
+  d0 = far - c6
+  d1 = far + c6
+  tu_w(x, 1, (d1 + c7) * 0.5097955791041592)
+  tu_w(x, 2, (b4 + c3) * 0.541196100146197)
+  tu_w(x, 3, (d0 - c5) * 0.6013448869350453)
+  tu_w(x, 5, (d0 + c5) * 0.8999762231364156)
+  tu_w(x, 6, (b4 - c3) * 1.3065629648763766)
+  tu_w(x, 7, (d1 - c7) * 2.5629154477415055)
+}
+
+fn m3_pair(out: whole, step: whole, z: whole) {
+  a = (tu_r(z, 896) - tu_r(z, 0)) * 29.0 + (tu_r(z, 64) + tu_r(z, 832)) * 213.0
+  b = (tu_r(z, 768) - tu_r(z, 128)) * 459.0 + (tu_r(z, 192) + tu_r(z, 704)) * 2037.0
+  c = (tu_r(z, 640) - tu_r(z, 256)) * 5153.0 + (tu_r(z, 320) + tu_r(z, 576)) * 6574.0
+  d = (tu_r(z, 512) - tu_r(z, 384)) * 37489.0 + tu_r(z, 448) * 75038.0
+  tu_w(out, 0, a + b + c + d)
+  set z = z + 16
+  e = tu_r(z, 896) * 104.0 + tu_r(z, 768) * 1567.0 + tu_r(z, 640) * 9727.0 + tu_r(z, 512) * 64019.0
+  f = tu_r(z, 256) * 45.0 + tu_r(z, 384) * 9975.0 + tu_r(z, 0) * 5.0 - tu_r(z, 128) * 146.0
+  tu_w(out, 16 * step, e - f)
+}
+
+fn m3_filter(xl: whole, xr: whole, left: whole, right: whole, step: whole, lines: whole) {
+  z = lines + 7680
+  raw_store(z + 480, raw_load(xl + 2304))
+  raw_store(z + 488, raw_load(xr + 2304))
+  raw_store(z + 496, raw_load(xl))
+  raw_store(z + 504, raw_load(xr))
+  raw_store(z + 992, raw_load(xl + 2312))
+  raw_store(z + 1000, raw_load(xr + 2312))
+  raw_store(z + 1008, raw_load(xl + 8))
+  raw_store(z + 1016, raw_load(xr + 8))
+  m3_pair(right, step, lines + 488)
+  m3_pair(right + 256 * step, step, lines + 1000)
+  m3_pair(left, step, lines + 480)
+  m3_pair(left + 256 * step, step, lines + 992)
+  w = tu_tables() + 8192
+  i = 14
+  while i >= 0 {
+    q = z + i * 32
+    from = (31 - i) * 144
+    raw_store(q, raw_load(xl + from))
+    raw_store(q + 8, raw_load(xr + from))
+    raw_store(q + 16, raw_load(xl + from + 8))
+    raw_store(q + 24, raw_load(xr + from + 8))
+    set from = (1 + i) * 144
+    raw_store(q + 512, raw_load(xl + from + 8))
+    raw_store(q + 520, raw_load(xr + from + 8))
+    raw_store(q - 496, raw_load(xl + from))
+    raw_store(q - 488, raw_load(xr + from))
+    for j in 0 to 3 {
+      a = 0.0
+      b = 0.0
+      v = q + j * 8
+      y = q + j * 8 - 7680
+      for k in 0 to 3 {
+        w0 = tu_r(w, k * 4)
+        w1 = tu_r(w, k * 4 + 1)
+        vz = tu_r(v, 0)
+        vy = tu_r(y, 0)
+        w2 = tu_r(w, k * 4 + 2)
+        w3 = tu_r(w, k * 4 + 3)
+        uz = tu_r(v, -64)
+        uy = tu_r(y, 64)
+        set b = b + vz * w1 + vy * w0 + uz * w3 + uy * w2
+        set a = a + vz * w0 - vy * w1 + uy * w3 - uz * w2
+        set v = v - 1024
+        set y = y + 1024
+      }
+      out = left
+      if raw_and(j, 1) == 1 {
+        set out = right
+      }
+      if j < 2 {
+        tu_w(out, (15 - i) * step, a)
+        tu_w(out, (17 + i) * step, b)
+      } else {
+        tu_w(out, (47 - i) * step, a)
+        tu_w(out, (49 + i) * step, b)
+      }
+    }
+    set w = w + 128
+    set i = i - 1
+  }
+}
+
+fn m3_sound(m: whole, sides: whole, out: whole) {
+  p = m + 24576
+  for i in 0 to sides - 1 {
+    m3_waves(m, p + i * 4608)
+  }
+  lines = m + 40960
+  raw_copy(lines, m + 8192, 7680)
+  other = p + 4608 * (sides - 1)
+  far = 8 * (sides - 1)
+  for i in 0 to 8 {
+    at = out + 512 * sides * i
+    m3_filter(p + i * 16, other + i * 16, at, at + far, sides, lines + i * 1024)
+  }
+  raw_copy(m + 8192, lines + 9216, 7680)
+}
+
+fn tu_zero(p: whole, bytes: whole) {
+  for i in 0 to bytes / 8 - 1 {
+    raw_store(p + i * 8, 0)
+  }
+}
+
+// Take one frame apart. If it needs bytes from frames that we don't have, it is
+// silent.
+fn m3_frame(m: whole, h: whole, size: whole, out: whole) {
+  sides = m3_sides(h)
+  count = m3_samples(h)
+  tu_zero(out, count * sides * 8)
+  tu_zero(m + 35328, 640)
+  if raw_load(m + 61440) == 0 {
+    m3_windows(m)
+  }
+  // The frame's own bytes go where there are zeros after them.
+  frame = m + 62464
+  raw_copy(frame, h, size)
+  raw_store(frame + size, 0)
+  b = m + 36864
+  raw_store(b, frame + 4)
+  raw_store(b + 8, 0)
+  raw_store(b + 16, (size - 4) * 8)
+  if raw_and(raw_byte(h + 1), 1) == 0 {
+    tu_bits(b, 16)
+  }
+  before = m3_side_info(m, b, h)
+  if before < 0 or tu_over(b) {
+    raw_store(m + 8, 0)
+    return
+  }
+  // Join what we kept and what is new.
+  kept = raw_load(m + 8)
+  used = min(kept, before)
+  main = m + 17408
+  raw_copy(main, m + 16384 + kept - used, used)
+  at = raw_load(b + 8) / 8
+  rest = size - 4 - at
+  raw_copy(main + used, frame + 4 + at, rest)
+  raw_store(main + used + rest, 0)
+  c = m + 36896
+  raw_store(c, main)
+  raw_store(c + 8, 0)
+  raw_store(c + 16, (used + rest) * 8)
+  if kept >= before {
+    for part in 0 to count / 576 - 1 {
+      tu_zero(m + 24576, 9216)
+      about = m + 20992 + part * sides * 256
+      for i in 0 to sides - 1 {
+        g = about + i * 256
+        limit = raw_load(c + 8) + raw_load(g)
+        m3_scales(m, c, g, h, i)
+        m3_parts(m, c, g, m + 24576 + i * 4608, limit)
+      }
+      if sides == 2 {
+        if raw_and(raw_byte(h + 3), 208) == 80 {
+          m3_between(m, about, h)
+        } else if raw_and(raw_byte(h + 3), 224) == 96 {
+          m3_mix(m + 24576, 576)
+        }
+      }
+      for i in 0 to sides - 1 {
+        m3_one(m, about + i * 256, i, m3_rate(h))
+      }
+      m3_sound(m, sides, out + part * 576 * sides * 8)
+    }
+  }
+  // Keep what is left for the frames after this.
+  set at = min(used + rest, (raw_load(c + 8) + 7) / 8)
+  left = used + rest - at
+  if left > 511 {
+    set at = at + left - 511
+    set left = 511
+  }
+  raw_copy(m + 16384, main + at, left)
+  raw_store(m + 8, left)
+}
+
+// ---- WAV ----
+//
+// 17 bytes for each number, 18 they are reals.
+
+fn wv_open(t: whole) -> truth {
+  start = raw_load(t + 8)
+  end = start + raw_load(t + 16)
+  p = start + 12
+  while p + 8 <= end {
+    kind = sd_four(p)
+    size = min(sd_four(p + 4), end - p - 8)
+    if kind == 544501094 and size >= 16 {
+      form = zp_two(p + 8)
+      if form == 65534 and size >= 26 {
+        set form = zp_two(p + 32)
+      }
+      raw_store(t + 40, zp_two(p + 10))
+      raw_store(t + 32, sd_four(p + 12))
+      raw_store(t + 136, zp_two(p + 22) / 8)
+      raw_store(t + 144, 0)
+      if form == 3 {
+        raw_store(t + 144, 1)
+      } else if form != 1 {
+        return false
+      }
+    } else if kind == 1635017060 {
+      sides = raw_load(t + 40)
+      bytes = raw_load(t + 136)
+      if sides < 1 or sides > 8 or bytes < 1 or bytes > 4 or raw_load(t + 144) == 1 and bytes != 4 {
+        return false
+      }
+      raw_store(t + 72, p + 8)
+      raw_store(t + 80, p + 8 + size)
+      raw_store(t + 48, p + 8)
+      raw_store(t + 64, size / bytes / sides)
+      return true
+    }
+    set p = p + 8 + size + raw_and(size, 1)
+  }
+  return false
+}
+
+// A real of 4 bytes.
+fn tu_real_four(p: whole) -> real {
+  n = sd_four(p)
+  up = raw_and(raw_shr(n, 23), 255)
+  if up == 0 or up == 255 {
+    return 0.0
+  }
+  v = raw_real(raw_shl(up + 896, 52) + raw_shl(raw_and(n, 8388607), 29))
+  if n >= 2147483648 {
+    return -v
+  }
+  return v
+}
+
+fn wv_next(t: whole) -> whole {
+  bytes = raw_load(t + 136)
+  sides = raw_load(t + 40)
+  p = raw_load(t + 48)
+  count = min(1024, (raw_load(t + 80) - p) / bytes / sides)
+  out = raw_load(t + 88)
+  for i in 0 to count * sides - 1 {
+    v = 0.0
+    if bytes == 1 {
+      set v = to_real((raw_byte(p) - 128) * 256)
+    } else if raw_load(t + 144) == 1 {
+      set v = max(-40.0, min(40.0, tu_real_four(p))) * 32768.0
+    } else {
+      set v = to_real(sd_two(p + bytes - 2))
+      if bytes == 3 {
+        set v = v + to_real(raw_byte(p)) / 256.0
+      } else if bytes == 4 {
+        set v = v + to_real(zp_two(p)) / 65536.0
+      }
+    }
+    tu_w(out, i, v)
+    set p = p + bytes
+  }
+  raw_store(t + 48, p)
+  return count
+}
+
+// ---- MP3 files ----
+//
+// 17 samples to leave out at the start, 18 samples in a frame.
+
+fn m3_open(t: whole) -> truth {
+  p = raw_load(t + 72)
+  end = raw_load(t + 80)
+  if raw_load(t + 128) == 0 and end - p > 128 {
+    if raw_byte(end - 128) == 84 and raw_byte(end - 127) == 65 and raw_byte(end - 126) == 71 {
+      set end = end - 128
+      raw_store(t + 80, end)
+    }
+  }
+  set p = m3_find(p, end)
+  if p == end {
+    return false
+  }
+  raw_store(t + 32, m3_rate(p))
+  raw_store(t + 40, m3_sides(p))
+  frame = m3_samples(p)
+  raw_store(t + 144, frame)
+  raw_store(t + 112, os_map(65536))
+  // The first frame often says how long the song is, and what was added to it.
+  q = p + 4
+  if frame == 1152 {
+    set q = q + 32
+    if m3_sides(p) == 1 {
+      set q = q - 15
+    }
+  } else {
+    set q = q + 17
+    if m3_sides(p) == 1 {
+      set q = q - 8
+    }
+  }
+  before = 0
+  after = 0
+  kind = 0
+  if q + 144 < end {
+    set kind = pn_big(q)
+  }
+  if kind == 1483304551 or kind == 1231971951 {
+    if raw_byte(q + 120) >= 65 {
+      n = raw_byte(q + 141) * 65536 + raw_byte(q + 142) * 256 + raw_byte(q + 143)
+      set before = n / 4096 + 529
+      set after = max(0, raw_and(n, 4095) - 529)
+    }
+    set p = p + m3_size(p)
+  }
+  raw_store(t + 72, p)
+  raw_store(t + 48, p)
+  raw_store(t + 136, before)
+  raw_store(t + 120, before)
+  if raw_load(t + 128) == 0 {
+    count = 0
+    while p < end {
+      set p = m3_step(p, end)
+      if p <= end {
+        set count = count + 1
+      }
+    }
+    raw_store(t + 64, max(1, count * frame - before - after))
+  }
+  return true
+}
+
+// Where the frame after this one begins, or beyond the end if there is none.
+fn m3_step(p: whole, end: whole) -> whole {
+  if p + 4 > end {
+    return end + 1
+  }
+  if not m3_valid(p) {
+    set p = m3_find(p, end)
+    if p == end {
+      return end + 1
+    }
+  }
+  return p + m3_size(p)
+}
+
+fn m3_next(t: whole) -> whole {
+  p = raw_load(t + 48)
+  end = raw_load(t + 80)
+  if p + 4 > end {
+    return 0
+  }
+  if not m3_valid(p) {
+    set p = m3_find(p, end)
+    if p == end {
+      raw_store(t + 48, max(raw_load(t + 48), end - 4))
+      return 0
+    }
+  }
+  size = m3_size(p)
+  if p + size > end {
+    return 0
+  }
+  raw_store(t + 48, p + size)
+  frame = raw_load(t + 144)
+  if m3_samples(p) != frame or m3_rate(p) != raw_load(t + 32) {
+    // Something else in between.
+    tu_zero(raw_load(t + 88), frame * raw_load(t + 40) * 8)
+    return frame
+  }
+  m3_frame(raw_load(t + 112), p, size, raw_load(t + 88))
+  tu_sides(raw_load(t + 88), frame, m3_sides(p), raw_load(t + 40))
+  return frame
+}
+
+// Some songs change between one and two sides on the way.
+fn tu_sides(p: whole, count: whole, has: whole, wanted: whole) {
+  if has == 1 and wanted == 2 {
+    i = count - 1
+    while i >= 0 {
+      raw_store(p + i * 16, raw_load(p + i * 8))
+      raw_store(p + i * 16 + 8, raw_load(p + i * 8))
+      set i = i - 1
+    }
+  } else if has == 2 and wanted == 1 {
+    for i in 0 to count - 1 {
+      tu_w(p, i, (tu_r(p, i * 2) + tu_r(p, i * 2 + 1)) * 0.5)
+    }
+  }
+}
+
+fn m3_seek(t: whole, sample: whole) {
+  frame = raw_load(t + 144)
+  wanted = sample + raw_load(t + 136)
+  // Frames may need bytes from those before.
+  first = max(0, wanted / frame - 12)
+  p = raw_load(t + 72)
+  end = raw_load(t + 80)
+  n = 0
+  while n < first and p < end {
+    set p = m3_step(p, end)
+    set n = n + 1
+  }
+  raw_store(t + 48, min(p, end))
+  raw_store(t + 120, wanted - first * frame)
+  tu_zero(raw_load(t + 112), 16384)
+}
+
+// ---- any tune ----
+
+// Begin with a file in memory, which has 16 zero bytes after it. Gives 0 if it is
+// something else.
+fn tu_open(data: whole, size: whole, room: whole, live: whole) -> whole {
+  t = os_map(4096)
+  raw_store(t + 8, data)
+  raw_store(t + 16, size)
+  raw_store(t + 24, room)
+  raw_store(t + 72, data)
+  raw_store(t + 80, data + size)
+  raw_store(t + 128, live)
+  raw_store(t + 88, os_map(1048576))
+  if tu_which(t, data, size) {
+    if raw_load(t + 32) >= 1000 and raw_load(t + 32) <= 384000 and raw_load(t + 40) >= 1 {
+      return t
+    }
+  }
+  tu_close(t)
+  return 0
+}
+
+fn tu_which(t: whole, p: whole, size: whole) -> truth {
+  // Notes about the song may come first.
+  while size > 20 and raw_byte(p) == 73 and raw_byte(p + 1) == 68 and raw_byte(p + 2) == 51 {
+    skip_ = 10 + tg_seven(p + 6)
+    if skip_ >= size {
+      return false
+    }
+    set p = p + skip_
+    set size = size - skip_
+    raw_store(t + 72, p)
+  }
+  if size < 44 {
+    return false
+  }
+  kind = pn_big(p)
+  if kind == 1380533830 {
+    raw_store(t, 1)
+    return wv_open(t)
+  }
+  if kind == 1716281667 {
+    raw_store(t, 2)
+    return fc_open(t)
+  }
+  if pn_big(p + 4) == 1718909296 {
+    raw_store(t, 4)
+    return m4_open(t)
+  }
+  if aa_find(p, min(p + 65536, p + size)) < m3_find(p, min(p + 65536, p + size)) {
+    raw_store(t, 5)
+    return aa_open(t)
+  }
+  raw_store(t, 3)
+  return m3_open(t)
+}
+
+fn tu_close(t: whole) {
+  if raw_load(t + 24) > 0 {
+    os_unmap(raw_load(t + 8), raw_load(t + 24))
+  }
+  if raw_load(t + 112) != 0 {
+    room = 65536
+    if raw_load(t) == 2 {
+      set room = 4325376
+    } else if raw_load(t) >= 4 {
+      set room = 131072
+    }
+    os_unmap(raw_load(t + 112), room)
+  }
+  if raw_load(t + 192) > 0 {
+    os_unmap(raw_load(t + 136), raw_load(t + 192))
+  }
+  os_unmap(raw_load(t + 88), 1048576)
+  os_unmap(t, 4096)
+}
+
+// Take the next piece apart. Says whether there was one; it may still be empty.
+fn tu_next(t: whole) -> truth {
+  kind = raw_load(t)
+  count = 0
+  if kind == 1 {
+    set count = wv_next(t)
+  } else if kind == 2 {
+    set count = fc_next(t)
+  } else if kind == 3 {
+    set count = m3_next(t)
+  } else {
+    set count = aa_next(t)
+  }
+  raw_store(t + 96, 0)
+  raw_store(t + 104, 0)
+  if count <= 0 {
+    return false
+  }
+  used = min(count, raw_load(t + 120))
+  raw_store(t + 120, raw_load(t + 120) - used)
+  if raw_load(t + 64) > 0 {
+    set count = min(count, used + raw_load(t + 64) - raw_load(t + 56))
+    if count <= 0 {
+      return false
+    }
+  }
+  raw_store(t + 96, count)
+  raw_store(t + 104, used)
+  raw_store(t + 56, raw_load(t + 56) + max(0, count - used))
+  return true
+}
+
+fn tu_seek(t: whole, wanted: whole) {
+  kind = raw_load(t)
+  sample = max(0, wanted)
+  if raw_load(t + 64) > 0 {
+    set sample = min(sample, raw_load(t + 64))
+  }
+  if kind == 1 {
+    raw_store(t + 48, raw_load(t + 72) + sample * raw_load(t + 40) * raw_load(t + 136))
+  } else if kind == 2 {
+    fc_seek(t, sample)
+  } else if kind == 3 {
+    m3_seek(t, sample)
+  } else {
+    aa_seek(t, sample)
+  }
+  raw_store(t + 56, sample)
+  raw_store(t + 96, 0)
+  raw_store(t + 104, 0)
+}
+
+// Put a file in memory, with zeros after it. Gives a tune, or 0.
+fn tu_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return zp_wrong(raw_addr("the song can't be read"))
+  }
+  p = ui_get(185)
+  room = ui_get(186)
+  if room - size < 64 {
+    q = os_map(room + 65536)
+    raw_copy(q, p, size)
+    os_unmap(p, room)
+    set p = q
+    set room = room + 65536
+  }
+  t = tu_open(p, size, room, 0)
+  if t == 0 {
+    return zp_wrong(raw_addr("this isn't music that Perigree knows: MP3, M4A with AAC, FLAC or WAV"))
+  }
+  return t
+}
+
+// The nearest whole number that fits in two bytes.
+fn tu_fit(v: real) -> whole {
+  if v >= 32767.0 {
+    return 32767
+  }
+  if v <= -32768.0 {
+    return -32768
+  }
+  return raw_trunc(v + 32768.5) - 32768
+}
+
+// Save a song as a WAV file.
+fn mu_save_wav(from: whole, path: whole) -> whole {
+  t = tu_file(from)
+  if t == 0 {
+    return 0
+  }
+  sides = raw_load(t + 40)
+  room = 4194304
+  p = os_map(room)
+  size = 44
+  while tu_next(t) {
+    count = raw_load(t + 96) - raw_load(t + 104)
+    if size + count * sides * 2 > room {
+      q = os_map(room * 2)
+      raw_copy(q, p, size)
+      os_unmap(p, room)
+      set p = q
+      set room = room * 2
+    }
+    v = raw_load(t + 88) + raw_load(t + 104) * sides * 8
+    for i in 0 to count * sides - 1 {
+      sd_set_two(p + size + i * 2, tu_fit(tu_r(v, i)))
+    }
+    set size = size + count * sides * 2
+  }
+  raw_copy(p, raw_addr("RIFF    WAVEfmt ") + 16, 16)
+  raw_set_four(p + 4, size - 8)
+  raw_set_four(p + 16, 16)
+  raw_set_four(p + 20, 1 + sides * 65536)
+  raw_set_four(p + 24, raw_load(t + 32))
+  raw_set_four(p + 28, raw_load(t + 32) * sides * 2)
+  raw_set_four(p + 32, sides * 2 + 1048576)
+  raw_copy(p + 36, raw_addr("data") + 16, 4)
+  raw_set_four(p + 40, size - 44)
+  tu_close(t)
+  well = zp_save(path, p, size)
+  os_unmap(p, room)
+  if not well {
+    return zp_wrong(raw_addr("the WAV file can't be saved there"))
+  }
+  return size
+}
+
+// Four bytes with seven bits each.
+fn tg_seven(p: whole) -> whole {
+  return raw_and(raw_byte(p), 127) * 2097152 + raw_and(raw_byte(p + 1), 127) * 16384 + raw_and(raw_byte(p + 2), 127) * 128 + raw_and(raw_byte(p + 3), 127)
+}
+
+// ---- FLAC ----
+//
+// Nothing is lost in these. 17 samples in a block if they are all the same, 18 bits
+// in a number. After fc_head: 19 the block's samples, 20 its first one, 21 how the
+// sides are stored, 22 bits, 23 bytes of the head. The notes hold 8 sides of 65536
+// numbers.
+
+fn tu_down(n: whole, by: whole) -> whole {
+  if n >= 0 {
+    return raw_shr(n, by)
+  }
+  return -1 - raw_shr(-1 - n, by)
+}
+
+fn tu_signed(n: whole, bits: whole) -> whole {
+  if n >= raw_shl(1, bits - 1) {
+    return n - raw_shl(1, bits)
+  }
+  return n
+}
+
+fn fc_open(t: whole) -> truth {
+  p = raw_load(t + 72) + 4
+  end = raw_load(t + 80)
+  going = true
+  while going and p + 4 <= end {
+    kind = raw_byte(p)
+    size = pn_big(p) mod 16777216
+    if p + 4 + size > end {
+      return false
+    }
+    if kind mod 128 == 0 and size >= 34 {
+      q = p + 4
+      raw_store(t + 136, raw_byte(q) * 256 + raw_byte(q + 1))
+      n = pn_big(q + 10)
+      raw_store(t + 32, raw_shr(n, 12))
+      raw_store(t + 40, raw_and(raw_shr(n, 9), 7) + 1)
+      raw_store(t + 144, raw_and(raw_shr(n, 4), 31) + 1)
+      raw_store(t + 64, raw_and(n, 15) * 4294967296 + pn_big(q + 14))
+    }
+    set p = p + 4 + size
+    set going = kind < 128
+  }
+  if raw_load(t + 144) == 0 {
+    return false
+  }
+  raw_store(t + 72, p)
+  raw_store(t + 48, p)
+  return true
+}
+
+fn fc_check(p: whole, count: whole) -> whole {
+  sum = 0
+  for i in 0 to count - 1 {
+    set sum = raw_xor(sum, raw_byte(p + i))
+    for k in 0 to 7 {
+      set sum = sum * 2
+      if sum >= 256 {
+        set sum = raw_xor(sum, 263)
+      }
+    }
+  }
+  return sum
+}
+
+// Whether a block begins here, and what its head says.
+fn fc_head(t: whole, p: whole, end: whole) -> truth {
+  if p + 18 > end or raw_byte(p) != 255 or raw_and(raw_byte(p + 1), 254) != 248 {
+    return false
+  }
+  size = raw_byte(p + 2) / 16
+  rate = raw_byte(p + 2) mod 16
+  sides = raw_byte(p + 3) / 16
+  bits = raw_and(raw_byte(p + 3) / 2, 7)
+  if size == 0 or rate == 15 or sides > 10 or bits == 3 {
+    return false
+  }
+  // The number is stored like a letter.
+  q = p + 4
+  first = raw_byte(q)
+  number = first
+  more = 0
+  if first >= 254 {
+    set more = 6
+    set number = 0
+  } else if first >= 252 {
+    set more = 5
+    set number = first - 252
+  } else if first >= 248 {
+    set more = 4
+    set number = first - 248
+  } else if first >= 240 {
+    set more = 3
+    set number = first - 240
+  } else if first >= 224 {
+    set more = 2
+    set number = first - 224
+  } else if first >= 192 {
+    set more = 1
+    set number = first - 192
+  }
+  for i in 1 to more {
+    set number = number * 64 + raw_and(raw_byte(q + i), 63)
+  }
+  set q = q + 1 + more
+  count = 0
+  if size == 1 {
+    set count = 192
+  } else if size <= 5 {
+    set count = raw_shl(144, size)
+  } else if size == 6 {
+    set count = raw_byte(q) + 1
+    set q = q + 1
+  } else if size == 7 {
+    set count = raw_byte(q) * 256 + raw_byte(q + 1) + 1
+    set q = q + 2
+  } else {
+    set count = raw_shl(1, size)
+  }
+  if rate == 12 {
+    set q = q + 1
+  } else if rate >= 13 {
+    set q = q + 2
+  }
+  if fc_check(p, q - p) != raw_byte(q) {
+    return false
+  }
+  if raw_and(raw_byte(p + 1), 1) == 0 {
+    set number = number * raw_load(t + 136)
+  }
+  deep = raw_load(t + 144)
+  if bits > 0 {
+    set deep = m3_char(raw_addr("08<0@DHP"), bits)
+  }
+  raw_store(t + 152, count)
+  raw_store(t + 160, number)
+  raw_store(t + 168, sides)
+  raw_store(t + 176, deep)
+  raw_store(t + 184, q + 1 - p)
+  return true
+}
+
+fn fc_find(t: whole, p: whole, end: whole) -> whole {
+  while p + 18 <= end {
+    if raw_byte(p) == 255 {
+      if fc_head(t, p, end) {
+        return p
+      }
+    }
+    set p = p + 1
+  }
+  return end
+}
+
+// How many zeros come before the next one.
+fn fc_zeros(b: whole) -> whole {
+  at = raw_load(b + 8)
+  end = raw_load(b + 16)
+  start = at
+  p = raw_load(b)
+  while at < end {
+    byte = raw_and(raw_byte(p + raw_shr(at, 3)), raw_shr(255, raw_and(at, 7)))
+    if byte == 0 {
+      set at = (at / 8 + 1) * 8
+    } else {
+      bit = raw_and(at, 7)
+      while raw_and(byte, raw_shr(128, bit)) == 0 {
+        set bit = bit + 1
+      }
+      set at = raw_and(at, -8) + bit
+      raw_store(b + 8, at + 1)
+      return at - start
+    }
+  }
+  raw_store(b + 8, end + 1)
+  return 0
+}
+
+// What is left after guessing, in parts with a size of their own.
+fn fc_rest(b: whole, x: whole, order: whole, count: whole) -> truth {
+  wide = tu_bits(b, 2) + 4
+  parts = tu_bits(b, 4)
+  if wide > 5 {
+    return false
+  }
+  each = raw_shr(count, parts)
+  i = order
+  for part in 1 to raw_shl(1, parts) {
+    until = part * each
+    k = tu_bits(b, wide)
+    if tu_over(b) or until > count {
+      return false
+    }
+    if k == raw_shl(1, wide) - 1 {
+      set k = tu_bits(b, 5)
+      while i < until {
+        n = 0
+        if k > 0 {
+          set n = tu_signed(tu_bits(b, k), k)
+        }
+        raw_store(x + i * 8, n)
+        set i = i + 1
+      }
+    } else {
+      while i < until {
+        n = raw_shl(fc_zeros(b), k) + tu_bits(b, k)
+        if raw_and(n, 1) == 1 {
+          raw_store(x + i * 8, -raw_shr(n, 1) - 1)
+        } else {
+          raw_store(x + i * 8, raw_shr(n, 1))
+        }
+        set i = i + 1
+      }
+    }
+  }
+  return not tu_over(b)
+}
+
+fn fc_side(b: whole, x: whole, count: whole, deep: whole) -> truth {
+  kind = tu_bits(b, 7)
+  waste = 0
+  if tu_bits(b, 1) == 1 {
+    set waste = fc_zeros(b) + 1
+  }
+  bits = deep - waste
+  if bits < 1 or kind >= 64 {
+    return false
+  }
+  if kind == 0 {
+    n = tu_signed(tu_bits(b, bits), bits)
+    for i in 0 to count - 1 {
+      raw_store(x + i * 8, n)
+    }
+  } else if kind == 1 {
+    for i in 0 to count - 1 {
+      raw_store(x + i * 8, tu_signed(tu_bits(b, bits), bits))
+    }
+  } else if kind >= 8 and kind <= 12 {
+    order = kind - 8
+    if order > count {
+      return false
+    }
+    for i in 0 to order - 1 {
+      raw_store(x + i * 8, tu_signed(tu_bits(b, bits), bits))
+    }
+    if not fc_rest(b, x, order, count) {
+      return false
+    }
+    for i in order to count - 1 {
+      q = x + i * 8
+      n = raw_load(q)
+      if order == 1 {
+        set n = n + raw_load(q - 8)
+      } else if order == 2 {
+        set n = n + 2 * raw_load(q - 8) - raw_load(q - 16)
+      } else if order == 3 {
+        set n = n + 3 * raw_load(q - 8) - 3 * raw_load(q - 16) + raw_load(q - 24)
+      } else if order == 4 {
+        set n = n + 4 * raw_load(q - 8) - 6 * raw_load(q - 16) + 4 * raw_load(q - 24) - raw_load(q - 32)
+      }
+      raw_store(q, fc_keep(n))
+    }
+  } else if kind >= 32 {
+    order = kind - 31
+    if order > count {
+      return false
+    }
+    for i in 0 to order - 1 {
+      raw_store(x + i * 8, tu_signed(tu_bits(b, bits), bits))
+    }
+    exact = tu_bits(b, 4) + 1
+    shift = tu_bits(b, 5)
+    if exact == 16 or shift >= 16 {
+      return false
+    }
+    factors = b + 64
+    for i in 0 to order - 1 {
+      raw_store(factors + i * 8, tu_signed(tu_bits(b, exact), exact))
+    }
+    if not fc_rest(b, x, order, count) {
+      return false
+    }
+    for i in order to count - 1 {
+      q = x + i * 8
+      sum = 0
+      for k in 0 to order - 1 {
+        set sum = sum + raw_load(factors + k * 8) * raw_load(q - 8 - k * 8)
+      }
+      raw_store(q, fc_keep(raw_load(q) + tu_down(sum, shift)))
+    }
+  } else {
+    return false
+  }
+  if waste > 0 {
+    for i in 0 to count - 1 {
+      raw_store(x + i * 8, raw_load(x + i * 8) * raw_shl(1, waste))
+    }
+  }
+  return true
+}
+
+// Damage could make numbers grow forever.
+fn fc_keep(n: whole) -> whole {
+  return max(-17179869184, min(17179869184, n))
+}
+
+fn fc_next(t: whole) -> whole {
+  end = raw_load(t + 80)
+  p = fc_find(t, raw_load(t + 48), end)
+  if p == end {
+    raw_store(t + 48, end)
+    return 0
+  }
+  if raw_load(t + 112) == 0 {
+    raw_store(t + 112, os_map(4325376))
+  }
+  x = raw_load(t + 112) + 65536
+  b = raw_load(t + 112)
+  raw_store(b, p + raw_load(t + 184))
+  raw_store(b + 8, 0)
+  raw_store(b + 16, (end - p - raw_load(t + 184)) * 8)
+  count = raw_load(t + 152)
+  way = raw_load(t + 168)
+  deep = raw_load(t + 176)
+  sides = way + 1
+  if way >= 8 {
+    set sides = 2
+  }
+  if sides != raw_load(t + 40) or count * sides > 131072 {
+    raw_store(t + 48, p + 2)
+    return fc_silence(t, min(4096, count))
+  }
+  for i in 0 to sides - 1 {
+    more = 0
+    if way == 8 and i == 1 or way == 9 and i == 0 or way == 10 and i == 1 {
+      set more = 1
+    }
+    if not fc_side(b, x + i * 524288, count, deep + more) {
+      raw_store(t + 48, p + 2)
+      return fc_silence(t, count)
+    }
+  }
+  raw_store(t + 48, p + raw_load(t + 184) + (raw_load(b + 8) + 7) / 8 + 2)
+  y = x + 524288
+  if way >= 8 {
+    for i in 0 to count - 1 {
+      q = x + i * 8
+      r = y + i * 8
+      if way == 8 {
+        raw_store(r, raw_load(q) - raw_load(r))
+      } else if way == 9 {
+        raw_store(q, raw_load(q) + raw_load(r))
+      } else {
+        apart = raw_load(r)
+        both = raw_load(q) * 2 + raw_and(apart, 1)
+        raw_store(q, tu_down(both + apart, 1))
+        raw_store(r, tu_down(both - apart, 1))
+      }
+    }
+  }
+  out = raw_load(t + 88)
+  scale = raw_real(raw_shl(1039 - deep, 52))
+  for i in 0 to sides - 1 {
+    q = x + i * 524288
+    r = out + i * 8
+    for k in 0 to count - 1 {
+      raw_store(r + k * sides * 8, raw_bits(to_real(raw_load(q + k * 8)) * scale))
+    }
+  }
+  return count
+}
+
+fn fc_silence(t: whole, count: whole) -> whole {
+  tu_zero(raw_load(t + 88), min(1048576, count * raw_load(t + 40) * 8))
+  return min(count, 131072 / raw_load(t + 40))
+}
+
+// Look in the middle, again and again.
+fn fc_seek(t: whole, sample: whole) {
+  low = raw_load(t + 72)
+  high = raw_load(t + 80)
+  end = high
+  while high - low > 65536 {
+    middle = low + (high - low) / 2
+    p = fc_find(t, middle, end)
+    if p < end and raw_load(t + 160) <= sample {
+      set low = p
+    } else {
+      set high = middle
+    }
+  }
+  set low = fc_find(t, low, end)
+  going = low < end
+  while going {
+    p = fc_find(t, low + raw_load(t + 184) + 4, end)
+    if p < end and raw_load(t + 160) <= sample {
+      set low = p
+    } else {
+      set going = false
+    }
+  }
+  raw_store(t + 48, low)
+  if fc_head(t, low, end) {
+    raw_store(t + 120, max(0, sample - raw_load(t + 160)))
+  }
+}
+
+// ---- AAC ----
+//
+// This is what phones and most shops use, mostly inside MP4 files. The plain kind
+// (LC) is all here. Of the kind for very small files (HE), only the lower half of the
+// sound is, which is like an old radio.
+//
+// 17 where each frame begins and how large it is (0 for a radio), 18 how many
+// frames, 19 samples to leave out at the start.
+//
+// Our notes: 0 which rate, 8 and 16 the shape of the window before, at 1024 what
+// overlaps with the next frame, at 20480 the sound's parts (1024 for each side), at
+// 40960 about each side (4096 bytes), at 49152 which bands are mixed, at 50176 a
+// reader, at 53248 filters over time (8192 for each side), at 69632 and 77824 room,
+// at 94208 windows, at 112640 factors.
+//
+// About a side, in 8-byte steps: 0 the kind of window, 1 its shape, 2 bands used, 3
+// groups, 4 to 11 how large those are, 12 the bands' places, 13 how many bands, 14
+// its gain, 15 and 16 pulses; at 256 the tree of each band, at 1280 their scales, at
+// 2304 how many filters.
+
+fn aa_valid(p: whole) -> truth {
+  return raw_byte(p) == 255 and raw_and(raw_byte(p + 1), 246) == 240 and raw_and(raw_byte(p + 2) / 4, 15) < 12 and aa_size(p) > 8
+}
+
+fn aa_size(p: whole) -> whole {
+  return raw_and(raw_byte(p + 3), 3) * 2048 + raw_byte(p + 4) * 8 + raw_byte(p + 5) / 32
+}
+
+fn aa_find(p: whole, end: whole) -> whole {
+  while p + 7 <= end {
+    if aa_valid(p) {
+      next = p + aa_size(p)
+      if next == end {
+        return p
+      }
+      if next + 7 <= end {
+        if aa_valid(next) and raw_and(raw_byte(p + 2), 60) == raw_and(raw_byte(next + 2), 60) {
+          return p
+        }
+      }
+    }
+    set p = p + 1
+  }
+  return end
+}
+
+fn aa_rate(i: whole) -> whole {
+  return m3_number(raw_addr("96000 88200 64000 48000 44100 32000 24000 22050 16000 12000 11025 08000 "), i * 6)
+}
+
+fn m3_number(t: whole, at: whole) -> whole {
+  n = 0
+  for i in 0 to 4 {
+    set n = n * 10 + m3_char(t, at + i)
+  }
+  return n
+}
+
+fn tu_pair(t: whole, i: whole) -> whole {
+  return (raw_byte(t + 16 + i * 2) - 35) * 57 + raw_byte(t + 17 + i * 2) - 35
+}
+
+// Frames one after another, as radios send them.
+fn aa_open(t: whole) -> truth {
+  end = raw_load(t + 80)
+  p = aa_find(raw_load(t + 72), end)
+  if p == end {
+    return false
+  }
+  if not aa_begin(t, raw_and(raw_byte(p + 2) / 4, 15), raw_and(raw_byte(p + 2), 1) * 4 + raw_byte(p + 3) / 64) {
+    return false
+  }
+  if raw_load(t + 128) != 0 {
+    raw_store(t + 48, p)
+    return true
+  }
+  list_ = os_map((end - p) / 9 * 16 + 65536)
+  raw_store(t + 192, (end - p) / 9 * 16 + 65536)
+  raw_store(t + 136, list_)
+  count = 0
+  while p < end {
+    if not aa_valid(p) {
+      set p = aa_find(p, end)
+    }
+    if p < end {
+      size = aa_size(p)
+      if p + size <= end {
+        raw_store(list_ + count * 16, p)
+        raw_store(list_ + count * 16 + 8, size)
+        set count = count + 1
+      }
+      set p = p + size
+    }
+  }
+  raw_store(t + 144, count)
+  raw_store(t + 64, max(1, count * 1024))
+  return true
+}
+
+// Get ready for a rate and a way to use the sides.
+fn aa_begin(t: whole, rate: whole, sides: whole) -> truth {
+  if rate > 11 {
+    return false
+  }
+  m = os_map(131072)
+  raw_store(t + 112, m)
+  raw_store(m, rate)
+  raw_store(t + 32, aa_rate(rate))
+  raw_store(t + 40, 2)
+  if sides == 1 {
+    raw_store(t + 40, 1)
+  }
+  // Windows: a sine, and one made with sums of a bell.
+  w = m + 94208
+  for i in 0 to 1023 {
+    tu_w(w, i, rt_sin((to_real(i) + 0.5) * 0.087890625))
+  }
+  for i in 0 to 127 {
+    tu_w(w + 8192, i, rt_sin((to_real(i) + 0.5) * 0.703125))
+  }
+  aa_bell(w + 9216, 1024, 4.0)
+  aa_bell(w + 17408, 128, 6.0)
+  f = m + 112640
+  aa_turns(f, 512)
+  aa_turns(f + 8192, 64)
+  for i in 0 to 255 {
+    tu_w(f + 9216, i * 2, rt_cos(to_real(i) * 0.703125))
+    tu_w(f + 9216, i * 2 + 1, -rt_sin(to_real(i) * 0.703125))
+  }
+  return true
+}
+
+fn aa_turns(f: whole, count: whole) {
+  for i in 0 to count - 1 {
+    far = (to_real(i) * 8.0 + 1.0) * 180.0 / to_real(count * 16)
+    tu_w(f, i * 2, rt_cos(far))
+    tu_w(f, i * 2 + 1, -rt_sin(far))
+  }
+}
+
+fn aa_bell(w: whole, count: whole, much: real) {
+  sum = 0.0
+  for i in 0 to count {
+    x = to_real(i) * 2.0 / to_real(count) - 1.0
+    // The square of half of what goes into the Bessel function.
+    y = much * much * 2.4674011002723395 * max(0.0, 1.0 - x * x)
+    v = 1.0
+    part = 1.0
+    for k in 1 to 40 {
+      set part = part * y / to_real(k * k)
+      set v = v + part
+    }
+    set sum = sum + v
+    if i < count {
+      tu_w(w, i, sum)
+    }
+  }
+  for i in 0 to count - 1 {
+    tu_w(w, i, sqrt(tu_r(w, i) / sum))
+  }
+}
+
+fn aa_next(t: whole) -> whole {
+  p = 0
+  size = 0
+  if raw_load(t + 136) == 0 {
+    // A radio: the next frame that is complete.
+    end = raw_load(t + 80)
+    set p = raw_load(t + 48)
+    if p + 7 > end {
+      return 0
+    }
+    if not aa_valid(p) {
+      set p = aa_find(p, end)
+      if p == end {
+        raw_store(t + 48, max(raw_load(t + 48), end - 6))
+        return 0
+      }
+    }
+    set size = aa_size(p)
+    if p + size > end {
+      return 0
+    }
+    raw_store(t + 48, p + size)
+  } else {
+    n = raw_load(t + 48)
+    if n >= raw_load(t + 144) {
+      return 0
+    }
+    raw_store(t + 48, n + 1)
+    set p = raw_load(raw_load(t + 136) + n * 16)
+    set size = raw_load(raw_load(t + 136) + n * 16 + 8)
+  }
+  if raw_load(t) == 5 {
+    head = 7
+    if raw_and(raw_byte(p + 1), 1) == 0 {
+      set head = 9
+    }
+    set p = p + head
+    set size = size - head
+  }
+  aa_frame(raw_load(t + 112), p, max(0, size), raw_load(t + 88), raw_load(t + 40))
+  return 1024
+}
+
+fn aa_seek(t: whole, sample: whole) {
+  wanted = sample + raw_load(t + 152)
+  first = max(0, wanted / 1024 - 1)
+  raw_store(t + 48, first)
+  raw_store(t + 120, wanted - first * 1024)
+  tu_zero(raw_load(t + 112) + 1024, 16384)
+}
+
+// ---- one frame ----
+
+fn aa_frame(m: whole, p: whole, size: whole, out: whole, sides: whole) {
+  b = m + 50176
+  // What the reader looks at beyond the end isn't ours, but it isn't used either.
+  raw_store(b, p)
+  raw_store(b + 8, 0)
+  raw_store(b + 16, size * 8)
+  tu_zero(m + 20480, 16384)
+  raw_store(m + 40960, 0)
+  raw_store(m + 45056, 0)
+  raw_store(m + 40968, raw_load(m + 8))
+  raw_store(m + 45064, raw_load(m + 16))
+  got = 0
+  going = size > 0
+  while going and not tu_over(b) {
+    kind = tu_bits(b, 3)
+    if kind == 7 {
+      set going = false
+    } else if kind == 0 or kind == 3 {
+      tu_bits(b, 4)
+      side = m + 40960
+      // Others than the first ones can't be heard here.
+      spare = got > 0 or kind == 3
+      if spare {
+        set side = m + 45056
+      }
+      if not aa_channel(m, b, side, m + 20480 + (side - m - 40960) * 2, false) {
+        set going = false
+      } else if not spare {
+        aa_filters(m, side, m + 20480)
+        set got = 1
+      }
+      if spare and got < 2 {
+        tu_zero(m + 28672, 8192)
+      }
+    } else if kind == 1 {
+      if got == 2 {
+        set going = false
+      } else if aa_two(m, b) {
+        set got = 2
+      } else {
+        set going = false
+      }
+    } else if kind == 4 {
+      tu_bits(b, 4)
+      even = tu_bits(b, 1)
+      count = tu_bits(b, 8)
+      if count == 255 {
+        set count = count + tu_bits(b, 8)
+      }
+      if even == 1 {
+        raw_store(b + 8, (raw_load(b + 8) + 7) / 8 * 8)
+      }
+      raw_store(b + 8, raw_load(b + 8) + count * 8)
+    } else if kind == 6 {
+      count = tu_bits(b, 4)
+      if count == 15 {
+        set count = count + tu_bits(b, 8) - 1
+      }
+      raw_store(b + 8, raw_load(b + 8) + count * 8)
+    } else if kind == 5 {
+      aa_about(b)
+    } else {
+      set going = false
+    }
+  }
+  if got == 0 {
+    tu_zero(m + 20480, 16384)
+  }
+  aa_sound(m, 0)
+  if got == 2 {
+    aa_sound(m, 1)
+  }
+  aa_mix(m, out, sides, got)
+}
+
+fn aa_mix(m: whole, out: whole, sides: whole, got: whole) {
+  x = m + 20480
+  y = m + 28672
+  if sides == 1 {
+    if got == 2 {
+      for i in 0 to 1023 {
+        tu_w(out, i, (tu_r(x, i) + tu_r(y, i)) * 0.5)
+      }
+    } else {
+      raw_copy(out, x, 8192)
+    }
+    return
+  }
+  if got < 2 {
+    set y = x
+  }
+  for i in 0 to 1023 {
+    raw_store(out + i * 16, raw_load(x + i * 8))
+    raw_store(out + i * 16 + 8, raw_load(y + i * 8))
+  }
+}
+
+// Which speakers there are. We only need to get past it.
+fn aa_about(b: whole) {
+  tu_bits(b, 10)
+  sum = (tu_bits(b, 4) + tu_bits(b, 4) + tu_bits(b, 4)) * 5
+  set sum = sum + tu_bits(b, 2) * 4 + tu_bits(b, 3) * 4 + tu_bits(b, 4) * 5
+  if tu_bits(b, 1) == 1 {
+    tu_bits(b, 4)
+  }
+  if tu_bits(b, 1) == 1 {
+    tu_bits(b, 4)
+  }
+  if tu_bits(b, 1) == 1 {
+    tu_bits(b, 3)
+  }
+  raw_store(b + 8, (raw_load(b + 8) + sum + 7) / 8 * 8)
+  raw_store(b + 8, raw_load(b + 8) + tu_bits(b, 8) * 8)
+}
+
+fn aa_window(m: whole, b: whole, s: whole) -> truth {
+  tu_bits(b, 1)
+  kind = tu_bits(b, 2)
+  raw_store(s, kind)
+  raw_store(s + 8, tu_bits(b, 1))
+  raw_store(s + 24, 1)
+  raw_store(s + 32, 1)
+  z = tu_tables() + 400
+  if kind == 2 {
+    raw_store(s + 16, tu_bits(b, 4))
+    for i in 0 to 6 {
+      if tu_bits(b, 1) == 1 {
+        q = s + 24 + raw_load(s + 24) * 8
+        raw_store(q, raw_load(q) + 1)
+      } else {
+        raw_store(s + 24, raw_load(s + 24) + 1)
+        raw_store(s + 24 + raw_load(s + 24) * 8, 1)
+      }
+    }
+    raw_store(s + 96, raw_load(z + 96 + raw_load(m) * 8))
+  } else {
+    raw_store(s + 16, tu_bits(b, 6))
+    if tu_bits(b, 1) == 1 {
+      return false
+    }
+    raw_store(s + 96, raw_load(z + raw_load(m) * 8))
+  }
+  // Before the places comes how many there are.
+  raw_store(s + 104, raw_load(raw_load(s + 96) - 8))
+  return raw_load(s + 16) <= raw_load(s + 104)
+}
+
+fn aa_two(m: whole, b: whole) -> truth {
+  tu_bits(b, 4)
+  one = m + 40960
+  two = m + 45056
+  mixed = m + 49152
+  tu_zero(mixed, 1024)
+  same = tu_bits(b, 1) == 1
+  mask = 0
+  if same {
+    if not aa_window(m, b, one) {
+      return false
+    }
+    raw_copy(two, one, 112)
+    set mask = tu_bits(b, 2)
+    if mask > 0 {
+      for i in 0 to raw_load(one + 24) * raw_load(one + 16) - 1 {
+        raw_store(mixed + i * 8, 1)
+        if mask == 1 {
+          raw_store(mixed + i * 8, tu_bits(b, 1))
+        }
+      }
+    }
+  }
+  if not aa_channel(m, b, one, m + 20480, same) {
+    return false
+  }
+  if not aa_channel(m, b, two, m + 28672, same) {
+    return false
+  }
+  if same {
+    aa_together(m, mask)
+  } else {
+    aa_together(m, 0)
+  }
+  aa_filters(m, one, m + 20480)
+  aa_filters(m, two, m + 28672)
+  return true
+}
+
+fn aa_channel(m: whole, b: whole, s: whole, x: whole, same: truth) -> truth {
+  gain = tu_bits(b, 8)
+  if not same {
+    if not aa_window(m, b, s) {
+      return false
+    }
+  }
+  used = raw_load(s + 16)
+  groups = raw_load(s + 24)
+  short = raw_load(s) == 2
+  // Which tree each band uses.
+  trees = s + 256
+  wide = 5
+  if short {
+    set wide = 3
+  }
+  all = raw_shl(1, wide) - 1
+  for g in 0 to groups - 1 {
+    k = 0
+    while k < used {
+      tree = tu_bits(b, 4)
+      count = 0
+      more = all
+      while more == all {
+        set more = tu_bits(b, wide)
+        set count = count + more
+        if tu_over(b) {
+          return false
+        }
+      }
+      if tree == 12 or k + count > used or count == 0 {
+        return false
+      }
+      for i in 1 to count {
+        raw_store(trees + (g * used + k) * 8, tree)
+        set k = k + 1
+      }
+    }
+  }
+  // Their scales, each as a difference from the one before.
+  scales = s + 1280
+  z = tu_tables()
+  loud = gain
+  noise = gain - 90
+  place = 0
+  first = true
+  for i in 0 to groups * used - 1 {
+    tree = raw_load(trees + i * 8)
+    v = 0.0
+    if tree == 14 or tree == 15 {
+      set place = max(-155, min(100, place + tu_code(b, raw_load(z + 304)) - 60))
+      set v = tu_quarter(-place)
+    } else if tree == 13 {
+      if first {
+        set noise = noise + tu_bits(b, 9) - 256
+        set first = false
+      } else {
+        set noise = noise + tu_code(b, raw_load(z + 304)) - 60
+      }
+      set noise = max(-100, min(155, noise))
+      set v = tu_quarter(noise)
+    } else if tree != 0 {
+      set loud = loud + tu_code(b, raw_load(z + 304)) - 60
+      if loud < 0 or loud > 255 {
+        return false
+      }
+      set v = tu_quarter(loud - 100)
+    }
+    tu_w(scales, i, v)
+  }
+  places = raw_load(s + 96)
+  // Pulses, added to single parts.
+  pulses = 0
+  pulse_at = 0
+  pulse = m + 50304
+  if tu_bits(b, 1) == 1 {
+    if short {
+      return false
+    }
+    set pulses = tu_bits(b, 2) + 1
+    set pulse_at = raw_load(places + min(tu_bits(b, 6), raw_load(s + 104)) * 8)
+    for i in 0 to pulses - 1 {
+      set pulse_at = pulse_at + tu_bits(b, 5)
+      raw_store(pulse + i * 16, pulse_at)
+      raw_store(pulse + i * 16 + 8, tu_bits(b, 4))
+    }
+  }
+  if not aa_read_filters(m, b, s, tu_bits(b, 1) == 1) {
+    return false
+  }
+  if tu_bits(b, 1) == 1 {
+    // Changes of loudness, which only a rare kind has.
+    return false
+  }
+  tu_zero(x, 8192)
+  start = 0
+  for g in 0 to groups - 1 {
+    size = raw_load(s + 32 + g * 8)
+    for k in 0 to used - 1 {
+      tree = raw_load(trees + (g * used + k) * 8)
+      if tree > 0 and tree < 12 {
+        from = raw_load(places + k * 8)
+        until = raw_load(places + k * 8 + 8)
+        for w in 0 to size - 1 {
+          aa_numbers(b, x + (start + w * 128 + from) * 8, until - from, tree, raw_load(z + 304 + tree * 8))
+        }
+        if tu_over(b) {
+          return false
+        }
+      }
+    }
+    set start = start + size * 128
+  }
+  for i in 0 to pulses - 1 {
+    at = raw_load(pulse + i * 16)
+    if at < 1024 {
+      n = raw_load(x + at * 8)
+      if n > 0 {
+        raw_store(x + at * 8, n + raw_load(pulse + i * 16 + 8))
+      } else {
+        raw_store(x + at * 8, n - raw_load(pulse + i * 16 + 8))
+      }
+    }
+  }
+  // From these numbers to the real parts.
+  powers = z + 10240
+  set start = 0
+  for g in 0 to groups - 1 {
+    size = raw_load(s + 32 + g * 8)
+    for k in 0 to used - 1 {
+      tree = raw_load(trees + (g * used + k) * 8)
+      scale = tu_r(scales, g * used + k)
+      from = raw_load(places + k * 8)
+      until = raw_load(places + k * 8 + 8)
+      if tree > 0 and tree < 14 {
+        for w in 0 to size - 1 {
+          q = x + (start + w * 128 + from) * 8
+          if tree == 13 {
+            aa_noise(m, q, until - from, scale)
+          } else {
+            for i in 0 to until - from - 1 {
+              n = raw_load(q + i * 8)
+              if n > 0 {
+                tu_w(q, i, tu_r(powers, min(n, 8206)) * scale)
+              } else if n < 0 {
+                tu_w(q, i, -tu_r(powers, min(-n, 8206)) * scale)
+              }
+            }
+          }
+        }
+      }
+    }
+    set start = start + size * 128
+  }
+  return true
+}
+
+fn aa_sign(b: whole, n: whole) -> whole {
+  if n != 0 {
+    if tu_bits(b, 1) == 1 {
+      return -n
+    }
+  }
+  return n
+}
+
+fn aa_large(b: whole, n: whole) -> whole {
+  if n != 16 and n != -16 {
+    return n
+  }
+  bits = 4
+  while bits < 13 and tu_bits(b, 1) == 1 {
+    set bits = bits + 1
+  }
+  v = raw_shl(1, bits) + tu_bits(b, bits)
+  if n < 0 {
+    return -v
+  }
+  return v
+}
+
+fn aa_numbers(b: whole, q: whole, count: whole, kind: whole, tree: whole) {
+  i = 0
+  while i < count {
+    n = tu_code(b, tree)
+    if kind <= 4 {
+      shift = 6
+      for k in 0 to 3 {
+        v = raw_and(raw_shr(n, shift), 3) - 1
+        if kind >= 3 {
+          set v = aa_sign(b, v)
+        }
+        raw_store(q + (i + k) * 8, v)
+        set shift = shift - 2
+      }
+      set i = i + 4
+    } else {
+      v = n / 21 - 4
+      w = n mod 21 - 4
+      if kind >= 7 {
+        set v = aa_sign(b, v)
+        set w = aa_sign(b, w)
+        if kind == 11 {
+          set v = aa_large(b, v)
+          set w = aa_large(b, w)
+        }
+      }
+      raw_store(q + i * 8, v)
+      raw_store(q + i * 8 + 8, w)
+      set i = i + 2
+    }
+  }
+}
+
+// Noise of a known loudness, for bands where nobody hears the difference.
+fn aa_noise(m: whole, q: whole, count: whole, scale: real) {
+  n = raw_load(m + 24) + 1
+  sum = 0.0
+  for i in 0 to count - 1 {
+    set n = raw_and(n * 1664525 + 1013904223, 4294967295)
+    v = to_real(n - 2147483648)
+    tu_w(q, i, v)
+    set sum = sum + v * v
+  }
+  raw_store(m + 24, n)
+  far = scale / sqrt(max(1.0, sum))
+  for i in 0 to count - 1 {
+    tu_w(q, i, tu_r(q, i) * far)
+  }
+}
+
+// What the sides share: some bands hold a sum and a difference, some only one side.
+fn aa_together(m: whole, mask: whole) {
+  one = m + 40960
+  two = m + 45056
+  mixed = m + 49152
+  if raw_load(one) != raw_load(two) {
+    return
+  }
+  used = raw_load(two + 16)
+  places = raw_load(two + 96)
+  start = 0
+  for g in 0 to raw_load(two + 24) - 1 {
+    size = raw_load(two + 32 + g * 8)
+    for k in 0 to used - 1 {
+      i = g * used + k
+      left = raw_load(one + 256 + i * 8)
+      right = raw_load(two + 256 + i * 8)
+      both = mask != 0 and raw_load(mixed + i * 8) == 1
+      from = raw_load(places + k * 8)
+      until = raw_load(places + k * 8 + 8)
+      if right >= 14 or both and left < 13 and right < 13 or both and left == 13 and right == 13 {
+        scale = tu_r(two + 1280, i)
+        if right == 14 {
+          set scale = -scale
+        }
+        if both and mask == 1 and right >= 14 {
+          set scale = -scale
+        }
+        if right == 13 {
+          set scale = scale / max(0.000000001, tu_r(one + 1280, i))
+        }
+        for w in 0 to size - 1 {
+          p = m + 20480 + (start + w * 128) * 8
+          for j in from to until - 1 {
+            x = tu_r(p, j)
+            if right >= 13 {
+              tu_w(p, j + 1024, x * scale)
+            } else {
+              y = tu_r(p, j + 1024)
+              tu_w(p, j, x + y)
+              tu_w(p, j + 1024, x - y)
+            }
+          }
+        }
+      }
+    }
+    set start = start + size * 128
+  }
+}
+
+// ---- filters that shape noise over time ----
+//
+// Each has 192 bytes: its bands, its order, whether it goes down, and its factors.
+
+fn aa_read_filters(m: whole, b: whole, s: whole, there: truth) -> truth {
+  windows = 1
+  short = 0
+  if raw_load(s) == 2 {
+    set windows = 8
+    set short = 1
+  }
+  base = m + 53248 + (s - m - 40960) * 2
+  for w in 0 to windows - 1 {
+    raw_store(s + 2304 + w * 8, 0)
+    if there {
+      count = tu_bits(b, 2 - short)
+      raw_store(s + 2304 + w * 8, count)
+      fine = 0
+      if count > 0 {
+        set fine = tu_bits(b, 1)
+      }
+      for i in 0 to count - 1 {
+        f = base + (w * 4 + i) * 192
+        raw_store(f, tu_bits(b, 6 - short * 2))
+        order = tu_bits(b, 5 - short * 2)
+        raw_store(f + 8, order)
+        if order > 20 {
+          return false
+        }
+        if order > 0 {
+          raw_store(f + 16, tu_bits(b, 1))
+          bits = fine + 3 - tu_bits(b, 1)
+          half = to_real(raw_shl(4, fine))
+          for k in 0 to order - 1 {
+            n = tu_signed(tu_bits(b, bits), bits)
+            if n >= 0 {
+              tu_w(f, 3 + k, rt_sin(to_real(n) * 90.0 / (half - 0.5)))
+            } else {
+              tu_w(f, 3 + k, rt_sin(to_real(n) * 90.0 / (half + 0.5)))
+            }
+          }
+        }
+      }
+    }
+  }
+  return true
+}
+
+fn aa_filters(m: whole, s: whole, x: whole) {
+  windows = 1
+  most = tu_pair(raw_addr("#B#B#E#K#M#V#Q#Q#M#M#M#J"), raw_load(m))
+  if raw_load(s) == 2 {
+    set windows = 8
+    set most = tu_pair(raw_addr("#,#,#-#1#1#1#1#1#1#1#1#1"), raw_load(m))
+  }
+  set most = min(most, raw_load(s + 16))
+  places = raw_load(s + 96)
+  base = m + 53248 + (s - m - 40960) * 2
+  a = m + 50432
+  c = m + 50688
+  for w in 0 to windows - 1 {
+    bottom = raw_load(s + 104)
+    for i in 0 to raw_load(s + 2304 + w * 8) - 1 {
+      f = base + (w * 4 + i) * 192
+      top = bottom
+      set bottom = max(0, top - raw_load(f))
+      order = raw_load(f + 8)
+      from = raw_load(places + min(bottom, most) * 8)
+      until = raw_load(places + min(top, most) * 8)
+      if order > 0 and until > from {
+        for k in 1 to order {
+          r = tu_r(f, 2 + k)
+          for j in 1 to k - 1 {
+            tu_w(c, j, tu_r(a, j) + r * tu_r(a, k - j))
+          }
+          for j in 1 to k - 1 {
+            raw_store(a + j * 8, raw_load(c + j * 8))
+          }
+          tu_w(a, k, r)
+        }
+        p = x + (w * 128 + from) * 8
+        step = 8
+        if raw_load(f + 16) == 1 {
+          set p = x + (w * 128 + until - 1) * 8
+          set step = -8
+        }
+        for n in 0 to until - from - 1 {
+          v = tu_r(p, 0)
+          for j in 1 to min(order, n) {
+            set v = v - tu_r(a, j) * tu_r(p - j * step, 0)
+          }
+          tu_w(p, 0, v)
+          set p = p + step
+        }
+      }
+    }
+  }
+}
+
+// ---- from parts to sound ----
+
+// 1024 or 128 parts become twice as many samples, which overlap with others. Here
+// is how: turn, take an ordinary Fourier transform of a quarter of the size, turn.
+fn aa_turn(m: whole, x: whole, half: whole, out: whole) {
+  n = half / 2
+  z = m + 69632
+  f = m + 112640
+  if half == 128 {
+    set f = f + 8192
+  }
+  for i in 0 to n - 1 {
+    a = tu_r(x, i * 2)
+    b = tu_r(x, half - 1 - i * 2)
+    c = tu_r(f, i * 2)
+    s = tu_r(f, i * 2 + 1)
+    tu_w(z, i * 2, a * c - b * s)
+    tu_w(z, i * 2 + 1, a * s + b * c)
+  }
+  aa_fourier(z, n, m + 121856)
+  // The middle of the result, and mirrored outside of that.
+  scale = 1.0 / to_real(half)
+  quarter = half / 2
+  for i in 0 to n - 1 {
+    a = tu_r(z, i * 2)
+    b = tu_r(z, i * 2 + 1)
+    c = tu_r(f, i * 2)
+    s = tu_r(f, i * 2 + 1)
+    aa_put(out, i * 2, half, quarter, (a * c - b * s) * scale)
+    aa_put(out, half - 1 - i * 2, half, quarter, -(a * s + b * c) * scale)
+  }
+}
+
+fn aa_put(out: whole, i: whole, half: whole, quarter: whole, v: real) {
+  if i >= quarter {
+    tu_w(out, i - quarter, v)
+  } else {
+    tu_w(out, i + quarter * 3, -v)
+  }
+  tu_w(out, quarter * 3 - 1 - i, -v)
+}
+
+fn aa_fourier(z: whole, n: whole, roots: whole) {
+  j = 0
+  for i in 0 to n - 2 {
+    if i < j {
+      a = raw_load(z + i * 16)
+      b = raw_load(z + i * 16 + 8)
+      raw_store(z + i * 16, raw_load(z + j * 16))
+      raw_store(z + i * 16 + 8, raw_load(z + j * 16 + 8))
+      raw_store(z + j * 16, a)
+      raw_store(z + j * 16 + 8, b)
+    }
+    k = n / 2
+    while k <= j and k > 0 {
+      set j = j - k
+      set k = k / 2
+    }
+    set j = j + k
+  }
+  size = 1
+  while size < n {
+    jump = 256 / size * 16
+    for g in 0 to n / size / 2 - 1 {
+      p = z + g * size * 32
+      q = p + size * 16
+      w = roots
+      for i in 0 to size - 1 {
+        c = tu_r(w, 0)
+        s = tu_r(w, 1)
+        a = tu_r(q, 0)
+        b = tu_r(q, 1)
+        x = a * c - b * s
+        y = a * s + b * c
+        a0 = tu_r(p, 0)
+        b0 = tu_r(p, 1)
+        tu_w(p, 0, a0 + x)
+        tu_w(p, 1, b0 + y)
+        tu_w(q, 0, a0 - x)
+        tu_w(q, 1, b0 - y)
+        set p = p + 16
+        set q = q + 16
+        set w = w + jump
+      }
+    }
+    set size = size * 2
+  }
+}
+
+// The sound of one side takes the place of its parts.
+fn aa_sound(m: whole, side: whole) {
+  x = m + 20480 + side * 8192
+  s = m + 40960 + side * 4096
+  over = m + 1024 + side * 8192
+  y = m + 77824
+  kind = raw_load(s)
+  bend = raw_load(s + 8)
+  before = raw_load(m + 8 + side * 8)
+  raw_store(m + 8 + side * 8, bend)
+  now_long = m + 94208 + bend * 9216
+  now_short = now_long + 8192
+  old_long = m + 94208 + before * 9216
+  old_short = old_long + 8192
+  if kind == 2 {
+    tu_zero(y, 16384)
+    room = m + 126976
+    for w in 0 to 7 {
+      aa_turn(m, x + w * 1024, 128, room)
+      rise = now_short
+      if w == 0 {
+        set rise = old_short
+      }
+      p = y + (448 + w * 128) * 8
+      for i in 0 to 127 {
+        tu_w(p, i, tu_r(p, i) + tu_r(room, i) * tu_r(rise, i))
+        tu_w(p, 128 + i, tu_r(p, 128 + i) + tu_r(room, 128 + i) * tu_r(now_short, 127 - i))
+      }
+    }
+  } else {
+    aa_turn(m, x, 1024, y)
+    if kind == 3 {
+      tu_zero(y, 3584)
+      for i in 0 to 127 {
+        tu_w(y, 448 + i, tu_r(y, 448 + i) * tu_r(old_short, i))
+      }
+    } else {
+      for i in 0 to 1023 {
+        tu_w(y, i, tu_r(y, i) * tu_r(old_long, i))
+      }
+    }
+    if kind == 1 {
+      for i in 0 to 127 {
+        tu_w(y, 1472 + i, tu_r(y, 1472 + i) * tu_r(now_short, 127 - i))
+      }
+      tu_zero(y + 12800, 3584)
+    } else {
+      for i in 0 to 1023 {
+        tu_w(y, 1024 + i, tu_r(y, 1024 + i) * tu_r(now_long, 1023 - i))
+      }
+    }
+  }
+  for i in 0 to 1023 {
+    tu_w(x, i, tu_r(y, i) + tu_r(over, i))
+    raw_store(over + i * 8, raw_load(y + 8192 + i * 8))
+  }
+}
+
+// ---- MP4 files ----
+//
+// Boxes in boxes: a size, a name of four letters, and what is inside.
+
+// From one box into the next: "mdiaminf" is minf inside mdia. Gives where the inside
+// of the last one begins, or 0. Its size goes to global 207.
+fn m4_way(p: whole, end: whole, names: whole) -> whole {
+  for i in 0 to raw_load(names + 8) / 4 - 1 {
+    going = true
+    found = 0
+    while going and p + 8 <= end {
+      size = pn_big(p)
+      head = 8
+      if size == 1 and p + 16 <= end {
+        set size = pn_big(p + 8) mod 1048576 * 4294967296 + pn_big(p + 12)
+        set head = 16
+      } else if size == 0 {
+        set size = end - p
+      }
+      if size < head or size > end - p {
+        return 0
+      }
+      if rt_same_bytes(p + 4, names + 16 + i * 4, 4) {
+        set found = p + head
+        set end = p + size
+        set going = false
+      } else {
+        set p = p + size
+      }
+    }
+    if found == 0 {
+      return 0
+    }
+    set p = found
+  }
+  raw_store(raw_global(207), end - p)
+  return p
+}
+
+fn m4_open(t: whole) -> truth {
+  start = raw_load(t + 72)
+  end = raw_load(t + 80)
+  movie = m4_way(start, end, raw_addr("moov"))
+  if movie == 0 {
+    return false
+  }
+  movie_end = movie + raw_load(raw_global(207))
+  p = movie
+  while p != 0 {
+    track = m4_way(p, movie_end, raw_addr("trak"))
+    if track == 0 {
+      return false
+    }
+    track_end = track + raw_load(raw_global(207))
+    if m4_track(t, track, track_end, movie, movie_end) {
+      return true
+    }
+    set p = track_end
+  }
+  return false
+}
+
+fn m4_track(t: whole, p: whole, end: whole, movie: whole, movie_end: whole) -> truth {
+  size = raw_global(207)
+  about = m4_way(p, end, raw_addr("mdiaminfstblstsd"))
+  if about == 0 {
+    return false
+  }
+  if raw_load(size) < 60 or not rt_same_bytes(about + 12, raw_addr("mp4a") + 16, 4) {
+    return false
+  }
+  // How the sound was packed is a few boxes deeper.
+  q = about + 16
+  about_end = about + raw_load(size) - 24
+  while q < about_end and not rt_same_bytes(q, raw_addr("esds") + 16, 4) {
+    set q = q + 1
+  }
+  if q >= about_end {
+    return false
+  }
+  if not m4_kind(t, q + 8, about_end + 24) {
+    return false
+  }
+  times = m4_way(p, end, raw_addr("mdiamdhd"))
+  if times == 0 {
+    return false
+  }
+  unit = pn_big(times + 12)
+  if raw_byte(times) == 1 {
+    set unit = pn_big(times + 20)
+  }
+  if not m4_places(t, p, end) {
+    return false
+  }
+  rate = raw_load(t + 32)
+  total = raw_load(t + 144) * 1024
+  // Part of the start is often left out.
+  edits = m4_way(p, end, raw_addr("edtselst"))
+  if edits != 0 and raw_load(size) >= 20 and raw_byte(edits) == 0 and unit > 0 {
+    first = pn_big(edits + 12)
+    long = pn_big(edits + 8)
+    if first < unit {
+      set first = first * rate / unit
+      raw_store(t + 152, first)
+      raw_store(t + 120, first)
+      set total = total - first
+      base = m4_way(movie, movie_end, raw_addr("mvhd"))
+      if base != 0 and pn_big(edits + 4) == 1 {
+        units = pn_big(base + 12)
+        if raw_byte(base) == 1 {
+          set units = pn_big(base + 20)
+        }
+        if units > 0 and long > 0 {
+          set total = min(total, (long * rate + units / 2) / units)
+        }
+      }
+    }
+  }
+  raw_store(t + 64, max(1, total))
+  return true
+}
+
+fn m4_kind(t: whole, p: whole, end: whole) -> truth {
+  // Each part has a number and a size, and holds the next.
+  while p + 4 < end {
+    kind = raw_byte(p)
+    set p = p + 1
+    while p < end and raw_byte(p) >= 128 {
+      set p = p + 1
+    }
+    size = raw_byte(p)
+    set p = p + 1
+    if kind == 3 {
+      set p = p + 3
+    } else if kind == 4 {
+      set p = p + 13
+    } else if kind == 5 {
+      b = t + 512
+      raw_store(b, p)
+      raw_store(b + 8, 0)
+      raw_store(b + 16, size * 8)
+      form = tu_bits(b, 5)
+      rate = tu_bits(b, 4)
+      if rate == 15 {
+        return false
+      }
+      sides = tu_bits(b, 4)
+      if form == 5 or form == 29 {
+        if tu_bits(b, 4) == 15 {
+          return false
+        }
+        set form = tu_bits(b, 5)
+      }
+      if form != 2 or tu_bits(b, 1) == 1 {
+        return false
+      }
+      return aa_begin(t, rate, sides)
+    } else {
+      set p = p + size
+    }
+  }
+  return false
+}
+
+// Work out where every frame is.
+fn m4_places(t: whole, p: whole, end: whole) -> truth {
+  size = raw_global(207)
+  data = raw_load(t + 8)
+  data_end = data + raw_load(t + 16)
+  sizes = m4_way(p, end, raw_addr("mdiaminfstblstsz"))
+  if sizes == 0 {
+    return false
+  }
+  count = pn_big(sizes + 8)
+  same = pn_big(sizes + 4)
+  if same == 0 {
+    set count = min(count, (raw_load(size) - 12) / 4)
+  }
+  groups = m4_way(p, end, raw_addr("mdiaminfstblstsc"))
+  if groups == 0 or count < 1 or count > 50000000 {
+    return false
+  }
+  group_count = min(pn_big(groups + 4), (raw_load(size) - 8) / 12)
+  wide = 4
+  chunks = m4_way(p, end, raw_addr("mdiaminfstblstco"))
+  if chunks == 0 {
+    set chunks = m4_way(p, end, raw_addr("mdiaminfstblco64"))
+    set wide = 8
+    if chunks == 0 {
+      return false
+    }
+  }
+  chunk_count = min(pn_big(chunks + 4), (raw_load(size) - 8) / wide)
+  list_ = os_map(count * 16)
+  raw_store(t + 136, list_)
+  raw_store(t + 192, count * 16)
+  n = 0
+  g = 0
+  for c in 0 to chunk_count - 1 {
+    while g + 1 < group_count and pn_big(groups + 8 + (g + 1) * 12) <= c + 1 {
+      set g = g + 1
+    }
+    many = 1
+    if g < group_count {
+      set many = pn_big(groups + 12 + g * 12)
+    }
+    at = pn_big(chunks + 8 + c * wide)
+    if wide == 8 {
+      set at = at mod 1048576 * 4294967296 + pn_big(chunks + 12 + c * wide)
+    }
+    i = 0
+    while i < many and n < count {
+      bytes = same
+      if same == 0 {
+        set bytes = pn_big(sizes + 12 + n * 4)
+      }
+      raw_store(list_ + n * 16, data)
+      raw_store(list_ + n * 16 + 8, 0)
+      if at + bytes <= data_end - data {
+        raw_store(list_ + n * 16, data + at)
+        raw_store(list_ + n * 16 + 8, bytes)
+      }
+      set at = at + bytes
+      set n = n + 1
+      set i = i + 1
+    }
+  }
+  raw_store(t + 144, n)
+  return n > 0
+}

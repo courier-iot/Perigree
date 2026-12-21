@@ -1,0 +1,668 @@
+// The songs on a computer: finding them, and what they say about themselves.
+//
+// About a song, in 8-byte steps: 0 its number, made from its path, 1 title, 2 artist,
+// 3 album, 4 milliseconds, 5 its path, 6 and 7 where its picture is in the file and
+// how large.
+
+fn mu_folder(path: whole) {
+  k = dk()
+  rt_keep(path)
+  nr_let_go(raw_load(k + 224))
+  raw_store(k + 224, path)
+}
+
+// Look up all songs, by title.
+fn mu_songs() -> whole {
+  k = dk()
+  if raw_load(k + 224) == 0 {
+    raw_store(k + 224, os_music_folder())
+  }
+  for i in 0 to raw_load(k + 200) - 1 {
+    p = raw_load(k + 192) + i * 64
+    for n in 1 to 5 {
+      if n != 4 {
+        nr_let_go(raw_load(p + n * 8))
+      }
+    }
+  }
+  raw_store(k + 200, 0)
+  raw_store(k + 208, 0)
+  if raw_load(raw_load(k + 224) + 8) > 0 {
+    sg_folder(k, raw_load(k + 224), 0)
+  }
+  count = raw_load(k + 200)
+  sg_sort(k, count)
+  out = rt_list(count)
+  for i in 0 to count - 1 {
+    raw_store(out + 24 + i * 8, raw_load(raw_load(k + 192) + i * 64))
+  }
+  return out
+}
+
+fn sg_ends(name: whole, end: whole) -> truth {
+  size = raw_load(name + 8)
+  count = raw_load(end + 8)
+  if size <= count {
+    return false
+  }
+  return st_same(name + 16 + size - count, end, name + 16 + size)
+}
+
+fn sg_folder(k: whole, folder: whole, deep: whole) {
+  names = rt_file_list(folder)
+  if names < 0 {
+    return
+  }
+  for i in 0 to raw_load(names + 8) - 1 {
+    name = raw_load(names + 24 + i * 8)
+    if raw_byte(name + 16) != 46 {
+      path = zp_inside(folder, name)
+      if sg_ends(name, raw_addr(".mp3")) or sg_ends(name, raw_addr(".m4a")) or sg_ends(name, raw_addr(".flac")) or sg_ends(name, raw_addr(".wav")) or sg_ends(name, raw_addr(".aac")) {
+        sg_add(k, path, name)
+      } else if deep < 8 and not sg_dotted(name) {
+        sg_folder(k, path, deep + 1)
+      }
+      nr_let_go(path)
+    }
+    nr_let_go(name)
+  }
+  rt_list_free(names)
+}
+
+// Whether a name ends like a file's: a dot and up to four letters. Opening all of
+// those as a folder would take long.
+fn sg_dotted(name: whole) -> truth {
+  size = raw_load(name + 8)
+  for i in max(1, size - 5) to size - 2 {
+    if raw_byte(name + 16 + i) == 46 {
+      return raw_byte(name + 17 + i) != 32
+    }
+  }
+  return false
+}
+
+fn sg_add(k: whole, path: whole, name: whole) {
+  count = raw_load(k + 200)
+  if count * 64 >= raw_load(k + 216) {
+    room = max(65536, raw_load(k + 216) * 2)
+    q = os_map(room)
+    if raw_load(k + 216) > 0 {
+      raw_copy(q, raw_load(k + 192), count * 64)
+      os_unmap(raw_load(k + 192), raw_load(k + 216))
+    }
+    raw_store(k + 192, q)
+    raw_store(k + 216, room)
+  }
+  p = raw_load(k + 192) + count * 64
+  tu_zero(p, 64)
+  // A number that stays the same as long as the file stays where it is.
+  number = 5381
+  for i in 0 to raw_load(path + 8) - 1 {
+    set number = raw_and(raw_xor(number, raw_byte(path + 16 + i)) * 1099511628211, 4503599627370495)
+    set number = raw_xor(number, raw_shr(number, 23))
+  }
+  raw_store(p, max(1, number))
+  rt_keep(path)
+  raw_store(p + 40, path)
+  tg_look(p, path)
+  if raw_load(p + 8) == 0 {
+    // Then the name of the file has to do.
+    end = raw_load(name + 8)
+    while end > 1 and raw_byte(name + 16 + end - 1) != 46 {
+      set end = end - 1
+    }
+    raw_store(p + 8, rt_text(name + 16, max(1, end - 1)))
+  }
+  for i in 2 to 3 {
+    if raw_load(p + i * 8) == 0 {
+      raw_store(p + i * 8, rt_text(0, 0))
+    }
+  }
+  raw_store(k + 200, count + 1)
+}
+
+fn sg_before(a: whole, b: whole) -> truth {
+  t = raw_load(a + 8)
+  u = raw_load(b + 8)
+  for i in 0 to min(raw_load(t + 8), raw_load(u + 8)) - 1 {
+    x = raw_byte(t + 16 + i)
+    y = raw_byte(u + 16 + i)
+    if x >= 65 and x <= 90 {
+      set x = x + 32
+    }
+    if y >= 65 and y <= 90 {
+      set y = y + 32
+    }
+    if x != y {
+      return x < y
+    }
+  }
+  return raw_load(t + 8) < raw_load(u + 8)
+}
+
+// Longer and longer sorted runs become one.
+fn sg_sort(k: whole, count: whole) {
+  if count < 2 {
+    return
+  }
+  room = raw_load(k + 216)
+  from = raw_load(k + 192)
+  into = os_map(room)
+  size = 1
+  while size < count {
+    start = 0
+    while start < count {
+      a = start
+      b = min(count, start + size)
+      a_end = b
+      b_end = min(count, start + size * 2)
+      for i in start to b_end - 1 {
+        first = a < a_end
+        if first and b < b_end {
+          set first = not sg_before(from + b * 64, from + a * 64)
+        }
+        if first {
+          raw_copy(into + i * 64, from + a * 64, 64)
+          set a = a + 1
+        } else {
+          raw_copy(into + i * 64, from + b * 64, 64)
+          set b = b + 1
+        }
+      }
+      set start = start + size * 2
+    }
+    keep = from
+    set from = into
+    set into = keep
+    set size = size * 2
+  }
+  raw_store(k + 192, from)
+  os_unmap(into, room)
+}
+
+fn mu_find(song: whole) -> whole {
+  k = dk()
+  count = raw_load(k + 200)
+  for i in 0 to count - 1 {
+    n = (raw_load(k + 208) + i) mod count
+    p = raw_load(k + 192) + n * 64
+    if raw_load(p) == song {
+      raw_store(k + 208, n)
+      return p
+    }
+  }
+  return 0
+}
+
+fn mu_about(song: whole, n: whole) -> whole {
+  p = mu_find(song)
+  if p == 0 {
+    return rt_text(0, 0)
+  }
+  t = raw_load(p + n * 8)
+  rt_keep(t)
+  return t
+}
+
+fn mu_title(song: whole) -> whole {
+  return mu_about(song, 1)
+}
+
+fn mu_artist(song: whole) -> whole {
+  return mu_about(song, 2)
+}
+
+fn mu_album(song: whole) -> whole {
+  return mu_about(song, 3)
+}
+
+fn mu_seconds(song: whole) -> real {
+  p = mu_find(song)
+  if p == 0 {
+    return 0.0
+  }
+  return to_real(raw_load(p + 32)) / 1000.0
+}
+
+// The picture on a song's album, or 0 if it has none. The last 16 are kept.
+fn mu_cover(song: whole) -> whole {
+  room = pc_room()
+  for i in 0 to min(16, ui_get(112)) - 1 {
+    if raw_load(room + i * 24 + 8) == song {
+      return raw_load(room + i * 24)
+    }
+  }
+  place = room + ui_get(112) mod 16 * 24
+  ui_set(112, ui_get(112) + 1)
+  pc_drop(raw_load(place + 16))
+  picture = 0
+  p = mu_find(song)
+  if p != 0 {
+    size = raw_load(p + 56)
+    if size > 0 {
+      file = os_open(raw_load(p + 40), 0)
+      if file >= 0 {
+        data = os_map(size + 64)
+        if tg_get(file, raw_load(p + 48), data, size) == size {
+          set picture = max(0, pc_unpack(data, size))
+        }
+        os_unmap(data, size + 64)
+        os_close(file)
+      }
+    }
+  }
+  number = 0
+  if picture != 0 {
+    set number = 1000000 + ui_get(112)
+  }
+  raw_store(place, number)
+  raw_store(place + 8, song)
+  raw_store(place + 16, picture)
+  return number
+}
+
+// ---- what a file says ----
+
+// Read a part of a file. Gives how much there was.
+fn tg_get(file: whole, at: whole, p: whole, size: whole) -> whole {
+  os_go_to(file, at)
+  done = 0
+  got = 1
+  while got > 0 and done < size {
+    set got = os_get(file, p + done, size - done)
+    set done = done + max(0, got)
+  }
+  return done
+}
+
+fn tg_look(s: whole, path: whole) {
+  file = os_open(path, 0)
+  if file < 0 {
+    return
+  }
+  size = os_size(file)
+  p = os_map(65600)
+  got = tg_get(file, 0, p, 65536)
+  start = 0
+  if got > 64 {
+    while start + 10 < size and raw_byte(p) == 73 and raw_byte(p + 1) == 68 and raw_byte(p + 2) == 51 {
+      long = 10 + tg_seven(p + 6)
+      tg_notes(s, file, start, min(long, size - start))
+      set start = start + long
+      tu_zero(p, 65600)
+      set got = tg_get(file, start, p, 65536)
+    }
+    kind = pn_big(p)
+    if kind == 1716281667 {
+      tg_flac(s, file, start, size)
+    } else if kind == 1380533830 {
+      tg_wave(s, p, got, size)
+    } else if pn_big(p + 4) == 1718909296 {
+      tg_movie(s, file, size)
+    } else {
+      tg_frames(s, p, got, size - start)
+    }
+  }
+  os_unmap(p, 65600)
+  os_close(file)
+}
+
+// Put a text where it belongs, unless there is one or it is empty.
+fn tg_keep(s: whole, n: whole, t: whole) {
+  u = rt_trim(t)
+  rt_text_free(t)
+  if raw_load(s + n * 8) == 0 and raw_load(u + 8) > 0 {
+    raw_store(s + n * 8, u)
+  } else {
+    nr_let_go(u)
+  }
+}
+
+// How long an MP3 is. The first frame may know; or else, its size tells.
+fn tg_frames(s: whole, p: whole, got: whole, size: whole) {
+  end = p + got
+  a = m3_find(p, end)
+  b = aa_find(p, end)
+  if b < a {
+    // Count the bytes of some frames, and guess the rest.
+    q = b
+    count = 0
+    while q + 7 <= end and count < 200 {
+      if not aa_valid(q) {
+        set q = end
+      } else {
+        set q = q + aa_size(q)
+        set count = count + 1
+      }
+    }
+    if count > 0 and q > b {
+      raw_store(s + 32, size * count / (min(q, end) - b) * 1024000 / aa_rate(raw_and(raw_byte(b + 2) / 4, 15)))
+    }
+    return
+  }
+  if a == end {
+    return
+  }
+  frame = m3_samples(a)
+  rate = m3_rate(a)
+  // Where the frame's own notes would be.
+  q = a + 4 + 32
+  if frame == 1152 and m3_sides(a) == 1 or frame == 576 and m3_sides(a) == 2 {
+    set q = a + 4 + 17
+  } else if frame == 576 {
+    set q = a + 4 + 9
+  }
+  if q + 16 < end {
+    kind = pn_big(q)
+    if (kind == 1483304551 or kind == 1231971951) and raw_and(raw_byte(q + 7), 1) == 1 {
+      raw_store(s + 32, pn_big(q + 8) * frame * 1000 / rate)
+      return
+    }
+  }
+  raw_store(s + 32, (size - (a - p)) * 8 / max(1, m3_speed(a)))
+}
+
+fn tg_wave(s: whole, p: whole, got: whole, size: whole) {
+  q = p + 12
+  speed = 0
+  while q + 8 <= p + got {
+    kind = sd_four(q)
+    if kind == 544501094 {
+      set speed = sd_four(q + 16)
+    } else if kind == 1635017060 {
+      if speed > 0 {
+        raw_store(s + 32, min(sd_four(q + 4), size) * 1000 / speed)
+      }
+      return
+    }
+    set q = q + 8 + sd_four(q + 4) + raw_and(sd_four(q + 4), 1)
+  }
+}
+
+// Notes in front of an MP3 (ID3).
+fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
+  if size > 67108864 {
+    return
+  }
+  p = os_map(size + 64)
+  set size = tg_get(file, start, p, size)
+  version = raw_byte(p + 3)
+  flags = raw_byte(p + 5)
+  q = p + 10
+  end = p + size
+  if raw_and(flags, 64) != 0 and version >= 3 {
+    if version == 3 {
+      set q = q + 4 + pn_big(q)
+    } else {
+      set q = q + tg_seven(q)
+    }
+  }
+  head = 10
+  if version == 2 {
+    set head = 6
+  }
+  while q + head < end and raw_byte(q) >= 48 {
+    long = pn_big(q + 4)
+    if version == 2 {
+      set long = pn_big(q + 3) / 256
+    } else if version == 4 {
+      set long = tg_seven(q + 4)
+    }
+    r = q + head
+    if long < 1 or r + long > end {
+      set q = end
+    } else {
+      many = long
+      if version == 4 and raw_and(raw_byte(q + 9), 1) == 1 {
+        set r = r + 4
+        set many = many - 4
+      }
+      if version == 2 {
+        name = pn_big(q) / 256
+        if name == 5526578 {
+          tg_keep(s, 1, tg_text(r, many))
+        } else if name == 5525553 {
+          tg_keep(s, 2, tg_text(r, many))
+        } else if name == 5521740 {
+          tg_keep(s, 3, tg_text(r, many))
+        } else if name == 5261635 {
+          tg_picture(s, r, many, start - p, true)
+        }
+      } else {
+        name = pn_big(q)
+        if name == 1414091826 {
+          tg_keep(s, 1, tg_text(r, many))
+        } else if name == 1414546737 {
+          tg_keep(s, 2, tg_text(r, many))
+        } else if name == 1413565506 {
+          tg_keep(s, 3, tg_text(r, many))
+        } else if name == 1095780675 {
+          tg_picture(s, r, many, start - p, false)
+        }
+      }
+      set q = q + head + long
+    }
+  }
+  os_unmap(p, size + 64)
+}
+
+// Text in one of four ways to write letters.
+fn tg_text(p: whole, size: whole) -> whole {
+  if size < 2 {
+    return rt_text(0, 0)
+  }
+  way = raw_byte(p)
+  q = p + 1
+  end = p + size
+  if way == 0 or way == 3 {
+    set end = q
+    while end < p + size and raw_byte(end) != 0 {
+      set end = end + 1
+    }
+    return tg_letters(q, end - q)
+  }
+  // Two bytes for a letter, in one order or the other.
+  high = 0
+  if way == 1 {
+    if raw_byte(q) == 255 {
+      set high = 1
+    }
+    set q = q + 2
+  }
+  mark = raw_load(raw_global(3))
+  half = 0
+  going = true
+  while going and q + 1 < end {
+    n = raw_byte(q + high) * 256 + raw_byte(q + 1 - high)
+    set q = q + 2
+    if n == 0 {
+      set going = false
+    } else if n >= 55296 and n < 56320 {
+      set half = n
+    } else {
+      if n >= 56320 and n < 57344 {
+        set n = 65536 + (half - 55296) * 1024 + n - 56320
+      }
+      if n >= 65536 and n < 1114112 {
+        rt_put_byte(240 + n / 262144)
+        rt_put_byte(128 + raw_and(n / 4096, 63))
+        rt_put_byte(128 + raw_and(n / 64, 63))
+        rt_put_byte(128 + raw_and(n, 63))
+      } else if n >= 2048 and n < 65536 {
+        rt_put_byte(224 + n / 4096)
+        rt_put_byte(128 + raw_and(n / 64, 63))
+        rt_put_byte(128 + raw_and(n, 63))
+      } else if n >= 128 and n < 2048 {
+        rt_put_byte(192 + n / 64)
+        rt_put_byte(128 + raw_and(n, 63))
+      } else if n < 128 and n > 0 {
+        rt_put_byte(n)
+      }
+    }
+  }
+  return rt_take(mark)
+}
+
+// Only remember where the picture is. It is read when someone wants to see it.
+fn tg_picture(s: whole, p: whole, size: whole, far: whole, old: truth) {
+  if raw_load(s + 56) > 0 {
+    return
+  }
+  // Behind the kind and a description is where it begins; look for how pictures do.
+  for i in 1 to min(size, 600) - 8 {
+    n = pn_big(p + i)
+    if n / 256 == 16767231 or n == 2303741511 {
+      raw_store(s + 48, p + i + far)
+      raw_store(s + 56, size - i)
+      return
+    }
+  }
+}
+
+fn tg_flac(s: whole, file: whole, start: whole, size: whole) {
+  at = start + 4
+  head = os_map(4096)
+  going = true
+  while going and at + 4 < size {
+    going_on = tg_get(file, at, head, 64) >= 4
+    kind = raw_byte(head) mod 128
+    long = pn_big(head) mod 16777216
+    if not going_on or at + 4 + long > size {
+      os_unmap(head, 4096)
+      return
+    }
+    if kind == 0 and long >= 34 {
+      n = pn_big(head + 14)
+      rate = raw_shr(n, 12)
+      if rate > 0 {
+        raw_store(s + 32, (raw_and(n, 15) * 4294967296 + pn_big(head + 18)) * 1000 / rate)
+      }
+    } else if kind == 4 {
+      p = os_map(long + 64)
+      if tg_get(file, at + 4, p, long) == long {
+        tg_vorbis(s, p, p + long)
+      }
+      os_unmap(p, long + 64)
+    } else if kind == 6 and raw_load(s + 56) == 0 {
+      p = os_map(4096)
+      many = tg_get(file, at + 4, p, min(4000, long))
+      tg_picture(s, p, many, at + 4 - p, false)
+      if raw_load(s + 56) > 0 {
+        raw_store(s + 56, at + 4 + long - raw_load(s + 48))
+      }
+      os_unmap(p, 4096)
+    }
+    set going = raw_byte(head) < 128
+    set at = at + 4 + long
+  }
+  os_unmap(head, 4096)
+}
+
+fn tg_vorbis(s: whole, start: whole, end: whole) {
+  p = start + 4 + sd_four(start)
+  if p + 4 > end {
+    return
+  }
+  count = sd_four(p)
+  set p = p + 4
+  i = 0
+  while i < count and p + 4 <= end {
+    long = sd_four(p)
+    set p = p + 4
+    if p + long > end {
+      return
+    }
+    if st_same(p, raw_addr("title="), p + long) {
+      tg_keep(s, 1, tg_letters(p + 6, long - 6))
+    } else if st_same(p, raw_addr("artist="), p + long) {
+      tg_keep(s, 2, tg_letters(p + 7, long - 7))
+    } else if st_same(p, raw_addr("album="), p + long) {
+      tg_keep(s, 3, tg_letters(p + 6, long - 6))
+    }
+    set p = p + long
+    set i = i + 1
+  }
+}
+
+// In MP4 files, the notes can be at either end.
+fn tg_movie(s: whole, file: whole, size: whole) {
+  head = os_map(4096)
+  at = 0
+  while at + 8 <= size {
+    if tg_get(file, at, head, 16) < 8 {
+      set at = size
+    } else {
+      long = pn_big(head)
+      if long == 1 {
+        set long = pn_big(head + 8) mod 1048576 * 4294967296 + pn_big(head + 12)
+      } else if long == 0 {
+        set long = size - at
+      }
+      if long < 8 or at + long > size {
+        set at = size
+      } else if pn_big(head + 4) == 1836019574 and long < 134217728 {
+        p = os_map(long + 64)
+        if tg_get(file, at, p, long) == long {
+          tg_atoms(s, p, p + long, at - p)
+        }
+        os_unmap(p, long + 64)
+        set at = size
+      } else {
+        set at = at + long
+      }
+    }
+  }
+  os_unmap(head, 4096)
+}
+
+fn tg_atoms(s: whole, start: whole, end: whole, far: whole) {
+  size = raw_global(207)
+  about = m4_way(start, end, raw_addr("moovmvhd"))
+  if about != 0 {
+    unit = pn_big(about + 12)
+    long = pn_big(about + 16)
+    if raw_byte(about) == 1 {
+      set unit = pn_big(about + 20)
+      set long = pn_big(about + 24) * 4294967296 + pn_big(about + 28)
+    }
+    if unit > 0 {
+      raw_store(s + 32, long * 1000 / unit)
+    }
+  }
+  meta = m4_way(start, end, raw_addr("moovudtameta"))
+  if meta == 0 {
+    return
+  }
+  // This one has four bytes more than others.
+  meta_end = meta + raw_load(size)
+  list_ = m4_way(meta + 4, meta_end, raw_addr("ilst"))
+  if list_ == 0 {
+    return
+  }
+  list_end = list_ + raw_load(size)
+  p = list_
+  while p + 24 < list_end {
+    long = pn_big(p)
+    if long < 24 or p + long > list_end {
+      return
+    }
+    name = pn_big(p + 4)
+    if pn_big(p + 12) == 1684108385 {
+      q = p + 24
+      many = min(long - 24, pn_big(p + 8) - 16)
+      if many > 0 {
+        if name == 2842583405 {
+          tg_keep(s, 1, tg_letters(q, many))
+        } else if name == 2839630420 {
+          tg_keep(s, 2, tg_letters(q, many))
+        } else if name == 2841734242 {
+          tg_keep(s, 3, tg_letters(q, many))
+        } else if name == 1668249202 and raw_load(s + 56) == 0 {
+          raw_store(s + 48, q + far)
+          raw_store(s + 56, many)
+        }
+      }
+    }
+    set p = p + long
+  }
+}

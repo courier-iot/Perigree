@@ -217,7 +217,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     }
     let program = check::check(&items)?;
     let app = how.system == System::Android;
-    let only_phones = ["music", "photos", "fx", "videos", "camera"].into_iter().find(|d| program.phone.contains(d));
+    let only_phones = ["photos", "videos", "camera"].into_iter().find(|d| program.phone.contains(d));
     if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
         eprintln!("Problem: {file} uses the {dock} dock, which only works in Android apps for now");
         eprintln!("\nTry: perigree build --for android {file}");

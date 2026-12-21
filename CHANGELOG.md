@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.19.0
+
+**Added**
+- The `music` dock on Linux and Windows: song lists, titles, covers, playing, seeking and radio
+- The `fx` dock on Linux and Windows, with every effect that phones have
+- Our own code for MP3, AAC, FLAC and WAV, so nothing has to be installed
+- JPEG pictures on Linux and Windows
+- `music.folder` and `music.save_wav`
+
+**Removed**
+- Nothing
+
+**Changed**
+- Music programs for phones, such as `examples/star_player.peri`, run on computers without changes
+
 ## v0.18.0
 
 **Added**

@@ -213,7 +213,13 @@ fn wn_sys_wait(time: whole) {
       }
     }
     win_TranslateMessage(message)
-    win_DispatchMessageW(message)
+    if kind == 161 {
+      mu_ahead(264600)
+      win_DispatchMessageW(message)
+      mu_ahead(0)
+    } else {
+      win_DispatchMessageW(message)
+    }
   }
   w_look()
 }
@@ -535,4 +541,103 @@ fn os_tool_look(r: whole) -> truth {
 
 fn os_tool_stop(r: whole) {
   win_TerminateProcess(raw_load(r + 64), 137)
+}
+
+// ---- music ----
+//
+// One output that gets sound in pieces of 1764 samples. Slot 405 has room for 160 of
+// them, each with 64 bytes in front; 406 how many were given, 407 how many are over,
+// 408 the output.
+
+fn os_tape_start() -> truth {
+  if ui_get(405) == 0 {
+    ui_set(405, os_map(1146880))
+  }
+  look = ui_get(405) + 1143808
+  raw_set_four(look, 131073)
+  raw_set_four(look + 4, 44100)
+  raw_set_four(look + 8, 176400)
+  raw_set_four(look + 12, 1048580)
+  raw_set_four(look + 16, 0)
+  if os_low(win_waveOutOpen(look + 32, 4294967295, look, 0, 0, 0)) != 0 {
+    return false
+  }
+  ui_set(408, raw_load(look + 32))
+  ui_set(406, 0)
+  ui_set(407, 0)
+  return true
+}
+
+fn os_tape_left() -> whole {
+  going = true
+  while going and ui_get(407) < ui_get(406) {
+    head = ui_get(405) + ui_get(407) mod 159 * 7168
+    if raw_and(raw_four(head + 24), 1) == 1 {
+      win_waveOutUnprepareHeader(ui_get(408), head, 48)
+      ui_set(407, ui_get(407) + 1)
+    } else {
+      set going = false
+    }
+  }
+  return (ui_get(406) - ui_get(407)) * 1764
+}
+
+// How much to keep ahead, and how much more the system itself holds.
+fn os_tape_wish() -> whole {
+  return 13230
+}
+
+fn os_tape_extra() -> whole {
+  return 1764
+}
+
+fn os_tape_put(p: whole, count: whole) {
+  if ui_get(406) - ui_get(407) >= 158 {
+    return
+  }
+  head = ui_get(405) + ui_get(406) mod 159 * 7168
+  for i in 0 to 5 {
+    raw_store(head + i * 8, 0)
+  }
+  raw_copy(head + 64, p, count * 4)
+  raw_store(head, head + 64)
+  raw_set_four(head + 8, count * 4)
+  win_waveOutPrepareHeader(ui_get(408), head, 48)
+  win_waveOutWrite(ui_get(408), head, 48)
+  ui_set(406, ui_get(406) + 1)
+}
+
+fn os_tape_stop() {
+  win_waveOutReset(ui_get(408))
+  os_tape_left()
+  win_waveOutClose(ui_get(408))
+}
+
+fn os_curl_stop(r: whole) {
+  win_TerminateProcess(raw_load(r + 64), 1)
+  win_CloseHandle(raw_load(r + 72))
+  win_CloseHandle(raw_load(r + 64))
+}
+
+fn os_size(file: whole) -> whole {
+  raw_store(raw_global(13), 0)
+  win_SetFilePointerEx(file, 0, raw_global(13), 2)
+  return raw_load(raw_global(13))
+}
+
+fn os_go_to(file: whole, at: whole) {
+  win_SetFilePointerEx(file, at, raw_global(13), 0)
+}
+
+// The folder that Windows has for music.
+fn os_music_folder() -> whole {
+  room = os_map(65536)
+  t = 0
+  if win_SHGetFolderPathW(0, 13, 0, 0, room) == 0 {
+    set t = os_narrow_text(room)
+  } else {
+    set t = rt_text(0, 0)
+  }
+  os_unmap(room, 65536)
+  return t
 }

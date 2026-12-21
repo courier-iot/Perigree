@@ -24,6 +24,9 @@ use std::collections::HashMap;
 
 const RUNTIME: &str = include_str!("runtime.peri");
 
+/// What computers have instead of deck.peri, when there is no music.
+const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\n";
+
 /// The kind of computer a program is for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum System {
@@ -124,6 +127,8 @@ fn attempt(
     };
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
     let rich = system == System::Android || program.native;
+    // Songs take a lot of code, which most programs don't need.
+    let music = system != System::Android && (program.phone.contains(&"music") || program.phone.contains(&"fx")) || program.uses.contains("mu_save_wav");
     if rich {
         g.a.data.extend(include_bytes!("font.bin"));
         g.title = g.text(&extras.title);
@@ -163,12 +168,16 @@ fn attempt(
     };
     if rich {
         os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("qr.peri")]);
+        if music {
+            os.push(include_str!("tunes.peri"));
+        }
     }
     if rich {
         os.push(if system == System::Windows { include_str!("winsock.peri") } else { include_str!("net.peri") });
     }
     if rich && system != System::Android {
-        os.extend([include_str!("window.peri"), include_str!("curl.peri")]);
+        os.extend([include_str!("window.peri"), include_str!("curl.peri"), include_str!("jpeg.peri")]);
+        os.extend(if music { [include_str!("deck.peri"), include_str!("station.peri"), include_str!("songs.peri")] } else { [QUIET, "", ""] });
         if system == System::Windows {
             os.push(include_str!("user32.peri"));
         } else {
@@ -281,6 +290,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
     let (x64, arm64) = match name {
         "sys_read" => (0, 63),
         "sys_write" => (1, 64),
+        "sys_lseek" => (8, 62),
         "sys_close" => (3, 57),
         "sys_mmap" => (9, 222),
         "sys_munmap" => (11, 215),

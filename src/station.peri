@@ -1,0 +1,332 @@
+// Radio on computers. curl gets what a station sends, for as long as we want, and we
+// take it apart as it comes.
+//
+// A station, in 8-byte steps, begins like a request in web.peri. 20 what we do: 0
+// reading the head, 1 music comes, 2 it has ended; 21 music between two titles or 0,
+// 22 how much until the next, 23 bytes of a title still to come, 24 room for the
+// title and 25 how much is in it, 26 the music that came, 27 how much, 28 its tune,
+// 29 when something came last.
+
+fn mu_no_station(k: whole) {
+  if raw_load(k + 232) != 0 {
+    st_end(raw_load(k + 232))
+    raw_store(k + 232, 0)
+  }
+  if raw_load(k + 240) != 0 {
+    nr_let_go(raw_load(k + 240))
+    raw_store(k + 240, 0)
+    vc_drop(raw_load(k))
+    raw_store(k, 0)
+  }
+}
+
+fn st_end(r: whole) {
+  if raw_load(r + 224) == 0 {
+    os_unmap(raw_load(r + 208), 16777216)
+  }
+  if raw_load(r + 160) < 2 {
+    os_curl_stop(r)
+  }
+  if raw_load(r + 40) > 0 {
+    os_unmap(raw_load(r + 24), raw_load(r + 40))
+  }
+  nr_let_go(raw_load(r + 48))
+  os_unmap(raw_load(r + 192), 8192)
+  os_unmap(r, 4096)
+}
+
+fn mu_radio(address: whole) {
+  k = dk()
+  rt_keep(address)
+  dk_begin(0)
+  dk_quiet(k)
+  raw_store(k + 240, address)
+  nr_let_go(raw_load(k + 248))
+  raw_store(k + 248, 0)
+  raw_store(k + 56, 0)
+  if not (rt_starts(address, raw_addr("https://")) or rt_starts(address, raw_addr("http://"))) {
+    mu_no_radio()
+    return
+  }
+  raw_store(k + 32, 4)
+  r = os_map(4096)
+  raw_store(k + 232, r)
+  raw_store(r, 1)
+  raw_store(r + 192, os_map(8192))
+  raw_store(r + 208, os_map(16777216))
+  raw_store(r + 232, cv_nanoseconds())
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("silent\nlocation\nno-buffer\ninclude\nconnect-timeout = 15\nproto = \"=http,https\"\nuser-agent = \"Perigree\"\nheader = \"Icy-MetaData: 1\"\n"))
+  wc_put(raw_addr("url"), address)
+  orders = rt_take(mark)
+  os_curl(r, orders)
+  rt_text_free(orders)
+}
+
+fn mu_no_radio() {
+  k = dk()
+  if raw_load(k + 232) != 0 {
+    r = raw_load(k + 232)
+    st_end(r)
+    raw_store(k + 232, 0)
+  }
+  raw_store(k + 32, 3)
+  cv_emit30(0, tl_kept(raw_addr("this station can't be played right now")), ui_get(230))
+}
+
+// See what came in. Says whether the program heard something.
+fn mu_heard() -> truth {
+  if ui_get(399) == 0 {
+    return false
+  }
+  k = ui_get(399)
+  r = raw_load(k + 232)
+  if r == 0 {
+    return false
+  }
+  got = 1
+  if raw_load(r) == 2 {
+    // curl never began.
+    raw_store(r + 160, 2)
+    mu_no_radio()
+    return true
+  }
+  turns = 0
+  while got > 0 and raw_load(r + 160) < 2 and turns < 8 {
+    set got = os_curl_read(r)
+    if got > 0 {
+      raw_store(r + 232, cv_nanoseconds())
+    } else if got < 0 {
+      raw_store(r + 160, 2)
+    }
+    set turns = turns + 1
+  }
+  if raw_load(r + 240) == 0 {
+    st_head(r)
+  }
+  new = false
+  if raw_load(r + 240) == 1 {
+    set new = st_take(k, r)
+  }
+  if raw_load(k + 32) == 4 {
+    st_try(k, r)
+    if raw_load(k + 32) == 4 {
+      if raw_load(r + 160) == 2 or cv_nanoseconds() - raw_load(r + 232) > 15000000000 or raw_load(r + 240) == 2 {
+        mu_no_radio()
+        return true
+      }
+    } else {
+      mu_feed()
+      cv_emit30(1, rt_text(0, 0), ui_get(230))
+      if raw_load(k + 248) != 0 {
+        rt_keep(raw_load(k + 248))
+        cv_emit31(raw_load(k + 248), ui_get(231))
+      }
+      return true
+    }
+  } else if raw_load(r + 160) == 2 or cv_nanoseconds() - raw_load(r + 232) > 20000000000 {
+    // The station has gone; play what is left of it.
+    raw_store(raw_load(r + 224) + 128, 2)
+  }
+  return new
+}
+
+// The head: lines until an empty one. After a detour comes another head.
+fn st_head(r: whole) {
+  came = raw_load(r + 24)
+  size = raw_load(r + 32)
+  start = 0
+  i = 0
+  while i + 4 <= size {
+    if pn_big(came + i) == 218762506 {
+      code = 0
+      p = came + start
+      while raw_byte(p) != 32 and p < came + i {
+        set p = p + 1
+      }
+      for n in 1 to 3 {
+        set code = code * 10 + raw_byte(p + n) - 48
+      }
+      if code >= 200 and code < 300 {
+        for at in start to i {
+          if st_same(came + at, raw_addr("\nicy-metaint:"), came + i) {
+            n = 0
+            q = came + at + 13
+            while q < came + i and raw_byte(q) != 13 {
+              if raw_byte(q) >= 48 and raw_byte(q) <= 57 and n < 100000000 {
+                set n = n * 10 + raw_byte(q) - 48
+              }
+              set q = q + 1
+            }
+            raw_store(r + 168, n)
+            raw_store(r + 176, n)
+          }
+        }
+        raw_store(r + 240, 1)
+        raw_store(r + 184, 0)
+        // What comes after the head is music already.
+        raw_copy(came, came + i + 4, size - i - 4)
+        raw_store(r + 32, size - i - 4)
+        return
+      }
+      if code < 100 or code >= 400 {
+        raw_store(r + 240, 2)
+        return
+      }
+      set start = i + 4
+      set i = i + 3
+    }
+    set i = i + 1
+  }
+}
+
+// Large and small letters are the same here.
+fn st_same(p: whole, t: whole, end: whole) -> truth {
+  size = raw_load(t + 8)
+  if p + size > end {
+    return false
+  }
+  for i in 0 to size - 1 {
+    a = raw_byte(p + i)
+    if a >= 65 and a <= 90 {
+      set a = a + 32
+    }
+    if a != raw_byte(t + 16 + i) {
+      return false
+    }
+  }
+  return true
+}
+
+// Move what came to the music, and take the titles out.
+fn st_take(k: whole, r: whole) -> truth {
+  p = raw_load(r + 24)
+  end = p + raw_load(r + 32)
+  into = raw_load(r + 208)
+  new = false
+  t = raw_load(r + 224)
+  if t != 0 and raw_load(r + 216) > 8388608 {
+    // Forget what was heard.
+    old = raw_load(t + 48) - into
+    if old > 4194304 {
+      raw_copy(into, into + old, raw_load(r + 216) - old)
+      raw_store(r + 216, raw_load(r + 216) - old)
+      raw_store(t + 48, into)
+    }
+  }
+  while p < end {
+    if raw_load(r + 184) > 0 {
+      // Part of a title. Its size came first.
+      many = min(end - p, raw_load(r + 184))
+      raw_copy(raw_load(r + 192) + raw_load(r + 200), p, many)
+      raw_store(r + 200, raw_load(r + 200) + many)
+      raw_store(r + 184, raw_load(r + 184) - many)
+      set p = p + many
+      if raw_load(r + 184) == 0 {
+        if st_title(k, raw_load(r + 192), raw_load(r + 200)) {
+          set new = true
+        }
+      }
+    } else if raw_load(r + 168) > 0 and raw_load(r + 176) == 0 {
+      raw_store(r + 184, raw_byte(p) * 16)
+      raw_store(r + 200, 0)
+      raw_store(r + 176, raw_load(r + 168))
+      set p = p + 1
+    } else {
+      many = end - p
+      if raw_load(r + 168) > 0 {
+        set many = min(many, raw_load(r + 176))
+        raw_store(r + 176, raw_load(r + 176) - many)
+      }
+      fits = min(many, 16777216 - 64 - raw_load(r + 216))
+      raw_copy(into + raw_load(r + 216), p, max(0, fits))
+      raw_store(r + 216, raw_load(r + 216) + max(0, fits))
+      set p = p + many
+    }
+  }
+  raw_store(r + 32, 0)
+  raw_store(into + raw_load(r + 216), 0)
+  if t != 0 {
+    raw_store(t + 16, raw_load(r + 216))
+    raw_store(t + 80, into + raw_load(r + 216))
+  }
+  return new
+}
+
+// StreamTitle='...'; says what is on.
+fn st_title(k: whole, p: whole, size: whole) -> truth {
+  start = -1
+  for i in 0 to size - 14 {
+    if start < 0 and rt_same_bytes(p + i, raw_addr("StreamTitle='") + 16, 13) {
+      set start = i + 13
+    }
+  }
+  if start < 0 {
+    return false
+  }
+  raw_store(p + size, 0)
+  end = start
+  while end < size and not (raw_byte(p + end) == 39 and (raw_byte(p + end + 1) == 59 or raw_byte(p + end + 1) == 0)) {
+    set end = end + 1
+  }
+  if end == start {
+    return false
+  }
+  title = tg_letters(p + start, end - start)
+  if raw_load(k + 248) != 0 {
+    if rt_text_same(raw_load(k + 248), title) {
+      rt_text_free(title)
+      return false
+    }
+  }
+  nr_let_go(raw_load(k + 248))
+  raw_store(k + 248, title)
+  if raw_load(k + 32) == 4 {
+    // First say that the station works.
+    return false
+  }
+  rt_keep(title)
+  cv_emit31(title, ui_get(231))
+  return true
+}
+
+// Text, or else what older programs write: one byte for each letter.
+fn tg_letters(p: whole, size: whole) -> whole {
+  if rt_is_text(p, p + size) {
+    return rt_text(p, size)
+  }
+  mark = raw_load(raw_global(3))
+  for i in 0 to size - 1 {
+    n = raw_byte(p + i)
+    if n < 128 {
+      rt_put_byte(n)
+    } else {
+      rt_put_byte(192 + n / 64)
+      rt_put_byte(128 + n mod 64)
+    }
+  }
+  return rt_take(mark)
+}
+
+// Begin to play when there is enough to go on for a moment.
+fn st_try(k: whole, r: whole) {
+  size = raw_load(r + 216)
+  if size < 24576 and not (raw_load(r + 160) == 2 and size > 4096) {
+    return
+  }
+  t = tu_open(raw_load(r + 208), size, 0, 1)
+  if t == 0 {
+    raw_store(r + 240, 2)
+    return
+  }
+  if raw_load(t) != 3 and raw_load(t) != 5 {
+    tu_close(t)
+    raw_store(r + 240, 2)
+    return
+  }
+  raw_store(t + 24, 16777216)
+  raw_store(r + 224, t)
+  raw_store(k, vc_new(t))
+  raw_store(k + 56, 0)
+  raw_store(k + 32, 1)
+}

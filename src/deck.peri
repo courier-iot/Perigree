@@ -1,0 +1,932 @@
+// The music dock and the fx dock on computers. tunes.peri takes songs apart; this
+// brings them to one speed, mixes them, adds effects and keeps the system's sound
+// supplied. x11.peri and user32.peri have that last part:
+//   os_tape_start() opens it, os_tape_left() says how many samples still wait to be
+//   heard, os_tape_put(p, count) adds some, and os_tape_stop() forgets the rest.
+//
+// Our notes, at ui slot 399, in 8-byte steps: 0 the song, 1 the one that fades out,
+// 2 how far that is and 3 how long it takes, 4 what we do: 1 playing, 2 paused, 3
+// over, 4 tuning in; 5 the sound: 1 the system's, 2 we only pretend; 6 when what we
+// pretend to play is over, 7 the song has nothing more to give, 8 repeat, 9 how
+// loud, 10 which side, 11 seconds to fade, 12 speed and 13 pitch (all less 1), 14
+// bass, 15 wide, 16 louder, 17 room, 18 to 22 bands, 23 effects are on, 24 songs, 25
+// how many, 26 the last one asked for, 27 their room, 28 the folder, 29 the radio, 30
+// its address, 31 its title, 32 room for effects, 33 samples to keep ahead, 34 how
+// many more the system holds. At 1024 the filters, at 8192, 40960 and 73728 sound.
+
+fn dk() -> whole {
+  if ui_get(399) == 0 {
+    k = os_map(262144)
+    ui_set(399, k)
+    for i in 9 to 17 {
+      tu_w(k, i, 0.0)
+    }
+    raw_store(k + 136, 0)
+    raw_store(k + 264, 13230)
+  }
+  return ui_get(399)
+}
+
+// ---- one song on its way ----
+//
+// 0 the tune, 1 samples in our room, 2 where we are in there (a real), 3 nothing more
+// comes, 4 what the filter was made for, 5 samples waiting to be stretched, 6 there
+// is an overlap, 7 what was cut off by rounding. At 4096 the room (8192 samples of
+// two sides), at 200704 the filter, at 300032 what waits to be stretched, at 450560
+// the overlap.
+
+fn vc_new(t: whole) -> whole {
+  v = os_map(524288)
+  raw_store(v, t)
+  vc_empty(v)
+  return v
+}
+
+fn vc_empty(v: whole) {
+  // The filter looks at 16 samples before.
+  tu_zero(v + 4096, 256)
+  raw_store(v + 8, 16)
+  tu_w(v, 2, 16.0)
+  raw_store(v + 24, 0)
+  raw_store(v + 40, 0)
+  raw_store(v + 48, 0)
+  tu_w(v, 7, 0.0)
+}
+
+fn vc_drop(v: whole) {
+  if v != 0 {
+    tu_close(raw_load(v))
+    os_unmap(v, 524288)
+  }
+}
+
+// Get more samples into the room. Says how many there are from where we are.
+fn vc_more(v: whole, wanted: whole) -> whole {
+  t = raw_load(v)
+  sides = raw_load(t + 40)
+  at = raw_trunc(tu_r(v, 2))
+  if at > 4096 {
+    cut = at - 16
+    count = raw_load(v + 8)
+    raw_copy(v + 4096, v + 4096 + cut * 16, (count - cut) * 16)
+    raw_store(v + 8, count - cut)
+    tu_w(v, 2, tu_r(v, 2) - to_real(cut))
+    set at = 16
+  }
+  while raw_load(v + 8) - at < wanted and raw_load(v + 24) == 0 {
+    have = raw_load(t + 96) - raw_load(t + 104)
+    if have <= 0 {
+      if not tu_next(t) {
+        if raw_load(t + 128) == 1 {
+          // A radio: more may come later.
+          return raw_load(v + 8) - at
+        }
+        // The filter also looks at 16 samples after.
+        tu_zero(v + 4096 + raw_load(v + 8) * 16, 256)
+        raw_store(v + 8, raw_load(v + 8) + 16)
+        raw_store(v + 24, 1)
+      }
+    } else {
+      count = min(have, 8176 - raw_load(v + 8))
+      p = raw_load(t + 88) + raw_load(t + 104) * sides * 8
+      q = v + 4096 + raw_load(v + 8) * 16
+      other = 8
+      if sides == 1 {
+        set other = 0
+      }
+      for i in 0 to count - 1 {
+        raw_store(q + i * 16, raw_load(p + i * sides * 8))
+        raw_store(q + i * 16 + 8, raw_load(p + i * sides * 8 + other))
+      }
+      raw_store(v + 8, raw_load(v + 8) + count)
+      raw_store(t + 104, raw_load(t + 104) + count)
+    }
+  }
+  return raw_load(v + 8) - at
+}
+
+// A filter that keeps only what the new speed can hold: 32 samples wide, for 256
+// places between two samples.
+fn vc_filter(v: whole, ratio: real) {
+  if raw_load(v + 32) == raw_bits(ratio) {
+    return
+  }
+  raw_store(v + 32, raw_bits(ratio))
+  cut = 0.96 * min(1.0, 1.0 / ratio)
+  for i in 0 to 256 {
+    p = v + 200704 + i * 256
+    sum = 0.0
+    for k in 0 to 31 {
+      x = to_real(k - 15) - to_real(i) / 256.0
+      y = cut
+      if abs(x) > 0.0000001 {
+        set y = rt_sin(x * cut * 180.0) / (x * 3.141592653589793)
+      }
+      // A window that goes down to nothing on both sides.
+      far = max(-1.0, min(1.0, x / 16.5))
+      set y = y * (0.42 + 0.5 * rt_cos(far * 180.0) + 0.08 * rt_cos(far * 360.0))
+      tu_w(p, k, y)
+      set sum = sum + y
+    }
+    for k in 0 to 31 {
+      tu_w(p, k, tu_r(p, k) / sum)
+    }
+  }
+}
+
+fn vc_ratio(v: whole) -> real {
+  return to_real(raw_load(raw_load(v) + 32)) / 44100.0 * (1.0 + tu_r(dk(), 13))
+}
+
+// Up to 'count' samples at 44100 a second. Gives how many there are.
+fn vc_sample(v: whole, out: whole, count: whole) -> whole {
+  ratio = vc_ratio(v)
+  done = 0
+  if ratio == 1.0 {
+    while done < count {
+      have = vc_more(v, 512) - 16 * raw_load(v + 24)
+      if have <= 0 {
+        return done
+      }
+      many = min(have, count - done)
+      at = raw_trunc(tu_r(v, 2))
+      raw_copy(out + done * 16, v + 4096 + at * 16, many * 16)
+      tu_w(v, 2, tu_r(v, 2) + to_real(many))
+      set done = done + many
+    }
+    return done
+  }
+  vc_filter(v, ratio)
+  while done < count {
+    have = vc_more(v, 600)
+    if have <= 16 {
+      return done
+    }
+    pos = tu_r(v, 2)
+    last = pos + to_real(have - 16)
+    while done < count and pos < last {
+      at = raw_trunc(pos)
+      part = (pos - to_real(at)) * 256.0
+      n = raw_trunc(part)
+      set part = part - to_real(n)
+      f = v + 200704 + n * 256
+      p = v + 4096 + (at - 15) * 16
+      left = 0.0
+      right = 0.0
+      for k in 0 to 31 {
+        c = tu_r(f, k)
+        set c = c + (tu_r(f, k + 32) - c) * part
+        set left = left + c * tu_r(p, k * 2)
+        set right = right + c * tu_r(p, k * 2 + 1)
+      }
+      tu_w(out, done * 2, left)
+      tu_w(out, done * 2 + 1, right)
+      set done = done + 1
+      set pos = pos + ratio
+    }
+    tu_w(v, 2, pos)
+  }
+  return done
+}
+
+fn vc_stretch() -> real {
+  k = dk()
+  return (1.0 + tu_r(k, 12)) / (1.0 + tu_r(k, 13))
+}
+
+// The same, but faster or slower without changing the pitch: pieces of 20 ms are
+// laid over each other where they fit best. 'count' is a multiple of 882.
+fn vc_read(v: whole, out: whole, count: whole) -> whole {
+  stretch = vc_stretch()
+  s = v + 300032
+  if abs(stretch - 1.0) < 0.001 and raw_load(v + 40) == 0 {
+    raw_store(v + 48, 0)
+    return vc_sample(v, out, count)
+  }
+  over = v + 450560
+  done = 0
+  while done < count {
+    have = raw_load(v + 40)
+    if have < 6400 {
+      set have = have + vc_sample(v, s + have * 16, 6400 - have)
+      raw_store(v + 40, have)
+    }
+    if have < 2700 {
+      // The end, or a radio that is too slow.
+      many = min(have, count - done)
+      raw_copy(out + done * 16, s, many * 16)
+      raw_copy(s, s + many * 16, (have - many) * 16)
+      raw_store(v + 40, have - many)
+      raw_store(v + 48, 0)
+      return done + many
+    }
+    best = 0
+    if raw_load(v + 48) == 1 {
+      set best = vc_fits(over, s, 0, 880, 16, 7)
+      set best = vc_fits(over, s, max(0, best - 15), min(882, best + 15), 1, 5)
+    }
+    p = s + best * 16
+    q = out + done * 16
+    for i in 0 to 881 {
+      share = (to_real(i) + 0.5) / 882.0
+      if raw_load(v + 48) == 0 {
+        set share = 1.0
+      }
+      tu_w(q, i * 2, tu_r(over, i * 2) * (1.0 - share) + tu_r(p, i * 2) * share)
+      tu_w(q, i * 2 + 1, tu_r(over, i * 2 + 1) * (1.0 - share) + tu_r(p, i * 2 + 1) * share)
+    }
+    raw_copy(over, p + 882 * 16, 882 * 16)
+    raw_store(v + 48, 1)
+    exact = 882.0 * stretch + tu_r(v, 7)
+    step = min(have, raw_trunc(exact))
+    tu_w(v, 7, exact - to_real(step))
+    raw_copy(s, s + step * 16, (have - step) * 16)
+    raw_store(v + 40, have - step)
+    set done = done + 882
+  }
+  return done
+}
+
+fn vc_fits(over: whole, s: whole, from: whole, until: whole, step: whole, skip_: whole) -> whole {
+  best = from
+  least = 1000000000000000000.0
+  at = from
+  while at <= until {
+    sum = 0.0
+    i = 0
+    while i < 882 {
+      d = tu_r(over, i * 2) + tu_r(over, i * 2 + 1) - tu_r(s, (at + i) * 2) - tu_r(s, (at + i) * 2 + 1)
+      set sum = sum + d * d
+      set i = i + skip_
+    }
+    if sum < least {
+      set least = sum
+      set best = at
+    }
+    set at = at + step
+  }
+  return best
+}
+
+// Where we are in the song, in seconds, without what still waits to be heard.
+fn vc_time(v: whole) -> real {
+  t = raw_load(v)
+  waiting = to_real(raw_load(t + 96) - raw_load(t + 104) + raw_load(v + 8)) - tu_r(v, 2)
+  if raw_load(v + 24) == 1 {
+    set waiting = waiting - 16.0
+  }
+  set waiting = waiting + to_real(raw_load(v + 40)) * vc_ratio(v)
+  return (to_real(raw_load(t + 56)) - waiting) / to_real(raw_load(t + 32))
+}
+
+fn vc_go(v: whole, seconds: real) {
+  t = raw_load(v)
+  tu_seek(t, raw_trunc(max(0.0, min(1000000.0, seconds)) * to_real(raw_load(t + 32))))
+  vc_empty(v)
+}
+
+// ---- effects ----
+
+// 10 to the power of x.
+fn dk_ten(x: real) -> real {
+  y = max(-1000.0, min(1000.0, x * 3.321928094887362))
+  up = raw_trunc(y + 2000.0) - 2000
+  part = (y - to_real(up)) * 0.6931471805599453
+  sum = 1.0
+  i = 14
+  while i > 0 {
+    set sum = 1.0 + sum * part / to_real(i)
+    set i = i - 1
+  }
+  return sum * raw_real(raw_shl(1023 + up, 52))
+}
+
+// Each filter: 5 factors, then 4 numbers to remember for each side.
+fn dk_shape(k: whole, i: whole, pitch: real, decibels: real, low: truth) {
+  f = k + 1024 + i * 128
+  a = dk_ten(decibels / 40.0)
+  c = rt_cos(pitch * 360.0 / 44100.0)
+  s = rt_sin(pitch * 360.0 / 44100.0)
+  base = 1.0
+  if low {
+    // Everything below this pitch.
+    r = 2.0 * sqrt(a) * s * 0.7071067811865476
+    set base = a + 1.0 + (a - 1.0) * c + r
+    tu_w(f, 0, a * (a + 1.0 - (a - 1.0) * c + r) / base)
+    tu_w(f, 1, 2.0 * a * (a - 1.0 - (a + 1.0) * c) / base)
+    tu_w(f, 2, a * (a + 1.0 - (a - 1.0) * c - r) / base)
+    tu_w(f, 3, -2.0 * (a - 1.0 + (a + 1.0) * c) / base)
+    tu_w(f, 4, (a + 1.0 + (a - 1.0) * c - r) / base)
+  } else {
+    // Around this pitch, about two octaves wide.
+    r = s * 0.75
+    set base = 1.0 + r / a
+    tu_w(f, 0, (1.0 + r * a) / base)
+    tu_w(f, 1, -2.0 * c / base)
+    tu_w(f, 2, (1.0 - r * a) / base)
+    tu_w(f, 3, -2.0 * c / base)
+    tu_w(f, 4, (1.0 - r / a) / base)
+  }
+}
+
+fn dk_pitch(i: whole) -> whole {
+  return m3_number(raw_addr("00060 00230 00910 03600 14000"), i * 6)
+}
+
+// After a change: work out the filters again.
+fn dk_tune_effects() {
+  k = dk()
+  active = tu_r(k, 14) > 0.0 or tu_r(k, 15) > 0.0 or tu_r(k, 16) > 0.0 or raw_load(k + 136) > 0
+  for i in 0 to 4 {
+    dk_shape(k, i, to_real(dk_pitch(i)), tu_r(k, 18 + i), false)
+    if tu_r(k, 18 + i) != 0.0 {
+      set active = true
+    }
+  }
+  dk_shape(k, 5, 100.0, tu_r(k, 14) * 12.0, true)
+  raw_store(k + 184, 0)
+  if active {
+    raw_store(k + 184, 1)
+  }
+}
+
+fn dk_filter(f: whole, p: whole, count: whole, side: whole) {
+  b0 = tu_r(f, 0)
+  b1 = tu_r(f, 1)
+  b2 = tu_r(f, 2)
+  a1 = tu_r(f, 3)
+  a2 = tu_r(f, 4)
+  m = f + 40 + side * 32
+  x1 = tu_r(m, 0)
+  x2 = tu_r(m, 1)
+  y1 = tu_r(m, 2)
+  y2 = tu_r(m, 3)
+  q = p + side * 8
+  for i in 0 to count - 1 {
+    x = tu_r(q, 0)
+    y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+    set x2 = x1
+    set x1 = x
+    set y2 = y1
+    set y1 = y
+    tu_w(q, 0, y)
+    set q = q + 16
+  }
+  tu_w(m, 0, x1)
+  tu_w(m, 1, x2)
+  // Numbers close to nothing make computers slow.
+  if abs(y1) < 0.000000001 {
+    set y1 = 0.0
+    set y2 = 0.0
+  }
+  tu_w(m, 2, y1)
+  tu_w(m, 3, y2)
+}
+
+// Loud parts bend instead of being cut off.
+fn dk_bend(x: real) -> real {
+  size = abs(x)
+  if size <= 26000.0 {
+    return x
+  }
+  over = (size - 26000.0) / 6767.0
+  y = 26000.0 + 6767.0 * over / (1.0 + over)
+  if x < 0.0 {
+    return -y
+  }
+  return y
+}
+
+fn dk_effects(k: whole, p: whole, count: whole) {
+  for i in 0 to 4 {
+    if tu_r(k, 18 + i) != 0.0 {
+      dk_filter(k + 1024 + i * 128, p, count, 0)
+      dk_filter(k + 1024 + i * 128, p, count, 1)
+    }
+  }
+  if tu_r(k, 14) > 0.0 {
+    dk_filter(k + 1664, p, count, 0)
+    dk_filter(k + 1664, p, count, 1)
+  }
+  if raw_load(k + 136) > 0 {
+    dk_echo(k, p, count, raw_load(k + 136))
+  }
+  wide = tu_r(k, 15)
+  gain = dk_ten(tu_r(k, 16) / 20.0)
+  for i in 0 to count - 1 {
+    q = p + i * 16
+    a = tu_r(q, 0) * gain
+    b = tu_r(q, 1) * gain
+    if wide > 0.0 {
+      middle = (a + b) * 0.5 * (1.0 - wide * 0.2)
+      apart = (a - b) * 0.5 * (1.0 + wide)
+      set a = middle + apart
+      set b = middle - apart
+    }
+    tu_w(q, 0, dk_bend(a))
+    tu_w(q, 1, dk_bend(b))
+  }
+}
+
+// Echoes in a room: 8 loops of different lengths for each side, then 4 steps that
+// blur them. Each loop has 2 numbers in front: where it is, and what it remembers.
+fn dk_echo(k: whole, p: whole, count: whole, kind: whole) {
+  if raw_load(k + 256) == 0 {
+    raw_store(k + 256, os_map(524288))
+  }
+  room = raw_load(k + 256)
+  back = to_real(m3_char(raw_addr("0LORSUT"), kind)) / 40.0
+  dull = 0.35
+  if kind == 6 {
+    set dull = 0.1
+  }
+  much = to_real(m3_char(raw_addr("068:<><"), kind)) / 40.0
+  lengths = raw_addr("01116 01188 01277 01356 01422 01491 01557 01617 00556 00441 00341 00225")
+  z = k + 131072
+  for i in 0 to count - 1 {
+    tu_w(z, i, (tu_r(p, i * 2) + tu_r(p, i * 2 + 1)) * 0.03)
+  }
+  for side in 0 to 1 {
+    out = k + 163840
+    tu_zero(out, count * 8)
+    for n in 0 to 7 {
+      long = m3_number(lengths, n * 6) + side * 23
+      line = room + (side * 12 + n) * 16384
+      at = raw_load(line)
+      old = tu_r(line, 1)
+      for i in 0 to count - 1 {
+        q = line + 16 + at * 8
+        y = tu_r(q, 0)
+        set old = y * (1.0 - dull) + old * dull
+        tu_w(q, 0, tu_r(z, i) + old * back)
+        tu_w(out, i, tu_r(out, i) + y)
+        set at = at + 1
+        if at == long {
+          set at = 0
+        }
+      }
+      if abs(old) < 0.000000001 {
+        set old = 0.0
+      }
+      raw_store(line, at)
+      tu_w(line, 1, old)
+    }
+    for n in 8 to 11 {
+      long = m3_number(lengths, n * 6) + side * 23
+      line = room + (side * 12 + n) * 16384
+      at = raw_load(line)
+      for i in 0 to count - 1 {
+        q = line + 16 + at * 8
+        x = tu_r(out, i)
+        y = tu_r(q, 0)
+        tu_w(q, 0, x + y * 0.5)
+        tu_w(out, i, y - x)
+        set at = at + 1
+        if at == long {
+          set at = 0
+        }
+      }
+      raw_store(line, at)
+    }
+    for i in 0 to count - 1 {
+      tu_w(p, i * 2 + side, tu_r(p, i * 2 + side) * (1.0 - much * 0.3) + tu_r(out, i) * much)
+    }
+  }
+}
+
+fn fx_bands() -> whole {
+  out = rt_list(5)
+  for i in 0 to 4 {
+    raw_store(out + 24 + i * 8, dk_pitch(i))
+  }
+  return out
+}
+
+fn fx_band(n: whole, decibels: real) {
+  if n >= 0 and n <= 4 {
+    tu_w(dk(), 18 + n, max(-15.0, min(15.0, decibels)))
+    dk_tune_effects()
+  }
+}
+
+fn fx_bass(amount: real) {
+  tu_w(dk(), 14, max(0.0, min(1.0, amount)))
+  dk_tune_effects()
+}
+
+fn fx_wide(amount: real) {
+  tu_w(dk(), 15, max(0.0, min(1.0, amount)))
+  dk_tune_effects()
+}
+
+fn fx_louder(decibels: real) {
+  tu_w(dk(), 16, max(0.0, min(15.0, decibels)))
+  dk_tune_effects()
+}
+
+fn fx_room(n: whole) {
+  if n >= 0 and n <= 6 {
+    raw_store(dk() + 136, n)
+    dk_tune_effects()
+  }
+}
+
+fn fx_speed(times: real) {
+  tu_w(dk(), 12, max(0.25, min(4.0, times)) - 1.0)
+}
+
+fn fx_pitch(times: real) {
+  tu_w(dk(), 13, max(0.25, min(4.0, times)) - 1.0)
+}
+
+fn fx_balance(lean: real) {
+  tu_w(dk(), 10, max(-1.0, min(1.0, lean)))
+}
+
+fn fx_fade(seconds: real) {
+  tu_w(dk(), 11, max(0.0, min(30.0, seconds)))
+}
+
+fn fx_off() {
+  k = dk()
+  for i in 10 to 22 {
+    tu_w(k, i, 0.0)
+  }
+  raw_store(k + 136, 0)
+  dk_tune_effects()
+}
+
+// ---- keeping the sound supplied ----
+
+fn dk_left(k: whole) -> whole {
+  if raw_load(k + 40) == 1 {
+    left = os_tape_left()
+    if left >= 0 {
+      return left
+    }
+    // The sound went away, for example with its plug. Go on without.
+    raw_store(k + 40, 2)
+    raw_store(k + 48, 0)
+  }
+  if raw_load(k + 40) == 2 {
+    return max(0, raw_load(k + 48) - cv_nanoseconds()) / 1000 * 441 / 10000
+  }
+  return 0
+}
+
+fn dk_quiet(k: whole) {
+  if raw_load(k + 40) == 1 {
+    os_tape_stop()
+  }
+  raw_store(k + 40, 0)
+}
+
+// Mix 40 ms. Says whether there was anything.
+fn dk_mix(k: whole) -> truth {
+  a = k + 8192
+  v = raw_load(k)
+  got = 0
+  if v != 0 and raw_load(k + 56) == 0 {
+    set got = vc_read(v, a, 1764)
+    turns = 0
+    while got < 1764 and raw_load(k + 64) == 1 and raw_load(raw_load(v) + 128) == 0 and turns < 1764 {
+      // Again from the start.
+      vc_go(v, 0.0)
+      more = vc_read(v, k + 40960, 1764)
+      many = min(more, 1764 - got)
+      raw_copy(a + got * 16, k + 40960, many * 16)
+      set got = got + many
+      set turns = turns + 1
+      if more == 0 {
+        set turns = 1764
+      }
+    }
+    if got < 1764 and raw_load(raw_load(v) + 128) != 1 {
+      raw_store(k + 56, 1)
+    }
+  }
+  old = raw_load(k + 8)
+  if got == 0 and old == 0 {
+    return false
+  }
+  if got < 1764 {
+    tu_zero(a + got * 16, (1764 - got) * 16)
+  }
+  if old != 0 {
+    b = k + 40960
+    many = vc_read(old, b, 1764)
+    done = raw_load(k + 16)
+    all = to_real(raw_load(k + 24))
+    for i in 0 to 1763 {
+      share = min(1.0, to_real(done + i) / all)
+      left = tu_r(a, i * 2) * share
+      right = tu_r(a, i * 2 + 1) * share
+      if i < many {
+        set left = left + tu_r(b, i * 2) * (1.0 - share)
+        set right = right + tu_r(b, i * 2 + 1) * (1.0 - share)
+      }
+      tu_w(a, i * 2, left)
+      tu_w(a, i * 2 + 1, right)
+    }
+    raw_store(k + 16, done + 1764)
+    if done + 1764 >= raw_load(k + 24) or many < 1764 {
+      vc_drop(old)
+      raw_store(k + 8, 0)
+    }
+  }
+  if raw_load(k + 184) == 1 {
+    dk_effects(k, a, 1764)
+  }
+  loud = 1.0
+  if raw_load(k + 72) != 0 {
+    set loud = tu_r(k, 9) - 1.0
+  }
+  left = loud * min(1.0, 1.0 - tu_r(k, 10))
+  right = loud * min(1.0, 1.0 + tu_r(k, 10))
+  out = k + 73728
+  for i in 0 to 1763 {
+    raw_set_four(out + i * 4, raw_and(tu_fit(tu_r(a, i * 2) * left), 65535) + raw_and(tu_fit(tu_r(a, i * 2 + 1) * right), 65535) * 65536)
+  }
+  return true
+}
+
+// Add sound until there is enough. This happens many times a second.
+fn mu_feed() {
+  if ui_get(399) == 0 {
+    return
+  }
+  k = ui_get(399)
+  if raw_load(k + 32) != 1 {
+    return
+  }
+  while dk_left(k) + 1764 <= raw_load(k + 264) and dk_mix(k) {
+    if raw_load(k + 40) == 0 {
+      raw_store(k + 40, 2)
+      raw_store(k + 48, 0)
+      raw_store(k + 264, 13230)
+      raw_store(k + 272, 0)
+      if os_tape_start() {
+        raw_store(k + 40, 1)
+        raw_store(k + 264, os_tape_wish())
+        raw_store(k + 272, os_tape_extra())
+      }
+    }
+    if raw_load(k + 40) == 1 {
+      os_tape_put(k + 73728, 1764)
+    } else {
+      raw_store(k + 48, max(raw_load(k + 48), cv_nanoseconds()) + 40000000)
+    }
+  }
+}
+
+// Windows does nothing else while someone moves the window, so prepare for that,
+// and afterwards forget what wasn't needed.
+fn mu_ahead(samples: whole) {
+  if ui_get(399) == 0 {
+    return
+  }
+  k = ui_get(399)
+  if raw_load(k + 32) == 1 and raw_load(k) != 0 {
+    if samples > 0 {
+      raw_store(k + 264, samples)
+      mu_feed()
+    } else {
+      raw_store(k + 264, os_tape_wish())
+      if raw_load(raw_load(raw_load(k)) + 128) == 0 and dk_left(k) > 26460 {
+        now = mu_position()
+        dk_quiet(k)
+        vc_go(raw_load(k), now)
+        raw_store(k + 56, 0)
+      }
+      mu_feed()
+    }
+  }
+}
+
+// ---- the music dock ----
+
+fn dk_begin(t: whole) {
+  k = dk()
+  mu_no_station(k)
+  old = raw_load(k)
+  playing = raw_load(k + 32) == 1
+  if raw_load(k + 8) != 0 {
+    vc_drop(raw_load(k + 8))
+    raw_store(k + 8, 0)
+  }
+  if t != 0 and playing and raw_load(k + 56) == 0 and tu_r(k, 11) > 0.0 and old != 0 {
+    raw_store(k + 8, old)
+    raw_store(k + 16, 0)
+    raw_store(k + 24, max(1, raw_trunc(tu_r(k, 11) * 44100.0)))
+  } else {
+    if raw_load(k + 56) == 0 {
+      // Someone chose another song. If one just ended, its last bit may be heard.
+      dk_quiet(k)
+    }
+    vc_drop(old)
+  }
+  raw_store(k, 0)
+  raw_store(k + 56, 0)
+  raw_store(k + 32, 1)
+  if t != 0 {
+    raw_store(k, vc_new(t))
+  } else {
+    raw_store(k + 56, 1)
+  }
+  mu_feed()
+}
+
+// Songs that can't be played count as finished straight away.
+fn mu_play(song: whole) {
+  p = mu_find(song)
+  t = 0
+  if p != 0 {
+    set t = tu_file(raw_load(p + 40))
+    if t == 0 {
+      rt_unsay()
+    }
+  }
+  dk_begin(t)
+}
+
+fn mu_play_file(name: whole) -> whole {
+  file = wn_packed(name)
+  if file == 0 {
+    return -1004
+  }
+  size = raw_load(file + 24)
+  room = (size + 65536 + 64) / 65536 * 65536
+  p = os_map(room)
+  raw_copy(p, raw_packed() + raw_load(file + 16), size)
+  dk_begin(tu_open(p, size, room, 0))
+  return 0
+}
+
+fn mu_pause() {
+  k = dk()
+  if raw_load(k + 32) == 4 {
+    mu_no_station(k)
+    raw_store(k + 32, 3)
+  } else if raw_load(k + 32) == 1 {
+    if raw_load(k + 232) != 0 {
+      dk_quiet(k)
+      mu_no_station(k)
+      raw_store(k + 32, 3)
+      return
+    }
+    now = mu_position()
+    dk_quiet(k)
+    vc_drop(raw_load(k + 8))
+    raw_store(k + 8, 0)
+    if raw_load(k) != 0 {
+      vc_go(raw_load(k), now)
+    }
+    raw_store(k + 56, 0)
+    raw_store(k + 32, 2)
+  }
+}
+
+fn mu_resume() {
+  k = dk()
+  state = raw_load(k + 32)
+  if state != 2 and state != 3 {
+    return
+  }
+  if raw_load(k + 240) != 0 {
+    // A radio has gone on in the meantime, so tune in again.
+    rt_keep(raw_load(k + 240))
+    address = raw_load(k + 240)
+    mu_radio(address)
+    nr_let_go(address)
+  } else if raw_load(k) != 0 {
+    if state == 3 {
+      vc_go(raw_load(k), 0.0)
+    }
+    raw_store(k + 56, 0)
+    raw_store(k + 32, 1)
+    mu_feed()
+  }
+}
+
+fn mu_seek(seconds: real) {
+  k = dk()
+  if raw_load(k) != 0 and raw_load(k + 240) == 0 {
+    dk_quiet(k)
+    vc_drop(raw_load(k + 8))
+    raw_store(k + 8, 0)
+    vc_go(raw_load(k), seconds)
+    raw_store(k + 56, 0)
+    if raw_load(k + 32) == 3 {
+      raw_store(k + 32, 2)
+    }
+    mu_feed()
+  }
+}
+
+fn mu_position() -> real {
+  k = dk()
+  if raw_load(k) == 0 or raw_load(k + 240) != 0 {
+    return 0.0
+  }
+  now = vc_time(raw_load(k))
+  if raw_load(k + 32) == 1 {
+    set now = now - to_real(dk_left(k) + raw_load(k + 272)) / 44100.0 * (1.0 + tu_r(k, 12))
+  }
+  return max(0.0, min(mu_length(), now))
+}
+
+fn mu_length() -> real {
+  k = dk()
+  if raw_load(k) == 0 or raw_load(k + 240) != 0 {
+    return 0.0
+  }
+  t = raw_load(raw_load(k))
+  return to_real(raw_load(t + 64)) / to_real(raw_load(t + 32))
+}
+
+fn mu_playing() -> truth {
+  k = dk()
+  if raw_load(k + 32) != 1 {
+    return false
+  }
+  return raw_load(k + 56) == 0 or dk_left(k) > 0
+}
+
+fn mu_volume(amount: real) {
+  // One more than it is, because 0 stands for not chosen yet.
+  tu_w(dk(), 9, 1.0 + max(0.0, min(1.0, amount)))
+}
+
+fn mu_repeat(yes: truth) {
+  raw_store(dk() + 64, 0)
+  if yes {
+    raw_store(dk() + 64, 1)
+  }
+}
+
+fn mu_background(yes: truth) { }
+
+fn mu_label(title: whole, artist: whole) { }
+
+fn mu_ask() {
+  cv_emit6(1, ui_get(206))
+}
+
+fn mu_allowed() -> truth {
+  return true
+}
+
+fn mu_fading() -> whole {
+  return -1
+}
+
+fn mu_fade() { }
+
+// Whether we have to look now and then.
+fn mu_watched() -> truth {
+  if ui_get(399) == 0 {
+    return false
+  }
+  k = ui_get(399)
+  return raw_load(k + 32) == 1 or raw_load(k + 32) == 4
+}
+
+// See whether the music has ended. Says so if it has.
+fn mu_check() -> truth {
+  mu_feed()
+  if not mu_watched() {
+    return false
+  }
+  k = ui_get(399)
+  if raw_load(k + 32) != 1 or raw_load(k + 56) == 0 or raw_load(k + 8) != 0 {
+    return false
+  }
+  if dk_left(k) > 4410 {
+    return false
+  }
+  raw_store(k + 32, 3)
+  cv_emit5(ui_get(205))
+  return true
+}
+
+// For programs without a window: whether to stay for the music.
+fn mu_stay() -> truth {
+  if ui_get(399) == 0 {
+    return false
+  }
+  k = ui_get(399)
+  mu_heard()
+  mu_feed()
+  if raw_load(k + 32) == 4 {
+    return true
+  }
+  if raw_load(k + 32) != 1 {
+    return false
+  }
+  if raw_load(k + 56) == 0 or dk_left(k) > 0 {
+    return true
+  }
+  // The last bit is still on its way.
+  os_sleep(raw_load(k + 272) * 22676)
+  return false
+}

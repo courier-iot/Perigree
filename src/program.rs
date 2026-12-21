@@ -22,7 +22,7 @@ fn dll_of(function: &str) -> &'static str {
         | "IsWindow" | "LoadCursorW" | "LoadIconW" | "MsgWaitForMultipleObjects" | "PeekMessageW" | "RegisterClassExW"
         | "ReleaseCapture" | "ReleaseDC" | "SetCapture" | "SetProcessDPIAware" | "SetWindowPos"
         | "TranslateMessage" => "USER32.dll",
-        "ShellExecuteW" | "Shell_NotifyIconW" => "SHELL32.dll",
+        "ShellExecuteW" | "SHGetFolderPathW" | "Shell_NotifyIconW" => "SHELL32.dll",
         "SystemFunction036" => "ADVAPI32.dll",
         "WSAStartup" | "WSAGetLastError" | "socket" | "bind" | "listen" | "accept" | "connect" | "send" | "recv" | "sendto"
         | "recvfrom" | "setsockopt" | "ioctlsocket" | "closesocket" | "getsockname" => "WS2_32.dll",

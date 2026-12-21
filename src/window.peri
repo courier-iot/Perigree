@@ -103,6 +103,7 @@ fn wn_wheel(steps: real) {
 }
 
 fn os_next(p: whole, time: whole) -> truth {
+  mu_feed()
   if ui_get(143) == 0 {
     wn_sys_wait(0)
   }
@@ -139,6 +140,7 @@ fn os_present(number: whole) {
   } else {
     ui_set(145, now + 16666667)
   }
+  mu_feed()
   wn_sys_show(number)
 }
 
@@ -350,22 +352,6 @@ fn bg_told(what: whole, value: whole) { }
 
 fn bg_answered() { }
 
-fn mu_background(yes: truth) { }
-
-fn mu_label(title: whole, artist: whole) { }
-
-fn mu_watched() -> truth {
-  return false
-}
-
-fn mu_check() -> truth {
-  return false
-}
-
-fn mu_allowed() -> truth {
-  return false
-}
-
 // ---- keys by name ----
 
 fn wn_letter(code: whole) -> whole {
@@ -387,7 +373,7 @@ fn cv_load(name: whole) -> whole {
   if file == 0 {
     return -1004
   }
-  picture = pn_decode(raw_packed() + raw_load(file + 16), raw_load(file + 24))
+  picture = pc_unpack(raw_packed() + raw_load(file + 16), raw_load(file + 24))
   if picture < 0 {
     return picture
   }
@@ -400,7 +386,7 @@ fn pc_unpack_file(path: whole) -> whole {
   if size < 0 {
     return size
   }
-  picture = pn_decode(ui_get(185), size)
+  picture = pc_unpack(ui_get(185), size)
   os_unmap(ui_get(185), ui_get(186))
   return picture
 }
@@ -411,7 +397,7 @@ fn cv_open_file(path: whole) -> whole {
   if size < 0 {
     return size
   }
-  picture = pn_decode(ui_get(185), size)
+  picture = pc_unpack(ui_get(185), size)
   os_unmap(ui_get(185), ui_get(186))
   if picture < 0 {
     return picture
@@ -450,19 +436,6 @@ fn sd_made(kind: whole, from: real, until: real, seconds: real, volume: real) {
   rt_free(waves, count * 2)
 }
 
-fn sd_two(p: whole) -> whole {
-  n = raw_byte(p) + raw_byte(p + 1) * 256
-  if n >= 32768 {
-    return n - 65536
-  }
-  return n
-}
-
-fn sd_set_two(p: whole, n: whole) {
-  raw_set_byte(p, raw_and(n, 255))
-  raw_set_byte(p + 1, raw_and(raw_shr(n, 8), 255))
-}
-
 fn sd_soften(waves: whole, count: whole, volume: real) {
   part = raw_trunc(max(0.0, min(1.0, volume)) * 256.0)
   for i in 0 to count - 1 {
@@ -484,10 +457,9 @@ fn sd_wait() {
     }
     os_sleep(max(1000000, min(10000000, ui_get(89) - cv_nanoseconds())))
   }
-}
-
-fn sd_four(p: whole) -> whole {
-  return raw_byte(p) + raw_byte(p + 1) * 256 + raw_byte(p + 2) * 65536 + raw_byte(p + 3) * 16777216
+  while mu_stay() {
+    os_sleep(10000000)
+  }
 }
 
 // Play a WAV file: 8, 16, 24 or 32 bits, one or two sides.
@@ -577,18 +549,6 @@ fn ps_large(photo: whole) -> whole {
 }
 
 // These only work on phones.
-fn mu_radio(address: whole) { }
-
-fn mu_fading() -> whole {
-  return -1
-}
-
-fn mu_fade() { }
-
-fn mu_heard() -> truth {
-  return false
-}
-
 fn pm_answered() { }
 
 fn cm_away(yes: truth) { }
