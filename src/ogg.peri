@@ -1,0 +1,1490 @@
+// Ogg files hold Vorbis or Opus sound, in pages. Each page has a number for the
+// stream it belongs to, its packets, and a sum to see that it is whole.
+//
+// For a tune of kind 6 (Vorbis) or 7 (Opus), in 8-byte steps from 600: 0 where the
+// packets are copied to, 1 room for them, 2 how much is used, 3 a list of packets
+// (offset, size, where they end in samples or -1), 4 its room, 5 how many, 6 the next
+// to take apart, 7 our stream's number, 8 where the packet being collected begins,
+// 9 one is being collected, 10 our stream was chosen, 11 the first packet with sound,
+// 12 samples to leave out at the very start, 13 to 15 the list, its room and how
+// much of it is used, 17 where the next song's packets begin on a radio, 18 its kind.
+
+fn og_crc() -> whole {
+  if ui_get(411) == 0 {
+    table = os_map(2048)
+    for i in 0 to 255 {
+      r = raw_shl(i, 24)
+      for k in 1 to 8 {
+        if raw_and(r, 2147483648) != 0 {
+          set r = raw_and(raw_xor(raw_shl(r, 1), 79764919), 4294967295)
+        } else {
+          set r = raw_and(raw_shl(r, 1), 4294967295)
+        }
+      }
+      raw_store(table + i * 8, r)
+    }
+    ui_set(411, table)
+  }
+  return ui_get(411)
+}
+
+// The size of a whole page here, 0 if it isn't all there yet, or -1 if this is no page.
+fn og_page(p: whole, end: whole) -> whole {
+  if p + 27 > end {
+    return 0
+  }
+  if pn_big(p) != 1332176723 or raw_byte(p + 4) != 0 {
+    return -1
+  }
+  count = raw_byte(p + 26)
+  if p + 27 + count > end {
+    return 0
+  }
+  size = 27 + count
+  for i in 0 to count - 1 {
+    set size = size + raw_byte(p + 27 + i)
+  }
+  if p + size > end {
+    return 0
+  }
+  table = og_crc()
+  sum = 0
+  for i in 0 to size - 1 {
+    byte = raw_byte(p + i)
+    if i >= 22 and i < 26 {
+      set byte = 0
+    }
+    set sum = raw_xor(raw_and(raw_shl(sum, 8), 4294967295), raw_load(table + raw_xor(raw_shr(sum, 24), byte) * 8))
+  }
+  if sum != sd_four(p + 22) {
+    return -1
+  }
+  return size
+}
+
+fn og_room(t: whole, at: whole, more: whole) {
+  if raw_load(t + at) + more + 64 > raw_load(t + at - 8) {
+    room = max(65536, raw_load(t + at - 8) * 2)
+    while room < raw_load(t + at) + more + 64 {
+      set room = room * 2
+    }
+    q = os_map(room)
+    if raw_load(t + at - 8) > 0 {
+      raw_copy(q, raw_load(t + at - 16), raw_load(t + at))
+      os_unmap(raw_load(t + at - 16), raw_load(t + at - 8))
+    }
+    raw_store(t + at - 16, q)
+    raw_store(t + at - 8, room)
+  }
+}
+
+// Take the packets of our stream from a page.
+fn og_take(t: whole, p: whole) {
+  if raw_load(t + 680) == 0 {
+    return
+  }
+  if sd_four(p + 14) != raw_load(t + 656) {
+    // A radio begins each song as a new stream. Follow it if it is one we know.
+    kind = og_kind(p)
+    if raw_load(t + 128) == 0 or raw_and(raw_byte(p + 5), 2) == 0 or kind == 0 {
+      return
+    }
+    raw_store(t + 656, sd_four(p + 14))
+    raw_store(t + 616, raw_load(t + 664) * raw_load(t + 672) + raw_load(t + 616) * (1 - raw_load(t + 672)))
+    raw_store(t + 672, 0)
+    raw_store(t + 736, raw_load(t + 640))
+    raw_store(t + 744, kind)
+  }
+  segments = raw_byte(p + 26)
+  q = p + 27 + segments
+  ended = -1
+  skipping = false
+  if raw_and(raw_byte(p + 5), 1) == 0 {
+    if raw_load(t + 672) == 1 {
+      // A page went missing: forget the half packet.
+      raw_store(t + 616, raw_load(t + 664))
+      raw_store(t + 672, 0)
+    }
+  } else if raw_load(t + 672) == 0 {
+    set skipping = true
+  }
+  for i in 0 to segments - 1 {
+    size = raw_byte(p + 27 + i)
+    if skipping {
+      if size < 255 {
+        set skipping = false
+      }
+    } else {
+      if raw_load(t + 672) == 0 {
+        raw_store(t + 672, 1)
+        raw_store(t + 664, raw_load(t + 616))
+      }
+      og_room(t, 616, size)
+      raw_copy(raw_load(t + 600) + raw_load(t + 616), q, size)
+      raw_store(t + 616, raw_load(t + 616) + size)
+      if size < 255 {
+        og_room(t, 720, 24)
+        n = raw_load(t + 640)
+        e = raw_load(t + 704) + n * 24
+        raw_store(e, raw_load(t + 664))
+        raw_store(e + 8, raw_load(t + 616) - raw_load(t + 664))
+        raw_store(e + 16, -1)
+        raw_store(t + 640, n + 1)
+        raw_store(t + 720, raw_load(t + 720) + 24)
+        raw_store(t + 672, 0)
+        set ended = n
+      }
+    }
+    set q = q + size
+  }
+  if ended >= 0 {
+    raw_store(raw_load(t + 704) + ended * 24 + 16, raw_load(p + 6))
+  }
+}
+
+// Take all whole pages that came.
+fn og_scan(t: whole) {
+  p = raw_load(t + 48)
+  end = raw_load(t + 80)
+  going = true
+  while going {
+    size = og_page(p, end)
+    if size == 0 {
+      set going = false
+    } else if size < 0 {
+      set p = p + 1
+      while p + 4 <= end and pn_big(p) != 1332176723 {
+        set p = p + 1
+      }
+      if p + 4 > end {
+        set p = max(raw_load(t + 48), end - 3)
+        set going = false
+      }
+      raw_store(t + 616, raw_load(t + 664) * raw_load(t + 672) + raw_load(t + 616) * (1 - raw_load(t + 672)))
+      raw_store(t + 672, 0)
+    } else {
+      og_take(t, p)
+      set p = p + size
+    }
+  }
+  raw_store(t + 48, p)
+}
+
+fn og_packet(t: whole, n: whole) -> whole {
+  return raw_load(t + 600) + raw_load(raw_load(t + 704) + n * 24)
+}
+
+fn og_size(t: whole, n: whole) -> whole {
+  return raw_load(raw_load(t + 704) + n * 24 + 8)
+}
+
+// Which kind of stream a first page begins: 6 for Vorbis, 7 for Opus, or 0.
+fn og_kind(p: whole) -> whole {
+  q = p + 27 + raw_byte(p + 26)
+  if raw_byte(p + 26) >= 1 and raw_byte(p + 27) >= 30 and raw_byte(q) == 1 and rt_same_bytes(q + 1, raw_addr("vorbis") + 16, 6) {
+    return 6
+  }
+  if raw_byte(p + 26) >= 1 and raw_byte(p + 27) >= 19 and rt_same_bytes(q, raw_addr("OpusHead") + 16, 8) {
+    return 7
+  }
+  return 0
+}
+
+// The next song on a radio: set up again for its stream.
+fn og_again(t: whole) -> truth {
+  headers = 2
+  if raw_load(t + 744) == 6 {
+    set headers = 3
+  }
+  if raw_load(t + 640) < raw_load(t + 736) + headers {
+    return false
+  }
+  rate = raw_load(t + 32)
+  sides = raw_load(t + 40)
+  if raw_load(t + 112) != 0 {
+    os_unmap(raw_load(t + 112), 33554432)
+    raw_store(t + 112, 0)
+  }
+  raw_store(t, raw_load(t + 744))
+  raw_store(t + 744, 0)
+  raw_store(t + 688, raw_load(t + 736) + headers)
+  raw_store(t + 648, raw_load(t + 736) + headers)
+  well = false
+  if raw_load(t) == 6 {
+    set well = vb_setup(t)
+  } else {
+    set well = op_setup(t)
+  }
+  // The sound going out can't change its rate or sides in the middle.
+  if not well or raw_load(t + 32) != rate or raw_load(t + 40) != sides {
+    raw_store(t + 680, 0)
+    return false
+  }
+  raw_store(t + 120, raw_load(t + 696))
+  return true
+}
+
+fn og_open(t: whole) -> truth {
+  start = raw_load(t + 72)
+  end = raw_load(t + 80)
+  // The first stream with Vorbis or Opus in it.
+  p = start
+  going = true
+  while going {
+    size = og_page(p, end)
+    if size <= 0 {
+      return false
+    }
+    if raw_and(raw_byte(p + 5), 2) == 0 {
+      set going = false
+    } else {
+      q = p + 27 + raw_byte(p + 26)
+      if raw_byte(p + 27) >= 30 and raw_byte(q) == 1 and rt_same_bytes(q + 1, raw_addr("vorbis") + 16, 6) {
+        raw_store(t, 6)
+        set going = false
+      } else if raw_byte(p + 27) >= 19 and rt_same_bytes(q, raw_addr("OpusHead") + 16, 8) {
+        raw_store(t, 7)
+        set going = false
+      }
+      if not going {
+        raw_store(t + 656, sd_four(p + 14))
+        raw_store(t + 680, 1)
+      }
+      set p = p + size
+    }
+  }
+  if raw_load(t + 680) == 0 {
+    return false
+  }
+  raw_store(t + 48, start)
+  og_scan(t)
+  headers = 2
+  if raw_load(t) == 6 {
+    set headers = 3
+  }
+  if raw_load(t + 640) < headers {
+    return false
+  }
+  raw_store(t + 688, headers)
+  raw_store(t + 648, headers)
+  well = false
+  if raw_load(t) == 6 {
+    set well = vb_setup(t)
+  } else {
+    set well = op_setup(t)
+  }
+  if not well {
+    return false
+  }
+  if raw_load(t + 128) == 0 {
+    last = 0
+    for i in 0 to raw_load(t + 640) - 1 {
+      g = raw_load(raw_load(t + 704) + i * 24 + 16)
+      if g > last {
+        set last = g
+      }
+    }
+    raw_store(t + 64, max(1, last - raw_load(t + 696)))
+  }
+  raw_store(t + 120, raw_load(t + 696))
+  return true
+}
+
+fn og_close(t: whole) {
+  if raw_load(t + 608) > 0 {
+    os_unmap(raw_load(t + 600), raw_load(t + 608))
+  }
+  if raw_load(t + 712) > 0 {
+    os_unmap(raw_load(t + 704), raw_load(t + 712))
+  }
+  if raw_load(t + 112) != 0 {
+    os_unmap(raw_load(t + 112), 33554432)
+    raw_store(t + 112, 0)
+  }
+}
+
+// Take packets apart until there is sound, or none are left.
+fn og_next(t: whole) -> whole {
+  if raw_load(t + 128) != 0 {
+    og_scan(t)
+    og_forget(t)
+  }
+  while raw_load(t + 648) < raw_load(t + 640) and raw_load(t + 680) != 0 {
+    if raw_load(t + 744) != 0 and raw_load(t + 648) >= raw_load(t + 736) {
+      if not og_again(t) {
+        return 0
+      }
+    }
+    n = raw_load(t + 648)
+    raw_store(t + 648, n + 1)
+    count = 0
+    if raw_load(t) == 6 {
+      set count = vb_packet(t, og_packet(t, n), og_size(t, n))
+    } else {
+      set count = op_packet(t, og_packet(t, n), og_size(t, n))
+    }
+    if count > 0 {
+      return count
+    }
+  }
+  return 0
+}
+
+// A radio goes on forever, so forget what was heard.
+fn og_forget(t: whole) {
+  n = raw_load(t + 648)
+  if n < 512 {
+    return
+  }
+  list_ = raw_load(t + 704)
+  from = raw_load(list_ + n * 24)
+  raw_copy(raw_load(t + 600), raw_load(t + 600) + from, raw_load(t + 616) - from)
+  raw_store(t + 616, raw_load(t + 616) - from)
+  raw_store(t + 664, max(0, raw_load(t + 664) - from))
+  count = raw_load(t + 640) - n
+  raw_copy(list_, list_ + n * 24, count * 24)
+  for i in 0 to count - 1 {
+    raw_store(list_ + i * 24, raw_load(list_ + i * 24) - from)
+  }
+  raw_store(t + 640, count)
+  raw_store(t + 720, count * 24)
+  raw_store(t + 648, 0)
+  raw_store(t + 736, max(0, raw_load(t + 736) - n))
+}
+
+fn og_seek(t: whole, sample: whole) {
+  // Sound needs a moment to settle after a jump. Then begin after a packet whose
+  // place is known.
+  before = 0
+  if raw_load(t) == 7 {
+    set before = 3840
+  }
+  first = raw_load(t + 688)
+  start = first
+  leave = sample + raw_load(t + 696)
+  list_ = raw_load(t + 704)
+  for i in first to raw_load(t + 640) - 1 {
+    g = raw_load(list_ + i * 24 + 16)
+    if g >= 0 and g - raw_load(t + 696) <= sample - before {
+      if raw_load(t) == 6 {
+        set start = i
+      } else {
+        set start = i + 1
+      }
+      set leave = sample + raw_load(t + 696) - g
+    }
+  }
+  raw_store(t + 648, start)
+  raw_store(t + 120, max(0, leave))
+  if raw_load(t) == 6 {
+    vb_reset(t, start == first)
+  } else {
+    op_reset(t)
+  }
+}
+
+// ---- Vorbis ----
+//
+// Bits come lowest first. A reader: 0 where the bytes are, 1 how many bits were read,
+// 2 how many there are, 3 they ran out.
+
+fn vb_bits(b: whole, count: whole) -> whole {
+  at = raw_load(b + 8)
+  if at + count > raw_load(b + 16) {
+    raw_store(b + 24, 1)
+    raw_store(b + 8, raw_load(b + 16))
+    return 0
+  }
+  raw_store(b + 8, at + count)
+  if count == 0 {
+    return 0
+  }
+  w = raw_load(raw_load(b) + raw_shr(at, 3))
+  return raw_and(raw_shr(w, raw_and(at, 7)), raw_shl(1, count) - 1)
+}
+
+fn vb_read(b: whole, p: whole, size: whole) {
+  raw_store(b, p)
+  raw_store(b + 8, 0)
+  raw_store(b + 16, size * 8)
+  raw_store(b + 24, 0)
+}
+
+// Follow a tree, one bit at a time. Gives -1 if the bits make no sense.
+fn vb_code(b: whole, tree: whole) -> whole {
+  n = tree
+  if n <= 0 {
+    raw_store(b + 24, 1)
+    return -1
+  }
+  base = raw_load(b)
+  at = raw_load(b + 8)
+  end = raw_load(b + 16)
+  while n > 0 {
+    if at >= end {
+      raw_store(b + 8, end)
+      raw_store(b + 24, 1)
+      return -1
+    }
+    set n = raw_load(n + raw_and(raw_shr(raw_byte(base + raw_shr(at, 3)), raw_and(at, 7)), 1) * 8)
+    set at = at + 1
+  }
+  raw_store(b + 8, at)
+  if n == 0 {
+    raw_store(b + 24, 1)
+    return -1
+  }
+  return -1 - n
+}
+
+fn vb_log(n: whole) -> whole {
+  bits = 0
+  while n > 0 {
+    set bits = bits + 1
+    set n = raw_shr(n, 1)
+  }
+  return bits
+}
+
+// Room from the decoder's notes. Gives 0 when there is none.
+fn vb_take(m: whole, bytes: whole) -> whole {
+  p = raw_load(m)
+  size = (bytes + 15) / 16 * 16
+  if p + size > m + 33554432 or bytes < 0 {
+    return 0
+  }
+  raw_store(m, p + size)
+  tu_zero(p, size)
+  return p
+}
+
+// Our notes, in 8-byte steps: 0 the next free place, 1 sides, 2 rate, 3 and 4 the two
+// sizes of blocks, 5 codebooks (64 bytes each), 6 how many, 7 floors and 8 how many, 9
+// residues and 10 how many, 11 mappings and 12 how many, 13 modes and 14 how many,
+// 15 how much of the block before waits, 16 it, 17 the parts, 18 and 19 windows, 20
+// and 21 tables for turning, 22 a reader, 26 the sound, 27 floor numbers, 28 which
+// were used, 29 classes, 30 sides that are silent, 31 room to turn, 32 levels, 33
+// sides together, 34 sides without floor, 35 the first block, 36 samples to leave out.
+
+fn vb_setup(t: whole) -> truth {
+  m = os_map(33554432)
+  raw_store(t + 112, m)
+  raw_store(m, m + 4096)
+  b = m + 176
+  // Who we are.
+  n = raw_load(t + 688) - 3
+  vb_read(b, og_packet(t, n), og_size(t, n))
+  vb_bits(b, 8)
+  for i in 1 to 6 {
+    vb_bits(b, 8)
+  }
+  vb_bits(b, 32)
+  sides = vb_bits(b, 8)
+  rate = vb_bits(b, 32)
+  vb_bits(b, 32)
+  vb_bits(b, 32)
+  vb_bits(b, 32)
+  small = raw_shl(1, vb_bits(b, 4))
+  large = raw_shl(1, vb_bits(b, 4))
+  if sides < 1 or sides > 8 or rate < 1000 or small < 64 or large > 8192 or small > large {
+    return false
+  }
+  raw_store(m + 8, sides)
+  raw_store(m + 16, rate)
+  raw_store(m + 24, small)
+  raw_store(m + 32, large)
+  raw_store(t + 32, rate)
+  raw_store(t + 40, sides)
+  // How the sound was packed.
+  vb_read(b, og_packet(t, n + 2), og_size(t, n + 2))
+  if vb_bits(b, 8) != 5 {
+    return false
+  }
+  for i in 1 to 6 {
+    vb_bits(b, 8)
+  }
+  if not vb_books(m, b) or not vb_floors(m, b) or not vb_residues(m, b) or not vb_mappings(m, b, sides) or not vb_modes(m, b) {
+    return false
+  }
+  if raw_load(b + 24) != 0 {
+    return false
+  }
+  // Room to work in.
+  raw_store(m + 128, vb_take(m, sides * large * 4))
+  raw_store(m + 136, vb_take(m, sides * large * 4))
+  raw_store(m + 208, vb_take(m, sides * large * 8))
+  raw_store(m + 216, vb_take(m, sides * 66 * 8))
+  raw_store(m + 224, vb_take(m, sides * 66 * 8))
+  raw_store(m + 232, vb_take(m, (large * sides / 2 + 64) * 8))
+  raw_store(m + 240, vb_take(m, 128))
+  raw_store(m + 248, vb_take(m, large * 4 + 64))
+  raw_store(m + 264, vb_take(m, large * sides * 4 + 64))
+  raw_store(m + 272, vb_take(m, 128))
+  levels = vb_take(m, 2048)
+  raw_store(m + 256, levels)
+  // Each step is the same factor, from 1/9389939 to 1.
+  tu_w(levels, 255, 1.0)
+  for back in 1 to 255 {
+    tu_w(levels, 255 - back, tu_r(levels, 256 - back) / 1.0649856327439609)
+  }
+  for k in 0 to 1 {
+    size = small
+    if k == 1 {
+      set size = large
+    }
+    w = vb_take(m, size * 4)
+    raw_store(m + 144 + k * 8, w)
+    half = size / 2
+    for i in 0 to half - 1 {
+      s = rt_sin((to_real(i) + 0.5) / to_real(half) * 90.0)
+      tu_w(w, i, rt_sin(90.0 * s * s))
+    }
+    q = vb_take(m, size * 8 + 64)
+    raw_store(m + 160 + k * 8, q)
+    tu_turn_tables(q, half)
+  }
+  if raw_load(m + 128) == 0 or raw_load(m + 248) == 0 {
+    return false
+  }
+  vb_reset(t, true)
+  return true
+}
+
+fn vb_reset(t: whole, first: truth) {
+  m = raw_load(t + 112)
+  raw_store(m + 120, 0)
+  raw_store(m + 280, 0)
+  if first {
+    raw_store(m + 280, 1)
+  }
+}
+
+fn vb_float(n: whole) -> real {
+  size = to_real(raw_and(n, 2097151))
+  up = raw_and(raw_shr(n, 21), 1023) - 788
+  v = size * raw_real(raw_shl(max(1, min(2046, 1023 + up)), 52))
+  if raw_and(n, 2147483648) != 0 {
+    return -v
+  }
+  return v
+}
+
+fn vb_books(m: whole, b: whole) -> truth {
+  count = vb_bits(b, 8) + 1
+  books = vb_take(m, count * 64)
+  raw_store(m + 40, books)
+  raw_store(m + 48, count)
+  room = vb_take(m, 65536 * 8)
+  if books == 0 or room == 0 {
+    return false
+  }
+  for i in 0 to count - 1 {
+    c = books + i * 64
+    if vb_bits(b, 24) != 5653314 {
+      return false
+    }
+    dims = vb_bits(b, 16)
+    entries = vb_bits(b, 24)
+    if dims < 1 or entries < 1 or entries > 65536 or raw_load(b + 24) != 0 {
+      return false
+    }
+    raw_store(c, dims)
+    raw_store(c + 8, entries)
+    if vb_bits(b, 1) == 1 {
+      at = 0
+      size = vb_bits(b, 5) + 1
+      while at < entries {
+        many = vb_bits(b, vb_log(entries - at))
+        if at + many > entries or size > 32 or raw_load(b + 24) != 0 {
+          return false
+        }
+        for k in 0 to many - 1 {
+          raw_store(room + (at + k) * 8, size)
+        }
+        set at = at + many
+        set size = size + 1
+      }
+    } else {
+      sparse = vb_bits(b, 1)
+      for k in 0 to entries - 1 {
+        size = 0
+        if sparse == 0 or vb_bits(b, 1) == 1 {
+          set size = vb_bits(b, 5) + 1
+        }
+        raw_store(room + k * 8, size)
+      }
+    }
+    raw_store(c + 16, vb_tree(m, room, entries))
+    kind = vb_bits(b, 4)
+    raw_store(c + 32, kind)
+    if kind == 1 or kind == 2 {
+      low = vb_float(vb_bits(b, 32))
+      step = vb_float(vb_bits(b, 32))
+      bits = vb_bits(b, 4) + 1
+      chained = vb_bits(b, 1) == 1
+      many = entries * dims
+      if kind == 1 {
+        set many = vb_roots(entries, dims)
+      }
+      if many < 1 or many > 65536 {
+        return false
+      }
+      for k in 0 to many - 1 {
+        raw_store(room + k * 8, vb_bits(b, bits))
+      }
+      values = vb_take(m, entries * dims * 8)
+      if values == 0 {
+        return false
+      }
+      raw_store(c + 24, values)
+      for e in 0 to entries - 1 {
+        last = 0.0
+        part = 1
+        for k in 0 to dims - 1 {
+          at = e * dims + k
+          if kind == 1 {
+            set at = e / part mod many
+            set part = part * many
+          }
+          v = to_real(raw_load(room + at * 8)) * step + low + last
+          if chained {
+            set last = v
+          }
+          tu_w(values, e * dims + k, v)
+        }
+      }
+    } else if kind != 0 {
+      return false
+    }
+  }
+  // Ways to turn the sound over time: none are in use.
+  for i in 0 to vb_bits(b, 6) {
+    if vb_bits(b, 16) != 0 {
+      return false
+    }
+  }
+  return raw_load(b + 24) == 0
+}
+
+// The largest number that, to the power of dims, is no more than entries.
+fn vb_roots(entries: whole, dims: whole) -> whole {
+  r = 1
+  going = true
+  while going {
+    power = 1
+    for k in 1 to dims {
+      if power <= entries {
+        set power = power * (r + 1)
+      }
+    }
+    if power <= entries {
+      set r = r + 1
+    } else {
+      set going = false
+    }
+  }
+  return r
+}
+
+// Codes from their lengths, each the lowest that is still free. Gives the tree.
+fn vb_tree(m: whole, lengths: whole, entries: whole) -> whole {
+  root = vb_take(m, 16)
+  free = m + 512
+  tu_zero(free, 272)
+  first = -1
+  used = 0
+  for e in 0 to entries - 1 {
+    if raw_load(lengths + e * 8) > 0 {
+      set used = used + 1
+      if first < 0 {
+        set first = e
+      }
+    }
+  }
+  if used == 0 or root == 0 {
+    return 0
+  }
+  if used == 1 {
+    raw_store(root, -1 - first)
+    raw_store(root + 8, -1 - first)
+    return root
+  }
+  size = raw_load(lengths + first * 8)
+  vb_place(m, root, first, 0, size)
+  for i in 1 to size {
+    raw_store(free + i * 8, raw_shl(1, 32 - i))
+  }
+  for e in first + 1 to entries - 1 {
+    size_ = raw_load(lengths + e * 8)
+    if size_ > 0 {
+      z = size_
+      while z > 0 and raw_load(free + z * 8) == 0 {
+        set z = z - 1
+      }
+      if z == 0 {
+        return root
+      }
+      code = raw_load(free + z * 8)
+      raw_store(free + z * 8, 0)
+      if not vb_place(m, root, e, code, size_) {
+        return root
+      }
+      y = size_
+      while y > z {
+        raw_store(free + y * 8, code + raw_shl(1, 32 - y))
+        set y = y - 1
+      }
+    }
+  }
+  return root
+}
+
+fn vb_place(m: whole, root: whole, e: whole, code: whole, size: whole) -> truth {
+  n = root
+  for i in 0 to size - 1 {
+    q = n + raw_and(raw_shr(code, 31 - i), 1) * 8
+    if i == size - 1 {
+      raw_store(q, -1 - e)
+    } else {
+      if raw_load(q) <= 0 {
+        node = vb_take(m, 16)
+        if node == 0 {
+          return false
+        }
+        raw_store(q, node)
+      }
+      set n = raw_load(q)
+    }
+  }
+  return true
+}
+
+fn vb_floors(m: whole, b: whole) -> truth {
+  count = vb_bits(b, 6) + 1
+  list_ = vb_take(m, count * 8)
+  raw_store(m + 56, list_)
+  raw_store(m + 64, count)
+  for i in 0 to count - 1 {
+    if vb_bits(b, 16) != 1 {
+      // The old kind of floor, which nobody uses.
+      return false
+    }
+    f = vb_take(m, 4096)
+    if f == 0 {
+      return false
+    }
+    raw_store(list_ + i * 8, f)
+    parts = vb_bits(b, 5)
+    raw_store(f, parts)
+    most = -1
+    for k in 0 to parts - 1 {
+      c = vb_bits(b, 4)
+      raw_store(f + 64 + k * 8, c)
+      set most = max(most, c)
+    }
+    for c in 0 to most {
+      q = f + 320 + c * 88
+      raw_store(q, vb_bits(b, 3) + 1)
+      raw_store(q + 8, vb_bits(b, 2))
+      if raw_load(q + 8) > 0 {
+        raw_store(q + 16, vb_bits(b, 8))
+      }
+      for k in 0 to raw_shl(1, raw_load(q + 8)) - 1 {
+        raw_store(q + 24 + k * 8, vb_bits(b, 8) - 1)
+      }
+    }
+    raw_store(f + 8, vb_bits(b, 2) + 1)
+    bits = vb_bits(b, 4)
+    x = f + 1792
+    raw_store(x, 0)
+    raw_store(x + 8, raw_shl(1, bits))
+    values = 2
+    for k in 0 to parts - 1 {
+      c = raw_load(f + 64 + k * 8)
+      for j in 1 to raw_load(f + 320 + c * 88) {
+        if values >= 65 {
+          return false
+        }
+        raw_store(x + values * 8, vb_bits(b, bits))
+        set values = values + 1
+      }
+    }
+    raw_store(f + 16, values)
+    // In order from left to right, and the nearest ones before each.
+    order = f + 2368
+    for k in 0 to values - 1 {
+      raw_store(order + k * 8, k)
+    }
+    for k in 1 to values - 1 {
+      j = k
+      while j > 0 and raw_load(x + raw_load(order + (j - 1) * 8) * 8) > raw_load(x + raw_load(order + j * 8) * 8) {
+        keep = raw_load(order + j * 8)
+        raw_store(order + j * 8, raw_load(order + (j - 1) * 8))
+        raw_store(order + (j - 1) * 8, keep)
+        set j = j - 1
+      }
+    }
+    for k in 2 to values - 1 {
+      low = 0
+      high = 1
+      lx = -1
+      hx = 1000000
+      for j in 0 to k - 1 {
+        v = raw_load(x + j * 8)
+        if v < raw_load(x + k * 8) and v > lx {
+          set lx = v
+          set low = j
+        }
+        if v > raw_load(x + k * 8) and v < hx {
+          set hx = v
+          set high = j
+        }
+      }
+      raw_store(f + 2944 + k * 8, low)
+      raw_store(f + 3520 + k * 8, high)
+    }
+  }
+  return raw_load(b + 24) == 0
+}
+
+fn vb_residues(m: whole, b: whole) -> truth {
+  count = vb_bits(b, 6) + 1
+  list_ = vb_take(m, count * 8)
+  raw_store(m + 72, list_)
+  raw_store(m + 80, count)
+  for i in 0 to count - 1 {
+    r = vb_take(m, 4224)
+    if r == 0 {
+      return false
+    }
+    raw_store(list_ + i * 8, r)
+    kind = vb_bits(b, 16)
+    if kind > 2 {
+      return false
+    }
+    raw_store(r, kind)
+    raw_store(r + 8, vb_bits(b, 24))
+    raw_store(r + 16, vb_bits(b, 24))
+    raw_store(r + 24, vb_bits(b, 24) + 1)
+    classes = vb_bits(b, 6) + 1
+    raw_store(r + 32, classes)
+    raw_store(r + 40, vb_bits(b, 8))
+    if raw_load(r + 40) >= raw_load(m + 48) {
+      return false
+    }
+    ways = m + 1024
+    for c in 0 to classes - 1 {
+      low = vb_bits(b, 3)
+      high = 0
+      if vb_bits(b, 1) == 1 {
+        set high = vb_bits(b, 5)
+      }
+      raw_store(ways + c * 8, high * 8 + low)
+    }
+    for c in 0 to classes - 1 {
+      for pass in 0 to 7 {
+        book = -1
+        if raw_and(raw_shr(raw_load(ways + c * 8), pass), 1) == 1 {
+          set book = vb_bits(b, 8)
+          if book >= raw_load(m + 48) {
+            return false
+          }
+        }
+        raw_store(r + 64 + (c * 8 + pass) * 8, book)
+      }
+    }
+  }
+  return raw_load(b + 24) == 0
+}
+
+fn vb_mappings(m: whole, b: whole, sides: whole) -> truth {
+  count = vb_bits(b, 6) + 1
+  list_ = vb_take(m, count * 8)
+  raw_store(m + 88, list_)
+  raw_store(m + 96, count)
+  for i in 0 to count - 1 {
+    q = vb_take(m, 4480)
+    if q == 0 or vb_bits(b, 16) != 0 {
+      return false
+    }
+    raw_store(list_ + i * 8, q)
+    maps = 1
+    if vb_bits(b, 1) == 1 {
+      set maps = vb_bits(b, 4) + 1
+    }
+    raw_store(q, maps)
+    steps = 0
+    if vb_bits(b, 1) == 1 {
+      set steps = vb_bits(b, 8) + 1
+      for k in 0 to steps - 1 {
+        a = vb_bits(b, vb_log(sides - 1))
+        c = vb_bits(b, vb_log(sides - 1))
+        if a >= sides or c >= sides or a == c {
+          return false
+        }
+        raw_store(q + 16 + k * 16, a)
+        raw_store(q + 24 + k * 16, c)
+      }
+    }
+    raw_store(q + 8, steps)
+    if vb_bits(b, 2) != 0 {
+      return false
+    }
+    for c in 0 to sides - 1 {
+      raw_store(q + 4112 + c * 8, 0)
+      if maps > 1 {
+        raw_store(q + 4112 + c * 8, vb_bits(b, 4))
+        if raw_load(q + 4112 + c * 8) >= maps {
+          return false
+        }
+      }
+    }
+    for k in 0 to maps - 1 {
+      vb_bits(b, 8)
+      floor = vb_bits(b, 8)
+      residue = vb_bits(b, 8)
+      if floor >= raw_load(m + 64) or residue >= raw_load(m + 80) {
+        return false
+      }
+      raw_store(q + 4176 + k * 8, floor)
+      raw_store(q + 4304 + k * 8, residue)
+    }
+  }
+  return raw_load(b + 24) == 0
+}
+
+fn vb_modes(m: whole, b: whole) -> truth {
+  count = vb_bits(b, 6) + 1
+  list_ = vb_take(m, count * 16)
+  raw_store(m + 104, list_)
+  raw_store(m + 112, count)
+  for i in 0 to count - 1 {
+    raw_store(list_ + i * 16, vb_bits(b, 1))
+    vb_bits(b, 32)
+    raw_store(list_ + i * 16 + 8, vb_bits(b, 8))
+    if raw_load(list_ + i * 16 + 8) >= raw_load(m + 96) {
+      return false
+    }
+  }
+  return vb_bits(b, 1) == 1
+}
+
+// ---- one packet ----
+
+fn vb_packet(t: whole, p: whole, size: whole) -> whole {
+  m = raw_load(t + 112)
+  b = m + 176
+  vb_read(b, p, size)
+  if size < 1 or vb_bits(b, 1) != 0 {
+    return 0
+  }
+  mode = vb_bits(b, vb_log(raw_load(m + 112) - 1))
+  if mode >= raw_load(m + 112) {
+    return 0
+  }
+  long = raw_load(raw_load(m + 104) + mode * 16)
+  map = raw_load(raw_load(m + 88) + raw_load(raw_load(m + 104) + mode * 16 + 8) * 8)
+  small = raw_load(m + 24)
+  n = small
+  before = 0
+  after = 0
+  if long == 1 {
+    set n = raw_load(m + 32)
+    set before = vb_bits(b, 1)
+    set after = vb_bits(b, 1)
+  }
+  if raw_load(b + 24) != 0 {
+    return 0
+  }
+  half = n / 2
+  left = 0
+  left_end = half
+  if long == 1 and before == 0 {
+    set left = (n - small) / 4
+    set left_end = (n + small) / 4
+  }
+  right = half
+  right_end = n
+  if long == 1 and after == 0 {
+    set right = (n * 3 - small) / 4
+    set right_end = (n * 3 + small) / 4
+  }
+  sides = raw_load(m + 8)
+  parts = raw_load(m + 136)
+  silent = m + 1024
+  for c in 0 to sides - 1 {
+    floor = raw_load(raw_load(m + 56) + raw_load(map + 4176 + raw_load(map + 4112 + c * 8) * 8) * 8)
+    raw_store(silent + c * 8, 0)
+    if not vb_floor(m, b, floor, c) {
+      raw_store(silent + c * 8, 1)
+    }
+    raw_store(silent + 512 + c * 8, raw_load(silent + c * 8))
+  }
+  // Sides that are kept together are both decoded, or neither.
+  for k in 0 to raw_load(map + 8) - 1 {
+    a = raw_load(map + 16 + k * 16)
+    c = raw_load(map + 24 + k * 16)
+    if raw_load(silent + a * 8) == 0 or raw_load(silent + c * 8) == 0 {
+      raw_store(silent + a * 8, 0)
+      raw_store(silent + c * 8, 0)
+    }
+  }
+  tu_zero(parts, sides * half * 8)
+  for s in 0 to raw_load(map) - 1 {
+    count = 0
+    chosen = m + 1600
+    for c in 0 to sides - 1 {
+      if raw_load(map + 4112 + c * 8) == s {
+        raw_store(chosen + count * 8, c)
+        set count = count + 1
+      }
+    }
+    residue = raw_load(raw_load(m + 72) + raw_load(map + 4304 + s * 8) * 8)
+    vb_residue(m, b, residue, chosen, count, half)
+  }
+  // From magnitude and angle back to two sides.
+  k = raw_load(map + 8) - 1
+  while k >= 0 {
+    a = parts + raw_load(map + 16 + k * 16) * half * 8
+    c = parts + raw_load(map + 24 + k * 16) * half * 8
+    for i in 0 to half - 1 {
+      size_ = tu_r(a, i)
+      turn = tu_r(c, i)
+      new_a = size_
+      new_c = size_
+      if size_ > 0.0 {
+        if turn > 0.0 {
+          set new_c = size_ - turn
+        } else {
+          set new_a = size_ + turn
+        }
+      } else if turn > 0.0 {
+        set new_c = size_ + turn
+      } else {
+        set new_a = size_ - turn
+      }
+      tu_w(a, i, new_a)
+      tu_w(c, i, new_c)
+    }
+    set k = k - 1
+  }
+  out = raw_load(m + 208)
+  for c in 0 to sides - 1 {
+    x = parts + c * half * 8
+    if raw_load(silent + 512 + c * 8) == 1 {
+      tu_zero(x, half * 8)
+    } else {
+      floor = raw_load(raw_load(m + 56) + raw_load(map + 4176 + raw_load(map + 4112 + c * 8) * 8) * 8)
+      vb_curve(m, floor, c, x, half)
+    }
+    tu_imdct(raw_load(m + 248), x, half, out + c * n * 8, raw_load(m + 160 + long * 8))
+  }
+  return vb_join(t, m, n, left, left_end, right, right_end)
+}
+
+// The floor: a rough outline of how loud each part is. Says whether there is one.
+fn vb_floor(m: whole, b: whole, f: whole, c: whole) -> truth {
+  if vb_bits(b, 1) == 0 or raw_load(b + 24) != 0 {
+    return false
+  }
+  books = raw_load(m + 40)
+  y = raw_load(m + 216) + c * 528
+  used = raw_load(m + 224) + c * 528
+  multiplier = raw_load(f + 8)
+  range = m3_number(raw_addr("00256 00128 00086 00064 "), (multiplier - 1) * 6)
+  bits = vb_log(range - 1)
+  raw_store(y, vb_bits(b, bits))
+  raw_store(y + 8, vb_bits(b, bits))
+  at = 2
+  for i in 0 to raw_load(f) - 1 {
+    q = f + 320 + raw_load(f + 64 + i * 8) * 88
+    cbits = raw_load(q + 8)
+    value = 0
+    if cbits > 0 {
+      set value = vb_code(b, raw_load(books + raw_load(q + 16) * 64 + 16))
+    }
+    for k in 0 to raw_load(q) - 1 {
+      book = raw_load(q + 24 + raw_and(value, raw_shl(1, cbits) - 1) * 8)
+      set value = raw_shr(value, cbits)
+      v = 0
+      if book >= 0 {
+        set v = vb_code(b, raw_load(books + book * 64 + 16))
+      }
+      raw_store(y + at * 8, v)
+      set at = at + 1
+    }
+  }
+  if raw_load(b + 24) != 0 {
+    return false
+  }
+  x = f + 1792
+  raw_store(used, 1)
+  raw_store(used + 8, 1)
+  for j in 2 to raw_load(f + 16) - 1 {
+    low = raw_load(f + 2944 + j * 8)
+    high = raw_load(f + 3520 + j * 8)
+    guess = vb_point(raw_load(x + j * 8), raw_load(x + low * 8), raw_load(x + high * 8), raw_load(y + low * 8), raw_load(y + high * 8))
+    v = raw_load(y + j * 8)
+    up = range - guess
+    down = guess
+    room = up * 2
+    if down < up {
+      set room = down * 2
+    }
+    if v != 0 {
+      raw_store(used + low * 8, 1)
+      raw_store(used + high * 8, 1)
+      raw_store(used + j * 8, 1)
+      if v >= room {
+        if up > down {
+          raw_store(y + j * 8, v - down + guess)
+        } else {
+          raw_store(y + j * 8, guess - v + up - 1)
+        }
+      } else if raw_and(v, 1) == 1 {
+        raw_store(y + j * 8, guess - (v + 1) / 2)
+      } else {
+        raw_store(y + j * 8, guess + v / 2)
+      }
+    } else {
+      raw_store(used + j * 8, 0)
+      raw_store(y + j * 8, guess)
+    }
+  }
+  return true
+}
+
+fn vb_point(x: whole, x0: whole, x1: whole, y0: whole, y1: whole) -> whole {
+  dy = y1 - y0
+  off = abs(dy) * (x - x0) / max(1, x1 - x0)
+  if dy < 0 {
+    return y0 - off
+  }
+  return y0 + off
+}
+
+fn vb_curve(m: whole, f: whole, c: whole, x: whole, n: whole) {
+  levels = raw_load(m + 256)
+  y = raw_load(m + 216) + c * 528
+  used = raw_load(m + 224) + c * 528
+  xs = f + 1792
+  multiplier = raw_load(f + 8)
+  lx = 0
+  ly = raw_load(y) * multiplier
+  for q in 1 to raw_load(f + 16) - 1 {
+    j = raw_load(f + 2368 + q * 8)
+    if raw_load(used + j * 8) == 1 {
+      hy = raw_load(y + j * 8) * multiplier
+      hx = raw_load(xs + j * 8)
+      if lx != hx {
+        vb_line(x, lx, ly, hx, hy, n, levels)
+      }
+      set lx = hx
+      set ly = hy
+    }
+  }
+  for i in lx to n - 1 {
+    tu_w(x, i, tu_r(x, i) * tu_r(levels, raw_and(ly, 255)))
+  }
+}
+
+fn vb_line(x: whole, x0: whole, y0: whole, x1: whole, y1: whole, n: whole, levels: whole) {
+  dy = y1 - y0
+  across = x1 - x0
+  if across <= 0 {
+    return
+  }
+  steep = abs(dy)
+  base = dy / across
+  sy = base + 1
+  if dy < 0 {
+    set sy = base - 1
+  }
+  set steep = steep - abs(base) * across
+  end = min(x1, n)
+  y = y0
+  wrong = 0
+  i = x0
+  if i < end {
+    tu_w(x, i, tu_r(x, i) * tu_r(levels, raw_and(y, 255)))
+    set i = i + 1
+    while i < end {
+      set wrong = wrong + steep
+      if wrong >= across {
+        set wrong = wrong - across
+        set y = y + sy
+      } else {
+        set y = y + base
+      }
+      tu_w(x, i, tu_r(x, i) * tu_r(levels, raw_and(y, 255)))
+      set i = i + 1
+    }
+  }
+}
+
+// The finer details, for each side in 'chosen'.
+fn vb_residue(m: whole, b: whole, r: whole, chosen: whole, count: whole, half: whole) {
+  silent = m + 1024
+  kind = raw_load(r)
+  parts = raw_load(m + 136)
+  books = raw_load(m + 40)
+  if kind == 2 {
+    any = false
+    for i in 0 to count - 1 {
+      if raw_load(silent + raw_load(chosen + i * 8) * 8) == 0 {
+        set any = true
+      }
+    }
+    if not any {
+      return
+    }
+    all = raw_load(m + 264)
+    tu_zero(all, half * count * 8)
+    vb_decode(m, b, r, 1, all, 0, half * count, 1, 0)
+    for i in 0 to count - 1 {
+      x = parts + raw_load(chosen + i * 8) * half * 8
+      for k in 0 to half - 1 {
+        raw_store(x + k * 8, raw_load(all + (k * count + i) * 8))
+      }
+    }
+    return
+  }
+  vb_decode(m, b, r, kind, parts, chosen, half, count, half)
+}
+
+// Decode classes and vectors. Side i goes to 'into' plus its number times 'step'.
+fn vb_decode(m: whole, b: whole, r: whole, kind: whole, into: whole, chosen: whole, size: whole, count: whole, step: whole) {
+  silent = m + 1024
+  books = raw_load(m + 40)
+  begin = min(raw_load(r + 8), size)
+  end = min(raw_load(r + 16), size)
+  part = raw_load(r + 24)
+  many = (end - begin) / part
+  if many <= 0 {
+    return
+  }
+  classes = raw_load(r + 32)
+  book = books + raw_load(r + 40) * 64
+  words = raw_load(book)
+  which = raw_load(m + 232)
+  for pass in 0 to 7 {
+    n = 0
+    while n < many {
+      if pass == 0 {
+        for i in 0 to count - 1 {
+          if vb_live(m, chosen, i) {
+            v = vb_code(b, raw_load(book + 16))
+            if v < 0 {
+              return
+            }
+            k = words - 1
+            while k >= 0 {
+              if n + k < many {
+                raw_store(which + (i * many + n + k) * 8, v mod classes)
+              }
+              set v = v / classes
+              set k = k - 1
+            }
+          }
+        }
+      }
+      for w in 0 to words - 1 {
+        if n < many {
+          for i in 0 to count - 1 {
+            if vb_live(m, chosen, i) {
+              c = raw_load(which + (i * many + n) * 8)
+              use = raw_load(r + 64 + (c * 8 + pass) * 8)
+              if use >= 0 {
+                target = into
+                if chosen != 0 {
+                  set target = into + raw_load(chosen + i * 8) * step * 8
+                }
+                if not vb_vectors(b, books + use * 64, kind, target, begin + n * part, part) {
+                  return
+                }
+              }
+            }
+          }
+          set n = n + 1
+        }
+      }
+    }
+  }
+}
+
+fn vb_live(m: whole, chosen: whole, i: whole) -> truth {
+  if chosen == 0 {
+    return true
+  }
+  return raw_load(m + 1024 + raw_load(chosen + i * 8) * 8) == 0
+}
+
+fn vb_vectors(b: whole, book: whole, kind: whole, x: whole, at: whole, size: whole) -> truth {
+  dims = raw_load(book)
+  values = raw_load(book + 24)
+  if values == 0 {
+    return false
+  }
+  tree = raw_load(book + 16)
+  if kind == 0 {
+    step = size / dims
+    for i in 0 to step - 1 {
+      e = vb_code(b, tree)
+      if e < 0 {
+        return false
+      }
+      for k in 0 to dims - 1 {
+        q = x + (at + i + k * step) * 8
+        tu_w(q, 0, tu_r(q, 0) + tu_r(values, e * dims + k))
+      }
+    }
+    return true
+  }
+  i = 0
+  while i < size {
+    e = vb_code(b, tree)
+    if e < 0 {
+      return false
+    }
+    for k in 0 to dims - 1 {
+      if i + k < size {
+        q = x + (at + i + k) * 8
+        tu_w(q, 0, tu_r(q, 0) + tu_r(values, e * dims + k))
+      }
+    }
+    set i = i + dims
+  }
+  return true
+}
+
+// Lay the new block over the end of the last. Gives how many samples are done.
+fn vb_join(t: whole, m: whole, n: whole, left: whole, left_end: whole, right: whole, right_end: whole) -> whole {
+  sides = raw_load(m + 8)
+  out = raw_load(m + 208)
+  before = raw_load(m + 128)
+  large = raw_load(m + 32)
+  slope = raw_load(m + 120)
+  if slope > 0 {
+    w = raw_load(m + 144)
+    if slope * 2 == large {
+      set w = raw_load(m + 152)
+    }
+    for c in 0 to sides - 1 {
+      x = out + c * n * 8 + left * 8
+      y = before + c * large * 4
+      for j in 0 to slope - 1 {
+        tu_w(x, j, tu_r(x, j) * tu_r(w, j) + tu_r(y, j) * tu_r(w, slope - 1 - j))
+      }
+    }
+  }
+  raw_store(m + 120, right_end - right)
+  for c in 0 to sides - 1 {
+    raw_copy(before + c * large * 4, out + c * n * 8 + right * 8, (right_end - right) * 8)
+  }
+  if slope == 0 {
+    if raw_load(m + 280) == 1 {
+      // The very first block. Sound begins where the next one does.
+      raw_store(m + 280, 0)
+    }
+    return 0
+  }
+  count = right - left
+  dest = raw_load(t + 88)
+  for c in 0 to sides - 1 {
+    x = out + c * n * 8 + left * 8
+    for i in 0 to count - 1 {
+      tu_w(dest, i * sides + c, tu_r(x, i) * 32768.0)
+    }
+  }
+  return count
+}
+
+// ---- turning parts into samples ----
+//
+// For 'half' parts: half / 2 factors to turn with, then half / 4 roots.
+
+fn tu_turn_tables(q: whole, half: whole) {
+  count = half / 2
+  for i in 0 to count - 1 {
+    far = (to_real(i) * 8.0 + 1.0) * 180.0 / to_real(count * 16)
+    tu_w(q, i * 2, rt_cos(far))
+    tu_w(q, i * 2 + 1, -rt_sin(far))
+  }
+  r = q + count * 16
+  for i in 0 to count / 2 - 1 {
+    far = to_real(i) * 360.0 / to_real(count)
+    tu_w(r, i * 2, rt_cos(far))
+    tu_w(r, i * 2 + 1, -rt_sin(far))
+  }
+}
+
+// 'half' parts become twice as many samples, which overlap with the blocks around.
+fn tu_imdct(z: whole, x: whole, half: whole, out: whole, q: whole) {
+  n = half / 2
+  for i in 0 to n - 1 {
+    a = tu_r(x, i * 2)
+    b = tu_r(x, half - 1 - i * 2)
+    c = tu_r(q, i * 2)
+    s = tu_r(q, i * 2 + 1)
+    tu_w(z, i * 2, a * c - b * s)
+    tu_w(z, i * 2 + 1, a * s + b * c)
+  }
+  tu_fourier(z, n, q + n * 16)
+  quarter = half / 2
+  for i in 0 to n - 1 {
+    a = tu_r(z, i * 2)
+    b = tu_r(z, i * 2 + 1)
+    c = tu_r(q, i * 2)
+    s = tu_r(q, i * 2 + 1)
+    aa_put(out, i * 2, half, quarter, a * c - b * s)
+    aa_put(out, half - 1 - i * 2, half, quarter, -(a * s + b * c))
+  }
+}
+
+// An ordinary Fourier transform of n pairs, n a power of two.
+fn tu_fourier(z: whole, n: whole, roots: whole) {
+  j = 0
+  for i in 0 to n - 2 {
+    if i < j {
+      a = raw_load(z + i * 16)
+      b = raw_load(z + i * 16 + 8)
+      raw_store(z + i * 16, raw_load(z + j * 16))
+      raw_store(z + i * 16 + 8, raw_load(z + j * 16 + 8))
+      raw_store(z + j * 16, a)
+      raw_store(z + j * 16 + 8, b)
+    }
+    k = n / 2
+    while k <= j and k > 0 {
+      set j = j - k
+      set k = k / 2
+    }
+    set j = j + k
+  }
+  size = 1
+  while size < n {
+    jump = n / 2 / size * 16
+    for g in 0 to n / size / 2 - 1 {
+      p = z + g * size * 32
+      q = p + size * 16
+      w = roots
+      for i in 0 to size - 1 {
+        c = tu_r(w, 0)
+        s = tu_r(w, 1)
+        a = tu_r(q, 0)
+        b = tu_r(q, 1)
+        x = a * c - b * s
+        y = a * s + b * c
+        a0 = tu_r(p, 0)
+        b0 = tu_r(p, 1)
+        tu_w(p, 0, a0 + x)
+        tu_w(p, 1, b0 + y)
+        tu_w(q, 0, a0 - x)
+        tu_w(q, 1, b0 - y)
+        set p = p + 16
+        set q = q + 16
+        set w = w + jump
+      }
+    }
+    set size = size * 2
+  }
+}

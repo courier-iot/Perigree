@@ -57,7 +57,7 @@ fn sg_folder(k: whole, folder: whole, deep: whole) {
     name = raw_load(names + 24 + i * 8)
     if raw_byte(name + 16) != 46 {
       path = zp_inside(folder, name)
-      if sg_ends(name, raw_addr(".mp3")) or sg_ends(name, raw_addr(".m4a")) or sg_ends(name, raw_addr(".flac")) or sg_ends(name, raw_addr(".wav")) or sg_ends(name, raw_addr(".aac")) {
+      if sg_ends(name, raw_addr(".mp3")) or sg_ends(name, raw_addr(".m4a")) or sg_ends(name, raw_addr(".flac")) or sg_ends(name, raw_addr(".wav")) or sg_ends(name, raw_addr(".aac")) or sg_ends(name, raw_addr(".ogg")) or sg_ends(name, raw_addr(".oga")) or sg_ends(name, raw_addr(".opus")) {
         sg_add(k, path, name)
       } else if deep < 8 and not sg_dotted(name) {
         sg_folder(k, path, deep + 1)
@@ -237,7 +237,9 @@ fn mu_cover(song: whole) -> whole {
   pc_drop(raw_load(place + 16))
   picture = 0
   p = mu_find(song)
-  if p != 0 {
+  if p != 0 and raw_load(p + 48) < 0 {
+    set picture = tg_ogg_cover(raw_load(p + 40))
+  } else if p != 0 {
     size = raw_load(p + 56)
     if size > 0 {
       file = os_open(raw_load(p + 40), 0)
@@ -295,6 +297,8 @@ fn tg_look(s: whole, path: whole) {
     kind = pn_big(p)
     if kind == 1716281667 {
       tg_flac(s, file, start, size)
+    } else if kind == 1332176723 {
+      tg_ogg(s, file, size)
     } else if kind == 1380533830 {
       tg_wave(s, p, got, size)
     } else if pn_big(p + 4) == 1718909296 {
@@ -665,4 +669,172 @@ fn tg_atoms(s: whole, start: whole, end: whole, far: whole) {
     }
     set p = p + long
   }
+}
+
+// ---- Ogg ----
+//
+// The notes are the second packet. A picture is in them too, written out in base64,
+// so it is only remembered that there is one; it is read when someone wants it.
+
+// Gather the first two packets of the first stream into p. Ends go to ends, the
+// stream's number after them. Gives how many packets were found.
+fn tg_ogg_heads(file: whole, size: whole, p: whole, room: whole, ends: whole) -> whole {
+  head = os_map(4096)
+  at = 0
+  used = 0
+  found = 0
+  serial = -1
+  going = true
+  while going and found < 2 and at + 27 <= size {
+    if tg_get(file, at, head, 282) < 27 or pn_big(head) != 1332176723 {
+      set going = false
+    } else {
+      count = raw_byte(head + 26)
+      inside = 0
+      for i in 0 to count - 1 {
+        set inside = inside + raw_byte(head + 27 + i)
+      }
+      number = sd_four(head + 14)
+      if serial < 0 {
+        set serial = number
+      }
+      if number == serial {
+        if used + inside > room or tg_get(file, at + 27 + count, p + used, inside) < inside {
+          set going = false
+        } else {
+          for i in 0 to count - 1 {
+            set used = used + raw_byte(head + 27 + i)
+            if raw_byte(head + 27 + i) < 255 and found < 2 {
+              raw_store(ends + found * 8, used)
+              set found = found + 1
+            }
+          }
+        }
+      }
+      set at = at + 27 + count + inside
+    }
+  }
+  raw_store(ends + 16, serial)
+  os_unmap(head, 4096)
+  return found
+}
+
+// Where the picture is in the notes, and how long: to place and place + 8.
+fn tg_ogg_picture(start: whole, end: whole, place: whole) -> truth {
+  p = start + 4 + sd_four(start)
+  if p + 4 > end {
+    return false
+  }
+  count = sd_four(p)
+  set p = p + 4
+  i = 0
+  while i < count and p + 4 <= end {
+    long = sd_four(p)
+    set p = p + 4
+    if long < 0 or p + long > end {
+      return false
+    }
+    if st_same(p, raw_addr("metadata_block_picture="), p + long) {
+      raw_store(place, p + 23)
+      raw_store(place + 8, long - 23)
+      return true
+    }
+    set p = p + long
+    set i = i + 1
+  }
+  return false
+}
+
+// How far into the notes they begin, after the kind of stream.
+fn tg_ogg_skip(p: whole, first: whole, second: whole) -> whole {
+  if first >= 19 and rt_same_bytes(p, raw_addr("OpusHead") + 16, 8) and rt_same_bytes(p + first, raw_addr("OpusTags") + 16, 8) {
+    return 8
+  }
+  if first >= 30 and raw_byte(p) == 1 and rt_same_bytes(p + 1, raw_addr("vorbis") + 16, 6) and raw_byte(p + first) == 3 and rt_same_bytes(p + first + 1, raw_addr("vorbis") + 16, 6) {
+    return 7
+  }
+  return 0
+}
+
+fn tg_ogg(s: whole, file: whole, size: whole) {
+  room = 16777216
+  p = os_map(room + 64)
+  ends = os_map(4096)
+  if tg_ogg_heads(file, size, p, room, ends) == 2 {
+    first = raw_load(ends)
+    second = raw_load(ends + 8)
+    skip_ = tg_ogg_skip(p, first, second)
+    if skip_ > 0 {
+      rate = 48000
+      early = 0
+      if skip_ == 8 {
+        set early = raw_byte(p + 10) + raw_byte(p + 11) * 256
+      } else {
+        set rate = sd_four(p + 12)
+      }
+      tg_vorbis(s, p + first + skip_, p + second)
+      if raw_load(s + 56) == 0 and tg_ogg_picture(p + first + skip_, p + second, ends + 32) {
+        raw_store(s + 48, -1)
+        raw_store(s + 56, 1)
+      }
+      // How long: the place of the last page of the stream.
+      tail = min(size, 65536)
+      if rate > 0 and tg_get(file, size - tail, p, tail) == tail {
+        at = tail - 27
+        going = true
+        while going and at >= 0 {
+          if pn_big(p + at) == 1332176723 and sd_four(p + at + 14) == raw_load(ends + 16) and raw_load(p + at + 6) >= 0 {
+            raw_store(s + 32, max(0, raw_load(p + at + 6) - early) * 1000 / rate)
+            set going = false
+          }
+          set at = at - 1
+        }
+      }
+    }
+  }
+  os_unmap(ends, 4096)
+  os_unmap(p, room + 64)
+}
+
+fn tg_ogg_cover(path: whole) -> whole {
+  file = os_open(path, 0)
+  if file < 0 {
+    return 0
+  }
+  picture = 0
+  room = 16777216
+  p = os_map(room + 64)
+  ends = os_map(4096)
+  if tg_ogg_heads(file, os_size(file), p, room, ends) == 2 {
+    first = raw_load(ends)
+    second = raw_load(ends + 8)
+    skip_ = tg_ogg_skip(p, first, second)
+    if skip_ > 0 and tg_ogg_picture(p + first + skip_, p + second, ends + 32) {
+      long = raw_load(ends + 40)
+      // Made to look like a text, which is what the base64 reader takes.
+      t = os_map(long + 64)
+      raw_store(t + 8, long)
+      raw_copy(t + 16, raw_load(ends + 32), long)
+      b = os_map(long + 64)
+      n = fl_bytes(t, b)
+      if n > 32 {
+        at = 8 + pn_big(b + 4)
+        if at + 4 <= n {
+          set at = at + 4 + pn_big(b + at) + 16
+          if at + 4 <= n {
+            size = pn_big(b + at)
+            if size > 0 and at + 4 + size <= n {
+              set picture = max(0, pc_unpack(b + at + 4, size))
+            }
+          }
+        }
+      }
+      os_unmap(b, long + 64)
+      os_unmap(t, long + 64)
+    }
+  }
+  os_unmap(ends, 4096)
+  os_unmap(p, room + 64)
+  os_close(file)
+  return picture
 }

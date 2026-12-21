@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.20.0
+
+**Added**
+- Ogg files with Vorbis or Opus in them play on Linux and Windows: `.ogg`, `.oga` and `.opus`
+- Their titles, artists, albums, lengths and covers in song lists
+- Ogg radio streams, following each new song in the stream
+- `licenses/libopus.txt`, carried by programs on computers that play music
+
+**Removed**
+- Nothing
+
+**Changed**
+- `music.folder` also finds `.ogg`, `.oga` and `.opus` files, and `music.radio` also takes Ogg streams
+- The SPEC says which Opus doesn't play yet: speech or low-bitrate Opus (SILK), whose moments are silent
+
 ## v0.19.0
 
 **Added**

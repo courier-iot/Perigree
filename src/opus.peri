@@ -1,0 +1,2204 @@
+// Opus, the music half (CELT). It follows libopus 1.3.1, by Xiph.Org and others,
+// under the BSD licence: Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic,
+// Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding,
+// Erik de Castro Lopo. The whole licence is in licenses/libopus.txt. Frames that use
+// the voice half (SILK) are silent for now.
+//
+// Our notes, in 8-byte steps from the start of the stream's room: 1 sides out, 3 gain,
+// 4 the sound so far for each side, 5 to 7 energies of the last frames, 9 de-emphasis,
+// 10 to 15 the pitch filter now and before, 16 the random number, 17 the kind of the
+// last frame, 18 to 29 the range decoder, 32 to 59 tables and room (see op_setup),
+// 66 to 80 while the bands are taken apart, 81 to 86 the frame's sizes, 87 two sides
+// apart, 88 bits left over. Frame lengths go at 3500, and a reader at 3800.
+
+fn op_s16(n: whole) -> whole {
+  v = raw_and(n, 65535)
+  if v >= 32768 {
+    return v - 65536
+  }
+  return v
+}
+
+fn op_frac(a: whole, b: whole) -> whole {
+  return tu_down(16384 + op_s16(a) * op_s16(b), 15)
+}
+
+fn op_cos(x: whole) -> whole {
+  x2 = raw_shr(4096 + x * x, 13)
+  set x2 = 32767 - x2 + op_frac(x2, -7651 + op_frac(x2, 8277 + op_frac(-626, x2)))
+  return 1 + x2
+}
+
+fn op_log2tan(sin_: whole, cos_: whole) -> whole {
+  lc = vb_log(cos_)
+  ls = vb_log(sin_)
+  c = raw_shl(cos_, 15 - lc)
+  s = raw_shl(sin_, 15 - ls)
+  return (ls - lc) * 2048 + op_frac(s, op_frac(s, -2597) + 7932) - op_frac(c, op_frac(c, -2597) + 7932)
+}
+
+fn op_isqrt(value: whole) -> whole {
+  g = 0
+  shift = (vb_log(value) - 1) / 2
+  if shift < 0 {
+    return 0
+  }
+  b = raw_shl(1, shift)
+  v = value
+  going = true
+  while going {
+    t = raw_shl(g * 2 + b, shift)
+    if t <= v {
+      set g = g + b
+      set v = v - t
+    }
+    set b = raw_shr(b, 1)
+    set shift = shift - 1
+    set going = shift >= 0
+  }
+  return g
+}
+
+// ---- the range decoder ----
+//
+// At 144: 0 the bytes, 1 how many, 2 the next, 3 how many were taken from the end,
+// 4 and 5 bits from the end and how many, 6 bits used, 7 range, 8 value, 9 step, 10
+// the last byte, 11 something was wrong.
+
+fn ec_byte(e: whole) -> whole {
+  at = raw_load(e + 16)
+  if at < raw_load(e + 8) {
+    raw_store(e + 16, at + 1)
+    return raw_byte(raw_load(e) + at)
+  }
+  return 0
+}
+
+fn ec_normal(e: whole) {
+  while raw_load(e + 56) <= 8388608 {
+    raw_store(e + 48, raw_load(e + 48) + 8)
+    raw_store(e + 56, raw_and(raw_shl(raw_load(e + 56), 8), 4294967295))
+    sym = raw_load(e + 80)
+    raw_store(e + 80, ec_byte(e))
+    set sym = raw_shr(raw_shl(sym, 8) + raw_load(e + 80), 1)
+    raw_store(e + 64, raw_and(raw_shl(raw_load(e + 64), 8) + 255 - raw_and(sym, 255), 2147483647))
+  }
+}
+
+fn ec_init(e: whole, p: whole, size: whole) {
+  raw_store(e, p)
+  raw_store(e + 8, size)
+  raw_store(e + 16, 0)
+  raw_store(e + 24, 0)
+  raw_store(e + 32, 0)
+  raw_store(e + 40, 0)
+  raw_store(e + 48, 9)
+  raw_store(e + 56, 128)
+  raw_store(e + 80, ec_byte(e))
+  raw_store(e + 64, 127 - raw_shr(raw_load(e + 80), 1))
+  raw_store(e + 88, 0)
+  ec_normal(e)
+}
+
+fn ec_decode(e: whole, ft: whole) -> whole {
+  step = raw_load(e + 56) / ft
+  raw_store(e + 72, step)
+  s = raw_load(e + 64) / step
+  return ft - min(s + 1, ft)
+}
+
+fn ec_decode_bin(e: whole, bits: whole) -> whole {
+  step = raw_shr(raw_load(e + 56), bits)
+  raw_store(e + 72, step)
+  s = raw_load(e + 64) / step
+  return raw_shl(1, bits) - min(s + 1, raw_shl(1, bits))
+}
+
+fn ec_update(e: whole, fl: whole, fh: whole, ft: whole) {
+  s = raw_load(e + 72) * (ft - fh)
+  raw_store(e + 64, raw_load(e + 64) - s)
+  if fl > 0 {
+    raw_store(e + 56, raw_load(e + 72) * (fh - fl))
+  } else {
+    raw_store(e + 56, raw_load(e + 56) - s)
+  }
+  ec_normal(e)
+}
+
+fn ec_bit(e: whole, logp: whole) -> whole {
+  r = raw_load(e + 56)
+  d = raw_load(e + 64)
+  s = raw_shr(r, logp)
+  if d < s {
+    raw_store(e + 56, s)
+    ec_normal(e)
+    return 1
+  }
+  raw_store(e + 64, d - s)
+  raw_store(e + 56, r - s)
+  ec_normal(e)
+  return 0
+}
+
+// A table of numbers that go down.
+fn ec_icdf(e: whole, table: whole, ftb: whole) -> whole {
+  s = raw_load(e + 56)
+  d = raw_load(e + 64)
+  r = raw_shr(s, ftb)
+  n = -1
+  t = s
+  going = true
+  while going {
+    set t = s
+    set n = n + 1
+    set s = r * raw_load(table + n * 8)
+    set going = d < s
+  }
+  raw_store(e + 64, d - s)
+  raw_store(e + 56, t - s)
+  ec_normal(e)
+  return n
+}
+
+fn ec_bits(e: whole, bits: whole) -> whole {
+  window = raw_load(e + 32)
+  have = raw_load(e + 40)
+  if have < bits {
+    going = true
+    while going {
+      v = 0
+      if raw_load(e + 24) < raw_load(e + 8) {
+        raw_store(e + 24, raw_load(e + 24) + 1)
+        set v = raw_byte(raw_load(e) + raw_load(e + 8) - raw_load(e + 24))
+      }
+      set window = raw_or_shl(window, v, have)
+      set have = have + 8
+      set going = have <= 24
+    }
+  }
+  n = raw_and(window, raw_shl(1, bits) - 1)
+  raw_store(e + 32, raw_shr(window, bits))
+  raw_store(e + 40, have - bits)
+  raw_store(e + 48, raw_load(e + 48) + bits)
+  return n
+}
+
+fn raw_or_shl(a: whole, v: whole, at: whole) -> whole {
+  return raw_and(a + raw_shl(v, at), 4294967295)
+}
+
+fn ec_uint(e: whole, size: whole) -> whole {
+  ft = size - 1
+  ftb = vb_log(ft)
+  if ftb > 8 {
+    set ftb = ftb - 8
+    top = raw_shr(ft, ftb) + 1
+    s = ec_decode(e, top)
+    ec_update(e, s, s + 1, top)
+    t = raw_shl(s, ftb) + ec_bits(e, ftb)
+    if t <= ft {
+      return t
+    }
+    raw_store(e + 88, 1)
+    return ft
+  }
+  s = ec_decode(e, size)
+  ec_update(e, s, s + 1, size)
+  return s
+}
+
+fn ec_tell(e: whole) -> whole {
+  return raw_load(e + 48) - vb_log(raw_load(e + 56))
+}
+
+fn ec_tell_frac(e: whole) -> whole {
+  l = vb_log(raw_load(e + 56))
+  r = raw_shr(raw_load(e + 56), l - 16)
+  for i in 1 to 3 {
+    set r = raw_shr(r * r, 15)
+    b = raw_shr(r, 16)
+    set l = l * 2 + b
+    set r = raw_shr(r, b)
+  }
+  return raw_load(e + 48) * 8 - l
+}
+
+fn ec_laplace(e: whole, fs0: whole, decay: whole) -> whole {
+  v = 0
+  fm = ec_decode_bin(e, 15)
+  fl = 0
+  fs = fs0
+  if fm >= fs {
+    set v = 1
+    set fl = fs
+    set fs = raw_shr((32768 - 32 - fs) * (16384 - decay), 15) + 1
+    while fs > 1 and fm >= fl + 2 * fs {
+      set fs = fs * 2
+      set fl = fl + fs
+      set fs = raw_shr((fs - 2) * decay, 15) + 1
+      set v = v + 1
+    }
+    if fs <= 1 {
+      di = raw_shr(fm - fl, 1)
+      set v = v + di
+      set fl = fl + 2 * di
+    }
+    if fm < fl + fs {
+      set v = -v
+    } else {
+      set fl = fl + fs
+    }
+  }
+  ec_update(e, fl, min(fl + fs, 32768), 32768)
+  return v
+}
+
+// ---- getting ready ----
+
+fn op_list(m: whole, at: whole, count: whole, t: whole, off: whole) {
+  p = vb_take(m, count * 8)
+  raw_store(at, p)
+  z = m + 3800
+  raw_store(z + 8, t + 16)
+  for i in 0 to count - 1 {
+    raw_store(p + i * 8, tu_read(z) - off)
+  }
+}
+
+fn op_setup(t: whole) -> truth {
+  n = raw_load(t + 688) - 2
+  p = og_packet(t, n)
+  if og_size(t, n) < 19 or raw_byte(p + 8) > 15 {
+    return false
+  }
+  sides = raw_byte(p + 9)
+  if sides < 1 or sides > 2 or raw_byte(p + 18) != 0 {
+    return false
+  }
+  m = os_map(33554432)
+  raw_store(t + 112, m)
+  raw_store(m, m + 4096)
+  raw_store(m + 8, sides)
+  raw_store(t + 32, 48000)
+  raw_store(t + 40, sides)
+  raw_store(t + 696, zp_two(p + 10))
+  gain = op_s16(zp_two(p + 16))
+  tu_w(m, 3, op_ten(to_real(gain) / 5120.0))
+  op_list(m, m + 256, 22, raw_addr("###$#%#&#'#(#)#*#+#-#/#1#3#7#;#?#E#K#S$&$8$N"), 0)
+  op_list(m, m + 264, 231, raw_addr("##########################################$D$:$5$/$)#[#T#K#E#@#7#5#-################$X$N$D$>$8$1$+$$#V#P#J#C#=#7#/############%'$X$Q$G$@$:$5$0$+$%#X#R#K#B#:#2#'########%/%($Z$R$I$C$=$8$2$,$&#Y#R#J#C#<#4#/#$####%7%0%)%#$Q$K$E$?$8$2$,$&#Y#R#L#F#@#:#3#-#$%A%:%3%-$[$U$O$I$B$<$6$0$*$##V#P#J#D#=#2#$%I%B%;%5%,%&$Y$S$L$F$@$:$4$-$'#Z#T#N#G#7#$%S%L%E%?%6%0%*%$$V$P$J$D$>$7$1$+$%#X#Q#A#$&$%V%O%I%@%:%4%.%'$Z$T$N$H$A$;$5$/$)#[#P#7&@&@&@&@&@&@&@&@&>&9&4&/&*&%%Y%T%O%J%E%2$R"), 0)
+  op_list(m, m + 272, 21, raw_addr("#################+#+#+#+#3#3#3#8#8#;#@#E#G"), 0)
+  op_list(m, m + 280, 105, raw_addr("#################$#$#$#$#M#M#M$=$=%-%V&A&W#$#$#$#$#$#$#$#$#M#M#M#M%-%-%-%V%V'0'J'[(.#M#M#M#M#M#M#M#M%-%-%-%-'0'0'0'J'J(8(E(O(W%-%-%-%-%-%-%-%-'0'0'0'0(8(8(8(E(E)%)-)4):'0'0'0'0'0'0'0'0(8(8(8(8)%)%)%)-)-)@)F)L)Q"), 1)
+  op_list(m, m + 288, 392, raw_addr("#K#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#*#K#2#:#?#B#E#G#I#J#L#M#N#O#P#Q#R#R#T#U#V#W#X#Y#Z#Z$#$$$%$&$'$($)$)$+$,$-$.$/$0$1$1#K#7#D#L#S#X$#$'$*$,$/$1$3$5$6$8$:$<$?$A$C$E$F$H$J$L$O$Q$S$U$V$X$Z%#%&%(%*%,%-%/%1#K#:#J#V$&$-$3$9$=$A$E$H$K$N$P$S$U$Y%$%'%*%-%/%2%4%8%<%?%B%E%G%J%L%P%T%W%Z&$&&&)&+#F#?#T$+$8$C$M$U%#%)%/%5%9%>%B%F%J%P%V&#&(&,&1&5&8&?&E&K&P&T&Y'$'''.'4':#8#D$$$9$K$Z%.%:%E%N%W&&&.&5&;&A&G&Q&['*'2':#4#F$)$@$T%,%<%I%V&)&3&=&F&N&V'%','9#<#B#Z$5$E$S%&%1%;%C%K%R%Y&&&,&1&6&@&H&O&V'$'*'/'4'>#3#G$+$C$X%1%A%P&%&1&<&G&Q&Z')'1'9#.#L$4$Q%1%H&$&7&I&Y'0'>#,#N$9$X%;%T&2&G&['5#/#J$1$M%,%A%U&.&>&N'#'0'<#,#O$;$[%?%Y&8&N'*'>#*#T$D%0%Q&7&T'6#)#V$I%7%[&C')#*#R$A%,%L&0&L',#)#W$K%:&&&H'/#($#$T%H&8'&#($%$Y%O&B'2#(#Z$Q%D&3&X#($&$[%R&F'7#'$+%+&'&X#'$-%0&.')"), 0)
+  op_list(m, m + 296, 168, raw_addr("&X&X&X&X&X&X&X&X%Q%Q%Q%Q&1&1&1&*&*%Y%7$'#H&X&X&X&X&X&X&X&X'/'/'/'/&G&G&G&>&>&/%A$,#K%Q%Q%Q%Q%Q%Q%Q%Q&1&1&1&1&9&9&9&/&/&$%;$*#I'/'/'/'/'/'/'/'/&G&G&G&G&D&D&D&9&9&,%@$,#K&1&1&1&1&1&1&1&1&9&9&9&9&9&9&9&/&/&$%;$+#J&G&G&G&G&G&G&G&G&D&D&D&D&A&A&A&4&4&(%>$,#K&9&9&9&9&9&9&9&9&9&9&9&9&:&:&:&0&0&%%<$+#J&D&D&D&D&D&D&D&D&A&A&A&A&>&>&>&3&3&'%=$,#K"), 0)
+  op_list(m, m + 304, 336, raw_addr("$2%0$+%2$,%1$+%1$*%1$(%1$*%1$*%1$F$8$F$9$F$8$D$9%%#L%$#K%##K%5#=%5#=%B#4%R#/&(#-&)#.#;&+#S%;#Y%8#Y%5#X%7#[%6#Z%5#Z%5$'%#$0$J$4$B$5$B$A$4$C$,$E$-$N$%$V#U%)#K%+#H$K#N$8#U$=$8$>$;$B$5$@$4$A$1$D$3$G$4$G$4$W#K%##G%&#E%&#E%@#4%B#5%C#6%S#/%V#-&*#*&5#)&6#+&)#,#:&*#Y%$$)$P$,$L$/$M$4$C$1$E$3$E$8$C$@$:$F$,$G$*$P$%$Q$&$R$&%&#W%,#O%;#F%6#B$K#I$7#P$'$D$G$&$S#M$U#L$X#P%%#I$[#I$Z#I%-#=%5#>%9#6%=#7%L#1%P#3%O#5%[#0&)#-&3#+&8#)&'#,%P#-#8&*$%$X$1$@$5$?$>$=$E$,$B$3$A$2$F$5$L$2$S$$$U#Y%$#W%##Z$Z#[%2#V%5#K%G#D%=#@$L#F$7#M#M%*$J$,$V#N$Y#K%&#O%,#C%)#G%(#D%0#D%7#E%<#8%D#:%I#7%O#<%K#=%W#8&%#3&0#0&0#-%G#0%<#2#9&*$)%#$4$<$>$=$F$<$Q$($J$2$J$-$O$3$U$2$[#Z%'#W%.#W%'#W%&#Z%8#T%:#J%N#C%B#@$K#D$7#K"), 0)
+  op_list(m, m + 312, 30, raw_addr("#$###&###%#$#*###'#&#)#$#(#%#2###+#*#/#&#.#'#1#$#,#)#0#%#-#("), 0)
+  op_list(m, m + 408, 32, raw_addr("#'#&#'#&#'#&#'#&#'#&#'#%#(#'#(#&#'#%#'#$#)#'#(#&#'#%#'#$#*#'#(#&"), 4)
+  op_list(m, m + 416, 21, raw_addr("#<#:#%##%/%-%($W$A#L#6#,#'#%###%#$###%#$##"), 0)
+  means = vb_take(m, 200)
+  raw_store(m + 320, means)
+  numbers = raw_addr("103100092085081077072070078075073071078074069072070074076071060060060060060")
+  for i in 0 to 24 {
+    tu_w(means, i, to_real(m3_char(numbers, i * 3) * 100 + m3_char(numbers, i * 3 + 1) * 10 + m3_char(numbers, i * 3 + 2)) / 16.0)
+  }
+  w = vb_take(m, 960)
+  raw_store(m + 328, w)
+  for i in 0 to 119 {
+    s = rt_sin((to_real(i) + 0.5) / 120.0 * 90.0)
+    tu_w(w, i, rt_sin(90.0 * s * s))
+  }
+  // How many ways there are to place k pulses in n places, with signs.
+  u = vb_take(m, 209 * 209 * 8)
+  raw_store(m + 336, u)
+  raw_store(u, 1)
+  for a in 1 to 208 {
+    for b in 1 to 208 {
+      v = raw_load(u + ((a - 1) * 209 + b) * 8) + raw_load(u + (a * 209 + b - 1) * 8) + raw_load(u + ((a - 1) * 209 + b - 1) * 8)
+      raw_store(u + (a * 209 + b) * 8, min(v, 1099511627776))
+    }
+  }
+  for shift in 0 to 3 {
+    size = raw_shr(1920, shift)
+    trig = vb_take(m, size / 2 * 8)
+    raw_store(m + 344 + shift * 8, trig)
+    for i in 0 to size / 2 - 1 {
+      tu_w(trig, i, rt_cos(360.0 * (to_real(i) + 0.125) / to_real(size)))
+    }
+    count = size / 4
+    // Room after the roots for adding up one step of the transform.
+    roots = vb_take(m, count * 16 + 160)
+    raw_store(m + 376 + shift * 8, roots)
+    for i in 0 to count - 1 {
+      tu_w(roots, i * 2, rt_cos(360.0 * to_real(i) / to_real(count)))
+      tu_w(roots, i * 2 + 1, -rt_sin(360.0 * to_real(i) / to_real(count)))
+    }
+  }
+  raw_store(m + 424, vb_take(m, 4096 * 8))
+  raw_store(m + 432, vb_take(m, 2048 * 8))
+  raw_store(m + 440, vb_take(m, 4096 * 8))
+  raw_store(m + 448, vb_take(m, 512 * 8))
+  raw_store(m + 456, vb_take(m, 2048 * 8))
+  raw_store(m + 464, vb_take(m, 2100))
+  raw_store(m + 472, vb_take(m, 4 * 960 * 16))
+  raw_store(m + 32, vb_take(m, 2 * 2168 * 8))
+  raw_store(m + 40, vb_take(m, 42 * 8))
+  raw_store(m + 48, vb_take(m, 42 * 8))
+  raw_store(m + 56, vb_take(m, 42 * 8))
+  raw_store(m + 72, vb_take(m, 16))
+  if raw_load(m + 472) == 0 {
+    return false
+  }
+  op_reset(t)
+  return true
+}
+
+fn op_ten(x: real) -> real {
+  y = max(-1000.0, min(1000.0, x * 3.321928094887362))
+  up = raw_trunc(y + 2000.0) - 2000
+  part = (y - to_real(up)) * 0.6931471805599453
+  sum = 1.0
+  for i in 1 to 14 {
+    set sum = 1.0 + sum * part / to_real(15 - i)
+  }
+  return sum * raw_real(raw_shl(1023 + up, 52))
+}
+
+fn op_reset(t: whole) {
+  m = raw_load(t + 112)
+  tu_zero(raw_load(m + 32), 2 * 2168 * 8)
+  for i in 0 to 41 {
+    tu_w(raw_load(m + 40), i, 0.0)
+    tu_w(raw_load(m + 48), i, -28.0)
+    tu_w(raw_load(m + 56), i, -28.0)
+  }
+  tu_zero(raw_load(m + 72), 16)
+  for i in 10 to 17 {
+    raw_store(m + i * 8, 0)
+  }
+}
+
+// ---- packets ----
+
+fn op_size(p: whole, at: whole, end: whole) -> whole {
+  if p + at >= end {
+    return -1
+  }
+  first = raw_byte(p + at)
+  if first < 252 {
+    return first
+  }
+  if p + at + 1 >= end {
+    return -1
+  }
+  return raw_byte(p + at + 1) * 4 + first
+}
+
+fn op_packet(t: whole, p: whole, size: whole) -> whole {
+  m = raw_load(t + 112)
+  if size < 1 {
+    return 0
+  }
+  end = p + size
+  toc = raw_byte(p)
+  config = toc / 8
+  stereo = raw_and(toc / 4, 1)
+  code = raw_and(toc, 3)
+  long = 0
+  if config < 12 {
+    set long = m3_number(raw_addr("00480 00960 01920 02880 "), raw_and(config, 3) * 6)
+  } else if config < 16 {
+    set long = 480 * (raw_and(config, 1) + 1)
+  } else {
+    set long = raw_shl(120, raw_and(config, 3))
+  }
+  frames = m + 3500
+  count = 1
+  at = 1
+  if code == 0 {
+    raw_store(frames, size - 1)
+  } else if code == 1 {
+    if raw_and(size - 1, 1) == 1 {
+      return 0
+    }
+    set count = 2
+    raw_store(frames, (size - 1) / 2)
+    raw_store(frames + 8, (size - 1) / 2)
+  } else if code == 2 {
+    set count = 2
+    first = op_size(p, 1, end)
+    if first < 0 {
+      return 0
+    }
+    set at = 2
+    if first >= 252 {
+      set at = 3
+    }
+    raw_store(frames, first)
+    raw_store(frames + 8, size - at - first)
+  } else {
+    if size < 2 {
+      return 0
+    }
+    head = raw_byte(p + 1)
+    set count = raw_and(head, 63)
+    set at = 2
+    padding = 0
+    if raw_and(head, 64) != 0 {
+      going = true
+      while going {
+        if p + at >= end {
+          return 0
+        }
+        v = raw_byte(p + at)
+        set at = at + 1
+        if v == 255 {
+          set padding = padding + 254
+        } else {
+          set padding = padding + v
+          set going = false
+        }
+      }
+    }
+    if count < 1 or count * long > 5760 {
+      return 0
+    }
+    left = size - at - padding
+    if raw_and(head, 128) != 0 {
+      for i in 0 to count - 2 {
+        n = op_size(p, at, end)
+        if n < 0 {
+          return 0
+        }
+        if n >= 252 {
+          set at = at + 2
+        } else {
+          set at = at + 1
+        }
+        raw_store(frames + i * 8, n)
+        set left = left - n
+      }
+      set left = size - at - padding
+      for i in 0 to count - 2 {
+        set left = left - raw_load(frames + i * 8)
+      }
+      if left < 0 {
+        return 0
+      }
+      raw_store(frames + (count - 1) * 8, left)
+    } else {
+      if left < 0 or left mod count != 0 {
+        return 0
+      }
+      for i in 0 to count - 1 {
+        raw_store(frames + i * 8, left / count)
+      }
+    }
+  }
+  q = p + at
+  sides = raw_load(m + 8)
+  dest = raw_load(t + 88)
+  for i in 0 to count - 1 {
+    n = raw_load(frames + i * 8)
+    if n < 0 or q + n > end or n > 1275 {
+      tu_zero(dest + i * long * sides * 8, long * sides * 8)
+    } else if config >= 16 and n > 1 {
+      if raw_load(m + 136) == 2 {
+        op_reset(t)
+      }
+      raw_store(m + 136, 1)
+      bands = m3_number(raw_addr("00013 00017 00019 00021 "), (config - 16) / 4 * 6)
+      op_frame(m, q, n, stereo + 1, raw_and(config, 3), bands, dest + i * long * sides * 8)
+    } else {
+      if config < 16 {
+        raw_store(m + 136, 2)
+      }
+      tu_zero(dest + i * long * sides * 8, long * sides * 8)
+    }
+    if n > 0 {
+      set q = q + n
+    }
+  }
+  gain = tu_r(m, 3)
+  if gain != 1.0 {
+    for i in 0 to count * long * sides - 1 {
+      tu_w(dest, i, tu_r(dest, i) * gain)
+    }
+  }
+  return count * long
+}
+
+// ---- one frame ----
+//
+// Room for the frame, in 8-byte steps from 464's place: fine bits (0), pulses (21),
+// caps (42), extra bits (63), priority (84), time or frequency (105), which parts
+// collapsed (126, two for each band), and for sharing the bits (168 on).
+
+fn op_int(m: whole, at: whole, i: whole) -> whole {
+  return raw_load(raw_load(m + 464) + (at + i) * 8)
+}
+
+fn op_set_int(m: whole, at: whole, i: whole, v: whole) {
+  raw_store(raw_load(m + 464) + (at + i) * 8, v)
+}
+
+fn op_eb(m: whole, i: whole) -> whole {
+  return raw_load(raw_load(m + 256) + i * 8)
+}
+
+fn op_frame(m: whole, p: whole, len: whole, c: whole, lm: whole, end: whole, dest: whole) {
+  e = m + 144
+  ec_init(e, p, len)
+  sides = raw_load(m + 8)
+  big = raw_shl(1, lm)
+  n = 120 * big
+  start = 0
+  raw_store(m + 648, lm)
+  raw_store(m + 656, c)
+  raw_store(m + 680, end)
+  raw_store(m + 688, n)
+  old = raw_load(m + 40)
+  if c == 1 {
+    for i in 0 to 20 {
+      tu_w(old, i, max(tu_r(old, i), tu_r(old, 21 + i)))
+    }
+  }
+  total = len * 8
+  tell = ec_tell(e)
+  silence = 0
+  if tell >= total {
+    set silence = 1
+  } else if tell == 1 {
+    set silence = ec_bit(e, 15)
+  }
+  if silence == 1 {
+    raw_store(e + 48, raw_load(e + 48) + len * 8 - ec_tell(e))
+    set tell = len * 8
+  }
+  pitch = 0
+  pgain = 0.0
+  tapset = 0
+  if start == 0 and tell + 16 <= total {
+    if ec_bit(e, 1) == 1 {
+      octave = ec_uint(e, 6)
+      set pitch = raw_shl(16, octave) + ec_bits(e, 4 + octave) - 1
+      qg = ec_bits(e, 3)
+      if ec_tell(e) + 2 <= total {
+        set tapset = ec_icdf(e, raw_load(m + 416) + 15 * 8, 2)
+      }
+      set pgain = 0.09375 * to_real(qg + 1)
+    }
+    set tell = ec_tell(e)
+  }
+  transient = 0
+  if lm > 0 and tell + 3 <= total {
+    set transient = ec_bit(e, 3)
+    set tell = ec_tell(e)
+  }
+  short_blocks = 0
+  if transient == 1 {
+    set short_blocks = big
+  }
+  intra = 0
+  if tell + 3 <= total {
+    set intra = ec_bit(e, 3)
+  }
+  op_coarse(m, e, start, end, intra, c, lm)
+  op_tf(m, e, start, end, transient, lm)
+  set tell = ec_tell(e)
+  spread = 2
+  if tell + 4 <= total {
+    set spread = ec_icdf(e, raw_load(m + 416), 5)
+  }
+  caps = raw_load(m + 296)
+  for i in 0 to 20 {
+    width = raw_shl(op_eb(m, i + 1) - op_eb(m, i), lm)
+    op_set_int(m, 42, i, raw_shr((raw_load(caps + (21 * (2 * lm + c - 1) + i) * 8) + 64) * c * width, 2))
+  }
+  logp = 6
+  set total = total * 8
+  set tell = ec_tell_frac(e)
+  for i in start to end - 1 {
+    width = raw_shl(c * (op_eb(m, i + 1) - op_eb(m, i)), lm)
+    quanta = min(width * 8, max(48, width))
+    loop_logp = logp
+    boost = 0
+    going = true
+    while going and tell + loop_logp * 8 < total and boost < op_int(m, 42, i) {
+      flag = ec_bit(e, loop_logp)
+      set tell = ec_tell_frac(e)
+      if flag == 0 {
+        set going = false
+      } else {
+        set boost = boost + quanta
+        set total = total - quanta
+        set loop_logp = 1
+      }
+    }
+    op_set_int(m, 63, i, boost)
+    if boost > 0 {
+      set logp = max(2, logp - 1)
+    }
+  }
+  trim = 5
+  if tell + 48 <= total {
+    set trim = ec_icdf(e, raw_load(m + 416) + 4 * 8, 7)
+  }
+  bits = len * 64 - ec_tell_frac(e) - 1
+  anti_rsv = 0
+  if transient == 1 and lm >= 2 and bits >= (lm + 2) * 8 {
+    set anti_rsv = 8
+  }
+  set bits = bits - anti_rsv
+  coded = op_allocate(m, e, start, end, trim, bits, c, lm)
+  op_fine(m, e, start, end, c)
+  // The bands.
+  x = raw_load(m + 424)
+  for k in 0 to sides - 1 {
+    q = raw_load(m + 32) + k * 2168 * 8
+    raw_copy(q, q + n * 8, (2048 - n + 120) * 8)
+  }
+  raw_store(m + 536, raw_load(m + 128))
+  op_all_bands(m, e, start, end, x, c, short_blocks, spread, len * 64 - anti_rsv, coded, lm)
+  raw_store(m + 128, raw_load(m + 536))
+  anti = 0
+  if anti_rsv > 0 {
+    set anti = ec_bits(e, 1)
+  }
+  op_finish_energy(m, e, start, end, len * 8 - ec_tell(e), c)
+  if anti == 1 {
+    op_anti_collapse(m, x, lm, c, n, start, end)
+  }
+  if silence == 1 {
+    for i in 0 to 41 {
+      tu_w(old, i, -28.0)
+    }
+  }
+  op_synthesis(m, x, start, min(end, 21), c, sides, transient, lm, silence)
+  window = raw_load(m + 328)
+  for k in 0 to sides - 1 {
+    out = raw_load(m + 32) + k * 2168 * 8 + (2048 - n) * 8
+    raw_store(m + 80, max(raw_load(m + 80), 15))
+    raw_store(m + 88, max(raw_load(m + 88), 15))
+    op_comb(out, raw_load(m + 88), raw_load(m + 80), 120, tu_r(m, 13), tu_r(m, 12), raw_load(m + 120), raw_load(m + 112), window, 120)
+    if lm != 0 {
+      op_comb(out + 960, raw_load(m + 80), pitch, n - 120, tu_r(m, 12), pgain, raw_load(m + 112), tapset, window, 120)
+    }
+  }
+  raw_store(m + 88, raw_load(m + 80))
+  tu_w(m, 13, tu_r(m, 12))
+  raw_store(m + 120, raw_load(m + 112))
+  raw_store(m + 80, pitch)
+  tu_w(m, 12, pgain)
+  raw_store(m + 112, tapset)
+  if lm != 0 {
+    raw_store(m + 88, raw_load(m + 80))
+    tu_w(m, 13, tu_r(m, 12))
+    raw_store(m + 120, raw_load(m + 112))
+  }
+  if c == 1 {
+    for i in 0 to 20 {
+      raw_store(old + (21 + i) * 8, raw_load(old + i * 8))
+    }
+  }
+  older = raw_load(m + 48)
+  oldest = raw_load(m + 56)
+  if transient == 0 {
+    raw_copy(oldest, older, 42 * 8)
+    raw_copy(older, old, 42 * 8)
+  } else {
+    for i in 0 to 41 {
+      tu_w(older, i, min(tu_r(older, i), tu_r(old, i)))
+    }
+  }
+  for k in 0 to 1 {
+    for i in 0 to 20 {
+      if i < start or i >= end {
+        tu_w(old, k * 21 + i, 0.0)
+        tu_w(older, k * 21 + i, -28.0)
+        tu_w(oldest, k * 21 + i, -28.0)
+      }
+    }
+  }
+  raw_store(m + 128, raw_load(e + 56))
+  // De-emphasis.
+  mem = raw_load(m + 72)
+  for k in 0 to sides - 1 {
+    out = raw_load(m + 32) + k * 2168 * 8 + (2048 - n) * 8
+    v = tu_r(mem, k)
+    for j in 0 to n - 1 {
+      tmp = tu_r(out, j) + 0.000000000000000000000000000001 + v
+      set v = 0.85000610351562 * tmp
+      tu_w(dest, j * sides + k, tmp)
+    }
+    tu_w(mem, k, v)
+  }
+}
+
+fn op_tf(m: whole, e: whole, start: whole, end: whole, transient: whole, lm: whole) {
+  budget = raw_load(e + 8) * 8
+  tell = ec_tell(e)
+  logp = 4
+  if transient == 1 {
+    set logp = 2
+  }
+  rsv = 0
+  if lm > 0 and tell + logp + 1 <= budget {
+    set rsv = 1
+  }
+  set budget = budget - rsv
+  changed = 0
+  curr = 0
+  for i in start to end - 1 {
+    if tell + logp <= budget {
+      set curr = raw_xor(curr, ec_bit(e, logp))
+      set tell = ec_tell(e)
+      set changed = raw_or(changed, curr)
+    }
+    op_set_int(m, 105, i, curr)
+    set logp = 5
+    if transient == 1 {
+      set logp = 4
+    }
+  }
+  table = raw_load(m + 408) + lm * 64
+  select = 0
+  if rsv == 1 and raw_load(table + (4 * transient + changed) * 8) != raw_load(table + (4 * transient + 2 + changed) * 8) {
+    set select = ec_bit(e, 1)
+  }
+  for i in start to end - 1 {
+    op_set_int(m, 105, i, raw_load(table + (4 * transient + 2 * select + op_int(m, 105, i)) * 8))
+  }
+}
+
+fn raw_or(a: whole, b: whole) -> whole {
+  return raw_xor(raw_xor(a, b), raw_and(a, b))
+}
+
+// ---- energies, in steps of 6 dB ----
+
+fn op_coarse(m: whole, e: whole, start: whole, end: whole, intra: whole, c: whole, lm: whole) {
+  old = raw_load(m + 40)
+  model = raw_load(m + 304) + (lm * 84 + intra * 42) * 8
+  factor = to_real(m3_number(raw_addr("29440 26112 21248 16384 "), lm * 6)) / 32768.0
+  beta = to_real(m3_number(raw_addr("30147 22282 12124 06554 "), lm * 6)) / 32768.0
+  if intra == 1 {
+    set factor = 0.0
+    set beta = 4915.0 / 32768.0
+  }
+  budget = raw_load(e + 8) * 8
+  before0 = 0.0
+  before1 = 0.0
+  for i in start to end - 1 {
+    for k in 0 to c - 1 {
+      tell = ec_tell(e)
+      qi = -1
+      if budget - tell >= 15 {
+        at = 2 * min(i, 20)
+        set qi = ec_laplace(e, raw_shl(raw_load(model + at * 8), 7), raw_shl(raw_load(model + at * 8 + 8), 6))
+      } else if budget - tell >= 2 {
+        set qi = ec_icdf(e, raw_load(m + 416) + 18 * 8, 2)
+        set qi = raw_xor(raw_shr(qi, 1), -raw_and(qi, 1))
+      } else if budget - tell >= 1 {
+        set qi = -ec_bit(e, 1)
+      }
+      q = to_real(qi)
+      v = max(-9.0, tu_r(old, i + k * 21))
+      before = before0
+      if k == 1 {
+        set before = before1
+      }
+      tmp = max(-28.0, min(28.0, factor * v + before + q))
+      tu_w(old, i + k * 21, tmp)
+      if k == 0 {
+        set before0 = before0 + q - beta * q
+      } else {
+        set before1 = before1 + q - beta * q
+      }
+    }
+  }
+}
+
+fn op_fine(m: whole, e: whole, start: whole, end: whole, c: whole) {
+  old = raw_load(m + 40)
+  for i in start to end - 1 {
+    extra = op_int(m, 0, i)
+    if extra > 0 and ec_tell(e) + c * extra <= raw_load(e + 8) * 8 {
+      for k in 0 to c - 1 {
+        q2 = ec_bits(e, extra)
+        offset = (to_real(q2) + 0.5) * to_real(raw_shl(1, 14 - extra)) / 16384.0 - 0.5
+        tu_w(old, i + k * 21, tu_r(old, i + k * 21) + offset)
+      }
+    }
+  }
+}
+
+fn op_finish_energy(m: whole, e: whole, start: whole, end: whole, left: whole, c: whole) {
+  old = raw_load(m + 40)
+  for prio in 0 to 1 {
+    for i in start to end - 1 {
+      if left >= c and op_int(m, 0, i) < 8 and op_int(m, 84, i) == prio {
+        for k in 0 to c - 1 {
+          q2 = ec_bits(e, 1)
+          offset = (to_real(q2) - 0.5) * to_real(raw_shl(1, 14 - op_int(m, 0, i) - 1)) / 16384.0
+          tu_w(old, i + k * 21, tu_r(old, i + k * 21) + offset)
+          set left = left - 1
+        }
+      }
+    }
+  }
+}
+
+// ---- sharing the bits between the bands ----
+
+fn op_allocate(m: whole, e: whole, start: whole, end: whole, trim: whole, bits: whole, c: whole, lm: whole) -> whole {
+  total = max(bits, 0)
+  skip_start = start
+  skip_rsv = 0
+  if total >= 8 {
+    set skip_rsv = 8
+  }
+  set total = total - skip_rsv
+  intensity_rsv = 0
+  dual_rsv = 0
+  if c == 2 {
+    set intensity_rsv = op_log2_frac(end - start)
+    if intensity_rsv > total {
+      set intensity_rsv = 0
+    } else {
+      set total = total - intensity_rsv
+      if total >= 8 {
+        set dual_rsv = 8
+      }
+      set total = total - dual_rsv
+    }
+  }
+  alloc = raw_load(m + 264)
+  for j in start to end - 1 {
+    width = op_eb(m, j + 1) - op_eb(m, j)
+    op_set_int(m, 210, j, max(c * 8, raw_shr(raw_shl(3 * width, lm + 3), 4)))
+    off = tu_down(c * width * (trim - 5 - lm) * (end - j - 1) * raw_shl(1, lm + 3), 6)
+    if raw_shl(width, lm) == 1 {
+      set off = off - c * 8
+    }
+    op_set_int(m, 231, j, off)
+  }
+  lo = 1
+  hi = 10
+  going = true
+  while lo <= hi {
+    done = false
+    sum = 0
+    mid = (lo + hi) / 2
+    j = end - 1
+    while j >= start {
+      width = op_eb(m, j + 1) - op_eb(m, j)
+      bitsj = raw_shr(raw_shl(c * width * raw_load(alloc + (mid * 21 + j) * 8), lm), 2)
+      if bitsj > 0 {
+        set bitsj = max(0, bitsj + op_int(m, 231, j))
+      }
+      set bitsj = bitsj + op_int(m, 63, j)
+      if bitsj >= op_int(m, 210, j) or done {
+        set done = true
+        set sum = sum + min(bitsj, op_int(m, 42, j))
+      } else if bitsj >= c * 8 {
+        set sum = sum + c * 8
+      }
+      set j = j - 1
+    }
+    if sum > total {
+      set hi = mid - 1
+    } else {
+      set lo = mid + 1
+    }
+  }
+  set hi = lo
+  set lo = lo - 1
+  for j in start to end - 1 {
+    width = op_eb(m, j + 1) - op_eb(m, j)
+    b1 = raw_shr(raw_shl(c * width * raw_load(alloc + (lo * 21 + j) * 8), lm), 2)
+    b2 = op_int(m, 42, j)
+    if hi < 11 {
+      set b2 = raw_shr(raw_shl(c * width * raw_load(alloc + (hi * 21 + j) * 8), lm), 2)
+    }
+    if b1 > 0 {
+      set b1 = max(0, b1 + op_int(m, 231, j))
+    }
+    if b2 > 0 {
+      set b2 = max(0, b2 + op_int(m, 231, j))
+    }
+    if lo > 0 {
+      set b1 = b1 + op_int(m, 63, j)
+    }
+    set b2 = b2 + op_int(m, 63, j)
+    if op_int(m, 63, j) > 0 {
+      set skip_start = j
+    }
+    op_set_int(m, 168, j, b1)
+    op_set_int(m, 189, j, max(0, b2 - b1))
+  }
+  return op_interp(m, e, start, end, skip_start, total, skip_rsv, intensity_rsv, dual_rsv, c, lm)
+}
+
+fn op_log2_frac(i: whole) -> whole {
+  return m3_char(raw_addr("08=@CEGHJKLMNOPPQRRSTTUU"), i)
+}
+
+fn op_interp(m: whole, e: whole, start: whole, end: whole, skip_start: whole, total: whole, skip_rsv: whole, intensity_rsv: whole, dual_rsv: whole, c: whole, lm: whole) -> whole {
+  floor = c * 8
+  stereo = 0
+  if c > 1 {
+    set stereo = 1
+  }
+  log_m = lm * 8
+  lo = 0
+  hi = 64
+  for step in 1 to 6 {
+    mid = (lo + hi) / 2
+    sum = 0
+    done = false
+    band = end - 1
+    while band >= start {
+      tmp = op_int(m, 168, band) + raw_shr(mid * op_int(m, 189, band), 6)
+      if tmp >= op_int(m, 210, band) or done {
+        set done = true
+        set sum = sum + min(tmp, op_int(m, 42, band))
+      } else if tmp >= floor {
+        set sum = sum + floor
+      }
+      set band = band - 1
+    }
+    if sum > total {
+      set hi = mid
+    } else {
+      set lo = mid
+    }
+  }
+  sum = 0
+  done = false
+  jb = end - 1
+  while jb >= start {
+    tmp = op_int(m, 168, jb) + raw_shr(lo * op_int(m, 189, jb), 6)
+    if tmp < op_int(m, 210, jb) and not done {
+      if tmp >= floor {
+        set tmp = floor
+      } else {
+        set tmp = 0
+      }
+    } else {
+      set done = true
+    }
+    set tmp = min(tmp, op_int(m, 42, jb))
+    op_set_int(m, 21, jb, tmp)
+    set sum = sum + tmp
+    set jb = jb - 1
+  }
+  coded = end
+  going = true
+  while going {
+    j = coded - 1
+    if j <= skip_start {
+      set total = total + skip_rsv
+      set going = false
+    } else {
+      left = total - sum
+      per = left / (op_eb(m, coded) - op_eb(m, start))
+      set left = left - (op_eb(m, coded) - op_eb(m, start)) * per
+      rem = max(left - (op_eb(m, j) - op_eb(m, start)), 0)
+      width = op_eb(m, coded) - op_eb(m, j)
+      band_bits = op_int(m, 21, j) + per * width + rem
+      kept = false
+      if band_bits >= max(op_int(m, 210, j), floor + 8) {
+        if ec_bit(e, 1) == 1 {
+          set kept = true
+        } else {
+          set sum = sum + 8
+          set band_bits = band_bits - 8
+        }
+      }
+      if kept {
+        set going = false
+      } else {
+        set sum = sum - (op_int(m, 21, j) + intensity_rsv)
+        if intensity_rsv > 0 {
+          set intensity_rsv = op_log2_frac(j - start)
+        }
+        set sum = sum + intensity_rsv
+        if band_bits >= floor {
+          set sum = sum + floor
+          op_set_int(m, 21, j, floor)
+        } else {
+          op_set_int(m, 21, j, 0)
+        }
+        set coded = coded - 1
+      }
+    }
+  }
+  intensity = 0
+  if intensity_rsv > 0 {
+    set intensity = start + ec_uint(e, coded + 1 - start)
+  }
+  if intensity <= start {
+    set total = total + dual_rsv
+    set dual_rsv = 0
+  }
+  dual = 0
+  if dual_rsv > 0 {
+    set dual = ec_bit(e, 1)
+  }
+  raw_store(m + 544, intensity)
+  raw_store(m + 696, dual)
+  left = total - sum
+  per = left / (op_eb(m, coded) - op_eb(m, start))
+  set left = left - (op_eb(m, coded) - op_eb(m, start)) * per
+  for j in start to coded - 1 {
+    op_set_int(m, 21, j, op_int(m, 21, j) + per * (op_eb(m, j + 1) - op_eb(m, j)))
+  }
+  for j in start to coded - 1 {
+    tmp = min(left, op_eb(m, j + 1) - op_eb(m, j))
+    op_set_int(m, 21, j, op_int(m, 21, j) + tmp)
+    set left = left - tmp
+  }
+  balance = 0
+  log_n = raw_load(m + 272)
+  for j in start to coded - 1 {
+    n0 = op_eb(m, j + 1) - op_eb(m, j)
+    n = raw_shl(n0, lm)
+    bit = op_int(m, 21, j) + balance
+    excess = 0
+    if n > 1 {
+      set excess = max(bit - op_int(m, 42, j), 0)
+      op_set_int(m, 21, j, bit - excess)
+      den = c * n
+      if c == 2 and n > 2 and dual == 0 and j < intensity {
+        set den = den + 1
+      }
+      nclogn = den * (raw_load(log_n + j * 8) + log_m)
+      offset = raw_shr(nclogn, 1) - den * 21
+      if n == 2 {
+        set offset = offset + raw_shr(raw_shl(den, 3), 2)
+      }
+      bj = op_int(m, 21, j)
+      if bj + offset < den * 16 {
+        set offset = offset + raw_shr(nclogn, 2)
+      } else if bj + offset < den * 24 {
+        set offset = offset + raw_shr(nclogn, 3)
+      }
+      fine = max(0, bj + offset + den * 4)
+      set fine = raw_shr(fine / den, 3)
+      if c * fine > raw_shr(bj, 3) {
+        set fine = raw_shr(raw_shr(bj, stereo), 3)
+      }
+      set fine = min(fine, 8)
+      prio = 0
+      if fine * den * 8 >= bj + offset {
+        set prio = 1
+      }
+      op_set_int(m, 84, j, prio)
+      op_set_int(m, 21, j, bj - c * fine * 8)
+      op_set_int(m, 0, j, fine)
+    } else {
+      set excess = max(0, bit - c * 8)
+      op_set_int(m, 21, j, bit - excess)
+      op_set_int(m, 0, j, 0)
+      op_set_int(m, 84, j, 1)
+    }
+    if excess > 0 {
+      extra_fine = min(raw_shr(excess, stereo + 3), 8 - op_int(m, 0, j))
+      op_set_int(m, 0, j, op_int(m, 0, j) + extra_fine)
+      extra_bits = extra_fine * c * 8
+      prio = 0
+      if extra_bits >= excess - balance {
+        set prio = 1
+      }
+      op_set_int(m, 84, j, prio)
+      set excess = excess - extra_bits
+    }
+    set balance = excess
+  }
+  raw_store(m + 704, balance)
+  for j in coded to end - 1 {
+    op_set_int(m, 0, j, raw_shr(raw_shr(op_int(m, 21, j), stereo), 3))
+    op_set_int(m, 21, j, 0)
+    prio = 0
+    if op_int(m, 0, j) < 1 {
+      set prio = 1
+    }
+    op_set_int(m, 84, j, prio)
+  }
+  return coded
+}
+
+// ---- the bands ----
+//
+// While decoding: 66 bits left, 67 the random number, 68 bands that share one side,
+// 69 spreading, 70 time or frequency, 71 the band, 72 avoid noise, then what a split
+// gives: 73 inv, 74 imid, 75 iside, 76 delta, 77 itheta, 78 qalloc, 79 b, 80 fill.
+
+fn op_f(m: whole, n: whole) -> whole {
+  return raw_load(m + n * 8)
+}
+
+fn op_put(m: whole, n: whole, v: whole) {
+  raw_store(m + n * 8, v)
+}
+
+fn op_pow2(x: real) -> real {
+  y = max(-1000.0, min(1000.0, x))
+  up = raw_trunc(y + 2000.0) - 2000
+  part = (y - to_real(up)) * 0.6931471805599453
+  sum = 1.0
+  for i in 1 to 14 {
+    set sum = 1.0 + sum * part / to_real(15 - i)
+  }
+  return sum * raw_real(raw_shl(1023 + up, 52))
+}
+
+fn op_rand(m: whole) -> whole {
+  s = raw_and(op_f(m, 67) * 1664525 + 1013904223, 4294967295)
+  op_put(m, 67, s)
+  return s
+}
+
+fn op_all_bands(m: whole, e: whole, start: whole, end: whole, x: whole, c: whole, short_blocks: whole, spread: whole, total_bits: whole, coded: whole, lm: whole) {
+  big = raw_shl(1, lm)
+  n = 120 * big
+  b_ = 1
+  if short_blocks > 0 {
+    set b_ = big
+  }
+  norm_offset = big * op_eb(m, start)
+  norm = raw_load(m + 440)
+  norm2 = norm + (big * op_eb(m, 20) - norm_offset) * 8
+  lowband_offset = 0
+  update_lowband = true
+  dual = op_f(m, 87)
+  balance = op_f(m, 88)
+  op_put(m, 69, spread)
+  op_put(m, 72, 0)
+  if b_ > 1 {
+    op_put(m, 72, 1)
+  }
+  intensity = op_f(m, 68)
+  for i in start to end - 1 {
+    op_put(m, 71, i)
+    last = i == end - 1
+    xb = x + big * op_eb(m, i) * 8
+    yb = 0
+    if c == 2 {
+      set yb = x + (n + big * op_eb(m, i)) * 8
+    }
+    width = big * (op_eb(m, i + 1) - op_eb(m, i))
+    tell = ec_tell_frac(e)
+    if i != start {
+      set balance = balance - tell
+    }
+    remaining = total_bits - tell - 1
+    op_put(m, 66, remaining)
+    b = 0
+    if i <= coded - 1 {
+      curr = balance / min(3, coded - i)
+      set b = max(0, min(16383, min(remaining + 1, op_int(m, 21, i) + curr)))
+    }
+    if (big * op_eb(m, i) - width >= big * op_eb(m, start) or i == start + 1) and (update_lowband or lowband_offset == 0) {
+      set lowband_offset = i
+    }
+    tf_change = op_int(m, 105, i)
+    op_put(m, 70, tf_change)
+    scratch = x + big * op_eb(m, 20) * 8
+    if last {
+      set scratch = 0
+    }
+    effective = -1
+    x_cm = raw_shl(1, b_) - 1
+    y_cm = x_cm
+    if lowband_offset != 0 and (spread != 3 or b_ > 1 or tf_change < 0) {
+      set effective = max(0, big * op_eb(m, lowband_offset) - norm_offset - width)
+      fold_start = lowband_offset - 1
+      while big * op_eb(m, fold_start) > effective + norm_offset {
+        set fold_start = fold_start - 1
+      }
+      fold_end = lowband_offset
+      while fold_end < i and big * op_eb(m, fold_end) < effective + norm_offset + width {
+        set fold_end = fold_end + 1
+      }
+      set x_cm = 0
+      set y_cm = 0
+      fold = fold_start
+      going = true
+      while going {
+        set x_cm = raw_or(x_cm, op_int(m, 126, fold * c))
+        set y_cm = raw_or(y_cm, op_int(m, 126, fold * c + c - 1))
+        set fold = fold + 1
+        set going = fold < fold_end
+      }
+    }
+    if dual == 1 and i == intensity {
+      set dual = 0
+      for j in 0 to big * op_eb(m, i) - norm_offset - 1 {
+        tu_w(norm, j, 0.5 * (tu_r(norm, j) + tu_r(norm2, j)))
+      }
+    }
+    low1 = 0
+    low2 = 0
+    if effective != -1 {
+      set low1 = norm + effective * 8
+      set low2 = norm2 + effective * 8
+    }
+    out1 = 0
+    out2 = 0
+    if not last {
+      set out1 = norm + (big * op_eb(m, i) - norm_offset) * 8
+      set out2 = norm2 + (big * op_eb(m, i) - norm_offset) * 8
+    }
+    if dual == 1 {
+      set x_cm = op_band(m, e, xb, width, b / 2, b_, low1, lm, out1, 1.0, scratch, x_cm)
+      set y_cm = op_band(m, e, yb, width, b / 2, b_, low2, lm, out2, 1.0, scratch, y_cm)
+    } else {
+      if yb != 0 {
+        set x_cm = op_band_stereo(m, e, xb, yb, width, b, b_, low1, lm, out1, scratch, raw_or(x_cm, y_cm))
+      } else {
+        set x_cm = op_band(m, e, xb, width, b, b_, low1, lm, out1, 1.0, scratch, raw_or(x_cm, y_cm))
+      }
+      set y_cm = x_cm
+    }
+    op_set_int(m, 126, i * c, raw_and(x_cm, 255))
+    op_set_int(m, 126, i * c + c - 1, raw_and(y_cm, 255))
+    set balance = balance + op_int(m, 21, i) + tell
+    set update_lowband = b > width * 8
+    op_put(m, 72, 0)
+  }
+}
+
+fn op_haar(x: whole, n0: whole, stride: whole) {
+  half = n0 / 2
+  for i in 0 to stride - 1 {
+    for j in 0 to half - 1 {
+      a = x + (stride * 2 * j + i) * 8
+      b = x + (stride * (2 * j + 1) + i) * 8
+      t1 = 0.7071067690849304 * tu_r(a, 0)
+      t2 = 0.7071067690849304 * tu_r(b, 0)
+      tu_w(a, 0, t1 + t2)
+      tu_w(b, 0, t1 - t2)
+    }
+  }
+}
+
+fn op_order(m: whole, stride: whole, i: whole) -> whole {
+  return raw_load(raw_load(m + 312) + (stride - 2 + i) * 8)
+}
+
+fn op_deinterleave(m: whole, x: whole, n0: whole, stride: whole, hadamard: truth) {
+  tmp = raw_load(m + 456)
+  for i in 0 to stride - 1 {
+    row = i
+    if hadamard {
+      set row = op_order(m, stride, i)
+    }
+    for j in 0 to n0 - 1 {
+      raw_store(tmp + (row * n0 + j) * 8, raw_load(x + (j * stride + i) * 8))
+    }
+  }
+  raw_copy(x, tmp, n0 * stride * 8)
+}
+
+fn op_interleave(m: whole, x: whole, n0: whole, stride: whole, hadamard: truth) {
+  tmp = raw_load(m + 456)
+  for i in 0 to stride - 1 {
+    row = i
+    if hadamard {
+      set row = op_order(m, stride, i)
+    }
+    for j in 0 to n0 - 1 {
+      raw_store(tmp + (j * stride + i) * 8, raw_load(x + (row * n0 + j) * 8))
+    }
+  }
+  raw_copy(x, tmp, n0 * stride * 8)
+}
+
+fn op_band(m: whole, e: whole, x: whole, n: whole, b: whole, b_in: whole, lowband: whole, lm: whole, out: whole, gain: real, scratch: whole, fill: whole) -> whole {
+  n0 = n
+  n_b = n / b_in
+  bb = b_in
+  long_blocks = b_in == 1
+  if n == 1 {
+    return op_band_one(m, e, x, 0, b, out)
+  }
+  tf_change = op_f(m, 70)
+  recombine = 0
+  if tf_change > 0 {
+    set recombine = tf_change
+  }
+  low = lowband
+  if scratch != 0 and low != 0 and (recombine > 0 or raw_and(n_b, 1) == 0 and tf_change < 0 or bb > 1) {
+    raw_copy(scratch, low, n * 8)
+    set low = scratch
+  }
+  for k in 0 to recombine - 1 {
+    if low != 0 {
+      op_haar(low, raw_shr(n, k), raw_shl(1, k))
+    }
+    set fill = op_bits4(raw_and(fill, 15)) + op_bits4(raw_shr(fill, 4)) * 4
+  }
+  set bb = raw_shr(bb, recombine)
+  set n_b = raw_shl(n_b, recombine)
+  time_divide = 0
+  while raw_and(n_b, 1) == 0 and tf_change < 0 {
+    if low != 0 {
+      op_haar(low, n_b, bb)
+    }
+    set fill = raw_or(fill, raw_shl(fill, bb))
+    set bb = bb * 2
+    set n_b = n_b / 2
+    set time_divide = time_divide + 1
+    set tf_change = tf_change + 1
+  }
+  b0 = bb
+  n_b0 = n_b
+  if b0 > 1 and low != 0 {
+    op_deinterleave(m, low, raw_shr(n_b, recombine), raw_shl(b0, recombine), long_blocks)
+  }
+  cm = op_partition(m, e, x, n, b, bb, low, lm, gain, fill)
+  if b0 > 1 {
+    op_interleave(m, x, raw_shr(n_b, recombine), raw_shl(b0, recombine), long_blocks)
+  }
+  set n_b = n_b0
+  set bb = b0
+  for k in 0 to time_divide - 1 {
+    set bb = bb / 2
+    set n_b = n_b * 2
+    set cm = raw_or(cm, raw_shr(cm, bb))
+    op_haar(x, n_b, bb)
+  }
+  for k in 0 to recombine - 1 {
+    set cm = m3_number(raw_addr("00000 00003 00012 00015 00048 00051 00060 00063 00192 00195 00204 00207 00240 00243 00252 00255 "), raw_and(cm, 15) * 6)
+    op_haar(x, raw_shr(n0, k), raw_shl(1, k))
+  }
+  set bb = raw_shl(bb, recombine)
+  if out != 0 {
+    size = sqrt(to_real(n0))
+    for j in 0 to n0 - 1 {
+      tu_w(out, j, size * tu_r(x, j))
+    }
+  }
+  return raw_and(cm, raw_shl(1, bb) - 1)
+}
+
+fn op_bits4(n: whole) -> whole {
+  return m3_char(raw_addr("0111233323332333"), n)
+}
+
+fn op_band_one(m: whole, e: whole, x: whole, y: whole, b: whole, out: whole) -> whole {
+  for k in 0 to 1 {
+    q = x
+    if k == 1 {
+      set q = y
+    }
+    if q != 0 {
+      sign = 0
+      if op_f(m, 66) >= 8 {
+        set sign = ec_bits(e, 1)
+        op_put(m, 66, op_f(m, 66) - 8)
+      }
+      if sign == 1 {
+        tu_w(q, 0, -1.0)
+      } else {
+        tu_w(q, 0, 1.0)
+      }
+    }
+  }
+  if out != 0 {
+    tu_w(out, 0, tu_r(x, 0))
+  }
+  return 1
+}
+
+fn op_qn(n: whole, b: whole, offset: whole, cap: whole, stereo: truth) -> whole {
+  n2 = 2 * n - 1
+  if stereo and n == 2 {
+    set n2 = n2 - 1
+  }
+  qb = (b + n2 * offset) / n2
+  set qb = min(b - cap - 32, qb)
+  set qb = min(64, qb)
+  if qb < 4 {
+    return 1
+  }
+  qn = raw_shr(m3_number(raw_addr("16384 17866 19483 21247 23170 25267 27554 30048 "), raw_and(qb, 7) * 6), 14 - raw_shr(qb, 3))
+  return raw_shl(raw_shr(qn + 1, 1), 1)
+}
+
+fn op_theta(m: whole, e: whole, x: whole, y: whole, n: whole, b_in: whole, b0: whole, lm: whole, stereo: truth) {
+  i = op_f(m, 71)
+  cap = raw_load(raw_load(m + 272) + i * 8) + lm * 8
+  offset = raw_shr(cap, 1) - 4
+  if stereo and n == 2 {
+    set offset = raw_shr(cap, 1) - 16
+  }
+  b = op_f(m, 79)
+  fill = op_f(m, 80)
+  qn = op_qn(n, b, offset, cap, stereo)
+  if stereo and i >= op_f(m, 68) {
+    set qn = 1
+  }
+  tell = ec_tell_frac(e)
+  itheta = 0
+  inv = 0
+  if qn != 1 {
+    if stereo and n > 2 {
+      x0 = qn / 2
+      ft = 3 * (x0 + 1) + x0
+      fs = ec_decode(e, ft)
+      v = 0
+      if fs < (x0 + 1) * 3 {
+        set v = fs / 3
+      } else {
+        set v = x0 + 1 + fs - (x0 + 1) * 3
+      }
+      if v <= x0 {
+        ec_update(e, 3 * v, 3 * (v + 1), ft)
+      } else {
+        ec_update(e, v - 1 - x0 + (x0 + 1) * 3, v - x0 + (x0 + 1) * 3, ft)
+      }
+      set itheta = v
+    } else if b0 > 1 or stereo {
+      set itheta = ec_uint(e, qn + 1)
+    } else {
+      half = qn / 2
+      ft = (half + 1) * (half + 1)
+      fm = ec_decode(e, ft)
+      fs = 0
+      fl = 0
+      if fm < half * (half + 1) / 2 {
+        set itheta = (op_isqrt(8 * fm + 1) - 1) / 2
+        set fs = itheta + 1
+        set fl = itheta * (itheta + 1) / 2
+      } else {
+        set itheta = (2 * (qn + 1) - op_isqrt(8 * (ft - fm - 1) + 1)) / 2
+        set fs = qn + 1 - itheta
+        set fl = ft - (qn + 1 - itheta) * (qn + 2 - itheta) / 2
+      }
+      ec_update(e, fl, fl + fs, ft)
+    }
+    set itheta = itheta * 16384 / qn
+  } else if stereo {
+    if b > 16 and op_f(m, 66) > 16 {
+      set inv = ec_bit(e, 2)
+    }
+    set itheta = 0
+  }
+  qalloc = ec_tell_frac(e) - tell
+  set b = b - qalloc
+  imid = 0
+  iside = 0
+  delta = 0
+  if itheta == 0 {
+    set imid = 32767
+    set fill = raw_and(fill, raw_shl(1, b_in) - 1)
+    set delta = -16384
+  } else if itheta == 16384 {
+    set iside = 32767
+    set fill = raw_and(fill, raw_shl(raw_shl(1, b_in) - 1, b_in))
+    set delta = 16384
+  } else {
+    set imid = op_cos(itheta)
+    set iside = op_cos(16384 - itheta)
+    set delta = op_frac(raw_shl(n - 1, 7), op_log2tan(iside, imid))
+  }
+  op_put(m, 73, inv)
+  op_put(m, 74, imid)
+  op_put(m, 75, iside)
+  op_put(m, 76, delta)
+  op_put(m, 77, itheta)
+  op_put(m, 78, qalloc)
+  op_put(m, 79, b)
+  op_put(m, 80, fill)
+}
+
+fn op_cache(m: whole, i: whole, lm: whole) -> whole {
+  return raw_load(m + 288) + raw_load(raw_load(m + 280) + ((lm + 1) * 21 + i) * 8) * 8
+}
+
+fn op_bits2pulses(m: whole, i: whole, lm: whole, bits: whole) -> whole {
+  cache = op_cache(m, i, lm)
+  lo = 0
+  hi = raw_load(cache)
+  want = bits - 1
+  for step in 1 to 6 {
+    mid = (lo + hi + 1) / 2
+    if raw_load(cache + mid * 8) >= want {
+      set hi = mid
+    } else {
+      set lo = mid
+    }
+  }
+  below = -1
+  if lo != 0 {
+    set below = raw_load(cache + lo * 8)
+  }
+  if want - below <= raw_load(cache + hi * 8) - want {
+    return lo
+  }
+  return hi
+}
+
+fn op_pulses2bits(m: whole, i: whole, lm: whole, q: whole) -> whole {
+  if q == 0 {
+    return 0
+  }
+  return raw_load(op_cache(m, i, lm) + q * 8) + 1
+}
+
+fn op_partition(m: whole, e: whole, x: whole, n: whole, b: whole, bb: whole, lowband: whole, lm: whole, gain: real, fill: whole) -> whole {
+  b0 = bb
+  i = op_f(m, 71)
+  cache = op_cache(m, i, lm)
+  cm = 0
+  if lm != -1 and b > raw_load(cache + raw_load(cache) * 8) + 12 and n > 2 {
+    half = n / 2
+    y = x + half * 8
+    lm2 = lm - 1
+    if bb == 1 {
+      set fill = raw_or(raw_and(fill, 1), raw_shl(fill, 1))
+    }
+    set bb = (bb + 1) / 2
+    op_put(m, 79, b)
+    op_put(m, 80, fill)
+    op_theta(m, e, x, y, half, bb, b0, lm2, false)
+    imid = op_f(m, 74)
+    iside = op_f(m, 75)
+    delta = op_f(m, 76)
+    itheta = op_f(m, 77)
+    qalloc = op_f(m, 78)
+    set b = op_f(m, 79)
+    set fill = op_f(m, 80)
+    mid = to_real(imid) / 32768.0
+    side = to_real(iside) / 32768.0
+    if b0 > 1 and raw_and(itheta, 16383) != 0 {
+      if itheta > 8192 {
+        set delta = delta - tu_down(delta, 4 - lm2)
+      } else {
+        set delta = min(0, delta + raw_shr(raw_shl(half, 3), 5 - lm2))
+      }
+    }
+    mbits = max(0, min(b, (b - delta) / 2))
+    sbits = b - mbits
+    op_put(m, 66, op_f(m, 66) - qalloc)
+    next2 = 0
+    if lowband != 0 {
+      set next2 = lowband + half * 8
+    }
+    rebalance = op_f(m, 66)
+    if mbits >= sbits {
+      set cm = op_partition(m, e, x, half, mbits, bb, lowband, lm2, gain * mid, fill)
+      set rebalance = mbits - (rebalance - op_f(m, 66))
+      if rebalance > 24 and itheta != 0 {
+        set sbits = sbits + rebalance - 24
+      }
+      set cm = raw_or(cm, raw_shl(op_partition(m, e, y, half, sbits, bb, next2, lm2, gain * side, raw_shr(fill, bb)), raw_shr(b0, 1)))
+    } else {
+      set cm = raw_shl(op_partition(m, e, y, half, sbits, bb, next2, lm2, gain * side, raw_shr(fill, bb)), raw_shr(b0, 1))
+      set rebalance = sbits - (rebalance - op_f(m, 66))
+      if rebalance > 24 and itheta != 16384 {
+        set mbits = mbits + rebalance - 24
+      }
+      set cm = raw_or(cm, op_partition(m, e, x, half, mbits, bb, lowband, lm2, gain * mid, fill))
+    }
+    return cm
+  }
+  q = op_bits2pulses(m, i, lm, b)
+  curr = op_pulses2bits(m, i, lm, q)
+  op_put(m, 66, op_f(m, 66) - curr)
+  while op_f(m, 66) < 0 and q > 0 {
+    op_put(m, 66, op_f(m, 66) + curr)
+    set q = q - 1
+    set curr = op_pulses2bits(m, i, lm, q)
+    op_put(m, 66, op_f(m, 66) - curr)
+  }
+  if q != 0 {
+    k = q
+    if q >= 8 {
+      set k = raw_shl(8 + raw_and(q, 7), raw_shr(q, 3) - 1)
+    }
+    return op_unquant(m, e, x, n, k, op_f(m, 69), bb, gain)
+  }
+  mask = raw_shl(1, bb) - 1
+  set fill = raw_and(fill, mask)
+  if fill == 0 {
+    tu_zero(x, n * 8)
+    return 0
+  }
+  if lowband == 0 {
+    for j in 0 to n - 1 {
+      s = op_rand(m)
+      if s >= 2147483648 {
+        set s = s - 4294967296
+      }
+      tu_w(x, j, to_real(tu_down(s, 20)))
+    }
+    set cm = mask
+  } else {
+    for j in 0 to n - 1 {
+      s = op_rand(m)
+      v = 1.0 / 256.0
+      if raw_and(s, 32768) == 0 {
+        set v = -v
+      }
+      tu_w(x, j, tu_r(lowband, j) + v)
+    }
+    set cm = fill
+  }
+  op_renormalise(x, n, gain)
+  return cm
+}
+
+fn op_renormalise(x: whole, n: whole, gain: real) {
+  sum = 0.000000000000001
+  for i in 0 to n - 1 {
+    set sum = sum + tu_r(x, i) * tu_r(x, i)
+  }
+  g = gain / sqrt(sum)
+  for i in 0 to n - 1 {
+    tu_w(x, i, tu_r(x, i) * g)
+  }
+}
+
+fn op_band_stereo(m: whole, e: whole, x: whole, y: whole, n: whole, b: whole, bb: whole, lowband: whole, lm: whole, out: whole, scratch: whole, fill: whole) -> whole {
+  if n == 1 {
+    return op_band_one(m, e, x, y, b, out)
+  }
+  orig_fill = fill
+  op_put(m, 79, b)
+  op_put(m, 80, fill)
+  op_theta(m, e, x, y, n, bb, bb, lm, true)
+  inv = op_f(m, 73)
+  imid = op_f(m, 74)
+  iside = op_f(m, 75)
+  delta = op_f(m, 76)
+  itheta = op_f(m, 77)
+  qalloc = op_f(m, 78)
+  set b = op_f(m, 79)
+  set fill = op_f(m, 80)
+  mid = to_real(imid) / 32768.0
+  side = to_real(iside) / 32768.0
+  cm = 0
+  if n == 2 {
+    mbits = b
+    sbits = 0
+    if itheta != 0 and itheta != 16384 {
+      set sbits = 8
+    }
+    set mbits = mbits - sbits
+    flip = itheta > 8192
+    op_put(m, 66, op_f(m, 66) - qalloc - sbits)
+    x2 = x
+    y2 = y
+    if flip {
+      set x2 = y
+      set y2 = x
+    }
+    sign = 0
+    if sbits > 0 {
+      set sign = ec_bits(e, 1)
+    }
+    s = to_real(1 - 2 * sign)
+    set cm = op_band(m, e, x2, n, mbits, bb, lowband, lm, out, 1.0, scratch, orig_fill)
+    tu_w(y2, 0, -s * tu_r(x2, 1))
+    tu_w(y2, 1, s * tu_r(x2, 0))
+    tu_w(x, 0, mid * tu_r(x, 0))
+    tu_w(x, 1, mid * tu_r(x, 1))
+    tu_w(y, 0, side * tu_r(y, 0))
+    tu_w(y, 1, side * tu_r(y, 1))
+    for k in 0 to 1 {
+      tmp = tu_r(x, k)
+      tu_w(x, k, tmp - tu_r(y, k))
+      tu_w(y, k, tmp + tu_r(y, k))
+    }
+  } else {
+    mbits = max(0, min(b, (b - delta) / 2))
+    sbits = b - mbits
+    op_put(m, 66, op_f(m, 66) - qalloc)
+    rebalance = op_f(m, 66)
+    if mbits >= sbits {
+      set cm = op_band(m, e, x, n, mbits, bb, lowband, lm, out, 1.0, scratch, fill)
+      set rebalance = mbits - (rebalance - op_f(m, 66))
+      if rebalance > 24 and itheta != 0 {
+        set sbits = sbits + rebalance - 24
+      }
+      set cm = raw_or(cm, op_band(m, e, y, n, sbits, bb, 0, lm, 0, side, 0, raw_shr(fill, bb)))
+    } else {
+      set cm = op_band(m, e, y, n, sbits, bb, 0, lm, 0, side, 0, raw_shr(fill, bb))
+      set rebalance = sbits - (rebalance - op_f(m, 66))
+      if rebalance > 24 and itheta != 16384 {
+        set mbits = mbits + rebalance - 24
+      }
+      set cm = raw_or(cm, op_band(m, e, x, n, mbits, bb, lowband, lm, out, 1.0, scratch, fill))
+    }
+  }
+  if n != 2 {
+    op_merge(x, y, mid, n)
+  }
+  if inv == 1 {
+    for j in 0 to n - 1 {
+      tu_w(y, j, -tu_r(y, j))
+    }
+  }
+  return cm
+}
+
+fn op_merge(x: whole, y: whole, mid: real, n: whole) {
+  xp = 0.0
+  side = 0.0
+  for j in 0 to n - 1 {
+    set xp = xp + tu_r(y, j) * tu_r(x, j)
+    set side = side + tu_r(y, j) * tu_r(y, j)
+  }
+  set xp = mid * xp
+  el = mid * mid + side - 2.0 * xp
+  er = mid * mid + side + 2.0 * xp
+  if er < 0.0006 or el < 0.0006 {
+    raw_copy(y, x, n * 8)
+    return
+  }
+  lgain = 1.0 / sqrt(el)
+  rgain = 1.0 / sqrt(er)
+  for j in 0 to n - 1 {
+    l = mid * tu_r(x, j)
+    r = tu_r(y, j)
+    tu_w(x, j, lgain * (l - r))
+    tu_w(y, j, rgain * (l + r))
+  }
+}
+
+// ---- pulses ----
+
+fn op_u(m: whole, a: whole, b: whole) -> whole {
+  return raw_load(raw_load(m + 336) + (min(a, 208) * 209 + min(b, 208)) * 8)
+}
+
+fn op_unquant(m: whole, e: whole, x: whole, n: whole, k: whole, spread: whole, bb: whole, gain: real) -> whole {
+  y = raw_load(m + 448)
+  index = ec_uint(e, op_u(m, n, k) + op_u(m, n, k + 1))
+  sum = op_pulses(m, n, k, index, y)
+  g = gain / sqrt(to_real(sum))
+  for i in 0 to n - 1 {
+    tu_w(x, i, g * to_real(raw_load(y + i * 8)))
+  }
+  op_rotate(x, n, -1, bb, k, spread)
+  if bb <= 1 {
+    return 1
+  }
+  n0 = n / bb
+  mask = 0
+  for i in 0 to bb - 1 {
+    any = 0
+    for j in 0 to n0 - 1 {
+      if raw_load(y + (i * n0 + j) * 8) != 0 {
+        set any = 1
+      }
+    }
+    set mask = raw_or(mask, raw_shl(any, i))
+  }
+  return mask
+}
+
+// Which vector of whole numbers, with k in all, has this number.
+fn op_pulses(m: whole, n_in: whole, k_in: whole, index: whole, y: whole) -> whole {
+  n = n_in
+  k = k_in
+  i = index
+  sum = 0
+  at = y
+  while n > 2 {
+    v = 0
+    if k >= n {
+      p = op_u(m, n, k + 1)
+      negative = i >= p
+      if negative {
+        set i = i - p
+      }
+      k0 = k
+      q = op_u(m, n, n)
+      if q > i {
+        set k = n
+        set p = op_u(m, k - 1, n)
+        set k = k - 1
+        while p > i {
+          set k = k - 1
+          set p = op_u(m, k, n)
+        }
+      } else {
+        set p = op_u(m, n, k)
+        while p > i {
+          set k = k - 1
+          set p = op_u(m, n, k)
+        }
+      }
+      set i = i - p
+      set v = k0 - k
+      if negative {
+        set v = -v
+      }
+    } else {
+      p = op_u(m, k, n)
+      q = op_u(m, k + 1, n)
+      if p <= i and i < q {
+        set i = i - p
+      } else {
+        negative = i >= q
+        if negative {
+          set i = i - q
+        }
+        k0 = k
+        set k = k - 1
+        set p = op_u(m, k, n)
+        while p > i {
+          set k = k - 1
+          set p = op_u(m, k, n)
+        }
+        set i = i - p
+        set v = k0 - k
+        if negative {
+          set v = -v
+        }
+      }
+    }
+    raw_store(at, v)
+    set sum = sum + v * v
+    set at = at + 8
+    set n = n - 1
+  }
+  p = 2 * k + 1
+  negative = i >= p
+  if negative {
+    set i = i - p
+  }
+  k0 = k
+  set k = (i + 1) / 2
+  if k > 0 {
+    set i = i - (2 * k - 1)
+  }
+  v = k0 - k
+  if negative {
+    set v = -v
+  }
+  raw_store(at, v)
+  set sum = sum + v * v
+  set v = k
+  if i != 0 {
+    set v = -k
+  }
+  raw_store(at + 8, v)
+  return sum + v * v
+}
+
+fn op_rotate(x: whole, len: whole, dir: whole, stride: whole, k: whole, spread: whole) {
+  if 2 * k >= len or spread == 0 {
+    return
+  }
+  factor = m3_char(raw_addr("?:5"), spread - 1)
+  gain = to_real(len) / to_real(len + factor * k)
+  theta = 0.5 * gain * gain
+  c = rt_cos(theta * 90.0)
+  s = rt_cos((1.0 - theta) * 90.0)
+  stride2 = 0
+  if len >= 8 * stride {
+    set stride2 = 1
+    while (stride2 * stride2 + stride2) * stride + raw_shr(stride, 2) < len {
+      set stride2 = stride2 + 1
+    }
+  }
+  each = len / stride
+  for i in 0 to stride - 1 {
+    q = x + i * each * 8
+    if stride2 > 0 {
+      op_rotate1(q, each, stride2, s, c)
+    }
+    op_rotate1(q, each, 1, c, s)
+  }
+}
+
+fn op_rotate1(x: whole, len: whole, stride: whole, c: real, s: real) {
+  for i in 0 to len - stride - 1 {
+    x1 = tu_r(x, i)
+    x2 = tu_r(x, i + stride)
+    tu_w(x, i + stride, c * x2 + s * x1)
+    tu_w(x, i, c * x1 - s * x2)
+  }
+  i = len - 2 * stride - 1
+  while i >= 0 {
+    x1 = tu_r(x, i)
+    x2 = tu_r(x, i + stride)
+    tu_w(x, i + stride, c * x2 + s * x1)
+    tu_w(x, i, c * x1 - s * x2)
+    set i = i - 1
+  }
+}
+
+fn op_anti_collapse(m: whole, x: whole, lm: whole, c: whole, size: whole, start: whole, end: whole) {
+  old = raw_load(m + 40)
+  prev1 = raw_load(m + 48)
+  prev2 = raw_load(m + 56)
+  seed = raw_load(m + 128)
+  for i in start to end - 1 {
+    n0 = op_eb(m, i + 1) - op_eb(m, i)
+    depth = raw_shr((1 + op_int(m, 21, i)) / n0, lm)
+    thresh = 0.5 * op_pow2(-0.125 * to_real(depth))
+    sqrt_1 = 1.0 / sqrt(to_real(raw_shl(n0, lm)))
+    for k in 0 to c - 1 {
+      p1 = tu_r(prev1, k * 21 + i)
+      p2 = tu_r(prev2, k * 21 + i)
+      if c == 1 {
+        set p1 = max(p1, tu_r(prev1, 21 + i))
+        set p2 = max(p2, tu_r(prev2, 21 + i))
+      }
+      diff = max(0.0, tu_r(old, k * 21 + i) - min(p1, p2))
+      r = 2.0 * op_pow2(-diff)
+      if lm == 3 {
+        set r = r * 1.41421356
+      }
+      set r = min(thresh, r) * sqrt_1
+      q = x + (k * size + raw_shl(op_eb(m, i), lm)) * 8
+      again = false
+      for t in 0 to raw_shl(1, lm) - 1 {
+        if raw_and(op_int(m, 126, i * c + k), raw_shl(1, t)) == 0 {
+          for j in 0 to n0 - 1 {
+            set seed = raw_and(seed * 1664525 + 1013904223, 4294967295)
+            v = -r
+            if raw_and(seed, 32768) != 0 {
+              set v = r
+            }
+            tu_w(q, raw_shl(j, lm) + t, v)
+          }
+          set again = true
+        }
+      }
+      if again {
+        op_renormalise(q, raw_shl(n0, lm), 1.0)
+      }
+    }
+  }
+}
+
+// ---- back to sound ----
+
+fn op_denormalise(m: whole, x: whole, freq: whole, energy: whole, start: whole, end: whole, big: whole, silence: whole) {
+  n = 120 * big
+  bound = big * op_eb(m, end)
+  first = start
+  last = end
+  if silence == 1 {
+    set bound = 0
+    set first = 0
+    set last = 0
+  }
+  tu_zero(freq, n * 8)
+  means = raw_load(m + 320)
+  for i in first to last - 1 {
+    g = op_pow2(min(32.0, tu_r(energy, i) + tu_r(means, i)))
+    for j in big * op_eb(m, i) to big * op_eb(m, i + 1) - 1 {
+      tu_w(freq, j, tu_r(x, j) * g)
+    }
+  }
+}
+
+fn op_synthesis(m: whole, x: whole, start: whole, end: whole, c: whole, sides: whole, transient: whole, lm: whole, silence: whole) {
+  big = raw_shl(1, lm)
+  n = 120 * big
+  blocks = 1
+  nb = n
+  shift = 3 - lm
+  if transient == 1 {
+    set blocks = big
+    set nb = 120
+    set shift = 3
+  }
+  freq = raw_load(m + 432)
+  energy = raw_load(m + 40)
+  out0 = raw_load(m + 32) + (2048 - n) * 8
+  out1 = out0 + 2168 * 8
+  if sides == 2 and c == 1 {
+    op_denormalise(m, x, freq, energy, start, end, big, silence)
+    copy = raw_load(m + 456)
+    raw_copy(copy, freq, n * 8)
+    for b in 0 to blocks - 1 {
+      op_imdct(m, copy + b * 8, blocks, out0 + nb * b * 8, shift)
+    }
+    for b in 0 to blocks - 1 {
+      op_imdct(m, freq + b * 8, blocks, out1 + nb * b * 8, shift)
+    }
+  } else if sides == 1 and c == 2 {
+    freq2 = raw_load(m + 456)
+    op_denormalise(m, x, freq, energy, start, end, big, silence)
+    op_denormalise(m, x + n * 8, freq2, energy + 21 * 8, start, end, big, silence)
+    for i in 0 to n - 1 {
+      tu_w(freq, i, 0.5 * tu_r(freq, i) + 0.5 * tu_r(freq2, i))
+    }
+    for b in 0 to blocks - 1 {
+      op_imdct(m, freq + b * 8, blocks, out0 + nb * b * 8, shift)
+    }
+  } else {
+    for k in 0 to sides - 1 {
+      op_denormalise(m, x + k * n * 8, freq, energy + k * 21 * 8, start, end, big, silence)
+      for b in 0 to blocks - 1 {
+        op_imdct(m, freq + b * 8, blocks, out0 + k * 2168 * 8 + nb * b * 8, shift)
+      }
+    }
+  }
+}
+
+fn op_imdct(m: whole, x: whole, stride: whole, out: whole, shift: whole) {
+  size = raw_shr(1920, shift)
+  n2 = size / 2
+  n4 = size / 4
+  trig = raw_load(m + 344 + shift * 8)
+  z = raw_load(m + 472)
+  for i in 0 to n4 - 1 {
+    x1 = tu_r(x, 2 * i * stride)
+    x2 = tu_r(x, stride * (n2 - 1 - 2 * i))
+    yr = x2 * tu_r(trig, i) + x1 * tu_r(trig, n4 + i)
+    yi = x1 * tu_r(trig, i) - x2 * tu_r(trig, n4 + i)
+    tu_w(z, 2 * i, yi)
+    tu_w(z, 2 * i + 1, yr)
+  }
+  op_fft(z, 1, n4, z + n4 * 16, raw_load(m + 376 + shift * 8), 1, n4)
+  yp = out + 60 * 8
+  raw_copy(yp, z + n4 * 16, n4 * 16)
+  p0 = yp
+  p1 = yp + (n2 - 2) * 8
+  for i in 0 to (n4 + 1) / 2 - 1 {
+    re = tu_r(p0, 1)
+    im = tu_r(p0, 0)
+    t0 = tu_r(trig, i)
+    t1 = tu_r(trig, n4 + i)
+    yr = re * t0 + im * t1
+    yi = re * t1 - im * t0
+    re2 = tu_r(p1, 1)
+    im2 = tu_r(p1, 0)
+    tu_w(p0, 0, yr)
+    tu_w(p1, 1, yi)
+    set t0 = tu_r(trig, n4 - i - 1)
+    set t1 = tu_r(trig, n2 - i - 1)
+    set yr = re2 * t0 + im2 * t1
+    set yi = re2 * t1 - im2 * t0
+    tu_w(p1, 0, yr)
+    tu_w(p0, 1, yi)
+    set p0 = p0 + 16
+    set p1 = p1 - 16
+  }
+  w = raw_load(m + 328)
+  for i in 0 to 59 {
+    x1 = tu_r(out, 119 - i)
+    x2 = tu_r(out, i)
+    tu_w(out, i, tu_r(w, 119 - i) * x2 - tu_r(w, i) * x1)
+    tu_w(out, 119 - i, tu_r(w, i) * x2 + tu_r(w, 119 - i) * x1)
+  }
+}
+
+// A Fourier transform of n pairs, taken every 'step' pairs from x, into y. n has
+// no factors but 2, 3 and 5. 'roots' has those of the whole size 'total'.
+fn op_fft(x: whole, step: whole, n: whole, y: whole, roots: whole, jump: whole, total: whole) {
+  if n == 1 {
+    raw_store(y, raw_load(x))
+    raw_store(y + 8, raw_load(x + 8))
+    return
+  }
+  p = 5
+  if n mod 4 == 0 {
+    set p = 4
+  } else if n mod 2 == 0 {
+    set p = 2
+  } else if n mod 3 == 0 {
+    set p = 3
+  }
+  part = n / p
+  for r in 0 to p - 1 {
+    op_fft(x + r * step * 16, step * p, part, y + r * part * 16, roots, jump * p, total)
+  }
+  tmp = roots + total * 16
+  for k in 0 to part - 1 {
+    for r in 0 to p - 1 {
+      q = y + (r * part + k) * 16
+      w = roots + (r * k * jump mod total) * 16
+      a = tu_r(q, 0)
+      b = tu_r(q, 1)
+      c = tu_r(w, 0)
+      s = tu_r(w, 1)
+      tu_w(tmp, r * 2, a * c - b * s)
+      tu_w(tmp, r * 2 + 1, a * s + b * c)
+    }
+    for q in 0 to p - 1 {
+      sr = 0.0
+      si = 0.0
+      for r in 0 to p - 1 {
+        w = roots + ((r * q mod p) * part * jump mod total) * 16
+        a = tu_r(tmp, r * 2)
+        b = tu_r(tmp, r * 2 + 1)
+        c = tu_r(w, 0)
+        s = tu_r(w, 1)
+        set sr = sr + a * c - b * s
+        set si = si + a * s + b * c
+      }
+      tu_w(y + (k + q * part) * 16, 0, sr)
+      tu_w(y + (k + q * part) * 16, 1, si)
+    }
+  }
+}
+
+// The pitch filter, with a change over the first 'overlap' samples.
+fn op_comb(x: whole, t0: whole, t1: whole, n: whole, g0: real, g1: real, tap0: whole, tap1: whole, w: whole, overlap: whole) {
+  if g0 == 0.0 and g1 == 0.0 {
+    return
+  }
+  set t0 = max(t0, 15)
+  set t1 = max(t1, 15)
+  g00 = g0 * op_tap(tap0, 0)
+  g01 = g0 * op_tap(tap0, 1)
+  g02 = g0 * op_tap(tap0, 2)
+  g10 = g1 * op_tap(tap1, 0)
+  g11 = g1 * op_tap(tap1, 1)
+  g12 = g1 * op_tap(tap1, 2)
+  if g0 == g1 and t0 == t1 and tap0 == tap1 {
+    set overlap = 0
+  }
+  x1 = tu_r(x, 1 - t1)
+  x2 = tu_r(x, -t1)
+  x3 = tu_r(x, -t1 - 1)
+  x4 = tu_r(x, -t1 - 2)
+  for i in 0 to overlap - 1 {
+    x0 = tu_r(x, i - t1 + 2)
+    f = tu_r(w, i) * tu_r(w, i)
+    v = tu_r(x, i) + (1.0 - f) * g00 * tu_r(x, i - t0) + (1.0 - f) * g01 * (tu_r(x, i - t0 + 1) + tu_r(x, i - t0 - 1)) + (1.0 - f) * g02 * (tu_r(x, i - t0 + 2) + tu_r(x, i - t0 - 2)) + f * g10 * x2 + f * g11 * (x1 + x3) + f * g12 * (x0 + x4)
+    tu_w(x, i, max(-300000000.0, min(300000000.0, v)))
+    set x4 = x3
+    set x3 = x2
+    set x2 = x1
+    set x1 = x0
+  }
+  if g1 == 0.0 {
+    return
+  }
+  set x4 = tu_r(x, overlap - t1 - 2)
+  set x3 = tu_r(x, overlap - t1 - 1)
+  set x2 = tu_r(x, overlap - t1)
+  set x1 = tu_r(x, overlap - t1 + 1)
+  for i in overlap to n - 1 {
+    x0 = tu_r(x, i - t1 + 2)
+    tu_w(x, i, tu_r(x, i) + g10 * x2 + g11 * (x1 + x3) + g12 * (x0 + x4))
+    set x4 = x3
+    set x3 = x2
+    set x2 = x1
+    set x1 = x0
+  }
+}
+
+fn op_tap(set_: whole, i: whole) -> real {
+  return to_real(op_tap_n(set_ * 3 + i)) / 10000000000.0
+}
+
+fn op_tap_n(i: whole) -> whole {
+  t = raw_addr("3066406250 2170410156 1296386719 4638671875 2680664062 0000000000 7998046875 1000976562 0000000000 ")
+  n = 0
+  for k in 0 to 9 {
+    set n = n * 10 + m3_char(t, i * 11 + k)
+  }
+  return n
+}

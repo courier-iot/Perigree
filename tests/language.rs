@@ -1423,6 +1423,8 @@ mission {
             ("b.m4a", include_bytes!("songs/b.m4a")),
             ("c.flac", include_bytes!("songs/c.flac")),
             ("d.wav", include_bytes!("songs/d.wav")),
+            ("e.ogg", include_bytes!("songs/e.ogg")),
+            ("f.opus", include_bytes!("songs/f.opus")),
         ] {
             std::fs::write(songs.join(name), data).unwrap();
         }

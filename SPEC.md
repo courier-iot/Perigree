@@ -399,7 +399,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.seconds(song)` | how long it is, as `real` |
 | `music.cover(song)` | its picture for the canvas, or 0; only the last 16 are kept |
 | `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on |
-| `music.radio(address)` | plays an MP3 or AAC stream from the web; the answer comes as `music.tuned` |
+| `music.radio(address)` | plays an MP3, AAC or Ogg stream from the web; the answer comes as `music.tuned` |
 | `music.save_wav(from, path)` | turns a song file into a WAV file, and gives its size; a problem if it isn't music |
 | `music.pause()`, `music.resume()` | `resume` starts over if it had ended; a radio goes on with what is live by then |
 | `music.seek(seconds)` | moves to that place |
@@ -461,9 +461,10 @@ have them.
 Playlists (`.m3u`, `.pls`) aren't stations: get them with the web dock and give `music.radio` an address
 from inside. `examples/deep_radio.peri` is a whole radio.
 
-On computers, Perigree takes songs apart by itself: MP3, M4A with AAC, FLAC and WAV, and MP3 or AAC for radio.
-Of AAC files made to be very small (HE-AAC), the highest tones are missing, and Ogg, Opus and Apple Lossless
-don't work yet. `music.background` and `music.label` do nothing there, and `music.ask` always says yes. If there
+On computers, Perigree takes songs apart by itself: MP3, M4A with AAC, FLAC, WAV, and Ogg with Vorbis or Opus
+(`.ogg`, `.oga`, `.opus`), and MP3, AAC, Ogg Vorbis or Ogg Opus for radio. Of AAC files made to be very small
+(HE-AAC), the highest tones are missing. Opus made for speech or at low bitrates (below about 64 kbps) uses a voice
+mode (SILK) that isn't there yet: those moments are silent. `music.background` and `music.label` do nothing there, and `music.ask` always says yes. If there
 is no sound card, songs still run and end as if there were.
 
 ## Sound effects

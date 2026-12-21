@@ -319,7 +319,7 @@ fn st_try(k: whole, r: whole) {
     raw_store(r + 240, 2)
     return
   }
-  if raw_load(t) != 3 and raw_load(t) != 5 {
+  if raw_load(t) != 3 and raw_load(t) != 5 and raw_load(t) != 6 and raw_load(t) != 7 {
     tu_close(t)
     raw_store(r + 240, 2)
     return

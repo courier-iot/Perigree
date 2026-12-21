@@ -126,8 +126,10 @@ effects and radio, and `qr.peri` reads and makes QR codes, without any help from
 
 On computers, `tunes.peri` takes songs apart (MP3, AAC, FLAC and WAV), `songs.peri` finds them and reads their
 titles, `deck.peri` plays and mixes them and has the effects, `station.peri` is for radio, and `jpeg.peri` reads JPEG
-pictures. The MP3 part follows [minimp3](https://github.com/lieff/minimp3), and the AAC tables come from JAADec;
-both are in the public domain.
+pictures. `ogg.peri` reads Ogg files with Vorbis in them, and `opus.peri` takes Opus apart. The MP3 part follows
+[minimp3](https://github.com/lieff/minimp3), the AAC tables come from JAADec and the Vorbis part follows
+[stb_vorbis](https://github.com/nothings/stb); all three are in the public domain. The Opus part follows
+[libopus](https://opus-codec.org) 1.3.1, under the BSD license in `licenses/libopus.txt`.
 
 A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
 Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,
@@ -181,4 +183,6 @@ make with it is yours.
 
 Signing Android apps uses the open-source Rust libraries `p256`, `sha2` and `getrandom`. The
 letters in apps and windows come from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under
-the license in `font/OFL.txt`, which is also included in every program that draws.
+the license in `font/OFL.txt`, which is also included in every program that draws. Programs on computers that
+play music also carry the license of libopus, in `licenses/libopus.txt`; if you share one, share that license
+with it.

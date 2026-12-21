@@ -135,6 +135,10 @@ fn attempt(
         if system != System::Android {
             // The letters' license has to come along. In apps it is a file.
             g.a.data.extend(include_bytes!("../font/OFL.txt"));
+            // So does the one of libopus, which the Opus part follows.
+            if music {
+                g.a.data.extend(include_bytes!("../licenses/libopus.txt"));
+            }
         }
         g.packed = g.pack_files(if system == System::Android && extras.fence.is_none() { &[] } else { &extras.files });
     }
@@ -169,7 +173,7 @@ fn attempt(
     if rich {
         os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("qr.peri")]);
         if music {
-            os.push(include_str!("tunes.peri"));
+            os.extend([include_str!("tunes.peri"), include_str!("ogg.peri"), include_str!("opus.peri")]);
         }
     }
     if rich {

@@ -1381,6 +1381,9 @@ fn tu_which(t: whole, p: whole, size: whole) -> truth {
     return false
   }
   kind = pn_big(p)
+  if kind == 1332176723 {
+    return og_open(t)
+  }
   if kind == 1380533830 {
     raw_store(t, 1)
     return wv_open(t)
@@ -1402,6 +1405,9 @@ fn tu_which(t: whole, p: whole, size: whole) -> truth {
 }
 
 fn tu_close(t: whole) {
+  if raw_load(t) >= 6 {
+    og_close(t)
+  }
   if raw_load(t + 24) > 0 {
     os_unmap(raw_load(t + 8), raw_load(t + 24))
   }
@@ -1431,6 +1437,8 @@ fn tu_next(t: whole) -> truth {
     set count = fc_next(t)
   } else if kind == 3 {
     set count = m3_next(t)
+  } else if kind >= 6 {
+    set count = og_next(t)
   } else {
     set count = aa_next(t)
   }
@@ -1465,6 +1473,8 @@ fn tu_seek(t: whole, wanted: whole) {
     fc_seek(t, sample)
   } else if kind == 3 {
     m3_seek(t, sample)
+  } else if kind >= 6 {
+    og_seek(t, sample)
   } else {
     aa_seek(t, sample)
   }
@@ -1490,7 +1500,7 @@ fn tu_file(path: whole) -> whole {
   }
   t = tu_open(p, size, room, 0)
   if t == 0 {
-    return zp_wrong(raw_addr("this isn't music that Perigree knows: MP3, M4A with AAC, FLAC or WAV"))
+    return zp_wrong(raw_addr("this isn't music that Perigree knows: MP3, M4A with AAC, FLAC, Ogg or WAV"))
   }
   return t
 }
