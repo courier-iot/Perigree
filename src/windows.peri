@@ -29,6 +29,11 @@ fn os_mix() -> whole {
   return raw_load(raw_global(13))
 }
 
+// Bytes that nobody can foresee.
+fn os_random(p: whole, count: whole) -> truth {
+  return raw_and(win_SystemFunction036(p, count), 255) != 0
+}
+
 // ---- small numbers in memory ----
 
 fn os_low(n: whole) -> whole {

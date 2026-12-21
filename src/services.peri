@@ -918,11 +918,16 @@ fn pc_decode(data: whole, most: whole) -> whole {
   jv_do(105, options, only_size, 0, 0)
   jv_do(109, options, pc_field(class, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
   image = pc_unpack(factory, data, size, options)
+  return pc_from(image)
+}
+
+// Copy the dots out of a picture that Android unpacked.
+fn pc_from(image: whole) -> whole {
   if image == 0 {
     return 0
   }
-  set wide = jv_call(51, image, raw_addr("getWidth"), raw_addr("()I"))
-  set high = jv_call(51, image, raw_addr("getHeight"), raw_addr("()I"))
+  wide = jv_call(51, image, raw_addr("getWidth"), raw_addr("()I"))
+  high = jv_call(51, image, raw_addr("getHeight"), raw_addr("()I"))
   numbers = jv_checked(jv_do(179, wide * high, 0, 0, 0))
   if numbers == 0 or wide < 2 or high < 2 {
     return 0

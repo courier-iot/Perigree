@@ -1,0 +1,650 @@
+// The vault dock: locking texts and files with a password. The recipe is a well
+// known one: PBKDF2 with SHA-256 turns a password into a key, slowly, so that
+// guessing takes long. ChaCha20 hides the bytes, and Poly1305 notices any change
+// (RFC 8018 and 8439). tests/language.rs compares the results with known ones.
+//
+// What is locked starts with "PVLT", a 1, how many rounds the key took (4 bytes),
+// 16 bytes of salt and 12 that differ each time. Then come the hidden bytes, and
+// 16 that prove nothing was changed. In a text, all that is in base64.
+//
+// Slot 344 has our tables and room, laid out by vl_room: 0 constants of SHA-256,
+// 512 its working room, 1024 a block being filled, 2048 the last password's key.
+
+fn vl_room() -> whole {
+  if ui_get(344) != 0 {
+    return ui_get(344)
+  }
+  room = os_map(8192)
+  ui_set(344, room)
+  t = raw_addr("428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2")
+  for i in 0 to 63 {
+    n = 0
+    for j in 0 to 7 {
+      set n = n * 16 + vl_digit(raw_byte(t + 16 + i * 8 + j))
+    }
+    raw_store(room + i * 8, n)
+  }
+  return room
+}
+
+fn vl_digit(letter: whole) -> whole {
+  if letter >= 97 {
+    return letter - 87
+  }
+  return letter - 48
+}
+
+// ---- SHA-256 ----
+
+fn vl_big(p: whole) -> whole {
+  return raw_byte(p) * 16777216 + raw_byte(p + 1) * 65536 + raw_byte(p + 2) * 256 + raw_byte(p + 3)
+}
+
+fn vl_put_big(p: whole, n: whole) {
+  raw_set_byte(p, raw_and(raw_shr(n, 24), 255))
+  raw_set_byte(p + 1, raw_and(raw_shr(n, 16), 255))
+  raw_set_byte(p + 2, raw_and(raw_shr(n, 8), 255))
+  raw_set_byte(p + 3, raw_and(n, 255))
+}
+
+// The eight numbers it begins with.
+fn vl_hash_start(h: whole) {
+  raw_store(h, 1779033703)
+  raw_store(h + 8, 3144134277)
+  raw_store(h + 16, 1013904242)
+  raw_store(h + 24, 2773480762)
+  raw_store(h + 32, 1359893119)
+  raw_store(h + 40, 2600822924)
+  raw_store(h + 48, 528734635)
+  raw_store(h + 56, 1541459225)
+}
+
+// Work 64 bytes into the eight numbers.
+fn vl_block(h: whole, p: whole) {
+  room = ui_get(344)
+  w = room + 512
+  for i in 0 to 15 {
+    raw_store(w + i * 8, vl_big(p + i * 4))
+  }
+  // Turning 32 bits around is easy when they are written twice in 64.
+  for i in 16 to 63 {
+    x = raw_load(w + i * 8 - 120)
+    xx = raw_xor(x, raw_shl(x, 32))
+    y = raw_load(w + i * 8 - 16)
+    yy = raw_xor(y, raw_shl(y, 32))
+    s = raw_and(raw_xor(raw_xor(raw_shr(xx, 7), raw_shr(xx, 18)), raw_shr(x, 3)), 4294967295)
+    t = raw_and(raw_xor(raw_xor(raw_shr(yy, 17), raw_shr(yy, 19)), raw_shr(y, 10)), 4294967295)
+    raw_store(w + i * 8, raw_and(raw_load(w + i * 8 - 128) + s + raw_load(w + i * 8 - 56) + t, 4294967295))
+  }
+  a = raw_load(h)
+  b = raw_load(h + 8)
+  c = raw_load(h + 16)
+  d = raw_load(h + 24)
+  e = raw_load(h + 32)
+  f = raw_load(h + 40)
+  g = raw_load(h + 48)
+  k = raw_load(h + 56)
+  i = 0
+  while i < 512 {
+    ee = raw_xor(e, raw_shl(e, 32))
+    s = raw_and(raw_xor(raw_xor(raw_shr(ee, 6), raw_shr(ee, 11)), raw_shr(ee, 25)), 4294967295)
+    one = k + s + raw_xor(g, raw_and(e, raw_xor(f, g))) + raw_load(room + i) + raw_load(w + i)
+    aa = raw_xor(a, raw_shl(a, 32))
+    t = raw_and(raw_xor(raw_xor(raw_shr(aa, 2), raw_shr(aa, 13)), raw_shr(aa, 22)), 4294967295)
+    two = t + raw_xor(raw_and(a, b), raw_and(c, raw_xor(a, b)))
+    set k = g
+    set g = f
+    set f = e
+    set e = raw_and(d + one, 4294967295)
+    set d = c
+    set c = b
+    set b = a
+    set a = raw_and(one + two, 4294967295)
+    set i = i + 8
+  }
+  raw_store(h, raw_and(raw_load(h) + a, 4294967295))
+  raw_store(h + 8, raw_and(raw_load(h + 8) + b, 4294967295))
+  raw_store(h + 16, raw_and(raw_load(h + 16) + c, 4294967295))
+  raw_store(h + 24, raw_and(raw_load(h + 24) + d, 4294967295))
+  raw_store(h + 32, raw_and(raw_load(h + 32) + e, 4294967295))
+  raw_store(h + 40, raw_and(raw_load(h + 40) + f, 4294967295))
+  raw_store(h + 48, raw_and(raw_load(h + 48) + g, 4294967295))
+  raw_store(h + 56, raw_and(raw_load(h + 56) + k, 4294967295))
+}
+
+// The last bytes, after 'before' others that went in already. The 32 bytes of
+// the result go to 'out'.
+fn vl_hash_end(h: whole, p: whole, count: whole, before: whole, out: whole) {
+  at = p
+  left = count
+  while left >= 64 {
+    vl_block(h, at)
+    set at = at + 64
+    set left = left - 64
+  }
+  last = vl_room() + 1024
+  for i in 0 to 15 {
+    raw_store(last + i * 8, 0)
+  }
+  raw_copy(last, at, left)
+  raw_set_byte(last + left, 128)
+  size = 64
+  if left > 55 {
+    set size = 128
+  }
+  bits = (before + count) * 8
+  vl_put_big(last + size - 8, raw_shr(bits, 32))
+  vl_put_big(last + size - 4, bits)
+  vl_block(h, last)
+  if size == 128 {
+    vl_block(h, last + 64)
+  }
+  for i in 0 to 7 {
+    vl_put_big(out + i * 4, raw_load(h + i * 8))
+  }
+}
+
+// ---- keys ----
+
+// Two begun sums for HMAC, inner at h and outer at h + 64, from a key of any size.
+fn vl_mac_key(h: whole, key: whole, size: whole) {
+  room = rt_alloc(128)
+  for i in 0 to 15 {
+    raw_store(room + i * 8, 0)
+  }
+  if size > 64 {
+    vl_hash_start(h)
+    vl_hash_end(h, key, size, 0, room)
+  } else {
+    raw_copy(room, key, size)
+  }
+  for turn in 0 to 1 {
+    mix = 54
+    if turn == 1 {
+      set mix = 92
+    }
+    for i in 0 to 63 {
+      raw_set_byte(room + 64 + i, raw_xor(raw_byte(room + i), mix))
+    }
+    vl_hash_start(h + turn * 64)
+    vl_block(h + turn * 64, room + 64)
+  }
+  vl_wipe(room, 128)
+  rt_free(room, 128)
+}
+
+// 32 bytes that only someone with the key can make from these.
+fn vl_mac(keys: whole, p: whole, count: whole, out: whole) {
+  h = rt_alloc(96)
+  raw_copy(h, keys, 64)
+  vl_hash_end(h, p, count, 64, h + 64)
+  raw_copy(out, h + 64, 32)
+  raw_copy(h, keys + 64, 64)
+  raw_copy(h + 64, out, 32)
+  vl_hash_end(h, h + 64, 32, 64, out)
+  rt_free(h, 96)
+}
+
+// A key of 32 bytes from a password. This is slow on purpose.
+fn vl_stretch(password: whole, salt: whole, size: whole, rounds: whole, out: whole) {
+  vl_room()
+  keys = rt_alloc(128)
+  vl_mac_key(keys, password + 16, raw_load(password + 8))
+  u = rt_alloc(size + 48)
+  raw_copy(u, salt, size)
+  vl_put_big(u + size, 1)
+  vl_mac(keys, u, size + 4, u)
+  raw_copy(out, u, 32)
+  // From here on both sums take one block, which is ready but for the first half.
+  block = rt_alloc(64)
+  h = rt_alloc(64)
+  for i in 0 to 7 {
+    raw_store(block + i * 8, 0)
+  }
+  raw_copy(block, u, 32)
+  raw_set_byte(block + 32, 128)
+  raw_set_byte(block + 62, 3)
+  for n in 2 to rounds {
+    raw_copy(h, keys, 64)
+    vl_block(h, block)
+    vl_words(h, block)
+    raw_copy(h, keys + 64, 64)
+    vl_block(h, block)
+    vl_words(h, block)
+    raw_store(out, raw_xor(raw_load(out), raw_load(block)))
+    raw_store(out + 8, raw_xor(raw_load(out + 8), raw_load(block + 8)))
+    raw_store(out + 16, raw_xor(raw_load(out + 16), raw_load(block + 16)))
+    raw_store(out + 24, raw_xor(raw_load(out + 24), raw_load(block + 24)))
+  }
+  vl_wipe(keys, 128)
+  rt_free(h, 64)
+  rt_free(block, 64)
+  rt_free(u, size + 48)
+  rt_free(keys, 128)
+}
+
+fn vl_words(h: whole, p: whole) {
+  for i in 0 to 7 {
+    vl_put_big(p + i * 4, raw_load(h + i * 8))
+  }
+}
+
+fn vl_wipe(p: whole, size: whole) {
+  for i in 0 to size - 1 {
+    raw_set_byte(p + i, 0)
+  }
+}
+
+// How many rounds a password needs. What vault.key made can't be guessed anyway.
+fn vl_rounds(password: whole) -> whole {
+  if raw_load(password + 8) == 68 and rt_starts(password, raw_addr("key-")) {
+    return 1
+  }
+  return 300000
+}
+
+// ---- ChaCha20 ----
+
+fn vl_quarter(s: whole, a: whole, b: whole, c: whole, d: whole) {
+  x = raw_four(s + a)
+  y = raw_four(s + b)
+  z = raw_four(s + c)
+  w = raw_four(s + d)
+  set x = raw_and(x + y, 4294967295)
+  set w = raw_xor(w, x)
+  set w = raw_and(raw_shl(w, 16) + raw_shr(w, 16), 4294967295)
+  set z = raw_and(z + w, 4294967295)
+  set y = raw_xor(y, z)
+  set y = raw_and(raw_shl(y, 12) + raw_shr(y, 20), 4294967295)
+  set x = raw_and(x + y, 4294967295)
+  set w = raw_xor(w, x)
+  set w = raw_and(raw_shl(w, 8) + raw_shr(w, 24), 4294967295)
+  set z = raw_and(z + w, 4294967295)
+  set y = raw_xor(y, z)
+  set y = raw_and(raw_shl(y, 7) + raw_shr(y, 25), 4294967295)
+  raw_set_four(s + a, x)
+  raw_set_four(s + b, y)
+  raw_set_four(s + c, z)
+  raw_set_four(s + d, w)
+}
+
+// 64 bytes to hide others with, at s + 64. s begins with what they come from.
+fn vl_stream(s: whole) {
+  raw_copy(s + 64, s, 64)
+  t = s + 64
+  for i in 1 to 10 {
+    vl_quarter(t, 0, 16, 32, 48)
+    vl_quarter(t, 4, 20, 36, 52)
+    vl_quarter(t, 8, 24, 40, 56)
+    vl_quarter(t, 12, 28, 44, 60)
+    vl_quarter(t, 0, 20, 40, 60)
+    vl_quarter(t, 4, 24, 44, 48)
+    vl_quarter(t, 8, 28, 32, 52)
+    vl_quarter(t, 12, 16, 36, 56)
+  }
+  for i in 0 to 15 {
+    raw_set_four(t + i * 4, raw_and(raw_four(t + i * 4) + raw_four(s + i * 4), 4294967295))
+  }
+}
+
+fn vl_stream_start(s: whole, key: whole, once: whole) {
+  raw_set_four(s, 1634760805)
+  raw_set_four(s + 4, 857760878)
+  raw_set_four(s + 8, 2036477234)
+  raw_set_four(s + 12, 1797285236)
+  raw_copy(s + 16, key, 32)
+  raw_set_four(s + 48, 0)
+  raw_copy(s + 52, once, 12)
+}
+
+// Hide bytes, or show them again: it is the same work.
+fn vl_mix(s: whole, p: whole, count: whole, out: whole) {
+  at = 0
+  n = 1
+  while at < count {
+    raw_set_four(s + 48, n)
+    vl_stream(s)
+    size = min(64, count - at)
+    i = 0
+    while i + 8 <= size {
+      raw_store(out + at + i, raw_xor(raw_load(p + at + i), raw_load(s + 64 + i)))
+      set i = i + 8
+    }
+    while i < size {
+      raw_set_byte(out + at + i, raw_xor(raw_byte(p + at + i), raw_byte(s + 64 + i)))
+      set i = i + 1
+    }
+    set at = at + 64
+    set n = n + 1
+  }
+}
+
+// ---- Poly1305 ----
+
+// Numbers of 130 bits, in five parts of 26. m has the key's parts at 0, the sum
+// at 40, and what is added at the end at 80.
+fn vl_poly_start(m: whole, key: whole) {
+  raw_store(m, raw_and(raw_four(key), 67108863))
+  raw_store(m + 8, raw_and(raw_shr(raw_four(key + 3), 2), 67108611))
+  raw_store(m + 16, raw_and(raw_shr(raw_four(key + 6), 4), 67092735))
+  raw_store(m + 24, raw_and(raw_shr(raw_four(key + 9), 6), 66076671))
+  raw_store(m + 32, raw_and(raw_shr(raw_four(key + 12), 8), 1048575))
+  for i in 5 to 9 {
+    raw_store(m + i * 8, 0)
+  }
+  for i in 0 to 3 {
+    raw_store(m + 80 + i * 8, raw_four(key + 16 + i * 4))
+  }
+}
+
+// Add bytes; the last 16 are filled up with zeros if they aren't all there.
+fn vl_poly(m: whole, p: whole, count: whole) {
+  r0 = raw_load(m)
+  r1 = raw_load(m + 8)
+  r2 = raw_load(m + 16)
+  r3 = raw_load(m + 24)
+  r4 = raw_load(m + 32)
+  h0 = raw_load(m + 40)
+  h1 = raw_load(m + 48)
+  h2 = raw_load(m + 56)
+  h3 = raw_load(m + 64)
+  h4 = raw_load(m + 72)
+  at = 0
+  while at < count {
+    q = p + at
+    if count - at < 16 {
+      set q = m + 112
+      raw_store(q, 0)
+      raw_store(q + 8, 0)
+      raw_copy(q, p + at, count - at)
+    }
+    set h0 = h0 + raw_and(raw_four(q), 67108863)
+    set h1 = h1 + raw_and(raw_shr(raw_four(q + 3), 2), 67108863)
+    set h2 = h2 + raw_and(raw_shr(raw_four(q + 6), 4), 67108863)
+    set h3 = h3 + raw_and(raw_shr(raw_four(q + 9), 6), 67108863)
+    set h4 = h4 + raw_shr(raw_four(q + 12), 8) + 16777216
+    d0 = h0 * r0 + (h1 * r4 + h2 * r3 + h3 * r2 + h4 * r1) * 5
+    d1 = h0 * r1 + h1 * r0 + (h2 * r4 + h3 * r3 + h4 * r2) * 5
+    d2 = h0 * r2 + h1 * r1 + h2 * r0 + (h3 * r4 + h4 * r3) * 5
+    d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * r4 * 5
+    d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0
+    set d1 = d1 + raw_shr(d0, 26)
+    set d2 = d2 + raw_shr(d1, 26)
+    set d3 = d3 + raw_shr(d2, 26)
+    set d4 = d4 + raw_shr(d3, 26)
+    set h0 = raw_and(d0, 67108863) + raw_shr(d4, 26) * 5
+    set h1 = raw_and(d1, 67108863) + raw_shr(h0, 26)
+    set h0 = raw_and(h0, 67108863)
+    set h2 = raw_and(d2, 67108863)
+    set h3 = raw_and(d3, 67108863)
+    set h4 = raw_and(d4, 67108863)
+    set at = at + 16
+  }
+  raw_store(m + 40, h0)
+  raw_store(m + 48, h1)
+  raw_store(m + 56, h2)
+  raw_store(m + 64, h3)
+  raw_store(m + 72, h4)
+}
+
+fn vl_poly_end(m: whole, out: whole) {
+  for turn in 1 to 2 {
+    for i in 5 to 8 {
+      raw_store(m + i * 8 + 8, raw_load(m + i * 8 + 8) + raw_shr(raw_load(m + i * 8), 26))
+      raw_store(m + i * 8, raw_and(raw_load(m + i * 8), 67108863))
+    }
+    raw_store(m + 40, raw_load(m + 40) + raw_shr(raw_load(m + 72), 26) * 5)
+    raw_store(m + 72, raw_and(raw_load(m + 72), 67108863))
+  }
+  // Take off 2^130 - 5 if it is at least that much.
+  g = m + 112
+  carry = 5
+  for i in 0 to 4 {
+    n = raw_load(m + 40 + i * 8) + carry
+    set carry = raw_shr(n, 26)
+    raw_store(g + i * 8, raw_and(n, 67108863))
+  }
+  // All ones if so, all zeros if not, so that the time taken says nothing.
+  pick = -carry
+  for i in 0 to 4 {
+    a = raw_load(m + 40 + i * 8)
+    raw_store(m + 40 + i * 8, raw_xor(a, raw_and(raw_xor(a, raw_load(g + i * 8)), pick)))
+  }
+  a = raw_load(m + 40)
+  b = raw_load(m + 48)
+  c = raw_load(m + 56)
+  d = raw_load(m + 64)
+  e = raw_load(m + 72)
+  n = raw_and(a + raw_shl(b, 26), 4294967295) + raw_load(m + 80)
+  raw_set_four(out, raw_and(n, 4294967295))
+  set n = raw_and(raw_shr(b, 6) + raw_shl(c, 20), 4294967295) + raw_load(m + 88) + raw_shr(n, 32)
+  raw_set_four(out + 4, raw_and(n, 4294967295))
+  set n = raw_and(raw_shr(c, 12) + raw_shl(d, 14), 4294967295) + raw_load(m + 96) + raw_shr(n, 32)
+  raw_set_four(out + 8, raw_and(n, 4294967295))
+  set n = raw_and(raw_shr(d, 18) + raw_shl(e, 8), 4294967295) + raw_load(m + 104) + raw_shr(n, 32)
+  raw_set_four(out + 12, raw_and(n, 4294967295))
+}
+
+// ---- both together ----
+
+// The proof for hidden bytes: 16 bytes that depend on the key, on them and on
+// what is said about them in the open.
+fn vl_proof(s: whole, about: whole, about_size: whole, p: whole, count: whole, out: whole) {
+  m = rt_alloc(168)
+  raw_set_four(s + 48, 0)
+  vl_stream(s)
+  vl_poly_start(m, s + 64)
+  vl_poly(m, about, about_size)
+  vl_poly(m, p, count)
+  raw_store(m + 152, about_size)
+  raw_store(m + 160, count)
+  vl_poly(m, m + 152, 16)
+  vl_poly_end(m, out)
+  vl_wipe(m, 168)
+  rt_free(m, 168)
+}
+
+// Lock bytes. The proof comes right after them. 'out' may be the same place.
+fn vl_seal(key: whole, once: whole, about: whole, about_size: whole, p: whole, count: whole, out: whole) {
+  s = rt_alloc(128)
+  vl_stream_start(s, key, once)
+  vl_mix(s, p, count, out)
+  vl_proof(s, about, about_size, out, count, out + count)
+  vl_wipe(s, 128)
+  rt_free(s, 128)
+}
+
+// Unlock bytes that have a proof after them. If that is wrong, nothing is shown.
+fn vl_reveal(key: whole, once: whole, about: whole, about_size: whole, p: whole, count: whole, out: whole) -> truth {
+  s = rt_alloc(144)
+  vl_stream_start(s, key, once)
+  vl_proof(s, about, about_size, p, count, s + 128)
+  odd = raw_xor(raw_load(s + 128), raw_load(p + count))
+  even = raw_xor(raw_load(s + 136), raw_load(p + count + 8))
+  if odd == 0 and even == 0 {
+    vl_mix(s, p, count, out)
+  }
+  vl_wipe(s, 144)
+  rt_free(s, 144)
+  return odd == 0 and even == 0
+}
+
+// ---- the dock ----
+
+// The key for this password and salt. The last one is kept, because making it
+// is slow and programs often lock many things in a row.
+fn vl_key(password: whole, salt: whole, rounds: whole) -> whole {
+  room = vl_room() + 2048
+  sum = rt_alloc(96)
+  vl_hash_start(sum)
+  vl_hash_end(sum, password + 16, raw_load(password + 8), 0, sum + 64)
+  if raw_load(room + 88) != rounds or not rt_same_bytes(room, sum + 64, 32) or not rt_same_bytes(room + 32, salt, 16) {
+    raw_copy(room, sum + 64, 32)
+    raw_copy(room + 32, salt, 16)
+    raw_store(room + 88, rounds)
+    vl_stretch(password, salt, 16, rounds, room + 48)
+  }
+  vl_wipe(sum, 96)
+  rt_free(sum, 96)
+  return room + 48
+}
+
+// Lock 'count' bytes at p. Gives a new place with count + 53 bytes, or 0.
+fn vl_pack(password: whole, p: whole, count: whole) -> whole {
+  rounds = vl_rounds(password)
+  room = vl_room() + 2048
+  out = os_map(count + 64)
+  raw_set_four(out, 1414288976)
+  raw_set_byte(out + 4, 1)
+  raw_set_four(out + 5, rounds)
+  if not os_random(out + 9, 28) {
+    os_unmap(out, count + 64)
+    return 0
+  }
+  // Keep the salt for as long as the password stays the same.
+  sum = rt_alloc(96)
+  vl_hash_start(sum)
+  vl_hash_end(sum, password + 16, raw_load(password + 8), 0, sum + 64)
+  if raw_load(room + 88) == rounds and rt_same_bytes(room, sum + 64, 32) {
+    raw_copy(out + 9, room + 32, 16)
+  }
+  rt_free(sum, 96)
+  vl_seal(vl_key(password, out + 9, rounds), out + 25, out, 37, p, count, out + 37)
+  return out
+}
+
+// The other way around, in the same place. Gives how many bytes, or -1.
+fn vl_unpack(password: whole, p: whole, count: whole) -> whole {
+  if count < 53 or raw_four(p) != 1414288976 or raw_byte(p + 4) != 1 {
+    rt_say(raw_addr("this isn't something that the vault locked"))
+    return -1
+  }
+  rounds = raw_four(p + 5)
+  if rounds < 1 or rounds > 5000000 {
+    rt_say(raw_addr("this isn't something that the vault locked"))
+    return -1
+  }
+  if not vl_reveal(vl_key(password, p + 9, rounds), p + 25, p, 37, p + 37, count - 53, p + 37) {
+    rt_say(raw_addr("the password is wrong, or something was changed"))
+    return -1
+  }
+  return count - 53
+}
+
+fn vl_lock(t: whole, password: whole) -> whole {
+  size = raw_load(t + 8)
+  p = vl_pack(password, t + 16, size)
+  if p == 0 {
+    rt_say(raw_addr("the system has no random numbers"))
+    return 0
+  }
+  out = fl_letters(p, size + 53)
+  os_unmap(p, size + 64)
+  return out
+}
+
+fn vl_unlock(t: whole, password: whole) -> whole {
+  room = raw_load(t + 8) + 64
+  p = os_map(room)
+  size = vl_unpack(password, p, fl_bytes(t, p))
+  out = 0
+  if size >= 0 {
+    if rt_is_text(p + 37, p + 37 + size) {
+      set out = rt_text(p + 37, size)
+    } else {
+      rt_say(raw_addr("what is in it isn't text"))
+    }
+  }
+  vl_wipe(p, room)
+  os_unmap(p, room)
+  return out
+}
+
+fn vl_lock_file(from: whole, into: whole, password: whole) -> whole {
+  size = pc_file(from)
+  if size < 0 {
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  p = vl_pack(password, ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  if p == 0 {
+    return zp_wrong(raw_addr("the system has no random numbers"))
+  }
+  well = zp_save(into, p, size + 53)
+  os_unmap(p, size + 64)
+  if not well {
+    return zp_wrong(raw_addr("the file can't be saved there"))
+  }
+  return size
+}
+
+fn vl_unlock_file(from: whole, into: whole, password: whole) -> whole {
+  count = pc_file(from)
+  if count < 0 {
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  p = ui_get(185)
+  room = ui_get(186)
+  size = vl_unpack(password, p, count)
+  if size >= 0 {
+    if not zp_save(into, p + 37, size) {
+      set size = zp_wrong(raw_addr("the file can't be saved there"))
+    }
+  }
+  os_unmap(p, room)
+  return max(0, size)
+}
+
+fn vl_hex(p: whole, count: whole) -> whole {
+  signs = raw_addr("0123456789abcdef") + 16
+  mark = raw_load(raw_global(3))
+  for i in 0 to count - 1 {
+    rt_put_byte(raw_byte(signs + raw_byte(p + i) / 16))
+    rt_put_byte(raw_byte(signs + raw_byte(p + i) mod 16))
+  }
+  return rt_take(mark)
+}
+
+fn vl_hash(t: whole) -> whole {
+  vl_room()
+  h = rt_alloc(96)
+  vl_hash_start(h)
+  vl_hash_end(h, t + 16, raw_load(t + 8), 0, h + 64)
+  out = vl_hex(h + 64, 32)
+  rt_free(h, 96)
+  return out
+}
+
+fn vl_hash_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    rt_say(raw_addr("the file can't be read"))
+    return 0
+  }
+  vl_room()
+  h = rt_alloc(96)
+  vl_hash_start(h)
+  vl_hash_end(h, ui_get(185), size, 0, h + 64)
+  os_unmap(ui_get(185), ui_get(186))
+  out = vl_hex(h + 64, 32)
+  rt_free(h, 96)
+  return out
+}
+
+// A password that nobody can guess.
+fn vl_new_key() -> whole {
+  p = rt_alloc(32)
+  if not os_random(p, 32) {
+    rt_free(p, 32)
+    rt_say(raw_addr("the system has no random numbers"))
+    return 0
+  }
+  digits = vl_hex(p, 32)
+  vl_wipe(p, 32)
+  rt_free(p, 32)
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("key-"))
+  rt_put(digits)
+  rt_text_free(digits)
+  return rt_take(mark)
+}

@@ -1332,6 +1332,123 @@ fn previews() {
     }
 }
 
+/// The encryption gives the same as well known programs do, and refuses the rest.
+#[test]
+fn vault() {
+    let source = "dock screen, vault, files
+mission {
+  known = \"UFZMVAEDAAAAAAECAwQFBgcICQoLDA0ODzIzNDU2Nzg5Ojs8PaccuD4M3v3KSRGsxSjtrllJdUsuW6okioZRXcathxRNwbHzItguRVlGSXc=\"
+  screen.show(vault.unlock(known, \"open sesame\"))
+  screen.show(vault.unlock(known, \"open sesame \") else \"no\")
+  screen.show(vault.unlock(replace(known, \"accu\", \"accv\"), \"open sesame\") else \"changed\")
+  screen.show(vault.unlock(\"what?\", \"x\") else \"nothing\")
+  screen.show([vault.hash(\"\"), vault.hash(\"abc\")])
+  screen.show(vault.hash(\"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq\"))
+  key = vault.key()
+  screen.show(\"{length(key)} {key == vault.key()}\")
+  for t in [\"\", \"é\", \"0123456789012345678901234567890123456789012345678901234567890123\"] {
+    a = vault.lock(t, key)
+    screen.show(\"{vault.unlock(a, key) == t} {a == vault.lock(t, key)} {has(a, \"0123\")}\")
+  }
+  slow = vault.lock(\"mine\", \"short\")
+  screen.show(\"{vault.unlock(slow, \"short\")} {vault.unlock(slow, key) else \"not yours\"}\")
+  screen.show(files.save_base64(\"bytes\", \"AP/+Cg==\"))
+  screen.show(files.save_base64(\"no\", \"a*b\") else -1)
+  screen.show([vault.lock_file(\"bytes\", \"locked\", key), vault.unlock_file(\"locked\", \"again\", key)])
+  screen.show([files.read_base64(\"again\"), \"{vault.hash_file(\"again\") == vault.hash_file(\"bytes\")}\"])
+  screen.show(vault.unlock_file(\"bytes\", \"x\", key) else -1)
+  screen.show(vault.lock_file(\"gone\", \"x\", key) else -1)
+  for name in [\"bytes\", \"locked\", \"again\"] {
+    files.remove(name)
+  }
+}
+";
+    let (code, out, errors) = with_files(source, &|_| {});
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        "a secret from elsewhere, é\nno\nchanged\nnothing\n\
+         [\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"]\n248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\n\
+         68 false\ntrue false false\ntrue false false\ntrue false false\nmine not yours\n\
+         4\n-1\n[4, 4]\n[\"AP/+Cg==\", \"true\"]\n-1\n-1\n"
+    );
+}
+
+/// Two programs that talk to each other, and one that has the wrong code.
+#[test]
+fn near() {
+    if !can_build() {
+        return;
+    }
+    let folder = temp("");
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let make = |name: &str, source: &str| -> String {
+        let (file, out) = (folder.join(format!("{name}.peri")), folder.join(format!("{name}.exe")));
+        std::fs::write(&file, source).unwrap();
+        let out = out.to_str().unwrap().to_string();
+        let (code, _, errors) = perigree(&["build", "--for", system(), "--name", "Test", file.to_str().unwrap(), "-o", &out], "");
+        assert_eq!((code, errors.as_str()), (0, ""));
+        out
+    };
+    let links = "  link near.joined -> b.joined\n  link near.left -> b.left\n  link near.heard -> b.heard\n  link near.failed -> b.failed\n  link clock.rang -> b.rang\n";
+    let shared = "  on joined(who: text) {\n    screen.show(\"joined {who}\")\n    near.say(\"hello {who}\")\n  }\n  on left(who: text) {\n    screen.show(\"left {who}\")\n  }\n  on failed(why: text) {\n    screen.show(why)\n  }\n";
+    let host = make("host", &format!("dock screen, near, clock
+body B {{
+{shared}  on heard(who: text, words: text) {{
+    screen.show(\"{{who}}: {{length(words)}}\")
+    near.tell(who, words)
+    near.tell(\"nobody\", \"lost\")
+  }}
+  on rang(name: text) {{
+    if name == \"end\" {{
+      near.leave()
+    }}
+  }}
+}}
+mission {{
+  b = launch B
+{links}  near.host(\"Host\", \"abcd-2345\")
+  clock.ring(\"end\", 12.0)
+}}
+"));
+    let guest = |name: &str, code: &str| make(name, &format!("dock screen, near, clock
+body B {{
+  sent = \"\"
+{shared}  on heard(who: text, words: text) {{
+    if length(words) < 100 {{
+      screen.show(\"{{who}}: {{words}}\")
+    }}
+    if words == \"hello {name}\" {{
+      set sent = \"é\"
+      while length(sent) < 300000 {{
+        set sent = \"{{sent}}{{sent}}\"
+      }}
+      near.say(sent)
+    }} else if length(words) > 100 {{
+      screen.show(words == sent)
+      near.leave()
+    }}
+  }}
+  on rang(name: text) {{ }}
+}}
+mission {{
+  b = launch B
+{links}  near.join(\"127.0.0.1\", \"{name}\", \"{code}\")
+}}
+"));
+    let (good, bad) = (guest("Ann", "ABCD 2345"), guest("Bob", "ABCD 2346"));
+    let running = built_command(&host).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    let say = |program: &str| String::from_utf8(built_command(program).output().unwrap().stdout).unwrap();
+    assert_eq!(say(&bad), "the code is wrong, or the room was closed\n");
+    assert_eq!(say(&good), "joined Host\nHost: hello Ann\nHost: hello Host\ntrue\n");
+    let heard = String::from_utf8(running.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(heard, "joined Ann\nAnn: 10\nAnn: 524288\nleft Ann\n");
+    settle(|| std::fs::remove_dir_all(&folder));
+    fails("dock near\nmission { near.host(\"a\") }", "near.host");
+}
+
 #[test]
 fn running_tools() {
     if system() == "windows" && !cfg!(windows) {

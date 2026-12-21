@@ -30,6 +30,8 @@ mission {
 - Makes sounds everywhere, and on phones also plays your music, in the background too
 - Runs on phones itself: Stellar Forge IDE makes apps with it, without a computer
 - Shows notifications and reminders, and lets people pick and save files
+- Connects phones and computers on the same Wi-Fi, without a server, and locks texts and files with a password
+- Shows the photos on a phone
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
@@ -42,7 +44,7 @@ mission {
 - Play music, or JPEG pictures and sounds other than WAV, on Linux or Windows
 - Show letters like Japanese or emoji on the canvas
 - Start itself regularly to check for something while the app is closed
-- Encrypt things, take photos, or talk directly to another phone
+- Take photos, play videos or scan codes with the camera
 
 **The space terms**
 
@@ -117,6 +119,9 @@ don't get them.
 `keyboard.peri` connects the phone's own keyboard and clipboard, and `tools.peri` with `child.peri` runs
 other programs, also ones that arrived later. `zip.peri` makes and opens zips.
 
+`vault.peri` has the encryption, `near.peri` connects devices with `net.peri` or `winsock.peri` below it, and
+`photos.peri` reaches the photos on a phone.
+
 A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
 Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,
 so programs need no libraries at all. `png.peri` reads pictures.
@@ -156,7 +161,7 @@ names of variables, functions and signals. It does still contain:
 ## Plan
 
 - **Now** Stellar Forge IDE, an app written in Perigree that makes, builds and installs apps on the phone itself
-- **Also** encryption, photos, and phones that talk to each other
+- **Then** what the first rebuilt app needs: radio streams, sound effects, video and the camera
 - **Then** rebuild complete apps in Perigree, starting with a music player
 - **Later** ESP32, a compiler written in Perigree, and an operating system
 

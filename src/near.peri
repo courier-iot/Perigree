@@ -1,0 +1,802 @@
+// The near dock: devices on the same Wi-Fi that talk to each other, without
+// anything in between. One opens a room with a code, and others join it.
+//
+// Looking for rooms: "PNR?" and the app's name go to everyone on port 47474.
+// Whoever has a room for that app answers "PNR!", the port to join at (2 bytes),
+// and the room's name. That is all that others on the Wi-Fi get to read.
+//
+// Joining: both sides send "PNR1" and 16 bytes that differ each time. The code
+// becomes a key, slowly, and that key and those bytes make two more: one for each
+// direction. Everything after that is locked like in vault.peri: 4 bytes say how
+// long it is, and what is in it begins with a kind: 0 my name, 1 a text, 2 nothing,
+// only to show that I'm still here. Each side counts what it locks, so nothing can
+// be repeated, left out or swapped. The room answers only those with the right code.
+//
+// Slot 345 has: 0 what we do (0 nothing, 1 have a room, 2 joined one), 1 where we
+// wait for others, 2 where questions come in, 3 the port, 4 to 7 the key, 8 our
+// name, 9 where we ask, 10 when to ask again, 11 how often still, 12 how many rooms
+// were found, and 13 on: which. Sockets are kept as 1 more than they are.
+// From byte 2048 on come 16 others of 256 bytes, in steps: 0 where we are (0 free,
+// 1 connecting, 2 waiting for their bytes as a guest, 3 for something locked,
+// 4 ready, 5 waiting for their bytes as the host), 1 socket, 2 what came in, 3 how
+// much, 4 room for it, 5 what goes out, 6 how much, 7 room, 8 how often we locked
+// and 9 they did, 10 their name, 11 when we last heard them, 12 to 15 their key,
+// 16 to 19 ours, 20 and 21 our bytes, 22 when we last said something, 23 how much of 5
+// has gone, 24 and 25 their address.
+
+fn nr_state() -> whole {
+  if ui_get(345) == 0 {
+    ui_set(345, os_map(65536))
+  }
+  return ui_get(345)
+}
+
+fn nr_open() -> truth {
+  s = ui_get(345)
+  if s == 0 {
+    return false
+  }
+  return raw_load(s) != 0 or raw_load(s + 72) != 0
+}
+
+// Write down an address: a number like 192 * 2^24 + ..., and a port.
+fn nr_place(p: whole, address: whole, port: whole) {
+  raw_store(p, 2)
+  raw_store(p + 8, 0)
+  raw_set_byte(p + 2, port / 256)
+  raw_set_byte(p + 3, port mod 256)
+  vl_put_big(p + 4, address)
+}
+
+fn nr_put_address(address: whole, port: whole) {
+  for i in 0 to 3 {
+    if i > 0 {
+      rt_put_byte(46)
+    }
+    rt_put_whole(raw_and(raw_shr(address, 24 - i * 8), 255))
+  }
+  if port != 47474 {
+    rt_put_byte(58)
+    rt_put_whole(port)
+  }
+}
+
+// Read an address into p: the number, then the port. Says whether it is one.
+fn nr_read_address(t: whole, p: whole) -> truth {
+  address = 0
+  parts = 0
+  n = -1
+  port = 47474
+  size = raw_load(t + 8)
+  for i in 0 to size {
+    byte = 0
+    if i < size {
+      set byte = raw_byte(t + 16 + i)
+    }
+    if byte >= 48 and byte <= 57 {
+      set n = max(n, 0) * 10 + byte - 48
+      if n > 65535 {
+        return false
+      }
+    } else if parts == 4 and byte == 0 and n > 0 {
+      set port = n
+    } else if n < 0 or n > 255 or parts > 3 or byte != 46 and parts != 3 {
+      return false
+    } else if byte != 46 and byte != 58 and byte != 0 {
+      return false
+    } else {
+      set address = address * 256 + n
+      set parts = parts + 1
+      set n = -1
+      if byte == 0 {
+        set parts = 5
+      }
+    }
+  }
+  raw_store(p, address)
+  raw_store(p + 8, port)
+  return parts >= 4 and address != 0
+}
+
+fn nr_failed(why: whole) {
+  cv_emit29(tl_kept(why), ui_get(229))
+}
+
+fn nr_keep_name(name: whole) {
+  s = nr_state()
+  rt_keep(name)
+  nr_let_go(raw_load(s + 64))
+  raw_store(s + 64, name)
+}
+
+fn nr_let_go(t: whole) {
+  if t != 0 {
+    raw_store(t, raw_load(t) - 1)
+    if raw_load(t) == 0 {
+      rt_text_free(t)
+    }
+  }
+}
+
+// ---- codes ----
+
+// Eight letters and digits that can't be mistaken for each other.
+fn nr_code() -> whole {
+  signs = raw_addr("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") + 16
+  p = rt_alloc(16)
+  while not os_random(p, 8) {
+    os_sleep(1000000)
+  }
+  mark = raw_load(raw_global(3))
+  for i in 0 to 7 {
+    if i == 4 {
+      rt_put_byte(45)
+    }
+    rt_put_byte(raw_byte(signs + raw_and(raw_byte(p + i), 31)))
+  }
+  rt_free(p, 16)
+  return rt_take(mark)
+}
+
+// The key for a code. Small letters, spaces and dashes make no difference.
+fn nr_set_code(code: whole) {
+  mark = raw_load(raw_global(3))
+  for i in 0 to raw_load(code + 8) - 1 {
+    byte = raw_byte(code + 16 + i)
+    if byte >= 97 and byte <= 122 {
+      set byte = byte - 32
+    }
+    if byte != 32 and byte != 45 {
+      rt_put_byte(byte)
+    }
+  }
+  plain = rt_take(mark)
+  rt_put(raw_addr("near "))
+  rt_put(raw_title())
+  salt = rt_take(mark)
+  // Long ones are keys rather than something to type, and can't be guessed.
+  rounds = 100000
+  if raw_load(plain + 8) >= 32 {
+    set rounds = 1
+  }
+  vl_stretch(plain, salt + 16, raw_load(salt + 8), rounds, nr_state() + 32)
+  rt_text_free(plain)
+  rt_text_free(salt)
+}
+
+// ---- having a room ----
+
+fn nr_host(name: whole, code: whole) {
+  nr_stop(false)
+  if raw_load(code + 8) == 0 {
+    nr_failed(raw_addr("a room needs a code"))
+    return
+  }
+  s = nr_state()
+  nr_keep_name(name)
+  door = -1
+  if os_net_begin() {
+    set door = os_net_socket(1)
+  }
+  if door < 0 {
+    nr_failed(raw_addr("this device has no network"))
+    return
+  }
+  os_net_option(door, 2)
+  nr_place(s + 1024, 0, 47474)
+  if not os_net_bind(door, s + 1024) {
+    // Another app has that one, so take any.
+    nr_place(s + 1024, 0, 0)
+    os_net_bind(door, s + 1024)
+  }
+  if not os_net_listen(door) {
+    os_net_close(door)
+    nr_failed(raw_addr("the room can't be opened"))
+    return
+  }
+  os_net_name(door, s + 1024)
+  raw_store(s + 24, raw_byte(s + 1026) * 256 + raw_byte(s + 1027))
+  raw_store(s + 8, door + 1)
+  asked = os_net_socket(2)
+  if asked >= 0 {
+    os_net_option(asked, 2)
+    nr_place(s + 1024, 0, 47474)
+    if os_net_bind(asked, s + 1024) {
+      raw_store(s + 16, asked + 1)
+      os_net_listen_all(true)
+    } else {
+      os_net_close(asked)
+    }
+  }
+  nr_set_code(code)
+  raw_store(s, 1)
+}
+
+// Our own address on the Wi-Fi, or 0. Nothing is sent to find out.
+fn nr_own() -> whole {
+  s = nr_state()
+  if not os_net_begin() {
+    return 0
+  }
+  one = os_net_socket(2)
+  if one < 0 {
+    return 0
+  }
+  nr_place(s + 1040, 3405803777, 9)
+  address = 0
+  if os_net_connect(one, s + 1040) == 1 {
+    os_net_name(one, s + 1040)
+    set address = vl_big(s + 1044)
+  }
+  os_net_close(one)
+  return address
+}
+
+fn nr_address() -> whole {
+  s = nr_state()
+  mark = raw_load(raw_global(3))
+  if raw_load(s) == 1 {
+    address = nr_own()
+    if address != 0 {
+      nr_put_address(address, raw_load(s + 24))
+    }
+  }
+  return rt_take(mark)
+}
+
+// Answer those who look for rooms.
+fn nr_answer(s: whole) {
+  socket = raw_load(s + 16) - 1
+  p = s + 8192
+  title = raw_title()
+  for i in 1 to 20 {
+    got = os_net_catch(socket, p, 2000, s + 1024)
+    if got <= 0 {
+      return
+    }
+    if got == raw_load(title + 8) + 4 and raw_four(p) == 1062358608 and rt_same_bytes(p + 4, title + 16, got - 4) {
+      name = raw_load(s + 64)
+      size = min(200, raw_load(name + 8))
+      raw_set_four(p, 559042128)
+      raw_set_byte(p + 4, raw_load(s + 24) / 256)
+      raw_set_byte(p + 5, raw_load(s + 24) mod 256)
+      raw_copy(p + 6, name + 16, size)
+      os_net_throw(socket, p, size + 6, s + 1024)
+    }
+  }
+}
+
+// ---- looking for rooms ----
+
+fn nr_search() {
+  s = nr_state()
+  raw_store(s + 96, 0)
+  raw_store(s + 88, 6)
+  raw_store(s + 80, 0)
+  if raw_load(s + 72) == 0 {
+    one = -1
+    if os_net_begin() {
+      set one = os_net_socket(2)
+    }
+    if one < 0 {
+      nr_failed(raw_addr("this device has no network"))
+      return
+    }
+    os_net_option(one, 6)
+    raw_store(s + 72, one + 1)
+  }
+}
+
+fn nr_ask(s: whole) -> truth {
+  found = false
+  socket = raw_load(s + 72) - 1
+  p = s + 8192
+  now = cv_nanoseconds()
+  if now >= raw_load(s + 80) {
+    if raw_load(s + 88) == 0 {
+      os_net_close(socket)
+      raw_store(s + 72, 0)
+      return false
+    }
+    raw_store(s + 88, raw_load(s + 88) - 1)
+    raw_store(s + 80, now + 1000000000)
+    title = raw_title()
+    raw_set_four(p, 1062358608)
+    raw_copy(p + 4, title + 16, min(1000, raw_load(title + 8)))
+    own = nr_own()
+    for i in 0 to 2 {
+      // Everyone, everyone near us, or without a Wi-Fi only this device.
+      address = 4294967295
+      if i == 1 {
+        set address = raw_and(own, 4294967040) + 255
+      } else if i == 2 {
+        set address = 2130706433
+      }
+      if i == 0 or own != 0 and i == 1 or own == 0 and i == 2 {
+        nr_place(s + 1024, address, 47474)
+        os_net_throw(socket, p, min(1000, raw_load(title + 8)) + 4, s + 1024)
+      }
+    }
+  }
+  got = os_net_catch(socket, p, 2000, s + 1024)
+  while got > 0 {
+    if got >= 6 and raw_four(p) == 559042128 {
+      if rt_is_text(p + 6, p + got) and nr_is_new(s, raw_byte(p + 4) * 256 + raw_byte(p + 5)) {
+        mark = raw_load(raw_global(3))
+        nr_put_address(vl_big(s + 1028), raw_byte(p + 4) * 256 + raw_byte(p + 5))
+        address = rt_take(mark)
+        cv_emit25(rt_text(p + 6, got - 6), address, ui_get(225))
+        set found = true
+      }
+    }
+    set got = os_net_catch(socket, p, 2000, s + 1024)
+  }
+  return found
+}
+
+// The same room can answer more than once, also by way of this device's other
+// addresses, so go by the name as well.
+fn nr_is_new(s: whole, port: whole) -> truth {
+  count = raw_load(s + 96)
+  one = vl_big(s + 1028) * 65536 + port
+  for i in 0 to count - 1 {
+    if raw_load(s + 104 + i * 8) == one {
+      return false
+    }
+  }
+  if count >= 100 {
+    return false
+  }
+  raw_store(s + 104 + count * 8, one)
+  raw_store(s + 96, count + 1)
+  return true
+}
+
+// ---- joining ----
+
+fn nr_join(address: whole, name: whole, code: whole) {
+  nr_stop(true)
+  s = nr_state()
+  q = s + 2048
+  if not nr_read_address(address, q + 192) {
+    nr_failed(raw_addr("that isn't an address; near.search finds them"))
+    return
+  }
+  nr_keep_name(name)
+  one = -1
+  if os_net_begin() {
+    set one = os_net_socket(1)
+  }
+  if one < 0 {
+    nr_failed(raw_addr("this device has no network"))
+    return
+  }
+  nr_set_code(code)
+  raw_store(s, 2)
+  nr_begin(q, one, 1)
+}
+
+fn nr_begin(q: whole, socket: whole, step: whole) {
+  for i in 0 to 23 {
+    raw_store(q + i * 8, 0)
+  }
+  raw_store(q, step)
+  raw_store(q + 8, socket + 1)
+  raw_store(q + 88, cv_nanoseconds())
+  while not os_random(q + 160, 16) {
+    os_sleep(1000000)
+  }
+}
+
+// Send our bytes in the open. Everything after them is locked.
+fn nr_greet(q: whole) {
+  p = nr_state() + 8192
+  raw_set_four(p, 827477584)
+  raw_copy(p + 4, q + 160, 16)
+  nr_send(q, p, 20)
+}
+
+// The keys for both directions, once we have the other side's bytes.
+fn nr_keys(q: whole, theirs: whole, host: truth) {
+  s = nr_state()
+  keys = rt_alloc(128)
+  p = rt_alloc(40)
+  vl_mac_key(keys, s + 32, 32)
+  first = q + 160
+  second = theirs
+  from_guest = q + 128
+  from_host = q + 96
+  if host {
+    set first = theirs
+    set second = q + 160
+    set from_guest = q + 96
+    set from_host = q + 128
+  }
+  raw_copy(p + 1, first, 16)
+  raw_copy(p + 17, second, 16)
+  raw_set_byte(p, 103)
+  vl_mac(keys, p, 33, from_guest)
+  raw_set_byte(p, 104)
+  vl_mac(keys, p, 33, from_host)
+  vl_wipe(keys, 128)
+  rt_free(p, 40)
+  rt_free(keys, 128)
+}
+
+// ---- sending ----
+
+fn nr_send(q: whole, p: whole, count: whole) {
+  need = raw_load(q + 48) + count
+  if need > raw_load(q + 56) {
+    room = max(65536, raw_load(q + 56) * 2)
+    while room < need {
+      set room = room * 2
+    }
+    bigger = os_map(room)
+    if raw_load(q + 56) > 0 {
+      raw_copy(bigger, raw_load(q + 40), raw_load(q + 48))
+      os_unmap(raw_load(q + 40), raw_load(q + 56))
+    }
+    raw_store(q + 40, bigger)
+    raw_store(q + 56, room)
+  }
+  raw_copy(raw_load(q + 40) + raw_load(q + 48), p, count)
+  raw_store(q + 48, need)
+  raw_store(q + 176, cv_nanoseconds())
+}
+
+// Lock something and send it.
+fn nr_pass(q: whole, kind: whole, p: whole, count: whole) {
+  room = count + 32
+  box = os_map(room)
+  raw_set_four(box, count + 17)
+  raw_set_byte(box + 4, kind)
+  raw_copy(box + 5, p, count)
+  once = rt_alloc(16)
+  raw_set_four(once, 0)
+  raw_store(once + 4, raw_load(q + 64))
+  raw_store(q + 64, raw_load(q + 64) + 1)
+  vl_room()
+  vl_seal(q + 128, once, box, 4, box + 4, count + 1, box + 4)
+  rt_free(once, 16)
+  nr_send(q, box, count + 21)
+  os_unmap(box, room)
+}
+
+fn nr_say(t: whole) {
+  nr_give(t, 0)
+}
+
+fn nr_tell(who: whole, t: whole) {
+  nr_give(t, who)
+}
+
+fn nr_give(t: whole, who: whole) {
+  if raw_load(t + 8) > 16000000 {
+    nr_failed(raw_addr("that is too long; send at most 16 MB at once"))
+    return
+  }
+  s = nr_state()
+  for i in 0 to 15 {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 {
+      if who == 0 {
+        nr_pass(q, 1, t + 16, raw_load(t + 8))
+      } else if rt_text_same(raw_load(q + 80), who) {
+        nr_pass(q, 1, t + 16, raw_load(t + 8))
+      }
+    }
+  }
+}
+
+// ---- receiving ----
+
+fn nr_drop(q: whole, said: truth) {
+  if raw_load(q) == 0 {
+    return
+  }
+  ready = raw_load(q) == 4
+  if ready {
+    // Let the last words out if they can.
+    nr_flush(q)
+  }
+  os_net_close(raw_load(q + 8) - 1)
+  for i in 0 to 1 {
+    if raw_load(q + 32 + i * 24) > 0 {
+      os_unmap(raw_load(q + 16 + i * 24), raw_load(q + 32 + i * 24))
+    }
+  }
+  name = raw_load(q + 80)
+  vl_wipe(q, 184)
+  if ready and said {
+    cv_emit27(name, ui_get(227))
+  } else {
+    nr_let_go(name)
+  }
+}
+
+// Send what waits. Says whether the line still works.
+fn nr_flush(q: whole) -> truth {
+  while raw_load(q + 184) < raw_load(q + 48) {
+    gone = raw_load(q + 184)
+    n = os_net_send(raw_load(q + 8) - 1, raw_load(q + 40) + gone, raw_load(q + 48) - gone)
+    if n <= 0 {
+      return n == 0
+    }
+    raw_store(q + 184, gone + n)
+  }
+  raw_store(q + 184, 0)
+  raw_store(q + 48, 0)
+  return true
+}
+
+// Give someone who joins a name that nobody here has yet.
+fn nr_unique(s: whole, p: whole, count: whole) -> whole {
+  n = 1
+  while true {
+    mark = raw_load(raw_global(3))
+    rt_put_bytes(p, count)
+    if n > 1 {
+      rt_put_byte(32)
+      rt_put_whole(n)
+    }
+    name = rt_take(mark)
+    taken = false
+    for i in 0 to 15 {
+      q = s + 2048 + i * 256
+      if raw_load(q) == 4 {
+        if rt_text_same(raw_load(q + 80), name) {
+          set taken = true
+        }
+      }
+    }
+    if not taken {
+      return name
+    }
+    rt_text_free(name)
+    set n = n + 1
+  }
+  return 0
+}
+
+// Handle one thing that came in. Gives how many bytes it took, 0 if it isn't all
+// there yet, or -1 if this isn't someone to talk to.
+fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
+  step = raw_load(q)
+  if step == 2 or step == 5 {
+    if count >= 4 and raw_four(p) != 827477584 {
+      return -1
+    }
+    if count < 20 {
+      return 0
+    }
+    nr_keys(q, p + 4, step == 5)
+    if step == 5 {
+      nr_greet(q)
+    } else {
+      name = raw_load(s + 64)
+      nr_pass(q, 0, name + 16, min(200, raw_load(name + 8)))
+    }
+    raw_store(q, 3)
+    return 20
+  }
+  if count < 4 {
+    return 0
+  }
+  size = raw_four(p)
+  most = 16000100
+  if step != 4 {
+    set most = 300
+  }
+  if size < 17 or size > most {
+    return -1
+  }
+  if count < size + 4 {
+    return 0
+  }
+  once = rt_alloc(16)
+  raw_set_four(once, 0)
+  raw_store(once + 4, raw_load(q + 72))
+  raw_store(q + 72, raw_load(q + 72) + 1)
+  vl_room()
+  well = vl_reveal(q + 96, once, p, 4, p + 4, size - 16, p + 4)
+  rt_free(once, 16)
+  if not well {
+    return -1
+  }
+  kind = raw_byte(p + 4)
+  length = size - 17
+  if kind < 2 and not rt_is_text(p + 5, p + 5 + length) {
+    return -1
+  }
+  if step == 3 {
+    if kind != 0 {
+      return -1
+    }
+    their = nr_unique(s, p + 5, length)
+    raw_store(q + 80, their)
+    raw_store(q, 4)
+    if raw_load(s) == 1 {
+      own = raw_load(s + 64)
+      nr_pass(q, 0, own + 16, min(200, raw_load(own + 8)))
+    }
+    rt_keep(their)
+    cv_emit26(their, ui_get(226))
+  } else if kind == 1 {
+    who = raw_load(q + 80)
+    rt_keep(who)
+    cv_emit28(who, rt_text(p + 5, length), ui_get(228))
+  }
+  return size + 4
+}
+
+// See to one of the others. Says whether something happened.
+fn nr_serve(s: whole, q: whole) -> truth {
+  now = cv_nanoseconds()
+  step = raw_load(q)
+  if step == 1 {
+    nr_place(s + 1024, raw_load(q + 192), raw_load(q + 200))
+    result = os_net_connect(raw_load(q + 8) - 1, s + 1024)
+    if result == 0 and now - raw_load(q + 88) < 10000000000 {
+      return false
+    }
+    if result != 1 {
+      nr_end(s, q, raw_addr("nobody answers at that address"))
+      return true
+    }
+    nr_greet(q)
+    raw_store(q, 2)
+    raw_store(q + 88, now)
+  }
+  alive = nr_flush(q)
+  happened = false
+  got = 1
+  rounds = 0
+  while alive and got > 0 and rounds < 32 {
+    set rounds = rounds + 1
+    if raw_load(q + 24) + 65536 > raw_load(q + 32) {
+      room = max(131072, raw_load(q + 32) * 2)
+      bigger = os_map(room)
+      if raw_load(q + 32) > 0 {
+        raw_copy(bigger, raw_load(q + 16), raw_load(q + 24))
+        os_unmap(raw_load(q + 16), raw_load(q + 32))
+      }
+      raw_store(q + 16, bigger)
+      raw_store(q + 32, room)
+    }
+    set got = os_net_take(raw_load(q + 8) - 1, raw_load(q + 16) + raw_load(q + 24), 65536)
+    if got > 0 {
+      raw_store(q + 24, raw_load(q + 24) + got)
+      raw_store(q + 88, now)
+      // Strangers don't get to fill our memory.
+      if raw_load(q) != 4 and raw_load(q + 24) > 100000 {
+        set alive = false
+      }
+    }
+  }
+  if got < 0 {
+    set alive = false
+  }
+  // Also read what came just before the line broke.
+  at = 0
+  used = 1
+  while used > 0 and raw_load(q) != 0 {
+    set used = nr_take(s, q, raw_load(q + 16) + at, raw_load(q + 24) - at)
+    if used > 0 {
+      set at = at + used
+      set happened = true
+    }
+  }
+  if at > 0 {
+    left = raw_load(q + 24) - at
+    if left > 0 {
+      fresh = os_map(raw_load(q + 32))
+      raw_copy(fresh, raw_load(q + 16) + at, left)
+      os_unmap(raw_load(q + 16), raw_load(q + 32))
+      raw_store(q + 16, fresh)
+    }
+    raw_store(q + 24, left)
+  }
+  if used < 0 {
+    set alive = false
+  }
+  step2 = raw_load(q)
+  quiet = now - raw_load(q + 88)
+  if step2 == 4 {
+    if quiet > 35000000000 {
+      set alive = false
+    } else if now - raw_load(q + 176) > 10000000000 {
+      nr_pass(q, 2, s, 0)
+    }
+  } else if quiet > 10000000000 {
+    set alive = false
+  }
+  if not alive {
+    why = raw_addr("the other side stopped answering")
+    if step2 == 3 {
+      set why = raw_addr("the code is wrong, or the room was closed")
+    }
+    nr_end(s, q, why)
+    return true
+  }
+  nr_flush(q)
+  return happened
+}
+
+// Someone is gone. A guest has nobody else, so that is the end of it.
+fn nr_end(s: whole, q: whole, why: whole) {
+  ready = raw_load(q) == 4
+  nr_drop(q, true)
+  if raw_load(s) == 2 {
+    raw_store(s, 0)
+    if not ready {
+      nr_failed(why)
+    }
+  }
+}
+
+fn nr_look() -> truth {
+  if not nr_open() {
+    return false
+  }
+  s = ui_get(345)
+  found = false
+  if raw_load(s + 72) != 0 {
+    set found = nr_ask(s)
+  }
+  if raw_load(s + 16) != 0 {
+    nr_answer(s)
+  }
+  if raw_load(s + 8) != 0 {
+    one = os_net_accept(raw_load(s + 8) - 1)
+    if one >= 0 {
+      place = 0
+      for i in 0 to 15 {
+        if raw_load(s + 2048 + i * 256) == 0 {
+          set place = s + 2048 + i * 256
+        }
+      }
+      if place == 0 {
+        os_net_close(one)
+      } else {
+        nr_begin(place, one, 5)
+      }
+    }
+  }
+  for i in 0 to 15 {
+    if raw_load(s + 2048 + i * 256) != 0 {
+      if nr_serve(s, s + 2048 + i * 256) {
+        set found = true
+      }
+    }
+  }
+  return found
+}
+
+// ---- leaving ----
+
+fn nr_leave() {
+  nr_stop(true)
+}
+
+fn nr_stop(all: truth) {
+  s = nr_state()
+  for i in 0 to 15 {
+    nr_drop(s + 2048 + i * 256, false)
+  }
+  for i in 1 to 2 {
+    if raw_load(s + i * 8) != 0 {
+      os_net_close(raw_load(s + i * 8) - 1)
+      raw_store(s + i * 8, 0)
+      if i == 2 {
+        os_net_listen_all(false)
+      }
+    }
+  }
+  if all and raw_load(s + 72) != 0 {
+    os_net_close(raw_load(s + 72) - 1)
+    raw_store(s + 72, 0)
+  }
+  raw_store(s, 0)
+  vl_wipe(s + 32, 32)
+}

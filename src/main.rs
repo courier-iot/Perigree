@@ -217,8 +217,9 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     }
     let program = check::check(&items)?;
     let app = how.system == System::Android;
-    if (cmd == "run" || cmd == "build" && !app) && program.phone.contains(&"music") {
-        eprintln!("Problem: {file} uses the music dock, which only works in Android apps for now");
+    let only_phones = ["music", "photos"].into_iter().find(|d| program.phone.contains(d));
+    if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
+        eprintln!("Problem: {file} uses the {dock} dock, which only works in Android apps for now");
         eprintln!("\nTry: perigree build --for android {file}");
         return Ok(ExitCode::from(2));
     }
@@ -285,7 +286,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What a program uses that needs an app of its own, if this is for a preview.
 fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
     how.app[7]?;
-    let docks = [("music", "the music dock"), ("tools", "the tools dock")];
+    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("photos", "the photos dock")];
     let actions = [
         ("ph_notify", "phone.notify"),
         ("ph_remind", "phone.remind"),
@@ -392,8 +393,14 @@ fn make_app(
     if program.phone.contains(&"phone") {
         needs.push(apk::Need::Buzz);
     }
-    if program.phone.contains(&"web") {
+    if program.phone.contains(&"web") || program.phone.contains(&"near") {
         needs.push(apk::Need::Web);
+    }
+    if program.phone.contains(&"near") {
+        needs.push(apk::Need::Near);
+    }
+    if program.phone.contains(&"photos") {
+        needs.push(apk::Need::Photos);
     }
     let uses = |names: &[&str]| names.iter().any(|n| program.uses.contains(n));
     for (names, need) in [

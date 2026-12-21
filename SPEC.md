@@ -277,6 +277,7 @@ mission {
 | `files.make_folder(path)` | makes a folder |
 | `files.packed(name)` | gives the text in a file from the folder given to `--with` |
 | `files.read_base64(path)` | gives any file as a text of letters and digits, as many websites want it |
+| `files.save_base64(path, letters)` | the other way around: saves such a text as the file it stands for, and gives its size |
 | `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
 | `files.unzip(zip, folder)` | takes everything out of a zip, and gives how many files that were |
 | `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
@@ -326,6 +327,7 @@ Pictures are PNG files, or on phones also JPEG and WebP, from the folder given t
 | `canvas.load(name)` | gives a picture, as a `whole`; loading it again costs nothing |
 | `canvas.picture(picture, x, y, width, height)` | draws it, from its top left corner |
 | `canvas.disc(picture, x, y, radius, degrees)` | draws a round piece from its middle, turned |
+| `canvas.picture_width(picture)`, `picture_height` | its size in its own dots, as `whole`; 0 if there is no picture |
 | `canvas.open(path)` | gives a picture from a file, such as one that `web.save` made; can fail |
 | `canvas.forget(picture)` | frees the memory of a picture; don't use it afterwards |
 
@@ -449,6 +451,78 @@ when the phone restarts, and can come some minutes late.
 `kind` in `phone.pick` limits what is shown on phones, as in `"image/*"`, `"application/zip"` or `"*/*"`.
 On Linux, choosing files uses `zenity` or `kdialog`, and notifications `notify-send`; most desktops
 have them.
+
+## Photos
+
+`dock photos` shows the photos on a phone. It only works in Android apps.
+
+| Photos action | What it does |
+|---|---|
+| `photos.ask()` | asks to see the photos; the answer comes as `photos.allowed` |
+| `photos.allowed()` | whether that is allowed, as `truth` |
+| `photos.all()` | every photo, the newest first, as `list of whole`; empty if not allowed |
+| `photos.name(photo)`, `album` | `text`, empty if unknown; first use `all()` |
+| `photos.time(photo)` | when it was taken, in milliseconds since 1970; use `date_of` |
+| `photos.small(photo)` | a picture for the canvas, about 256 dots wide, or 0; only the last 124 are kept |
+| `photos.large(photo)` | the same, about as large as the screen; only the last 4 are kept |
+
+The signal `photos.allowed(yes: truth)` needs the canvas dock too. On newer phones people can also
+allow only some of their photos; then those are all there are. To let someone choose a single picture
+without any permission, use `phone.pick` and `canvas.open`. `examples/photo_wall.peri` is a whole app.
+
+## Nearby devices
+
+`dock near` connects phones and computers on the same Wi-Fi, directly and without a server. One opens
+a room, and up to 16 others join it with a code. It works between all systems.
+
+| Near action | What it does |
+|---|---|
+| `near.code()` | gives a new code, like `K7QF-2MNX`, that can't be guessed |
+| `near.host(name, code)` | opens a room; the name is what others see |
+| `near.address()` | where the room is, like `192.168.1.5`, or empty if that is unknown |
+| `near.search()` | looks for rooms of the same app for about 6 seconds |
+| `near.join(address, name, code)` | joins a room; the name is your own |
+| `near.say(text)` | sends to everyone: for a guest that is the host, for a host all guests |
+| `near.tell(who, text)` | sends only to the one with this name |
+| `near.leave()` | leaves, or closes the room |
+
+| Signal | When |
+|---|---|
+| `near.found(name: text, address: text)` | there is a room; use the address with `near.join` |
+| `near.joined(who: text)` | someone is connected; two with the same name become `Ann` and `Ann 2` |
+| `near.heard(who: text, words: text)` | what someone sent |
+| `near.left(who: text)` | someone left, or didn't answer for 35 seconds |
+| `near.failed(problem: text)` | the code is wrong, nobody is there, or there is no network |
+
+- Guests only hear the host. If everyone should hear everything, let the host pass it on.
+- One text can be up to 16 MB. For a file, send `files.read_base64` and save it with `files.save_base64`.
+- All of it is locked with the code, in the way the vault does. Others on the Wi-Fi only see the room's name.
+  Pick codes with `near.code()`: a short one of your own could be found by trying. If someone learns the
+  code later, they can also read what they recorded before.
+- For devices that should always know each other, use `vault.key()` as the code and save it on both.
+- The code is worked into a key, which takes a moment. Some Wi-Fi networks, mostly for guests, keep devices apart.
+- Rooms are found by the app's name, so give both programs the same `--name`.
+- A program without a canvas goes on until it has left.
+
+## The vault
+
+`dock vault` locks texts and files with a password.
+
+| Vault action | What it does |
+|---|---|
+| `vault.lock(text, password)` | gives a text that nobody can read without the password |
+| `vault.unlock(locked, password)` | gives the text back; fails if the password is wrong or anything was changed |
+| `vault.lock_file(from, to, password)` | the same for any file; gives its size |
+| `vault.unlock_file(from, to, password)` | and back |
+| `vault.key()` | gives a new password that can't be guessed, for programs rather than people |
+| `vault.hash(text)`, `vault.hash_file(path)` | the SHA-256 of something, as 64 letters and digits: the same for the same bytes |
+
+The first time with a password takes up to a second or two on a phone, on purpose: it makes trying many
+passwords slow. After that the program remembers it until it ends. Keys from `vault.key()` are quick at once.
+There is no way back without the password. It uses PBKDF2 with SHA-256 (300000 rounds) and
+ChaCha20-Poly1305; `src/vault.peri` describes the format. No expert has examined this code, so don't bet lives on it.
+
+A password that is saved next to what it locks protects nothing. Let people type it.
 
 ## The web
 
@@ -644,7 +718,7 @@ perigree build --for android --preview try/game game.peri -o game.so
 
 The preview runs in a process of its own, so if it stops, the app goes on. Its `files` dock only reaches
 the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
-permissions, and can use the web and the clipboard. A preview can't use the `music` and `tools` docks,
+permissions, and can use the web and the clipboard. A preview can't use the `music`, `photos` and `tools` docks,
 `sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install` and `phone.preview`; building one
 that does gives the exit code 4.
 

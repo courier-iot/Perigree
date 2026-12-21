@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.17.0
+
+**Added**
+- `dock vault`: locks texts and files with a password, and makes keys and SHA-256 sums
+- `dock photos`: the photos on a phone, small and large
+- `dock near`: phones and computers on the same Wi-Fi talk to each other, encrypted and without a server
+- `canvas.picture_width`, `canvas.picture_height` and `files.save_base64`
+- An example with a wall of photos
+
+**Removed**
+- Nothing
+
+**Changed**
+- Programs that already have something called `vault`, `photos` or `near` keep working, unless they use that dock
+
 ## v0.16.0
 
 **Added**

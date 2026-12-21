@@ -23,6 +23,11 @@ fn os_mix() -> whole {
   return raw_load(raw_global(14))
 }
 
+// Bytes that nobody can foresee.
+fn os_random(p: whole, count: whole) -> truth {
+  return raw_syscall(sys_random(), p, count, 0, 0, 0, 0) == count
+}
+
 // Milliseconds since 1970.
 fn os_now() -> whole {
   raw_syscall(sys_clock(), 0, raw_global(13), 0, 0, 0, 0)

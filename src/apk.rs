@@ -31,6 +31,9 @@ pub enum Need {
     Music,
     Buzz,
     Web,
+    /// Hears what goes to everyone on the Wi-Fi.
+    Near,
+    Photos,
     /// Music that goes on out of sight.
     MusicGoesOn,
     WorkGoesOn,
@@ -314,7 +317,16 @@ fn manifest(app: &App) -> Vec<u8> {
     };
     if app.needs.contains(&Need::Music) {
         permission("READ_MEDIA_AUDIO", None);
+    }
+    if app.needs.contains(&Need::Photos) {
+        permission("READ_MEDIA_IMAGES", None);
+    }
+    if app.needs.contains(&Need::Music) || app.needs.contains(&Need::Photos) {
         permission("READ_EXTERNAL_STORAGE", Some(32));
+    }
+    // What an app shows on top of itself may want to talk to others too.
+    if app.needs.contains(&Need::Near) || app.needs.contains(&Need::Look) {
+        permission("CHANGE_WIFI_MULTICAST_STATE", None);
     }
     if app.needs.contains(&Need::Buzz) {
         permission("VIBRATE", None);

@@ -10,11 +10,11 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, zip, unzip and packed"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, zip, unzip and packed"),
     ("dice", "roll"),
     (
         "canvas",
-        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture, disc, window, only, everywhere, triangle, typing, open and forget",
+        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture, picture_width, picture_height, disc, window, only, everywhere, triangle, typing, open and forget",
     ),
     ("sound", "play, tone, slide and noise"),
     (
@@ -24,6 +24,9 @@ const DOCKS: &[(&str, &str)] = &[
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install, preview and close"),
     ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
+    ("vault", "lock, unlock, lock_file, unlock_file, key, hash and hash_file"),
+    ("photos", "ask, allowed, all, name, album, time, small and large"),
+    ("near", "code, host, address, search, join, say, tell and leave"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -65,6 +68,8 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cv_forget", "canvas", "forget", &[Whole], Nothing),
         ("cv_load", "canvas", "load", &[Text], Whole),
         ("cv_picture", "canvas", "picture", &[Whole, Real, Real, Real, Real], Nothing),
+        ("pc_wide", "canvas", "picture_width", &[Whole], Whole),
+        ("pc_high", "canvas", "picture_height", &[Whole], Whole),
         ("cv_disc", "canvas", "disc", &[Whole, Real, Real, Real, Real], Nothing),
         ("sd_play", "sound", "play", &[Text, Real], Nothing),
         ("sd_tone", "sound", "tone", &[Real, Real, Real], Nothing),
@@ -119,6 +124,30 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // The third is a table, as for web.ask.
         ("wb_upload", "web", "upload", &[Text, Text, Nothing, Text], Nothing),
         ("fl_base64", "files", "read_base64", &[Text], Text),
+        ("fl_save_base64", "files", "save_base64", &[Text, Text], Whole),
+        ("vl_lock", "vault", "lock", &[Text, Text], Text),
+        ("vl_unlock", "vault", "unlock", &[Text, Text], Text),
+        ("vl_lock_file", "vault", "lock_file", &[Text, Text, Text], Whole),
+        ("vl_unlock_file", "vault", "unlock_file", &[Text, Text, Text], Whole),
+        ("vl_new_key", "vault", "key", &[], Text),
+        ("vl_hash", "vault", "hash", &[Text], Text),
+        ("vl_hash_file", "vault", "hash_file", &[Text], Text),
+        ("ps_ask", "photos", "ask", &[], Nothing),
+        ("ps_allowed", "photos", "allowed", &[], Truth),
+        ("ps_all", "photos", "all", &[], Whole), // really a list of whole
+        ("ps_name", "photos", "name", &[Whole], Text),
+        ("ps_album", "photos", "album", &[Whole], Text),
+        ("ps_time", "photos", "time", &[Whole], Whole),
+        ("ps_small", "photos", "small", &[Whole], Whole),
+        ("ps_large", "photos", "large", &[Whole], Whole),
+        ("nr_code", "near", "code", &[], Text),
+        ("nr_host", "near", "host", &[Text, Text], Nothing),
+        ("nr_address", "near", "address", &[], Text),
+        ("nr_search", "near", "search", &[], Nothing),
+        ("nr_join", "near", "join", &[Text, Text, Text], Nothing),
+        ("nr_say", "near", "say", &[Text], Nothing),
+        ("nr_tell", "near", "tell", &[Text, Text], Nothing),
+        ("nr_leave", "near", "leave", &[], Nothing),
         ("fl_zip", "files", "zip", &[Text, Text], Whole),
         ("fl_unzip", "files", "unzip", &[Text, Text], Whole),
         // The third is a table here too.
@@ -131,13 +160,13 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
 /// What one of those functions gives.
 pub fn phone_result(function: &str) -> Type {
     match function {
-        "mu_songs" => Type::List(Box::new(Type::Whole)),
+        "mu_songs" | "ps_all" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
     }
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_zip", "fl_unzip"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_open_file", "sd_play", "mu_play_file"];
@@ -169,6 +198,12 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("tools", "done", &[Type::Text, Type::Whole, Type::Text]),
     ("phone", "installed", &[Type::Truth, Type::Text]),
     ("phone", "previewed", &[Type::Truth]),
+    ("photos", "allowed", &[Type::Truth]),
+    ("near", "found", &[Type::Text, Type::Text]),
+    ("near", "joined", &[Type::Text]),
+    ("near", "left", &[Type::Text]),
+    ("near", "heard", &[Type::Text, Type::Text]),
+    ("near", "failed", &[Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -226,6 +261,14 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_pipe", Type::Whole, 0, Type::Whole),
     ("sys_chdir", Type::Whole, 0, Type::Whole),
     ("sys_mprotect", Type::Whole, 0, Type::Whole),
+    ("sys_random", Type::Whole, 0, Type::Whole),
+    ("sys_bind", Type::Whole, 0, Type::Whole),
+    ("sys_listen", Type::Whole, 0, Type::Whole),
+    ("sys_accept", Type::Whole, 0, Type::Whole),
+    ("sys_getsockname", Type::Whole, 0, Type::Whole),
+    ("sys_sendto", Type::Whole, 0, Type::Whole),
+    ("sys_recvfrom", Type::Whole, 0, Type::Whole),
+    ("sys_setsockopt", Type::Whole, 0, Type::Whole),
     ("sys_fchmodat", Type::Whole, 0, Type::Whole),
     ("sys_sigmask", Type::Whole, 0, Type::Whole),
     ("sys_sigstack", Type::Whole, 0, Type::Whole),
@@ -265,6 +308,9 @@ const SYSTEM: &[&str] = &[
     "ndk_AMotionEvent_getAction", "ndkf_AMotionEvent_getX", "ndkf_AMotionEvent_getY",
     "ndk_ANativeWindow_lock", "ndk_ANativeWindow_setBuffersGeometry",
     "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create", "ndk_dlopen", "ndk_dlsym", "ndk_dlerror",
+    "win_SystemFunction036", "win_WSAStartup", "win_WSAGetLastError", "win_socket", "win_bind", "win_listen", "win_accept",
+    "win_connect", "win_send", "win_recv", "win_sendto", "win_recvfrom", "win_setsockopt", "win_ioctlsocket",
+    "win_closesocket", "win_getsockname",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
@@ -740,7 +786,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "photos", "near"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1140,7 +1186,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "near"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),

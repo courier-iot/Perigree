@@ -13,10 +13,10 @@
 //   buttons, 191 keeps the processor awake, 192 why we go on out of sight:
 //   1 for music, 2 for other work, 193 music is waiting for another app,
 //   195 title and 196 artist to show, 197 a notification waiting for permission
-//   and 198 its number, 199 path for a picked file, 237 our small picture,
-//   243 what is being asked: 20 or 21, 226 the music changed, 227 what the other
-//   work is, 228 Android knows that we go on, 229 kinds of notifications made,
-//   230 permission to notify was asked for
+//   and 198 its number, 199 path for a picked file, 337 our small picture,
+//   343 what is being asked: 20 or 21, 326 the music changed, 327 what the other
+//   work is, 328 Android knows that we go on, 329 kinds of notifications made,
+//   330 permission to notify was asked for
 
 fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
   a = ui_low(what)
@@ -107,8 +107,8 @@ fn bg_later(kind: whole, number: whole, wish: whole) -> whole {
 
 // A small planet for the row at the top of the screen, where only the shape counts.
 fn nt_picture() -> whole {
-  if ui_get(237) != 0 {
-    return ui_get(237)
+  if ui_get(337) != 0 {
+    return ui_get(337)
   }
   dots = rt_alloc(20736)
   for y in 0 to 71 {
@@ -143,8 +143,8 @@ fn nt_picture() -> whole {
   image = jv_static(116, jv_class(raw_addr("android/graphics/Bitmap")), raw_addr("createBitmap"), raw_addr("([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"))
   jv_put(0, image)
   icon = jv_static(116, jv_class(raw_addr("android/graphics/drawable/Icon")), raw_addr("createWithBitmap"), raw_addr("(Landroid/graphics/Bitmap;)Landroid/graphics/drawable/Icon;"))
-  ui_set(237, jv_keep(icon))
-  return ui_get(237)
+  ui_set(337, jv_keep(icon))
+  return ui_get(337)
 }
 
 // Begin a notification. 'loud' is 1 for news and 0 for what just goes on.
@@ -157,8 +157,8 @@ fn nt_begin(title: whole, words: whole, loud: whole) -> whole {
     if loud == 1 {
       set channel = jv_text(raw_addr("news"))
     }
-    if raw_and(raw_shr(ui_get(229), loud), 1) == 0 {
-      ui_set(229, ui_get(229) + 1 + loud)
+    if raw_and(raw_shr(ui_get(329), loud), 1) == 0 {
+      ui_set(329, ui_get(329) + 1 + loud)
       name = jv_text(raw_addr("Running"))
       if loud == 1 {
         set name = jv_text(raw_addr("News"))
@@ -240,8 +240,8 @@ fn nt_allowed() -> truth {
   if jv_call(51, ui_get(84), raw_addr("checkSelfPermission"), raw_addr("(Ljava/lang/String;)I")) == 0 {
     return true
   }
-  if ui_get(230) == 0 {
-    ui_set(230, 1)
+  if ui_get(330) == 0 {
+    ui_set(330, 1)
     asked = jv_do(172, 1, jv_class(raw_addr("java/lang/String")), wanted, 0)
     jv_put(0, asked)
     jv_put(1, 2)
@@ -340,7 +340,7 @@ fn bg_awake(yes: truth) {
 
 // Tell Android that we go on, with a notification that says why.
 fn bg_go_on(note: whole) {
-  if ui_get(228) != 0 {
+  if ui_get(328) != 0 {
     nt_show(1, note)
     return
   }
@@ -352,7 +352,7 @@ fn bg_go_on(note: whole) {
     set name = raw_addr("startService")
   }
   if jv_call(36, ui_get(84), name, raw_addr("(Landroid/content/Intent;)Landroid/content/ComponentName;")) != 0 {
-    ui_set(228, 1)
+    ui_set(328, 1)
   }
 }
 
@@ -360,18 +360,18 @@ fn bg_go_on(note: whole) {
 fn bg_reasons() {
   why = ui_get(192)
   if raw_and(why, 1) != 0 {
-    ui_set(226, 1)
+    ui_set(326, 1)
     mu_tell()
   } else if why == 2 {
     jv_begin()
     bg_awake(true)
-    bg_go_on(nt_done(nt_begin(raw_title(), ui_get(227), 0)))
+    bg_go_on(nt_done(nt_begin(raw_title(), ui_get(327), 0)))
     jv_end()
   } else {
     jv_begin()
     bg_awake(false)
-    if ui_get(228) != 0 {
-      ui_set(228, 0)
+    if ui_get(328) != 0 {
+      ui_set(328, 0)
       wish = bg_wish(raw_addr("app.perigree.Keeper"))
       jv_put(0, wish)
       jv_call(39, ui_get(84), raw_addr("stopService"), raw_addr("(Landroid/content/Intent;)Z"))
@@ -385,7 +385,7 @@ fn ph_work(words: whole) {
   jv_begin()
   nt_allowed()
   jv_end()
-  bg_hold(227, words)
+  bg_hold(327, words)
   ui_set(192, raw_and(ui_get(192), 1) + 2)
   bg_reasons()
 }
@@ -464,7 +464,7 @@ fn mu_background(yes: truth) {
 fn mu_label(title: whole, artist: whole) {
   bg_hold(195, title)
   bg_hold(196, artist)
-  ui_set(226, 1)
+  ui_set(326, 1)
   mu_tell()
 }
 
@@ -496,13 +496,13 @@ fn mu_tell() {
   state = jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/media/session/PlaybackState;"))
   jv_put(0, state)
   jv_call(63, ui_get(189), raw_addr("setPlaybackState"), raw_addr("(Landroid/media/session/PlaybackState;)V"))
-  if ui_get(226) != 0 {
-    ui_set(226, 0)
+  if ui_get(326) != 0 {
+    ui_set(326, 0)
     mu_tell_more()
   }
   bg_awake(playing or ui_get(192) >= 2)
   // Only begin with this once there is music; after that, keep it up to date.
-  if playing or ui_get(228) != 0 {
+  if playing or ui_get(328) != 0 {
     bg_go_on(mu_note(playing, can))
   }
   jv_end()
@@ -684,10 +684,10 @@ fn pk_ask(what: whole, action: whole, kind: whole, name: whole) {
 }
 
 fn pk_begin(what: whole, path: whole) -> truth {
-  if ui_get(243) != 0 {
+  if ui_get(343) != 0 {
     return false
   }
-  ui_set(243, what)
+  ui_set(343, what)
   bg_hold(199, path)
   return true
 }
@@ -706,10 +706,10 @@ fn ph_export(path: whole, name: whole) {
 
 // 'thing' has the address of what was picked, or is 0.
 fn pk_answer(what: whole, thing: whole) {
-  if ui_get(243) == 0 {
+  if ui_get(343) == 0 {
     return
   }
-  ui_set(243, 0)
+  ui_set(343, 0)
   done = false
   name = rt_text(0, 0)
   if thing != 0 {

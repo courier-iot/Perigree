@@ -4,21 +4,21 @@
 // arrives there goes to the program as letters and keys, just as on a computer.
 //
 // More numbers for ui_get and ui_set:
-//   234 the invisible thing, 235 a request like those in fetch.peri, for calling
-//   Java on Android's own thread, 236 letters that the keyboard may still change
-//   and 239 how many, 240 which app is being installed
+//   334 the invisible thing, 335 a request like those in fetch.peri, for calling
+//   Java on Android's own thread, 336 letters that the keyboard may still change
+//   and 339 how many, 340 which app is being installed
 
 // ---- on Android's thread ----
 
 // Get ready to call Java from here. Ends with kb_end().
 fn kb_begin(env: whole) -> whole {
-  if ui_get(235) == 0 {
+  if ui_get(335) == 0 {
     r = os_map(4096)
     raw_store(r + 64, os_map(131072))
-    ui_set(235, r)
-    ui_set(236, os_map(65536))
+    ui_set(335, r)
+    ui_set(336, os_map(65536))
   }
-  r = ui_get(235)
+  r = ui_get(335)
   raw_store(r + 128, env)
   raw_store(r + 152, 0)
   wk_do(r, 19, 64, 0, 0, 0)
@@ -34,7 +34,7 @@ fn kb_show(yes: truth) {
   r = kb_begin(raw_load(ui_get(83) + 16))
   app = ui_get(84)
   us = raw_addr("android/app/NativeActivity")
-  if ui_get(234) == 0 and yes {
+  if ui_get(334) == 0 and yes {
     loader = wk_call(r, 36, app, us, raw_addr("getClassLoader"), raw_addr("()Ljava/lang/ClassLoader;"))
     wk_put(r, 0, wk_text(r, wk_name(r, raw_addr("app.perigree.Typist"), 1024)))
     class = wk_call(r, 36, loader, raw_addr("java/lang/ClassLoader"), raw_addr("loadClass"), raw_addr("(Ljava/lang/String;)Ljava/lang/Class;"))
@@ -55,11 +55,11 @@ fn kb_show(yes: truth) {
         wk_put(r, 0, typist)
         wk_put(r, 1, size)
         wk_call(r, 63, app, us, raw_addr("addContentView"), raw_addr("(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"))
-        ui_set(234, wk_do(r, 21, typist, 0, 0, 0))
+        ui_set(334, wk_do(r, 21, typist, 0, 0, 0))
       }
     }
   }
-  typist = ui_get(234)
+  typist = ui_get(334)
   if typist != 0 {
     wk_put(r, 0, wk_text(r, wk_name(r, raw_addr("input_method"), 1024)))
     keys = wk_call(r, 36, app, us, raw_addr("getSystemService"), raw_addr("(Ljava/lang/String;)Ljava/lang/Object;"))
@@ -84,9 +84,9 @@ fn kb_told(env: whole, what: whole, value: whole, thing: whole) {
   if what == 10 or what == 11 {
     kb_letters(r, thing, what == 11)
   } else if what == 12 {
-    ui_set(239, 0)
+    ui_set(339, 0)
   } else if what == 13 {
-    ui_set(239, 0)
+    ui_set(339, 0)
     for i in 1 to min(10000, value) {
       ui_message(17, 1, 0)
     }
@@ -110,8 +110,8 @@ fn kb_letters(r: whole, thing: whole, busy: truth) {
   count = min(60000, ui_low(wk_do(r, 164, t, 0, 0, 0)))
   room = os_map(131072)
   wk_do(r, 220, t, 0, count, room)
-  old = ui_get(236)
-  before = ui_get(239)
+  old = ui_get(336)
+  before = ui_get(339)
   same = 0
   while same < min(before, count) and kb_unit(old, same) == kb_unit(room, same) {
     set same = same + 1
@@ -142,9 +142,9 @@ fn kb_letters(r: whole, thing: whole, busy: truth) {
   }
   if busy and count < 1000 {
     raw_copy(old, room, count * 2)
-    ui_set(239, count)
+    ui_set(339, count)
   } else {
-    ui_set(239, 0)
+    ui_set(339, 0)
   }
   os_unmap(room, 131072)
 }
@@ -156,7 +156,7 @@ fn kb_unit(p: whole, n: whole) -> whole {
 // A key by Android's number for it.
 fn kb_key(code: whole, letter: whole, down: truth) {
   name = kb_name(code)
-  ui_set(239, 0)
+  ui_set(339, 0)
   if name != 0 {
     if down {
       ui_message(12, name, 0)
@@ -229,17 +229,17 @@ fn kb_name(code: whole) -> whole {
 
 // These are made once, by the program's thread, and never change.
 fn kb_letter(code: whole) -> whole {
-  if ui_get(241) == 0 {
+  if ui_get(341) == 0 {
     return 0
   }
-  return raw_load(ui_get(241) + code * 8)
+  return raw_load(ui_get(341) + code * 8)
 }
 
 // ---- on the program's thread ----
 
 fn ph_keyboard(yes: truth) {
   bg_ready()
-  if ui_get(241) == 0 {
+  if ui_get(341) == 0 {
     names = os_map(1024)
     for code in 48 to 122 {
       t = rt_letter(code)
@@ -247,7 +247,7 @@ fn ph_keyboard(yes: truth) {
       raw_store(t, 1000000000000)
       raw_store(names + code * 8, t)
     }
-    ui_set(241, names)
+    ui_set(341, names)
   }
   if yes {
     os_tell(248)
@@ -340,7 +340,7 @@ fn os_find_tool(tool: whole, p: whole) -> truth {
 // ---- installing ----
 
 fn in_said(done: whole, why: whole) {
-  ui_set(240, 0)
+  ui_set(340, 0)
   cv_emit22(done, why, ui_get(222))
 }
 
@@ -403,7 +403,7 @@ fn ph_install(path: whole) {
   }
   jv_end()
   os_unmap(ui_get(185), ui_get(186))
-  ui_set(240, 1)
+  ui_set(340, 1)
   if not well {
     in_said(0, tl_kept(raw_addr("Android wouldn't take the app")))
   }

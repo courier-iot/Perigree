@@ -60,7 +60,7 @@ impl System {
 }
 /// Globals, the output and input buffers, then more globals for apps and
 /// windows; see runtime.peri and canvas.peri.
-const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 256 * 8;
+const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 512 * 8;
 /// The first global that holds links from docks; see canvas.peri.
 const DOCK_LINKS: usize = 16640 + 200;
 const STACK_BYTES: i64 = 512 << 20;
@@ -159,10 +159,13 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
-        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri")],
+        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri")]);
+    }
+    if rich {
+        os.push(if system == System::Windows { include_str!("winsock.peri") } else { include_str!("net.peri") });
     }
     if rich && system != System::Android {
         os.extend([include_str!("window.peri"), include_str!("curl.peri")]);
@@ -299,6 +302,14 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
         "sys_mprotect" => (10, 226),
+        "sys_random" => (318, 278),
+        "sys_bind" => (49, 200),
+        "sys_listen" => (50, 201),
+        "sys_accept" => (288, 242),
+        "sys_getsockname" => (51, 204),
+        "sys_sendto" => (44, 206),
+        "sys_recvfrom" => (45, 207),
+        "sys_setsockopt" => (54, 208),
         "sys_fchmodat" => (268, 53),
         "sys_sigmask" => (14, 135),
         "sys_sigstack" => (131, 132),
@@ -828,7 +839,7 @@ set i = i + 2
                 self.call("wn_stay", 0);
             }
         }
-        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.uses.contains("tm_ring")) {
+        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"near") || self.p.uses.contains("tm_ring")) {
             self.call("wb_run", 0);
         }
         if self.system != System::Android && !self.p.phone.is_empty() {

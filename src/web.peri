@@ -194,10 +194,10 @@ fn wb_look() -> truth {
 // Without a canvas, keep going until every request and clock.ring is done.
 fn wb_run() {
   rt_deliver()
-  while ui_get(181) > 0 or ui_get(238) > 0 or ui_get(232) > 0 {
+  while ui_get(181) > 0 or ui_get(338) > 0 or ui_get(332) > 0 or nr_open() {
     if tm_busy() {
       rt_deliver()
-    } else if ui_get(181) > 0 or ui_get(232) > 0 {
+    } else if ui_get(181) > 0 or ui_get(332) > 0 or nr_open() {
       os_sleep(5000000)
     } else {
       os_sleep(min(1000, max(1, tm_left())) * 1000000)
@@ -221,7 +221,7 @@ fn wb_fetch(name: whole, address: whole, headers: whole, path: whole) {
   wb_begin(name, raw_addr("GET"), address, headers, 0, path)
 }
 
-// Send a file. Slot 242 has its path while the request begins, for systems that
+// Send a file. Slot 342 has its path while the request begins, for systems that
 // read the file themselves.
 fn wb_upload(name: whole, address: whole, headers: whole, path: whole) {
   file = os_open(path, 0)
@@ -231,10 +231,10 @@ fn wb_upload(name: whole, address: whole, headers: whole, path: whole) {
     return
   }
   os_close(file)
-  ui_set(242, path)
+  ui_set(342, path)
   content = os_web_file(path)
   wb_begin(name, raw_addr("POST"), address, headers, content, 0)
-  ui_set(242, 0)
+  ui_set(342, 0)
   if content != 0 {
     rt_text_free(content)
   }
@@ -248,7 +248,12 @@ fn fl_base64(path: whole) -> whole {
     rt_say(raw_addr("the file can't be read"))
     return 0
   }
-  from = ui_get(185)
+  t = fl_letters(ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  return t
+}
+
+fn fl_letters(from: whole, size: whole) -> whole {
   signs = raw_addr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") + 16
   room = os_map(size / 3 * 4 + 16)
   q = room
@@ -278,8 +283,68 @@ fn fl_base64(path: whole) -> whole {
   }
   t = rt_text(room, q - room)
   os_unmap(room, size / 3 * 4 + 16)
-  os_unmap(from, ui_get(186))
   return t
+}
+
+// The other way around: the bytes go to p. Gives how many, or -1 if this isn't base64.
+fn fl_bytes(t: whole, p: whole) -> whole {
+  count = 0
+  bits = 0
+  held = 0
+  ended = false
+  for i in 0 to raw_load(t + 8) - 1 {
+    a = raw_byte(t + 16 + i)
+    n = -1
+    if a >= 65 and a <= 90 {
+      set n = a - 65
+    } else if a >= 97 and a <= 122 {
+      set n = a - 71
+    } else if a >= 48 and a <= 57 {
+      set n = a + 4
+    } else if a == 43 or a == 45 {
+      set n = 62
+    } else if a == 47 or a == 95 {
+      set n = 63
+    } else if a == 61 {
+      set ended = true
+    } else if a != 10 and a != 13 and a != 32 and a != 9 {
+      return -1
+    }
+    if n >= 0 {
+      if ended {
+        return -1
+      }
+      set held = raw_and(held, 65535) * 64 + n
+      set bits = bits + 6
+      if bits >= 8 {
+        set bits = bits - 8
+        raw_set_byte(p + count, raw_and(raw_shr(held, bits), 255))
+        set count = count + 1
+      }
+    }
+  }
+  if bits == 6 {
+    return -1
+  }
+  return count
+}
+
+fn fl_save_base64(path: whole, t: whole) -> whole {
+  room = raw_load(t + 8) + 16
+  p = os_map(room)
+  size = fl_bytes(t, p)
+  well = false
+  if size >= 0 {
+    set well = zp_save(path, p, size)
+  }
+  os_unmap(p, room)
+  if size < 0 {
+    return zp_wrong(raw_addr("this text isn't base64"))
+  }
+  if not well {
+    return zp_wrong(raw_addr("the file can't be saved there"))
+  }
+  return size
 }
 
 // Ask and wait.

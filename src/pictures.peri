@@ -12,8 +12,31 @@ fn pc_room() -> whole {
   return ui_get(86)
 }
 
+// How large a picture is, in its own dots, or 0 if there is none.
+fn pc_wide(number: whole) -> whole {
+  picture = pc_find(number)
+  if picture == 0 {
+    return 0
+  }
+  return raw_load(picture + 16)
+}
+
+fn pc_high(number: whole) -> whole {
+  picture = pc_find(number)
+  if picture == 0 {
+    return 0
+  }
+  return raw_load(picture + 24)
+}
+
 fn pc_find(number: whole) -> whole {
-  if number >= 1000000 {
+  if number >= 2000000 {
+    // A photo: photos.peri keeps those.
+    place = ui_get(348) + number mod 128 * 24
+    if raw_load(place) == number {
+      return raw_load(place + 16)
+    }
+  } else if number >= 1000000 {
     place = pc_room() + (number - 1000001) mod 16 * 24
     if raw_load(place) == number {
       return raw_load(place + 16)
@@ -290,6 +313,11 @@ fn pc_file(path: whole) -> whole {
   if file < 0 {
     return file
   }
+  return pc_all(file)
+}
+
+// The same for a file that is open already.
+fn pc_all(file: whole) -> whole {
   room = 1048576
   p = os_map(room)
   size = 0

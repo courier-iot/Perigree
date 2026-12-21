@@ -1,0 +1,104 @@
+// Talking to other devices, for near.peri, on Windows; net.peri explains these.
+
+fn os_net_begin() -> truth {
+  if ui_get(346) == 0 {
+    room = os_map(4096)
+    if os_low(win_WSAStartup(514, room)) == 0 {
+      ui_set(346, 1)
+    }
+    os_unmap(room, 4096)
+  }
+  return ui_get(346) != 0
+}
+
+fn os_net_quiet(s: whole) -> whole {
+  if s == -1 or os_low(s) == 4294967295 {
+    return -1
+  }
+  raw_store(raw_global(203), 1)
+  win_ioctlsocket(s, 2147772030, raw_global(203))
+  return s
+}
+
+fn os_net_socket(kind: whole) -> whole {
+  return os_net_quiet(win_socket(2, kind, 0))
+}
+
+fn os_net_option(s: whole, option: whole) {
+  raw_store(raw_global(203), 1)
+  // Reusing an address means something else here, so leave that out.
+  if option == 6 {
+    win_setsockopt(s, 65535, 32, raw_global(203), 4)
+  }
+}
+
+fn os_net_bind(s: whole, at: whole) -> truth {
+  return os_low(win_bind(s, at, 16)) == 0
+}
+
+fn os_net_listen(s: whole) -> truth {
+  return os_low(win_listen(s, 8)) == 0
+}
+
+fn os_net_accept(s: whole) -> whole {
+  return os_net_quiet(win_accept(s, 0, 0))
+}
+
+fn os_net_connect(s: whole, at: whole) -> whole {
+  if os_low(win_connect(s, at, 16)) == 0 {
+    return 1
+  }
+  code = os_low(win_WSAGetLastError())
+  if code == 10056 {
+    return 1
+  }
+  if code == 10035 or code == 10036 or code == 10037 or code == 10022 {
+    return 0
+  }
+  return -1
+}
+
+fn os_net_result(n: whole) -> whole {
+  if os_low(n) < 2147483648 {
+    return os_low(n)
+  }
+  code = os_low(win_WSAGetLastError())
+  // A packet that nobody wanted also leaves a complaint behind.
+  if code == 10035 or code == 10054 and ui_get(347) == 1 {
+    return 0
+  }
+  return -1
+}
+
+fn os_net_send(s: whole, p: whole, count: whole) -> whole {
+  ui_set(347, 0)
+  return os_net_result(win_send(s, p, min(count, 1073741824), 0))
+}
+
+fn os_net_take(s: whole, p: whole, room: whole) -> whole {
+  ui_set(347, 0)
+  got = win_recv(s, p, min(room, 1073741824), 0)
+  if os_low(got) == 0 {
+    return -1
+  }
+  return os_net_result(got)
+}
+
+fn os_net_throw(s: whole, p: whole, count: whole, at: whole) {
+  win_sendto(s, p, count, 0, at, 16)
+}
+
+fn os_net_catch(s: whole, p: whole, room: whole, at: whole) -> whole {
+  ui_set(347, 1)
+  raw_store(raw_global(203), 16)
+  return os_net_result(win_recvfrom(s, p, room, 0, at, raw_global(203)))
+}
+
+fn os_net_name(s: whole, at: whole) {
+  raw_store(raw_global(203), 16)
+  win_getsockname(s, at, raw_global(203))
+}
+
+fn os_net_close(s: whole) {
+  win_closesocket(s)
+}

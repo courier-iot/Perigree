@@ -1,0 +1,117 @@
+// Your photos in a grid, sorted by day. Tap one to see it large. Only for phones.
+dock canvas, photos, phone, clock
+
+body Wall {
+  all = [] of whole
+  open = 0
+  moved = 0.0
+  start = 0.0
+  last = 0.0
+  dragged = false
+
+  on begin() {
+    photos.ask()
+  }
+
+  on allowed(yes: truth) {
+    if yes {
+      set all = photos.all()
+    }
+    send self.draw()
+  }
+
+  on touched(x: real, y: real) {
+    set start = y
+    set last = y
+    set dragged = false
+  }
+
+  on moved_to(x: real, y: real) {
+    if abs(y - start) > 8.0 {
+      set dragged = true
+    }
+    if dragged and open == 0 {
+      rows = to_real((length(all) + 2) / 3)
+      most = max(0.0, rows * side() + 60.0 - canvas.height())
+      set moved = max(0.0, min(most, moved + last - y))
+      send self.draw()
+    }
+    set last = y
+  }
+
+  on released(x: real, y: real) {
+    if dragged {
+      return
+    }
+    if open != 0 {
+      set open = 0
+    } else {
+      n = floor((y - 60.0 + moved) / side()) * 3 + min(2, floor(x / side()))
+      if y > 60.0 and n >= 0 and n < length(all) {
+        set open = all[n]
+      }
+    }
+    send self.draw()
+  }
+
+  on back() {
+    if open == 0 {
+      phone.close()
+    }
+    set open = 0
+    send self.draw()
+  }
+
+  on sized(width: real, height: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    white = canvas.color(230, 236, 255)
+    canvas.clear(canvas.color(6, 8, 20))
+    if open != 0 {
+      show_whole(photos.large(open))
+      day = date_of(photos.time(open))
+      canvas.write("{photos.name(open)}  {day.day}-{day.month}-{day.year}", 16.0, 16.0, 15.0, white)
+      return
+    }
+    size = side()
+    for i in 0 to length(all) - 1 {
+      y = 60.0 + to_real(i / 3) * size - moved
+      if y > -size and y < canvas.height() {
+        x = to_real(i mod 3) * size
+        canvas.picture(photos.small(all[i]), x + 1.0, y + 1.0, size - 2.0, size - 2.0)
+      }
+    }
+    canvas.box(0.0, 0.0, canvas.width(), 60.0, canvas.color(14, 17, 38))
+    canvas.write("{length(all)} photos", 16.0, 16.0, 22.0, white)
+    if not photos.allowed() {
+      canvas.write("Allow photos to see them here", 16.0, 90.0, 15.0, white)
+    }
+  }
+}
+
+fn side() -> real {
+  return canvas.width() / 3.0
+}
+
+// As large as fits, without changing its shape.
+fn show_whole(picture: whole) {
+  wide = to_real(canvas.picture_width(picture))
+  high = to_real(canvas.picture_height(picture))
+  if wide > 0.0 {
+    size = min(canvas.width() / wide, canvas.height() / high)
+    canvas.picture(picture, (canvas.width() - wide * size) / 2.0, (canvas.height() - high * size) / 2.0, wide * size, high * size)
+  }
+}
+
+mission {
+  wall = launch Wall
+  link photos.allowed -> wall.allowed
+  link canvas.touched -> wall.touched
+  link canvas.moved -> wall.moved_to
+  link canvas.released -> wall.released
+  link canvas.sized -> wall.sized
+  link phone.back -> wall.back
+  send wall.begin()
+}

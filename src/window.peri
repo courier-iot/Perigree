@@ -306,18 +306,18 @@ fn pk_look() -> truth {
   return true
 }
 
-// What was copied stays inside the program for now, in slot 233.
+// What was copied stays inside the program for now, in slot 333.
 fn ph_copy(t: whole) {
   rt_keep(t)
-  ui_set(233, t)
+  ui_set(333, t)
 }
 
 fn ph_paste() -> whole {
-  if ui_get(233) == 0 {
+  if ui_get(333) == 0 {
     return rt_text(0, 0)
   }
-  rt_keep(ui_get(233))
-  return ui_get(233)
+  rt_keep(ui_get(333))
+  return ui_get(333)
 }
 
 fn ph_keyboard(yes: truth) { }
@@ -527,4 +527,40 @@ fn sd_play(name: whole, volume: real) -> whole {
     set p = p + 8 + size + raw_and(size, 1)
   }
   return -1005
+}
+
+// Computers always hear what goes to everyone.
+fn os_net_listen_all(yes: truth) { }
+
+// Only phones have a photo library.
+fn ps_ask() {
+  cv_emit24(0, ui_get(224))
+}
+
+fn ps_allowed() -> truth {
+  return false
+}
+
+fn ps_all() -> whole {
+  return rt_list(0)
+}
+
+fn ps_name(photo: whole) -> whole {
+  return rt_text(0, 0)
+}
+
+fn ps_album(photo: whole) -> whole {
+  return rt_text(0, 0)
+}
+
+fn ps_time(photo: whole) -> whole {
+  return 0
+}
+
+fn ps_small(photo: whole) -> whole {
+  return 0
+}
+
+fn ps_large(photo: whole) -> whole {
+  return 0
 }

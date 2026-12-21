@@ -62,7 +62,7 @@ fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: w
   if content != 0 and raw_load(content + 8) > 0 {
     wc_put(raw_addr("data-raw"), content)
   }
-  file = ui_get(242)
+  file = ui_get(342)
   if file != 0 {
     inner = raw_load(raw_global(3))
     rt_put(raw_addr("@"))

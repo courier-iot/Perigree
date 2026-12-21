@@ -5,11 +5,11 @@
 // ---- numbers ----
 
 fn floor(n: real) -> whole {
-  near = to_whole(n)
-  if to_real(near) > n {
-    return near - 1
+  close_ = to_whole(n)
+  if to_real(close_) > n {
+    return close_ - 1
   }
-  return near
+  return close_
 }
 
 // A number times itself 'times' times. Below 0, 1 divided by that.

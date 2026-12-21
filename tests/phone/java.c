@@ -19,7 +19,7 @@ typedef struct{char cls[80],name[64],sig[200];int stat;}mid;
 #define SMASH() __asm__ volatile("mov x1,#-1\nmov x2,#-1\nmov x3,#-1\nmov x4,#-1\nmov x5,#-1\nmov x6,#-1\nmov x7,#-1\nmov x8,#-1\nmov x9,#-1\nmov x10,#-1\nmov x11,#-1\nmov x12,#-1\nmov x13,#-1\nmov x14,#-1\nmov x15,#-1\nmov x16,#-1\nmov x17,#-1\n":::"x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17")
 #define DIE(...) {printf("JAVA: " __VA_ARGS__);puts("");fflush(stdout);abort();}
 #define HI(v) (0xdead00000000L|(uint32_t)(v))
-extern void*the_window; char apk_files[500]; static pthread_t main_thread; int sdk=34,answer=1; static int granted,may_notify; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
+extern void*the_window; char apk_files[500]; static pthread_t main_thread; int sdk=34,answer=1; static int granted,may_notify,granted_photos; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
 static __thread obj*locals[5000]; static __thread int nl,frames[100],nf; static int most,asked,threads; static int tones,effects,buzzes,songs,focus;
 static double now(){struct timespec t;clock_gettime(1,&t);return t.tv_sec+t.tv_nsec/1e9;}
 static void on(){if(!attached)DIE("wrong thread");}
@@ -92,9 +92,13 @@ static J call(void*e,obj*o,mid*m,J*v){
  static const char*makers[]={"android/app/Notification$Builder","android/media/session/PlaybackState$Builder","android/media/MediaMetadata$Builder","android/app/Notification$MediaStyle","android/app/Notification$Action$Builder","android/content/Intent",0};
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
  #define ACT "android/app/NativeActivity"
- if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":"?");}
+ if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":"?");}
+ else if(IS("android/net/wifi/WifiManager","createMulticastLock")){ok((obj*)v[0],n);r=(J)make("android/net/wifi/WifiManager$MulticastLock");}
+ else if(IS("android/net/wifi/WifiManager$MulticastLock","acquire")||IS("android/net/wifi/WifiManager$MulticastLock","release"))printf("hearing everyone: %s\n",n);
  else if(IS(ACT,"getAssets"))r=(J)make("android/content/res/AssetManager");
  else if(IS(ACT,"getContentResolver"))r=(J)make("android/content/ContentResolver");
+ else if(IS(ACT,"checkSelfPermission")&&strstr(ok((obj*)v[0],n)->data,sdk>=33?"READ_MEDIA_IMAGES":"none"))r=HI(granted_photos?0:-1);
+ else if(IS(ACT,"requestPermissions")&&strstr(ok(((obj**)ok((obj*)v[0],n)->data)[0],n)->data,"IMAGES")){puts("asked about photos");granted_photos=answer;}
  else if(IS(ACT,"checkSelfPermission")){const char*w=ok((obj*)v[0],n)->data;if(!strcmp(w,"android.permission.POST_NOTIFICATIONS")){r=HI(may_notify?0:-1);SMASH();return r;}if(strcmp(w,sdk>=33?"android.permission.READ_MEDIA_AUDIO":"android.permission.READ_EXTERNAL_STORAGE"))DIE("asks for %s",w);r=HI(granted?0:-1);}
  else if(IS(ACT,"requestPermissions")){obj*w=ok(((obj**)ok((obj*)v[0],n)->data)[0],n);if(strstr(w->data,"NOTIFICATIONS")){puts("asked about notifications");may_notify=answer;}else{puts("asked about music");granted=answer;}}
  else if(IS("android/os/Vibrator","vibrate")){buzzes++;}
@@ -105,6 +109,10 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/content/res/AssetFileDescriptor","getFileDescriptor"))r=(J)make("java/io/FileDescriptor");
  else if(IS("android/content/res/AssetFileDescriptor","close"));
  else if(IS("android/net/Uri","parse")){obj*u=make("android/net/Uri");u->data=strdup(ok((obj*)v[0],n)->data);r=(J)u;}
+ else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"images/media")){if(!granted_photos&&sdk>=33)throw_("Security");else if(getenv("STRICT")&&strstr(ok((obj*)v[4],n)->data,"CASE"))throw_("Invalid token CASE");else{obj*k=make("android/database/Cursor");k->n=30;k->a=-1;k->b=7;r=(J)k;}}
+ else if(IS("android/database/Cursor","getLong")&&o->b==7){int k=v[0];r=k==0?900+o->a:k==3?(o->a==1?0:1700000000000+o->a):k==4?1600000000:0;}
+ else if(IS("android/database/Cursor","getString")&&o->b==7){char s[99];if(v[0]==1){sprintf(s,"IMG_%ld.jpg",(long)o->a);r=text(s);}else if(o->a!=2)r=text("Camera");}
+ else if(IS("android/content/ContentResolver","loadThumbnail")){if(sdk<29)DIE("loadThumbnail");int k=atoi(strrchr(ok((obj*)v[0],n)->data,'/')+1);int side=(int)ok((obj*)v[1],n)->a;if(k==903)throw_("IOException");else{obj*i=make("android/graphics/Bitmap");i->a=side>1000?1200:side;i->b=i->a*3/4;uint32_t*d=i->data=malloc(4L*i->a*i->b);for(int y=0;y<i->b;y++)for(int x=0;x<i->a;x++)d[y*i->a+x]=0xff000000|(k*37%256)<<16|(x*255/i->a)<<8|(y*255/i->b);r=(J)i;}}
  else if(IS("android/content/ContentResolver","query")){
   if(!strcmp(m->cls,"android/content/ContentResolver")&&strncmp(ok((obj*)v[0],n)->data,"content:",8)){obj*k=make("android/database/Cursor");k->n=1;k->a=-1;k->data=strdup(strrchr(ok((obj*)v[0],n)->data,'/')+1);r=(J)k;}else if(!granted)throw_("Security");else{
   if(strcmp(ok((obj*)v[0],n)->data,"content://media/external/audio/media"))DIE("query %s",(char*)((obj*)v[0])->data);
@@ -227,6 +235,7 @@ static J call(void*e,obj*o,mid*m,J*v){
  SMASH();return r;}
 static J NewObject(void*e,obj*c,mid*m,J*v){calm("new");if(strcmp(ok(c,"new")->data,m->cls)||strcmp(m->name,"<init>"))DIE("new");obj*o=make(m->cls);
  if(!strcmp(m->cls,"android/media/AudioTrack")){if((int)v[0]!=3||(int)v[1]!=44100||(int)v[2]!=4||(int)v[3]!=2||(int)v[5])DIE("AudioTrack");o->n=(int)v[4];}
+ if(!strcmp(m->cls,"android/util/Size")){o->a=(int)v[0];if(v[0]!=v[1])DIE("size");}
  if(!strcmp(m->cls,"java/net/URL")){char*u=ok((obj*)v[0],"URL")->data;if(strncmp(u,"http",4)){throw_("no protocol");return 0;}o->data=strdup(u);}
  if(!strcmp(m->cls,"android/content/Intent")&&!strstr(m->sig,"Uri")){o->data=calloc(1,20000);if(strstr(m->sig,"Context")){if(v[0]!=(J)the_window||!strstr(ok((obj*)v[1],"Intent")->data,"app/perigree/"))DIE("Intent");sprintf(o->data,"%s ",strrchr(((obj*)v[1])->data,'/')+1);}else sprintf(o->data,"%s ",(char*)ok((obj*)v[0],"Intent")->data);SMASH();return(J)o;}
  if(!strcmp(m->cls,"android/app/Notification$Action$Builder"))note_down(o,"action",m->sig,v);

@@ -1,0 +1,279 @@
+// The photos on a phone, and hearing what goes to everyone on the Wi-Fi.
+//
+// Slot 351 has what we know about each photo, 352 how many there are, and 353
+// where the last question was. Each takes four numbers: its own, name, album and
+// time. Slot 348 has 124 places for small pictures and 4 for large ones: number,
+// photo and picture. 354 and 355 count how many of each were made.
+
+fn ps_permission() -> whole {
+  if ui_get(115) >= 33 {
+    return jv_text(raw_addr("android.permission.READ_MEDIA_IMAGES"))
+  }
+  return jv_text(raw_addr("android.permission.READ_EXTERNAL_STORAGE"))
+}
+
+fn ps_allowed() -> truth {
+  jv_begin()
+  jv_put(0, ps_permission())
+  answer = jv_call(51, ui_get(84), raw_addr("checkSelfPermission"), raw_addr("(Ljava/lang/String;)I"))
+  jv_end()
+  return answer == 0
+}
+
+fn ps_ask() {
+  if ps_allowed() {
+    cv_emit24(1, ui_get(224))
+    return
+  }
+  jv_begin()
+  wanted = ps_permission()
+  asked = jv_do(172, 1, jv_class(raw_addr("java/lang/String")), wanted, 0)
+  ui_set(349, 1)
+  jv_put(0, asked)
+  jv_put(1, 1)
+  jv_call(63, ui_get(84), raw_addr("requestPermissions"), raw_addr("([Ljava/lang/String;I)V"))
+  jv_end()
+}
+
+// Where Android keeps a photo.
+fn ps_address(photo: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("content://media/external/images/media"))
+  if photo >= 0 {
+    rt_put_byte(47)
+    rt_put_whole(photo)
+  }
+  jv_put(0, jv_take(mark))
+  return jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+}
+
+// Look up all photos, the newest first.
+fn ps_all() -> whole {
+  for i in 0 to ui_get(352) - 1 {
+    for n in 1 to 2 {
+      nr_let_go(raw_load(ui_get(351) + i * 32 + n * 8))
+    }
+  }
+  if ui_get(352) > 0 {
+    rt_free(ui_get(351), ui_get(352) * 32)
+  }
+  ui_set(352, 0)
+  ui_set(353, 0)
+  if not ps_allowed() {
+    return rt_list(0)
+  }
+  jv_begin()
+  wanted = jv_do(172, 5, jv_class(raw_addr("java/lang/String")), 0, 0)
+  jv_do(174, wanted, 0, jv_text(raw_addr("_id")), 0)
+  jv_do(174, wanted, 1, jv_text(raw_addr("_display_name")), 0)
+  jv_do(174, wanted, 2, jv_text(raw_addr("bucket_display_name")), 0)
+  jv_do(174, wanted, 3, jv_text(raw_addr("datetaken")), 0)
+  jv_do(174, wanted, 4, jv_text(raw_addr("date_added")), 0)
+  where = ps_address(-1)
+  order = jv_text(raw_addr("CASE WHEN datetaken > 0 THEN datetaken ELSE date_added * 1000 END DESC"))
+  library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
+  jv_put(0, where)
+  jv_put(1, wanted)
+  jv_put(2, 0)
+  jv_put(3, 0)
+  jv_put(4, order)
+  question = raw_addr("(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;")
+  rows = jv_call(36, library, raw_addr("query"), question)
+  if rows == 0 {
+    // Newer phones are strict about what they sort by.
+    set order = jv_text(raw_addr("date_added DESC"))
+    jv_put(0, where)
+    jv_put(1, wanted)
+    jv_put(2, 0)
+    jv_put(3, 0)
+    jv_put(4, order)
+    set rows = jv_call(36, library, raw_addr("query"), question)
+  }
+  count = max(0, jv_call(51, rows, raw_addr("getCount"), raw_addr("()I")))
+  photos = 0
+  if count > 0 {
+    set photos = rt_alloc(count * 32)
+  }
+  next = jv_find(rows, raw_addr("moveToNext"), raw_addr("()Z"))
+  get_number = jv_find(rows, raw_addr("getLong"), raw_addr("(I)J"))
+  get_text = jv_find(rows, raw_addr("getString"), raw_addr("(I)Ljava/lang/String;"))
+  done = 0
+  while done < count and jv_use(39, rows, next) != 0 {
+    p = photos + done * 32
+    jv_put(0, 0)
+    raw_store(p, jv_use(54, rows, get_number))
+    for n in 1 to 2 {
+      jv_put(0, n)
+      t = jv_use(36, rows, get_text)
+      raw_store(p + n * 8, jv_read(t))
+      if t != 0 {
+        jv_do(23, t, 0, 0, 0)
+      }
+    }
+    jv_put(0, 3)
+    time = jv_use(54, rows, get_number)
+    if time <= 0 {
+      jv_put(0, 4)
+      set time = jv_use(54, rows, get_number) * 1000
+    }
+    raw_store(p + 24, time)
+    set done = done + 1
+  }
+  jv_call(63, rows, raw_addr("close"), raw_addr("()V"))
+  jv_end()
+  // The list can get shorter while it is read.
+  while done < count {
+    p = photos + done * 32
+    raw_store(p, -1)
+    raw_store(p + 8, rt_text(0, 0))
+    raw_store(p + 16, rt_text(0, 0))
+    raw_store(p + 24, 0)
+    set done = done + 1
+  }
+  ui_set(351, photos)
+  ui_set(352, count)
+  out = rt_list(count)
+  for i in 0 to count - 1 {
+    raw_store(out + 24 + i * 8, raw_load(photos + i * 32))
+  }
+  return out
+}
+
+// What we know about a photo, or 0. Programs mostly ask in order.
+fn ps_find(photo: whole) -> whole {
+  count = ui_get(352)
+  for i in 0 to count - 1 {
+    n = (ui_get(353) + i) mod count
+    if raw_load(ui_get(351) + n * 32) == photo {
+      ui_set(353, n)
+      return ui_get(351) + n * 32
+    }
+  }
+  return 0
+}
+
+fn ps_about(photo: whole, n: whole) -> whole {
+  p = ps_find(photo)
+  if p == 0 {
+    return rt_text(0, 0)
+  }
+  t = raw_load(p + n * 8)
+  rt_keep(t)
+  return t
+}
+
+fn ps_name(photo: whole) -> whole {
+  return ps_about(photo, 1)
+}
+
+fn ps_album(photo: whole) -> whole {
+  return ps_about(photo, 2)
+}
+
+fn ps_time(photo: whole) -> whole {
+  p = ps_find(photo)
+  if p == 0 {
+    return 0
+  }
+  return raw_load(p + 24)
+}
+
+fn ps_small(photo: whole) -> whole {
+  return ps_picture(photo, 0, 124, 354, 256)
+}
+
+fn ps_large(photo: whole) -> whole {
+  return ps_picture(photo, 124, 4, 355, 2048)
+}
+
+// A picture for the canvas, from one of 'many' places that take turns.
+fn ps_picture(photo: whole, from: whole, many: whole, counter: whole, most: whole) -> whole {
+  if ui_get(348) == 0 {
+    room = os_map(4096)
+    ui_set(348, room)
+    for i in 0 to 127 {
+      raw_store(room + i * 24 + 8, -1)
+    }
+  }
+  for i in from to from + many - 1 {
+    p = ui_get(348) + i * 24
+    if raw_load(p + 8) == photo {
+      return raw_load(p)
+    }
+  }
+  made = ui_get(counter)
+  ui_set(counter, made + 1)
+  n = from + made mod many
+  place = ui_get(348) + n * 24
+  pc_drop(raw_load(place + 16))
+  jv_begin()
+  picture = ps_get(photo, most)
+  jv_end()
+  number = 0
+  if picture != 0 {
+    set number = 2000000 + (made + 1) * 128 + n
+    set number = number - number mod 128 + n
+  }
+  raw_store(place, number)
+  raw_store(place + 8, photo)
+  raw_store(place + 16, picture)
+  return number
+}
+
+fn ps_get(photo: whole, most: whole) -> whole {
+  where = ps_address(photo)
+  library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
+  if ui_get(115) >= 29 {
+    // Android keeps small ones ready, the right way up.
+    jv_put(0, most)
+    jv_put(1, most)
+    size = jv_new(raw_addr("android/util/Size"), raw_addr("(II)V"))
+    jv_put(0, where)
+    jv_put(1, size)
+    jv_put(2, 0)
+    return pc_from(jv_call(36, library, raw_addr("loadThumbnail"), raw_addr("(Landroid/net/Uri;Landroid/util/Size;Landroid/os/CancellationSignal;)Landroid/graphics/Bitmap;")))
+  }
+  how = jv_text(raw_addr("r"))
+  jv_put(0, where)
+  jv_put(1, how)
+  opened = jv_call(36, library, raw_addr("openFileDescriptor"), raw_addr("(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;"))
+  if opened == 0 {
+    return 0
+  }
+  file = jv_call(51, opened, raw_addr("detachFd"), raw_addr("()I"))
+  size = pc_all(file)
+  if size < 0 {
+    return 0
+  }
+  data = jv_checked(jv_do(176, size, 0, 0, 0))
+  picture = 0
+  if data != 0 {
+    jv_do(208, data, 0, size, ui_get(185))
+    set picture = pc_decode(data, most)
+  }
+  os_unmap(ui_get(185), ui_get(186))
+  return picture
+}
+
+// ---- hearing everyone on the Wi-Fi ----
+
+// To save power, phones leave out what isn't meant for them alone, unless an
+// app holds this.
+fn os_net_listen_all(yes: truth) {
+  jv_begin()
+  if yes and ui_get(350) == 0 {
+    wifi = jv_service(raw_addr("wifi"))
+    jv_put(0, jv_text(raw_addr("near")))
+    held = jv_call(36, wifi, raw_addr("createMulticastLock"), raw_addr("(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;"))
+    ui_set(350, jv_keep(held))
+  }
+  if ui_get(350) != 0 {
+    if yes {
+      jv_call(63, ui_get(350), raw_addr("acquire"), raw_addr("()V"))
+    } else {
+      jv_call(63, ui_get(350), raw_addr("release"), raw_addr("()V"))
+    }
+    jv_well()
+  }
+  jv_end()
+}

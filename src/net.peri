@@ -1,0 +1,79 @@
+// Talking to other devices, for near.peri, on Linux and Android.
+//
+// 'at' is where an address is written down, as nr_place does. Nothing here waits.
+
+fn os_net_begin() -> truth {
+  return true
+}
+
+// 1 for a line, which keeps bytes in order, or 2 for loose packets.
+fn os_net_socket(kind: whole) -> whole {
+  return raw_syscall(sys_socket(), 2, kind + 526336, 0, 0, 0, 0)
+}
+
+fn os_net_option(s: whole, option: whole) {
+  raw_store(raw_global(203), 1)
+  raw_syscall(sys_setsockopt(), s, 1, option, raw_global(203), 4, 0)
+}
+
+fn os_net_bind(s: whole, at: whole) -> truth {
+  return raw_syscall(sys_bind(), s, at, 16, 0, 0, 0) == 0
+}
+
+fn os_net_listen(s: whole) -> truth {
+  return raw_syscall(sys_listen(), s, 8, 0, 0, 0, 0) == 0
+}
+
+fn os_net_accept(s: whole) -> whole {
+  return raw_syscall(sys_accept(), s, 0, 0, 526336, 0, 0)
+}
+
+// 1 once there is a connection, 0 while it takes, or less if it failed.
+fn os_net_connect(s: whole, at: whole) -> whole {
+  result = raw_syscall(sys_connect(), s, at, 16, 0, 0, 0)
+  if result == 0 or result == -106 {
+    return 1
+  }
+  if result == -115 or result == -114 or result == -11 {
+    return 0
+  }
+  return -1
+}
+
+// How many bytes went, 0 if none can go right now, or -1 if the line is broken.
+fn os_net_send(s: whole, p: whole, count: whole) -> whole {
+  return os_net_result(raw_syscall(sys_sendto(), s, p, count, 16384, 0, 0))
+}
+
+fn os_net_take(s: whole, p: whole, room: whole) -> whole {
+  got = raw_syscall(sys_recvfrom(), s, p, room, 0, 0, 0)
+  if got == 0 {
+    return -1
+  }
+  return os_net_result(got)
+}
+
+fn os_net_result(n: whole) -> whole {
+  if n == -11 or n == -4 {
+    return 0
+  }
+  return max(-1, n)
+}
+
+fn os_net_throw(s: whole, p: whole, count: whole, at: whole) {
+  raw_syscall(sys_sendto(), s, p, count, 16384, at, 16)
+}
+
+fn os_net_catch(s: whole, p: whole, room: whole, at: whole) -> whole {
+  raw_store(raw_global(203), 16)
+  return os_net_result(raw_syscall(sys_recvfrom(), s, p, room, 0, at, raw_global(203)))
+}
+
+fn os_net_name(s: whole, at: whole) {
+  raw_store(raw_global(203), 16)
+  raw_syscall(sys_getsockname(), s, at, raw_global(203), 0, 0, 0)
+}
+
+fn os_net_close(s: whole) {
+  os_close(s)
+}
