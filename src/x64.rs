@@ -8,6 +8,9 @@ pub const RDX: u8 = 2;
 pub const RBX: u8 = 3;
 pub const RSP: u8 = 4;
 pub const RBP: u8 = 5;
+pub const R12: u8 = 12;
+pub const R13: u8 = 13;
+pub const R14: u8 = 14;
 
 /// Condition codes, as the processor numbers them.
 pub const O: u8 = 0x0;
@@ -16,6 +19,7 @@ pub const AE: u8 = 0x3;
 pub const E: u8 = 0x4;
 pub const NE: u8 = 0x5;
 pub const A: u8 = 0x7;
+pub const S: u8 = 0x8;
 pub const NS: u8 = 0x9;
 pub const L: u8 = 0xC;
 pub const GE: u8 = 0xD;
@@ -82,12 +86,18 @@ impl Asm {
         self.global_refs.push((self.code.len(), offset));
         self.put(&[0; 4]);
     }
+    /// A 64-bit instruction between two registers.
+    pub fn regs(&mut self, op: &[u8], reg: u8, other: u8) {
+        self.put(&[0x48 | (reg >> 3) << 2 | other >> 3]);
+        self.put(op);
+        self.put(&[0xC0 | (reg & 7) << 3 | other & 7]);
+    }
     /// A 64-bit instruction whose operand is memory at [base + disp].
     pub fn mem(&mut self, op: &[u8], reg: u8, base: u8, disp: i32) {
-        self.put(&[0x48]);
+        self.put(&[0x48 | (reg >> 3) << 2]);
         self.put(op);
         let short = i8::try_from(disp).is_ok();
-        self.put(&[if short { 0x40 } else { 0x80 } | (reg << 3) | base]);
+        self.put(&[if short { 0x40 } else { 0x80 } | (reg & 7) << 3 | base]);
         if base == RSP {
             self.put(&[0x24]);
         }
@@ -118,7 +128,10 @@ impl Asm {
         }
     }
     pub fn push(&mut self, reg: u8) {
-        self.put(&[0x50 + reg]);
+        if reg >= 8 {
+            self.put(&[0x41]);
+        }
+        self.put(&[0x50 + (reg & 7)]);
     }
     pub fn pop(&mut self, reg: u8) {
         self.put(&[0x58 + reg]);

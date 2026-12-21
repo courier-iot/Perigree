@@ -5,7 +5,9 @@
 //! - Those four count their uses and are freed when nothing uses them. Changing
 //!   a list or shape that has other uses copies it first.
 //! - Results arrive in rax. Values passed to a function are pushed in order and
-//!   belong to that function. rbx is the current body, r15 the end of the stack.
+//!   belong to that function. In a body's code rbx is the body; r15 is the end of
+//!   the stack. Busy number variables live in r12 to r14, and in rbx elsewhere.
+//!   Every function puts those registers back before it returns.
 //! - runtime.peri supplies the rest and is compiled along with the program.
 
 use crate::ast::BinOp;
@@ -39,7 +41,8 @@ pub fn build(program: &Program, shown: Option<(&str, &str)>) -> Vec<u8> {
         extra: String::new(),
         body: None,
         slots: vec![],
-        params: 0,
+        places: vec![],
+        in_frame: 0,
         hidden: 0,
         drops: vec![],
         open: vec![],
@@ -75,6 +78,8 @@ pub fn build(program: &Program, shown: Option<(&str, &str)>) -> Vec<u8> {
 enum Simple {
     Number(i32),
     Slot(u8, i32),
+    /// A variable that lives in a register: r12, r13, r14 or, outside bodies, rbx.
+    Reg(u8),
 }
 
 /// Something 'return', 'stop' and 'skip' may have to leave.
@@ -89,6 +94,8 @@ enum Stub {
     Index(usize),
     /// The unreadable text is on top of the stack.
     Read(usize),
+    /// The problem is in rax, and the path this far up the stack.
+    File(i32, usize, usize),
 }
 
 struct Gen<'p> {
@@ -109,7 +116,10 @@ struct Gen<'p> {
     // About the routine being compiled:
     body: Option<usize>,
     slots: Vec<Type>,
-    params: usize,
+    /// Where each slot lives.
+    places: Vec<Simple>,
+    /// How many 8-byte steps of the frame hold variables; loop places come after.
+    in_frame: usize,
     hidden: usize,
     drops: Vec<(i32, Type)>,
     open: Vec<Open>,
@@ -132,6 +142,120 @@ fn loops(code: &Code) -> usize {
             _ => 0,
         })
         .sum()
+}
+
+/// Look at each value directly inside another.
+fn parts(e: &Ex, f: &mut dyn FnMut(&Ex)) {
+    match e {
+        Ex::Whole(_) | Ex::Real(_) | Ex::Truth(_) | Ex::Text(_) => {}
+        Ex::Local(_) | Ex::Field(_) | Ex::SelfBody => {}
+        Ex::Join(es) | Ex::List(_, es) | Ex::Call(_, es, _) | Ex::Builtin(_, es, _) | Ex::Dock(_, es, _) => {
+            es.iter().for_each(f)
+        }
+        Ex::Shape(_, fs) | Ex::Launch(_, fs) => fs.iter().for_each(|x| f(&x.1)),
+        Ex::NegWhole(x, _) | Ex::NegReal(x) | Ex::Not(x) | Ex::Member(x, _) => f(x),
+        Ex::And(a, b) | Ex::Or(a, b) | Ex::Same(_, a, b) | Ex::Index(a, b, _) => {
+            f(a);
+            f(b);
+        }
+        Ex::WholeOp(_, a, b, _) | Ex::RealOp(_, a, b, _) | Ex::WholeCmp(_, a, b) | Ex::RealCmp(_, a, b) => {
+            f(a);
+            f(b);
+        }
+    }
+}
+
+/// Estimate how often each slot is used, counting a loop as ten rounds.
+struct Uses(Vec<u64>);
+
+impl Uses {
+    fn slot(&mut self, n: usize, times: u64) {
+        self.0[n] = self.0[n].saturating_add(times);
+    }
+
+    fn ex(&mut self, e: &Ex, times: u64) {
+        if let Ex::Local(n) = e {
+            self.slot(*n, times);
+        }
+        parts(e, &mut |x| self.ex(x, times));
+    }
+
+    fn code(&mut self, code: &Code, times: u64) {
+        let inner = times.saturating_mul(10);
+        for s in code {
+            match s {
+                St::Create(n, e) => {
+                    self.slot(*n, times);
+                    self.ex(e, times);
+                }
+                St::Set(p, e) | St::Add(p, e) => {
+                    if let Root::Local(n) = p.root {
+                        self.slot(n, times);
+                    }
+                    for s in &p.path {
+                        if let Step::Index(e, _) = s {
+                            self.ex(e, times);
+                        }
+                    }
+                    self.ex(e, times);
+                }
+                St::If(arms, last) => {
+                    for (c, code) in arms {
+                        self.ex(c, times);
+                        self.code(code, times);
+                    }
+                    self.code(last, times);
+                }
+                St::While(c, code) => {
+                    self.ex(c, inner);
+                    self.code(code, inner);
+                }
+                St::Orbit(_, _, code) => self.code(code, times),
+                St::ForRange(n, a, z, code) => {
+                    self.slot(*n, inner * 2);
+                    self.ex(a, times);
+                    self.ex(z, times);
+                    self.code(code, inner);
+                }
+                St::ForEach(n, e, code) => {
+                    self.slot(*n, inner);
+                    self.ex(e, times);
+                    self.code(code, inner);
+                }
+                St::Return(Some(e)) | St::Do(e) => self.ex(e, times),
+                St::Return(None) | St::Stop | St::Skip => {}
+                St::Link(e, _, to, _) => {
+                    self.ex(e, times);
+                    if let Target::Handler(e, _) = to {
+                        self.ex(e, times);
+                    }
+                }
+                St::Send(e, _, args, _) => {
+                    self.ex(e, times);
+                    args.iter().for_each(|e| self.ex(e, times));
+                }
+                St::Emit(_, args) => args.iter().for_each(|e| self.ex(e, times)),
+            }
+        }
+    }
+}
+
+/// A multiplier and shift that do the same as dividing by d, for |d| >= 2.
+/// The method is from Warren's "Hacker's Delight".
+fn divide_by(d: i64) -> (i64, u8) {
+    let two63 = 1u128 << 63;
+    let size = d.unsigned_abs() as u128;
+    let t = two63 + (d < 0) as u128;
+    let limit = t - 1 - t % size;
+    let mut p = 63;
+    loop {
+        p += 1;
+        let power = 1u128 << p;
+        if power > limit * (size - power % size) {
+            let m = ((power + size - power % size) / size) as u64 as i64;
+            return (if d < 0 { m.wrapping_neg() } else { m }, (p - 64) as u8);
+        }
+    }
 }
 
 /// The processor's condition for whole numbers, and its opposite.
@@ -383,7 +507,7 @@ set i = i + 2
         self.a.put(&[0xB8, 9, 0, 0, 0, 0x0F, 0x05]);
         let (small, ready) = (self.a.label(), self.a.label());
         self.a.put(&[0x48, 0x85, 0xC0]);
-        self.a.jump_if(0x8, small); // negative: no room, so keep the stack we have
+        self.a.jump_if(S, small); // negative: no room, so keep the stack we have
         self.a.put(&[0x48, 0x8D, 0xA0]); // rsp = rax + size
         self.a.put(&(STACK_BYTES as u32).to_le_bytes());
         self.a.put(&[0x4C, 0x8D, 0xB8, 0, 0, 0x10, 0]); // r15 = rax + 1 MB
@@ -406,16 +530,44 @@ set i = i + 2
         }
     }
 
+    /// Where a slot kept in memory is. Counted values always are.
     fn slot_at(&self, n: usize) -> i32 {
-        if n < self.params {
-            16 + (self.params - 1 - n) as i32 * 8
-        } else {
-            -8 * (n - self.params + 1) as i32
+        match self.places[n] {
+            Simple::Slot(_, at) => at,
+            _ => unreachable!("counted values stay in memory"),
         }
     }
 
     fn hidden_at(&self, n: usize) -> i32 {
-        -8 * (self.slots.len() - self.params + n + 1) as i32
+        -8 * (self.in_frame + n + 1) as i32
+    }
+
+    /// Decide which variables get registers and where the others go.
+    /// Gives the registers used.
+    fn arrange(&mut self, r: &Routine) -> Vec<u8> {
+        let mut uses = Uses(vec![0; self.slots.len()]);
+        uses.code(&r.code, 1);
+        let mut order: Vec<usize> = (0..self.slots.len())
+            .filter(|n| !counted(&self.slots[*n]) && uses.0[*n] >= 6)
+            .collect();
+        order.sort_by_key(|n| std::cmp::Reverse(uses.0[*n]));
+        // In a body, rbx is the body.
+        let free: &[u8] = if self.body.is_some() { &[R12, R13, R14] } else { &[RBX, R12, R13, R14] };
+        let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
+        let params = r.params.len();
+        self.places = vec![];
+        self.in_frame = 0;
+        for n in 0..self.slots.len() {
+            self.places.push(if let Some(i) = order.iter().take(used.len()).position(|x| *x == n) {
+                Simple::Reg(used[i])
+            } else if n < params {
+                Simple::Slot(RBP, 16 + (params - 1 - n) as i32 * 8)
+            } else {
+                self.in_frame += 1;
+                Simple::Slot(RBP, -8 * self.in_frame as i32)
+            });
+        }
+        used
     }
 
     fn routine(&mut self, name: &str, r: &'p Routine, body: Option<usize>) {
@@ -425,7 +577,7 @@ set i = i + 2
     fn routine_with(&mut self, name: &str, r: &Routine, body: Option<usize>, runtime: Option<&Program>) {
         self.body = body;
         self.slots = r.slots.iter().map(|s| s.1.clone()).collect();
-        self.params = r.params.len();
+        let used = self.arrange(r);
         self.hidden = 0;
         self.drops = vec![];
         self.done = self.a.label();
@@ -437,8 +589,17 @@ set i = i + 2
         let l = self.name(name);
         self.a.here(l);
         self.a.put(&[0x55, 0x48, 0x89, 0xE5]); // push rbp; mov rbp, rsp
-        for _ in 0..self.slots.len() - self.params + loops(&r.code) {
+        let frame = self.in_frame + loops(&r.code);
+        for _ in 0..frame {
             self.a.put(&[0x6A, 0]); // push 0
+        }
+        for reg in &used {
+            self.a.push(*reg); // whoever called us may be using it
+        }
+        for n in 0..r.params.len() {
+            if let Simple::Reg(reg) = self.places[n] {
+                self.a.load(reg, RBP, 16 + (r.params.len() - 1 - n) as i32 * 8);
+            }
         }
         self.in_runtime = runtime.is_some();
         self.code_in(&r.code, runtime);
@@ -452,6 +613,9 @@ set i = i + 2
                 self.drop_rax(&t, true);
             }
             self.a.pop(RAX);
+        }
+        for (n, reg) in used.iter().enumerate() {
+            self.a.load(*reg, RBP, -8 * (frame + n + 1) as i32);
         }
         self.a.put(&[0xC9, 0xC3]); // leave; ret
         for (l, stub) in std::mem::take(&mut self.stubs) {
@@ -468,6 +632,15 @@ set i = i + 2
                     self.a.data_address(at);
                     self.a.push(RAX);
                     self.call("rt_bad_index", 3);
+                }
+                Stub::File(path, deed, place) => {
+                    self.a.mem(&[0xFF], 6, RSP, path);
+                    self.a.push(RAX);
+                    for at in [deed, place] {
+                        self.a.data_address(at);
+                        self.a.push(RAX);
+                    }
+                    self.call("rt_bad_file", 4);
                 }
                 Stub::Read(at) => {
                     self.a.data_address(at);
@@ -622,6 +795,9 @@ set i = i + 2
             Ex::Dock(d, ..) => match d {
                 Dock::KeyboardAsk => Type::Text,
                 Dock::ClockNow => Type::Whole,
+                Dock::FilesExists => Type::Truth,
+                Dock::FilesRead => Type::Text,
+                Dock::FilesList => Type::List(Box::new(Type::Text)),
                 _ => Type::Nothing,
             },
         }
@@ -636,7 +812,7 @@ set i = i + 2
                 _ => None,
             },
             Ex::Truth(b) => Some(Simple::Number(*b as i32)),
-            Ex::Local(n) if !counted(&self.slots[*n]) => Some(Simple::Slot(RBP, self.slot_at(*n))),
+            Ex::Local(n) if !counted(&self.slots[*n]) => Some(self.places[*n]),
             Ex::Field(n) if !counted(&self.type_of(e)) => Some(Simple::Slot(RBX, BODY + *n as i32 * 8)),
             _ => None,
         }
@@ -646,6 +822,7 @@ set i = i + 2
         match s {
             Simple::Number(n) => self.a.set(reg, n as i64),
             Simple::Slot(base, at) => self.a.load(reg, base, at),
+            Simple::Reg(from) => self.a.regs(&[0x8B], reg, from),
         }
     }
 
@@ -657,6 +834,7 @@ set i = i + 2
                 self.a.put(&n.to_le_bytes());
             }
             Simple::Slot(base, at) => self.a.mem(from_mem, RAX, base, at),
+            Simple::Reg(from) => self.a.regs(from_mem, RAX, from),
         }
     }
 
@@ -667,6 +845,7 @@ set i = i + 2
                 self.a.put(&n.to_le_bytes());
             }
             Some(Simple::Slot(base, at)) => self.a.mem(&[0xFF], 6, base, at),
+            Some(Simple::Reg(from)) => self.a.push(from),
             None => {
                 self.ex(e, rt);
                 self.a.push(RAX);
@@ -679,6 +858,11 @@ set i = i + 2
         if let Some(s) = self.simple(b) {
             self.ex(a, rt);
             self.set_simple(RCX, s);
+        } else if let Some(s) = self.simple(a) {
+            // Nothing in b can change a variable, so a can wait.
+            self.ex(b, rt);
+            self.a.put(&[0x48, 0x89, 0xC1]); // mov rcx, rax
+            self.set_simple(RAX, s);
         } else {
             self.push_value(a, rt);
             self.ex(b, rt);
@@ -735,8 +919,37 @@ set i = i + 2
         }
     }
 
+    fn jump_when(&mut self, e: &Ex, to: Label, rt: Option<&Program>) {
+        match e {
+            Ex::WholeCmp(op, a, b) => {
+                self.compare(a, b, rt);
+                self.a.jump_if(conditions(*op).0, to);
+            }
+            Ex::And(a, b) => {
+                let no = self.a.label();
+                self.jump_unless(a, no, rt);
+                self.jump_when(b, to, rt);
+                self.a.here(no);
+            }
+            Ex::Or(a, b) => {
+                self.jump_when(a, to, rt);
+                self.jump_when(b, to, rt);
+            }
+            Ex::Not(x) => self.jump_unless(x, to, rt),
+            _ => {
+                self.ex(e, rt);
+                self.a.put(&[0x85, 0xC0]);
+                self.a.jump_if(NE, to);
+            }
+        }
+    }
+
     /// Get a value just to look at. True means it must be dropped afterwards.
     fn look(&mut self, e: &Ex, rt: Option<&Program>) -> bool {
+        if let Some(s) = self.simple(e) {
+            self.set_simple(RAX, s);
+            return false;
+        }
         match e {
             Ex::Local(n) => {
                 let at = self.slot_at(*n);
@@ -984,6 +1197,12 @@ set i = i + 2
                 Dock::ScreenShow => self.print(&args[0], true),
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("rt_now", 0),
+                Dock::FilesExists => self.call_looking("rt_file_exists", args),
+                Dock::FilesRead => self.files("rt_file_read", *d, args, *pos),
+                Dock::FilesSave => self.files("rt_file_save", *d, args, *pos),
+                Dock::FilesAppend => self.files("rt_file_append", *d, args, *pos),
+                Dock::FilesRemove => self.files("rt_file_remove", *d, args, *pos),
+                Dock::FilesList => self.files("rt_file_list", *d, args, *pos),
                 Dock::KeyboardAsk => {
                     self.print(&args[0], false);
                     self.call("rt_ask", 0);
@@ -1001,7 +1220,6 @@ set i = i + 2
         let quick = self.simple(b);
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                let big = self.too_big(pos);
                 match (quick, op) {
                     (Some(s), BinOp::Add) => {
                         self.ex(a, rt);
@@ -1020,7 +1238,16 @@ set i = i + 2
                         });
                     }
                 }
-                self.a.jump_if(O, big);
+                // The runtime only works with sizes and addresses, which always fit.
+                if !self.in_runtime {
+                    let big = self.too_big(pos);
+                    self.a.jump_if(O, big);
+                }
+            }
+            _ if matches!(quick, Some(Simple::Number(n)) if n.unsigned_abs() >= 2) => {
+                let Some(Simple::Number(n)) = quick else { unreachable!() };
+                self.ex(a, rt);
+                self.divide(n, op == BinOp::Mod);
             }
             _ => {
                 self.pair(a, b, rt);
@@ -1049,6 +1276,29 @@ set i = i + 2
                 }
                 self.a.here(end);
             }
+        }
+    }
+
+    /// Divide rax by a known number. Multiplying instead is several times faster.
+    fn divide(&mut self, n: i32, rest: bool) {
+        let (m, shift) = divide_by(n as i64);
+        self.a.put(&[0x48, 0x89, 0xC1]); // mov rcx, rax
+        self.a.set(RDX, m);
+        self.a.put(&[0x48, 0xF7, 0xEA]); // rdx:rax = rax * rdx
+        if n > 0 && m < 0 {
+            self.a.put(&[0x48, 0x01, 0xCA]); // add rdx, rcx
+        } else if n < 0 && m > 0 {
+            self.a.put(&[0x48, 0x29, 0xCA]); // sub rdx, rcx
+        }
+        if shift > 0 {
+            self.a.put(&[0x48, 0xC1, 0xFA, shift]); // sar rdx, shift
+        }
+        // Add one when negative, to round toward zero.
+        self.a.put(&[0x48, 0x89, 0xD0, 0x48, 0xC1, 0xE8, 63, 0x48, 0x01, 0xD0]);
+        if rest {
+            self.a.put(&[0x48, 0x69, 0xC0]); // imul rax, rax, n
+            self.a.put(&n.to_le_bytes());
+            self.a.put(&[0x48, 0x29, 0xC1, 0x48, 0x89, 0xC8]); // sub rcx, rax; mov rax, rcx
         }
     }
 
@@ -1124,6 +1374,28 @@ set i = i + 2
         }
     }
 
+    /// Use a file, stopping with the reason if that fails.
+    fn files(&mut self, name: &str, dock: Dock, args: &[Ex], pos: Pos) {
+        let owned: Vec<bool> = args
+            .iter()
+            .map(|a| {
+                let owned = self.look(a, None);
+                self.a.push(RAX);
+                owned
+            })
+            .collect();
+        self.call(name, 0);
+        let deed = self.text(&format!("\" can't be {}: ", dock.deed()));
+        let place = self.place(pos);
+        let place = self.text(&place);
+        let bad = self.stub(Stub::File((args.len() as i32 - 1) * 8, deed, place));
+        self.a.put(&[0x48, 0x85, 0xC0]);
+        self.a.jump_if(S, bad);
+        for (a, owned) in args.iter().zip(owned).rev() {
+            if owned { self.drop_top(&self.type_of(a)) } else { self.a.discard(1) }
+        }
+    }
+
     fn builtin(&mut self, b: Builtin, args: &[Ex], pos: Pos, rt: Option<&Program>) {
         match b {
             Builtin::Length if self.type_of(&args[0]) == Type::Text => self.call_looking("rt_text_length", args),
@@ -1189,6 +1461,8 @@ set i = i + 2
             }
             Builtin::WholeToReal => {
                 self.ex(&args[0], rt);
+                // Clear xmm0 first, or the processor waits for whatever last used it.
+                self.a.put(&[0x66, 0x0F, 0xEF, 0xC0]);
                 self.a.put(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
             }
             Builtin::Sqrt => {
@@ -1248,8 +1522,29 @@ set i = i + 2
             "raw_shr" => self.a.put(&[0x48, 0xD3, 0xE8]),
             "raw_bits" | "raw_real" | "raw_addr" => {}
             "raw_trunc" => self.a.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x48, 0x0F, 0x2C, 0xC0]),
-            // mov rcx, rax; pop rsi; pop rdi; rep movsb
-            "raw_copy" => self.a.put(&[0x48, 0x89, 0xC1, 0x5E, 0x5F, 0xF3, 0xA4]),
+            "raw_copy" => {
+                // mov rcx, rax; pop rsi; pop rdi
+                self.a.put(&[0x48, 0x89, 0xC1, 0x5E, 0x5F]);
+                // The processor's own copy instruction is slow to get going, so
+                // short copies go 8 bytes and then 1 byte at a time.
+                let (long, eights, ones, end) = (self.a.label(), self.a.label(), self.a.label(), self.a.label());
+                self.a.put(&[0x48, 0x83, 0xF9, 96]); // cmp rcx, 96
+                self.a.jump_if(A, long);
+                self.a.here(eights);
+                self.a.put(&[0x48, 0x83, 0xF9, 8]);
+                self.a.jump_if(B, ones);
+                self.a.put(&[0x48, 0x8B, 0x06, 0x48, 0x89, 0x07]); // move 8 bytes
+                self.a.put(&[0x48, 0x83, 0xC6, 8, 0x48, 0x83, 0xC7, 8, 0x48, 0x83, 0xE9, 8]);
+                self.a.jump(eights);
+                self.a.here(long);
+                self.a.put(&[0xF3, 0xA4]); // rep movsb, which leaves rcx at 0
+                self.a.here(ones);
+                self.a.put(&[0x48, 0x85, 0xC9]);
+                self.a.jump_if(E, end);
+                self.a.put(&[0x8A, 0x06, 0x88, 0x07, 0x48, 0xFF, 0xC6, 0x48, 0xFF, 0xC7, 0x48, 0xFF, 0xC9]);
+                self.a.jump(ones);
+                self.a.here(end);
+            }
             "raw_run" => {
                 // Values: code, body, message. The body goes in rbx meanwhile.
                 self.a.pop(RCX);
@@ -1341,8 +1636,13 @@ set i = i + 2
         }
     }
 
-    /// Store rax at [base + at], letting go of what was there.
-    fn replace(&mut self, base: u8, at: i32, t: &Type) {
+    /// Store rax in a variable, letting go of what was there.
+    fn replace(&mut self, place: Simple, t: &Type) {
+        let (base, at) = match place {
+            Simple::Slot(base, at) => (base, at),
+            Simple::Reg(reg) => return self.a.regs(&[0x8B], reg, RAX),
+            Simple::Number(_) => unreachable!("not a variable"),
+        };
         if counted(t) {
             self.a.mem(&[0x87], RAX, base, at); // xchg
             self.drop_rax(t, true);
@@ -1351,10 +1651,10 @@ set i = i + 2
         }
     }
 
-    fn root(&self, r: &Root) -> (u8, i32, Type) {
+    fn root(&self, r: &Root) -> (Simple, Type) {
         match r {
-            Root::Local(n) => (RBP, self.slot_at(*n), self.slots[*n].clone()),
-            Root::Field(n) => (RBX, BODY + *n as i32 * 8, self.p.bodies[self.body.unwrap()].fields[*n].ty.clone()),
+            Root::Local(n) => (self.places[*n], self.slots[*n].clone()),
+            Root::Field(n) => (Simple::Slot(RBX, BODY + *n as i32 * 8), self.p.bodies[self.body.unwrap()].fields[*n].ty.clone()),
         }
     }
 
@@ -1384,7 +1684,7 @@ set i = i + 2
                 count += 1;
             }
         }
-        let (base, at, mut t) = self.root(&p.root);
+        let (Simple::Slot(base, at), mut t) = self.root(&p.root) else { unreachable!("has parts") };
         self.a.mem(&[0x8D], RAX, base, at);
         let mut n = 0;
         for s in &p.path {
@@ -1435,12 +1735,12 @@ set i = i + 2
             St::Create(n, e) => {
                 self.ex(e, rt);
                 let t = self.slots[*n].clone();
-                self.replace(RBP, self.slot_at(*n), &t);
+                self.replace(self.places[*n], &t);
             }
             St::Set(p, e) if p.path.is_empty() => {
                 self.ex(e, rt);
-                let (base, at, t) = self.root(&p.root);
-                self.replace(base, at, &t);
+                let (place, t) = self.root(&p.root);
+                self.replace(place, &t);
             }
             St::Set(p, e) => {
                 self.push_value(e, rt);
@@ -1489,33 +1789,44 @@ set i = i + 2
                 self.a.here(end);
             }
             St::While(c, code) => {
-                let (again, out) = (self.a.label(), self.a.label());
-                self.a.here(again);
+                // Test once before the loop and again at its end, to jump less.
+                let (top, again, out) = (self.a.label(), self.a.label(), self.a.label());
                 self.jump_unless(c, out, rt);
+                self.a.here(top);
                 self.looped(again, out, code, rt);
-                self.a.jump(again);
+                self.a.here(again);
+                self.jump_when(c, top, rt);
                 self.a.here(out);
             }
             St::ForRange(slot, first, last, code) => {
                 let end_at = self.hidden_at(self.hidden);
                 self.hidden += 2;
-                let at = self.slot_at(*slot);
+                let place = self.places[*slot];
                 let (top, again, out) = (self.a.label(), self.a.label(), self.a.label());
-                self.push_value(first, rt);
-                self.ex(last, rt);
-                self.a.store(RBP, end_at, RAX);
-                self.a.pop(RCX);
-                self.a.store(RBP, at, RCX);
-                self.a.put(&[0x48, 0x39, 0xC1]); // cmp rcx, rax
+                let end = match self.simple(last) {
+                    Some(Simple::Number(n)) => {
+                        self.ex(first, rt);
+                        Simple::Number(n)
+                    }
+                    _ => {
+                        self.push_value(first, rt);
+                        self.ex(last, rt);
+                        self.a.store(RBP, end_at, RAX);
+                        self.a.pop(RAX);
+                        Simple::Slot(RBP, end_at)
+                    }
+                };
+                self.replace(place, &Type::Whole);
+                self.with_simple(&[0x3B], 7, end);
                 self.a.jump_if(G, out);
                 self.a.here(top);
                 self.looped(again, out, code, rt);
                 self.a.here(again);
-                self.a.load(RAX, RBP, at);
-                self.a.mem(&[0x3B], RAX, RBP, end_at);
+                self.set_simple(RAX, place);
+                self.with_simple(&[0x3B], 7, end);
                 self.a.jump_if(GE, out); // checked before adding, so it can't overflow
                 self.a.put(&[0x48, 0xFF, 0xC0]);
-                self.a.store(RBP, at, RAX);
+                self.replace(place, &Type::Whole);
                 self.a.jump(top);
                 self.a.here(out);
             }
@@ -1525,7 +1836,7 @@ set i = i + 2
                 let list = self.type_of(e);
                 self.drops.push((list_at, list.clone()));
                 let item = self.slots[*slot].clone();
-                let at = self.slot_at(*slot);
+                let place = self.places[*slot];
                 let (again, out) = (self.a.label(), self.a.label());
                 self.ex(e, rt);
                 self.a.store(RBP, list_at, RAX);
@@ -1541,12 +1852,12 @@ set i = i + 2
                 if counted(&item) {
                     self.keep_rax();
                 }
-                self.replace(RBP, at, &item);
+                self.replace(place, &item);
                 self.looped(again, out, code, rt);
                 self.a.jump(again);
                 self.a.here(out);
                 self.a.set(RAX, 0);
-                self.replace(RBP, list_at, &list);
+                self.replace(Simple::Slot(RBP, list_at), &list);
             }
             St::Orbit(from, to, code) => {
                 self.call("rt_orbit_begin", 0);

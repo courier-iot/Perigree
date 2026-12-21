@@ -10,6 +10,17 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now"),
+    ("files", "exists, read, save, append, remove and list"),
+];
+
+/// What the files dock can do: name, action, how many texts it takes, result.
+const FILES: &[(&str, Dock, usize, Type)] = &[
+    ("exists", Dock::FilesExists, 1, Type::Truth),
+    ("read", Dock::FilesRead, 1, Type::Text),
+    ("save", Dock::FilesSave, 2, Type::Nothing),
+    ("append", Dock::FilesAppend, 2, Type::Nothing),
+    ("remove", Dock::FilesRemove, 1, Type::Nothing),
+    ("list", Dock::FilesList, 1, Type::Text), // really a list of text
 ];
 
 const BUILTINS: &[&str] = &[
@@ -1080,6 +1091,12 @@ impl Checker {
             ("clock", "now") => {
                 let args = self.args(ctx, pos, "clock.now", &[], args)?;
                 Ok((Ex::Dock(Dock::ClockNow, args, pos), Type::Whole))
+            }
+            ("files", _) if FILES.iter().any(|f| f.0 == name) => {
+                let (_, kind, count, ret) = FILES.iter().find(|f| f.0 == name).unwrap();
+                let args = self.args(ctx, pos, &format!("files.{name}"), &vec![Type::Text; *count], args)?;
+                let ret = if *kind == Dock::FilesList { Type::List(Box::new(Type::Text)) } else { ret.clone() };
+                Ok((Ex::Dock(*kind, args, pos), ret))
             }
             _ => {
                 let can = DOCKS.iter().find(|d| d.0 == dock).unwrap().1;

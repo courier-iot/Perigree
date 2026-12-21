@@ -537,7 +537,12 @@ impl Parser {
             }
             let pos = self.pos();
             if self.eat_sym(".") {
-                let name = self.name("a name after '.'")?;
+                let name = if self.at_word("list") && self.peek_next() == &Tok::Sym("(") {
+                    self.next();
+                    "list".into()
+                } else {
+                    self.name("a name after '.'")?
+                };
                 e = if self.eat_sym("(") {
                     let args = self.args()?;
                     Expr { pos: e.pos, kind: ExprKind::Method(Box::new(e), name, args) }

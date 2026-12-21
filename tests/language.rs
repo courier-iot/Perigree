@@ -532,6 +532,159 @@ fn decompiling_is_careful() {
     assert_eq!(perigee(&["run", "--open", "x.peri"], "").0, 2);
 }
 
+/// Run a program in its own folder in all three ways; everything must match.
+fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String, String) {
+    let base = temp("");
+    std::fs::remove_file(&base).unwrap();
+    std::fs::create_dir(&base).unwrap();
+    let file = base.join("p.peri");
+    std::fs::write(&file, source).unwrap();
+    let path = file.to_str().unwrap();
+    let mut results = vec![];
+    for way in ["run", "--open", "sealed"] {
+        let folder = base.join(way);
+        std::fs::create_dir(&folder).unwrap();
+        prepare(&folder);
+        let native = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_perigee"));
+        command.args(["run", path]);
+        if way != "run" && native {
+            let out = base.join(format!("{way}.bin"));
+            let mut build = vec!["build", path, "-o", out.to_str().unwrap()];
+            if way == "--open" {
+                build.push(way);
+            }
+            assert_eq!(perigee(&build, "").0, 0);
+            command = Command::new(out);
+        }
+        command.current_dir(&folder);
+        let o = loop {
+            match command.output() {
+                Err(e) if e.raw_os_error() == Some(26) => std::thread::yield_now(),
+                o => break o.unwrap(),
+            }
+        };
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|f| f.unwrap())
+            .filter(|f| f.file_type().unwrap().is_file())
+            .map(|f| (f.file_name().to_string_lossy().into(), std::fs::read(f.path()).unwrap_or_default()))
+            .collect();
+        files.sort();
+        let errors = String::from_utf8(o.stderr).unwrap();
+        // Sealed builds say less about where, so compare only what went wrong.
+        let what = errors.lines().next().unwrap_or("").to_string();
+        results.push((o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap(), what, files));
+    }
+    std::fs::remove_dir_all(base).unwrap();
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0], results[2]);
+    let r = results.remove(0);
+    (r.0, r.1, r.2)
+}
+
+#[test]
+fn files() {
+    let (code, out, errors) = with_files(
+        "dock screen, files
+mission {
+  screen.show(files.exists(\"notes.txt\"))
+  files.save(\"notes.txt\", \"first é\\n\")
+  files.append(\"notes.txt\", \"second\")
+  files.append(\"new.txt\", \"\")
+  screen.show([files.read(\"notes.txt\"), files.read(\"new.txt\")])
+  files.save(\"notes.txt\", \"short\")
+  screen.show(files.read(\"notes.txt\"))
+  big = join(letters(files.read(\"big.txt\")), \"\")
+  files.save(\"copy.txt\", big)
+  screen.show(length(files.read(\"copy.txt\")))
+  for i in 1 to 40 {
+    files.save(\"f{i * 7 mod 41}\", \"{i}\")
+  }
+  names = files.list(\".\")
+  screen.show(names)
+  files.remove(\"new.txt\")
+  screen.show([files.exists(\"new.txt\"), files.exists(\"sub\"), files.exists(\"\")])
+  screen.show(files.list(\"sub\"))
+}
+",
+        &|folder| {
+            std::fs::write(folder.join("big.txt"), "0123456789".repeat(20_000)).unwrap();
+            std::fs::create_dir(folder.join("sub")).unwrap();
+        },
+    );
+    assert_eq!((code, errors.as_str()), (0, ""));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[..4], ["false", "[\"first é\\nsecond\", \"\"]", "short", "200000"]);
+    assert!(lines[4].starts_with("[\"big.txt\", \"copy.txt\", \"f1\", \"f10\", \"f11\""), "{}", lines[4]);
+    assert_eq!(lines[5..], ["[false, true, false]", "[]"]);
+}
+
+#[test]
+fn log_book_example() {
+    let source = include_str!("../examples/log_book.peri").replace("keyboard.ask(\"New entry, or nothing to leave: \")", "\"landed\"");
+    let (code, out, _) = with_files(&source, &|folder| std::fs::write(folder.join("log.txt"), "launched\n").unwrap());
+    assert_eq!((code, out.as_str()), (0, "The log has 1 entries.\n- launched\nSaved.\n"));
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/log_book.peri");
+    assert_eq!(perigee(&["format", "--check", path], "").0, 0);
+}
+
+#[test]
+fn file_problems() {
+    for (step, want) in [
+        ("x = files.read(\"none\")", "\"none\" can't be read: it doesn't exist"),
+        ("files.save(\"none/x\", \"a\")", "\"none/x\" can't be saved: it doesn't exist"),
+        ("files.append(\"none/x\", \"a\")", "can't be saved: it doesn't exist"),
+        ("files.remove(\"none\")", "\"none\" can't be removed: it doesn't exist"),
+        ("x = files.list(\"none\")", "\"none\" can't be listed: it doesn't exist"),
+        ("x = files.read(\"odd\")", "\"odd\" can't be read: it isn't text"),
+    ] {
+        let (code, out, errors) = with_files(
+            &format!("dock screen, files\nmission {{\nscreen.show(1)\n{step}\nscreen.show(2)\n}}\n"),
+            &|folder| std::fs::write(folder.join("odd"), b"ok \xff").unwrap(),
+        );
+        assert!(code == 1 && out == "1\n" && errors.contains(want), "{step}: {errors}");
+    }
+    if cfg!(target_os = "linux") {
+        for (step, want) in [
+            ("x = files.read(\"sub\")", "it is a folder"),
+            ("files.save(\"sub\", \"\")", "it is a folder"),
+            ("files.remove(\"sub\")", "it is a folder"),
+            ("x = files.list(\"odd\")", "it isn't in a folder, or isn't one"),
+            ("files.save(\"/dev/full\", \"a\")", "the disk is full"),
+            ("x = files.read(files.read(\"zero\"))", "its name isn't allowed"),
+            ("x = files.read(\"loop\")", "the system gave error 40"),
+            ("x = files.read(join(split(\"a a a\", \" \"), files.read(\"long\")))", "the system gave error 36"),
+        ] {
+            let (code, _, errors) = with_files(&format!("dock files\nmission {{\n{step}\n}}\n"), &|folder| {
+                std::fs::write(folder.join("odd"), b"").unwrap();
+                std::fs::write(folder.join("zero"), b"a\0b").unwrap();
+                std::fs::write(folder.join("long"), "x".repeat(300)).unwrap();
+                std::fs::create_dir(folder.join("sub")).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink("loop", folder.join("loop")).unwrap();
+            });
+            assert!(code == 1 && errors.contains(want), "{step}: {errors}");
+        }
+    }
+    step_fails("x = files.read(\"a\")", "add this at the top: dock files");
+    fails("dock files\nmission { files.open(\"a\") }", "it has: exists, read, save");
+}
+
+/// Dividing by known numbers takes a shortcut, which must round the same way.
+#[test]
+fn known_divisors() {
+    let mut steps = String::from("values = [0, 1, -1, 6, 7, -7, 99, 1000000007, 9223372036854775807, -9223372036854775807, -9223372036854775807 - 1, 4611686018427387904]\nfor v in values {\n");
+    for d in [2, 3, 5, 6, 7, 10, 11, 25, 64, 125, 641, 1000, 65537, 1000000007, 2147483647, 1073741824] {
+        for d in [d, -d] {
+            // 'e' is only known while running, so this compares the two methods.
+            steps += &format!("orbit {{\ne = {d}\nif v / {d} != v / e or v mod {d} != v mod e {{\nscreen.show(\"wrong: {{v}} {d}\")\n}}\nscreen.write(v / {d} + v mod {d})\n}}\n");
+        }
+    }
+    let (code, out, errors) = command("run", &format!("dock screen\nmission {{\n{steps}}}\n}}\n"));
+    assert!(code == 0 && !out.contains("wrong"), "{errors}");
+}
+
 /// Damaged programs must give an error, never a crash.
 #[test]
 fn broken_code_never_crashes() {

@@ -561,6 +561,12 @@ impl<'p> Machine<'p> {
             Ex::Dock(kind, args, pos) => {
                 let args = self.all(args)?;
                 match kind {
+                    Dock::FilesExists
+                    | Dock::FilesRead
+                    | Dock::FilesSave
+                    | Dock::FilesAppend
+                    | Dock::FilesRemove
+                    | Dock::FilesList => return files(*kind, args, *pos),
                     Dock::ScreenShow | Dock::ScreenWrite => {
                         self.print(&args[0], *kind == Dock::ScreenShow);
                         Value::Nothing
@@ -633,6 +639,53 @@ impl<'p> Machine<'p> {
             }
         }
     }
+}
+
+fn files(kind: Dock, args: Vec<Value>, pos: Pos) -> Res<Value> {
+    let texts: Vec<Rc<str>> = args.into_iter().map(text).collect();
+    let path = &*texts[0];
+    let done = match kind {
+        Dock::FilesExists => Ok(Value::Truth(std::path::Path::new(path).exists())),
+        Dock::FilesRead => std::fs::read(path).and_then(|bytes| match String::from_utf8(bytes) {
+            Ok(s) => Ok(Value::Text(s.into())),
+            Err(_) => Err(io::ErrorKind::InvalidData.into()),
+        }),
+        Dock::FilesSave => std::fs::write(path, &*texts[1]).map(|_| Value::Nothing),
+        Dock::FilesAppend => std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(texts[1].as_bytes()))
+            .map(|_| Value::Nothing),
+        Dock::FilesRemove => std::fs::remove_file(path).map(|_| Value::Nothing),
+        _ => list_folder(path),
+    };
+    done.or_else(|e| {
+        // The compiled version of these reasons is in runtime.peri.
+        let why = match e.kind() {
+            io::ErrorKind::NotFound => "it doesn't exist".into(),
+            io::ErrorKind::PermissionDenied => "permission was denied".into(),
+            io::ErrorKind::IsADirectory => "it is a folder".into(),
+            io::ErrorKind::NotADirectory => "it isn't in a folder, or isn't one".into(),
+            io::ErrorKind::StorageFull => "the disk is full".into(),
+            io::ErrorKind::InvalidData => "it isn't text".into(),
+            io::ErrorKind::InvalidInput if e.raw_os_error().is_none() => "its name isn't allowed".into(),
+            _ => format!("the system gave error {}", e.raw_os_error().unwrap_or(0)),
+        };
+        err(pos, format!("\"{path}\" can't be {}: {why}", kind.deed()))
+    })
+}
+
+/// The names in a folder, in order. Names that aren't proper text are left out.
+fn list_folder(path: &str) -> io::Result<Value> {
+    let mut names = vec![];
+    for entry in std::fs::read_dir(path)? {
+        if let Ok(name) = entry?.file_name().into_string() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(Value::List(Rc::new(names.into_iter().map(|n| Value::Text(n.into())).collect())))
 }
 
 fn compare<T: PartialOrd>(op: BinOp, a: T, b: T) -> bool {

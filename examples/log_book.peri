@@ -1,0 +1,31 @@
+// A log book that remembers entries between runs, in a file called log.txt.
+dock screen, keyboard, files
+
+fn entries(file: text) -> list of text {
+  if not files.exists(file) {
+    return [] of text
+  }
+  lines = [] of text
+  for line in split(files.read(file), "\n") {
+    if line != "" {
+      add line to lines
+    }
+  }
+  return lines
+}
+
+mission {
+  file = "log.txt"
+  old = entries(file)
+  screen.show("The log has {length(old)} entries.")
+  for entry in old {
+    screen.show("- {entry}")
+  }
+
+  entry = keyboard.ask("New entry, or nothing to leave: ")
+  if entry == "" {
+    return
+  }
+  files.append(file, "{entry}\n")
+  screen.show("Saved.")
+}

@@ -1,4 +1,4 @@
-# Perigee language reference, v0.4.0
+# Perigee language reference, v0.5.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -154,6 +154,20 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
 | `clock` | `clock.now()` gives milliseconds since 1970 as `whole` |
+| `files` | see below |
+
+| Files action | What it does |
+|---|---|
+| `files.exists(path)` | gives `truth`: is there a file or folder here? |
+| `files.read(path)` | gives everything in a text file as `text` |
+| `files.save(path, text)` | makes a file, or replaces what is in it |
+| `files.append(path, text)` | adds to the end of a file, making it if needed |
+| `files.remove(path)` | deletes a file for good |
+| `files.list(path)` | gives the names in a folder, sorted, as `list of text` |
+
+Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
+a line should end. If an action fails, the program stops and says why. Only `files.exists`
+never stops the program, so use it first when a file might be missing.
 
 ## Built-in functions
 
@@ -197,7 +211,7 @@ Builds are sealed unless you ask for an open one:
 
 ```
 {
-  "perigee": "0.4.0",
+  "perigee": "0.5.0",
   "file": "file.peri",
   "ok": false,
   "problems": [

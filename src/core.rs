@@ -35,6 +35,24 @@ pub enum Dock {
     ScreenWrite,
     KeyboardAsk,
     ClockNow,
+    FilesExists,
+    FilesRead,
+    FilesSave,
+    FilesAppend,
+    FilesRemove,
+    FilesList,
+}
+
+impl Dock {
+    /// What a file action was trying to do, for messages.
+    pub fn deed(self) -> &'static str {
+        match self {
+            Dock::FilesRead => "read",
+            Dock::FilesRemove => "removed",
+            Dock::FilesList => "listed",
+            _ => "saved",
+        }
+    }
 }
 
 #[derive(Debug)]

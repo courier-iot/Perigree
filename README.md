@@ -12,22 +12,23 @@ mission {
 }
 ```
 
-**What it does now (v0.4.0)**
+**What it does now (v0.5.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux, without using C, an assembler or a linker
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
+- Reads, saves and lists files
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
 
 **What it doesn't do yet**
 
-- Optimize much: compiled programs are far faster than interpreted ones, but slower than
-  optimized C++ or Rust
+- Match optimized C++ or Rust: in our tests, compiled programs take from 1.4 to 5 times as
+  long as optimized C
 - Compile for Windows, or run on Android, ESP32 or the web
-- Read or write files, use the network, or draw graphics
+- Use the network or draw graphics
 
 **The space terms**
 
@@ -101,5 +102,4 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **v0.4.x** faster machine code
 - **Later** Windows, Android, ESP32, then a compiler written in Perigee

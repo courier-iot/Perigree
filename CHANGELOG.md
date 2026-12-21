@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.0
+
+**Added**
+- The `files` dock: `exists`, `read`, `save`, `append`, `remove` and `list`
+- `examples/log_book.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- Compiled programs are faster: busy number variables stay in processor registers, dividing
+  by known numbers uses multiplication, loops jump less, and small texts copy quicker
+
 ## v0.4.0
 
 **Added**
