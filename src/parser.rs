@@ -7,7 +7,11 @@ use crate::lexer::{lex, Part, Tok, Token};
 const MAX_NESTING: u32 = 200;
 
 pub fn parse(source: &str) -> Res<Vec<Item>> {
-    let toks = lex(source, Pos { line: 1, col: 1 })?;
+    parse_tokens(lex(source, Pos { line: 1, col: 1 })?)
+}
+
+/// The tokens must finish with Tok::End.
+pub fn parse_tokens(toks: Vec<Token>) -> Res<Vec<Item>> {
     let mut p = Parser { toks, i: 0, depth: 0 };
     let mut items = vec![];
     loop {

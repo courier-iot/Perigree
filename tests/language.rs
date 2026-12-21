@@ -13,27 +13,58 @@ fn perigee(args: &[&str], input: &str) -> (i32, String, String) {
 
 /// Build a program, run it, and make sure it does exactly what the interpreter does.
 fn same_when_built(path: &str, input: &[u8]) {
+    sealed_acts_the_same(path, input);
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return;
     }
     let out = format!("{path}.{}.bin", NEXT.fetch_add(1, Ordering::SeqCst));
     // Building in a separate process keeps the new file closed before it runs.
-    let (code, _, errors) = perigee(&["build", path, "-o", &out], "");
+    let (code, _, errors) = perigee(&["build", "--open", path, "-o", &out], "");
     assert_eq!(code, 0, "{errors}");
+    gives_source_back(path, &out);
+    let built = run_new(&out, input);
+    std::fs::remove_file(&out).unwrap();
+    let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
+    assert_eq!(built, run, "built and interpreted programs differ:\n{}", std::fs::read_to_string(path).unwrap());
+}
+
+/// Decompiling an open build must give exactly the tidy source.
+fn gives_source_back(path: &str, program: &str) {
+    let copy = temp(&std::fs::read_to_string(path).unwrap());
+    assert_eq!(perigee(&["format", copy.to_str().unwrap()], "").0, 0);
+    let tidy = std::fs::read_to_string(&copy).unwrap();
+    std::fs::remove_file(copy).unwrap();
+    assert_eq!(perigee(&["decompile", program], ""), (0, tidy, String::new()));
+}
+
+/// A sealed build behaves the same, apart from saying less about problems.
+fn sealed_acts_the_same(path: &str, input: &[u8]) {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return;
+    }
+    let out = format!("{path}.{}.sealed", NEXT.fetch_add(1, Ordering::SeqCst));
+    assert_eq!(perigee(&["build", path, "-o", &out], "").0, 0);
+    let sealed = run_new(&out, input);
+    std::fs::remove_file(&out).unwrap();
+    let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
+    assert_eq!((sealed.0, &sealed.1), (run.0, &run.1), "{}", sealed.2);
+    assert_eq!(sealed.2.starts_with("Problem: "), run.2.starts_with("Problem: "));
+    assert!(!sealed.2.contains(path));
+}
+
+/// Run a program that was only just written.
+fn run_new(program: &str, input: &[u8]) -> (i32, String, String) {
     // Another test may be starting a process just now, which holds the file briefly.
-    let built = loop {
-        match Command::new(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    loop {
+        match Command::new(program).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             Err(e) if e.raw_os_error() == Some(26) => std::thread::yield_now(),
             Err(e) => panic!("{e}"),
             Ok(mut c) => {
                 let _ = c.wait();
-                break start(&out, &[], input);
+                return start(program, &[], input);
             }
         }
-    };
-    std::fs::remove_file(&out).unwrap();
-    let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
-    assert_eq!(built, run, "built and interpreted programs differ:\n{}", std::fs::read_to_string(path).unwrap());
+    }
 }
 
 fn start(program: &str, args: &[&str], input: &[u8]) -> (i32, String, String) {
@@ -401,6 +432,104 @@ fn keyboard_when_built() {
         same_when_built(path, input);
     }
     std::fs::remove_file(p).unwrap();
+}
+
+const SECRETS: &str = "// zqnote here
+dock screen
+
+shape Zqshape {
+  zqfield: text
+  zqkids: list of Zqshape
+}
+
+body Zqbody {
+  zqstate = [] of Zqshape
+  emits zqsignal(zqa: Zqshape)
+
+  on zqhandler(zqb: Zqshape, zqn: whole) {  // zqnote there
+    add zqb to zqstate
+    emit zqsignal(zqstate[zqn])
+  }
+}
+
+fn zqdeep(zqm: whole) -> whole {
+  if zqm < 0 {
+    return zqdeep(zqm - 1)
+  }
+  return 10 / zqm
+}
+
+mission {
+  zqx = launch Zqbody
+  link zqx.zqsignal -> zqx.zqother
+  zqy = Zqshape { zqfield = \"plain\", zqkids = [] of Zqshape }
+  zqz = zqy
+  screen.show(\"{zqy == zqz} {zqdeep(5)}\")
+
+  send zqx.zqhandler(zqy, 0)
+  orbit {
+    zqw = launch Zqbody
+    send zqw.zqhandler(zqy, 0)
+  }
+}
+";
+
+fn secrets() -> String {
+    SECRETS.replace("  on zqhandler", "  on zqother(zqb: Zqshape) { }\n\n  on zqhandler")
+}
+
+#[test]
+fn sealed_builds_keep_secrets() {
+    let p = temp(&secrets());
+    let path = p.to_str().unwrap();
+    let out = format!("{path}.bin");
+    let read = || String::from_utf8_lossy(&std::fs::read(&out).unwrap()).to_lowercase();
+    assert_eq!(perigee(&["build", path, "-o", &out], "").0, 0);
+    let sealed = read();
+    assert!(!sealed.contains("zq"), "a name got into a sealed build");
+    assert!(!sealed.contains("note") && !sealed.contains(".peri"));
+    let (code, text, errors) = perigee(&["decompile", &out], "");
+    assert_eq!((code, text.as_str()), (1, ""));
+    assert!(errors.contains("sealed build"));
+    assert_eq!(perigee(&["build", "--open", path, "-o", &out], "").0, 0);
+    assert!(read().contains("zqnote"));
+    gives_source_back(path, &out);
+    std::fs::remove_file(&out).unwrap();
+    same_when_built(path, b"");
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn decompiling_is_careful() {
+    let p = temp(&secrets());
+    let path = p.to_str().unwrap();
+    let out = format!("{path}.bin");
+    let saved = format!("{path}.saved.peri");
+    perigee(&["build", path, "--open", "-o", &out], "");
+    assert_eq!(perigee(&["decompile", &out, "-o", &saved], "").0, 0);
+    assert_eq!(perigee(&["run", &saved], "").1, "true 2\n");
+    // It never writes over a file that exists.
+    let (code, _, errors) = perigee(&["decompile", &out, "-o", path], "");
+    assert!(code == 2 && errors.contains("already exists"));
+    // Changed, cut or unrelated files give an error, never a crash or wrong source.
+    let good = std::fs::read(&out).unwrap();
+    for n in 1..80 {
+        let mut bad = good.clone();
+        let at = bad.len() - 8 - n * 5;
+        bad[at] ^= 1 << (n % 8);
+        std::fs::write(&out, &bad).unwrap();
+        let (code, text, errors) = perigee(&["decompile", &out], "");
+        assert!(code == 1 && text.is_empty() && errors.contains("damaged"), "{code} {errors}");
+    }
+    for bad in [&good[..good.len() - 1], b"PERIGEEo", b"xPERIGEEo", b"", b"hello", &good[good.len() - 24..]] {
+        std::fs::write(&out, bad).unwrap();
+        assert_eq!(perigee(&["decompile", &out], "").0, 1);
+    }
+    for f in [&out, &saved] {
+        std::fs::remove_file(f).unwrap();
+    }
+    std::fs::remove_file(p).unwrap();
+    assert_eq!(perigee(&["run", "--open", "x.peri"], "").0, 2);
 }
 
 /// Damaged programs must give an error, never a crash.

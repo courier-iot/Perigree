@@ -24,15 +24,18 @@ const STACK_BYTES: i64 = 512 << 20;
 const LIST: i32 = 24;
 const BODY: i32 = 56;
 
-pub fn build(program: &Program, file: &str, source: &str) -> Vec<u8> {
+/// `shown` is the file name and source to use in messages about problems.
+/// Without it, nothing from the source goes in except what the program needs.
+pub fn build(program: &Program, shown: Option<(&str, &str)>) -> Vec<u8> {
     let mut g = Gen {
         p: program,
-        file,
-        source,
+        shown,
         a: Asm::default(),
         names: HashMap::new(),
         texts: HashMap::new(),
         types: vec![],
+        visible: vec![],
+        on_screen: vec![],
         extra: String::new(),
         body: None,
         slots: vec![],
@@ -53,9 +56,11 @@ pub fn build(program: &Program, file: &str, source: &str) -> Vec<u8> {
             g.routine(&format!("on {b} {h}"), r, Some(b));
             g.deliverer(b, h, r);
         }
-        g.body_helpers(b);
     }
     g.routine("mission", &program.mission, None);
+    for b in 0..program.bodies.len() {
+        g.body_helpers(b);
+    }
     g.type_helpers();
 
     let text = format!("{RUNTIME}\n{}\nmission {{ }}\n", g.extra);
@@ -88,13 +93,16 @@ enum Stub {
 
 struct Gen<'p> {
     p: &'p Program,
-    file: &'p str,
-    source: &'p str,
+    shown: Option<(&'p str, &'p str)>,
     a: Asm,
     names: HashMap<String, Label>,
     texts: HashMap<String, usize>,
     /// Lists, shapes and bodies that need helper functions.
     types: Vec<Type>,
+    /// Which of those are ever shown. Only they bring their names along.
+    visible: Vec<usize>,
+    /// Signals linked to the screen somewhere: body, signal.
+    on_screen: Vec<(usize, usize)>,
     /// Helper functions, written as Perigee source.
     extra: String,
 
@@ -198,7 +206,13 @@ impl<'p> Gen<'p> {
             Type::Truth => "rt_put_truth".into(),
             Type::Text if inside => "rt_put_quoted".into(),
             Type::Text => "rt_put".into(),
-            _ => format!("t{}_show", self.type_id(t)),
+            _ => {
+                let id = self.type_id(t);
+                if !self.visible.contains(&id) {
+                    self.visible.push(id);
+                }
+                format!("t{id}_show")
+            }
         }
     }
 
@@ -220,13 +234,18 @@ impl<'p> Gen<'p> {
         }
     }
 
-    /// Write free, copy, same and show functions for every type in use.
+    /// Write the helper functions for every type in use.
     fn type_helpers(&mut self) {
-        let mut i = 0;
-        while i < self.types.len() {
+        let (mut i, mut v) = (0, 0);
+        // Writing one helper can call for another.
+        while i < self.types.len() || v < self.visible.len() {
+            if i == self.types.len() {
+                self.show_helper(self.visible[v]);
+                v += 1;
+                continue;
+            }
             let t = self.types[i].clone();
             let (mut free, mut copy, mut same) = (String::new(), String::new(), String::new());
-            let mut show;
             match &t {
                 Type::List(inner) => {
                     let item = "item = raw_load(p + 24 + i * 8)";
@@ -239,15 +258,12 @@ impl<'p> Gen<'p> {
                     copy += "return rt_list_copy(p)\n";
                     let eq = self.same_source(inner, "raw_load(p + 24 + i * 8)", "raw_load(q + 24 + i * 8)");
                     same = format!("if raw_load(p + 8) != raw_load(q + 8) {{\nreturn false\n}}\n{each}\nif not ({eq}) {{\nreturn false\n}}\n}}\nreturn true\n");
-                    let one = self.show_name(inner, true);
-                    show = format!("rt_put_byte(91)\n{each}\nif i > 0 {{\nrt_put(raw_addr(\", \"))\n}}\n{one}(raw_load(p + 24 + i * 8))\n}}\nrt_put_byte(93)\n");
                 }
                 Type::Shape(id) => {
                     let shape = &self.p.shapes[*id];
                     let size = 8 + shape.fields.len() * 8;
-                    show = format!("rt_put(raw_addr(\"{} \\{{ \"))\n", shape.name);
                     copy = format!("q = rt_shape({size})\nraw_copy(q + 8, p + 8, {})\nraw_store(p, raw_load(p) - 1)\n", size - 8);
-                    for (n, (name, ty)) in shape.fields.iter().enumerate() {
+                    for (n, (_, ty)) in shape.fields.iter().enumerate() {
                         let at = 8 + n * 8;
                         if counted(ty) {
                             free += &format!("f{n} = raw_load(p + {at})\n{}", self.drop_source(ty, &format!("f{n}")));
@@ -255,28 +271,46 @@ impl<'p> Gen<'p> {
                         }
                         let eq = self.same_source(ty, &format!("raw_load(p + {at})"), &format!("raw_load(q + {at})"));
                         same += &format!("if not ({eq}) {{\nreturn false\n}}\n");
-                        let one = self.show_name(ty, true);
-                        let comma = if n > 0 { ", " } else { "" };
-                        show += &format!("rt_put(raw_addr(\"{comma}{name} = \"))\n{one}(raw_load(p + {at}))\n");
                     }
                     free += &format!("rt_free(p, {size})\n");
                     copy += "return q\n";
                     same += "return true\n";
-                    show += if shape.fields.is_empty() { "rt_put_byte(125)\n" } else { "rt_put(raw_addr(\" \\}\"))\n" };
                 }
-                Type::Body(id) => {
-                    free += "rt_free(p, raw_load(p + 16))\n";
-                    show = format!("rt_put(raw_addr(\"{} #\"))\nrt_put_whole(raw_load(p + 24))\n", self.p.bodies[*id].name);
-                }
+                Type::Body(_) => free += "rt_free(p, raw_load(p + 16))\n",
                 _ => unreachable!("only counted types have helpers"),
             }
-            self.extra += &format!("fn t{i}_free(p: whole) {{\n{free}}}\nfn t{i}_show(p: whole) {{\n{show}}}\n");
+            self.extra += &format!("fn t{i}_free(p: whole) {{\n{free}}}\n");
             if !matches!(t, Type::Body(_)) {
                 self.extra += &format!("fn t{i}_copy(p: whole) -> whole {{\n{copy}}}\n");
                 self.extra += &format!("fn t{i}_same(p: whole, q: whole) -> truth {{\n{same}}}\n");
             }
             i += 1;
         }
+    }
+
+    fn show_helper(&mut self, id: usize) {
+        let show = match self.types[id].clone() {
+            Type::List(inner) => {
+                let one = self.show_name(&inner, true);
+                format!("rt_put_byte(91)\nfor i in 0 to raw_load(p + 8) - 1 {{\nif i > 0 {{\nrt_put(raw_addr(\", \"))\n}}\n{one}(raw_load(p + 24 + i * 8))\n}}\nrt_put_byte(93)\n")
+            }
+            Type::Shape(s) => {
+                let shape = &self.p.shapes[s];
+                let mut show = format!("rt_put(raw_addr(\"{} \\{{ \"))\n", shape.name);
+                for (n, (name, ty)) in shape.fields.iter().enumerate() {
+                    let one = self.show_name(ty, true);
+                    let comma = if n > 0 { ", " } else { "" };
+                    show += &format!("rt_put(raw_addr(\"{comma}{name} = \"))\n{one}(raw_load(p + {}))\n", 8 + n * 8);
+                }
+                show + if shape.fields.is_empty() { "rt_put_byte(125)\n" } else { "rt_put(raw_addr(\" \\}\"))\n" }
+            }
+            Type::Body(b) => {
+                let name = &self.p.bodies[b].name;
+                format!("rt_put(raw_addr(\"{name} #\"))\nrt_put_whole(raw_load(p + 24))\n")
+            }
+            _ => unreachable!("only counted types have helpers"),
+        };
+        self.extra += &format!("fn t{id}_show(p: whole) {{\n{show}}}\n");
     }
 
     fn links_at(&self, body: usize, signal: usize) -> i32 {
@@ -306,7 +340,7 @@ impl<'p> Gen<'p> {
                 drop += &self.drop_source(t, &format!("v{n}"));
             }
             let screen = match &sig.params[..] {
-                [t] => {
+                [t] if self.on_screen.contains(&(b, s)) => {
                     let show = self.show_name(t, false);
                     format!("if code <= 2 {{\nmark = raw_load(raw_global(3))\n{show}(v0)\nif code == 1 {{\nrt_print_line(mark)\n}} else {{\nrt_print(mark)\n}}\n}} else ")
                 }
@@ -486,14 +520,26 @@ set i = i + 2
         let shown = if self.in_runtime {
             "Problem: Perigee's own support code failed. This is a bug in Perigee.\n".into()
         } else {
-            r.unwrap_err().render(self.file, self.source)
+            let e = r.unwrap_err();
+            let hint = e.hint.map(|h| format!("\nTry: {h}\n")).unwrap_or_default();
+            format!("Problem: {}{}{hint}", e.message, self.place(e.pos))
         };
         let at = self.text(&shown);
         self.stub(Stub::Text(at))
     }
 
+    /// Where a problem is: with the source line, or only its number in a sealed build.
+    fn place(&self, pos: Pos) -> String {
+        match self.shown {
+            Some((file, source)) => location(pos, file, source),
+            None if pos.line == 0 => "\n".into(),
+            None => format!("\n  at line {}, column {}\n", pos.line, pos.col),
+        }
+    }
+
     fn bad_index(&mut self, pos: Pos) -> Label {
-        let at = self.text(&location(pos, self.file, self.source));
+        let place = self.place(pos);
+        let at = self.text(&place);
         self.stub(Stub::Index(at))
     }
 
@@ -502,9 +548,10 @@ set i = i + 2
     }
 
     fn too_deep(&mut self, name: &str, pos: Pos) -> Label {
+        let who = if self.shown.is_some() { format!("'{name}'") } else { "a function".into() };
         self.problem(err_hint(
             pos,
-            format!("'{name}' keeps calling itself and never finishes"),
+            format!("{who} keeps calling itself and never finishes"),
             "check that it has a case that returns without calling itself again",
         ))
     }
@@ -1118,7 +1165,7 @@ set i = i + 2
                 let owned = self.look(&args[0], rt);
                 self.a.push(RAX);
                 self.call(read, 0);
-                let rest = format!("\" {what}{}\nTry: {hint}\n", location(pos, self.file, self.source));
+                let rest = format!("\" {what}{}\nTry: {hint}\n", self.place(pos));
                 let at = self.text(&rest);
                 let bad = self.stub(Stub::Read(at));
                 self.a.put(&[0x85, 0xC0]);
@@ -1260,9 +1307,10 @@ set i = i + 2
         let Type::Body(id) = self.type_of(e) else { unreachable!("checked: body") };
         self.ex(e, None);
         self.a.push(RAX);
+        let what = if self.shown.is_some() { &self.p.bodies[id].name } else { "body" };
         let gone = self.problem(err_hint(
             pos,
-            format!("this {} is gone, because the orbit it was launched in has ended", self.p.bodies[id].name),
+            format!("this {what} is gone, because the orbit it was launched in has ended"),
             "launch it outside the orbit if it needs to last longer",
         ));
         self.a.mem(&[0x83], 7, RAX, 8); // cmp alive, 0
@@ -1529,6 +1577,7 @@ set i = i + 2
                         Ok(self.name(&format!("deliver {kind} {h}")))
                     }
                     Target::Screen(d) => {
+                        self.on_screen.push((id, *signal));
                         self.a.set(RAX, 0);
                         self.a.push(RAX);
                         Err(if *d == Dock::ScreenShow { 1 } else { 2 })

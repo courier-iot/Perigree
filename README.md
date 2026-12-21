@@ -12,11 +12,12 @@ mission {
 }
 ```
 
-**What it does now (v0.3.0)**
+**What it does now (v0.4.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux, without using C, an assembler or a linker
 - Runs programs directly with an interpreter on Linux and Windows
+- Gets the source back from a finished program, if it was built to allow that
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
@@ -47,6 +48,8 @@ mission {
 ```
 perigee run examples/probe.peri      run a program
 perigee build <file>                 make a Linux program that runs by itself
+perigee build --open <file>          the same, with the source packed inside
+perigee decompile <program>          get the source back from an open build
 perigee check <file>                 look for mistakes without running
 perigee format <file>                tidy a file in place
 perigee core <file>                  show the program's Core
@@ -81,13 +84,22 @@ formatting, signals and orbits. It is written in Perigee and compiled by our own
 
 On 64-bit Linux, the tests run programs both ways and require identical results.
 
-Compiled programs contain the text of any source line that could fail while running, so
-error messages can show it. Sealed builds, planned for v0.4.0, will leave it out.
+### Open and sealed builds
+
+`pack.rs` adds the source to an open build, comments included, in a compact form with a
+checksum. `perigee decompile` unpacks it. Anyone who has the program can do that too.
+
+Builds are sealed by default. A sealed build contains no source, comments, file name, or
+names of variables, functions and signals. It does still contain:
+
+- the text values in your program, so never put a password in one
+- the names of shapes and bodies that the program shows on screen
+- the machine code, which a determined expert can study
+
 
 `format.rs` prints the parsed program back out in the one standard style.
 
 ## Plan
 
-- **v0.3.x** faster machine code
-- **v0.4.0** the decompiler, with open and sealed builds
+- **v0.4.x** faster machine code
 - **Later** Windows, Android, ESP32, then a compiler written in Perigee

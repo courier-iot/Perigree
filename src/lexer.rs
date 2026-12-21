@@ -34,7 +34,7 @@ pub const WORDS: &[&str] = &[
     "false", "and", "or", "not", "mod", "list", "of", "self", "orbit",
 ];
 
-const SYMS: &[&str] = &[
+pub const SYMS: &[&str] = &[
     "->", "==", "!=", "<=", ">=", "=", "<", ">", "+", "-", "*", "/", "(", ")", "[", "]", "{", "}",
     ",", ":", ".",
 ];

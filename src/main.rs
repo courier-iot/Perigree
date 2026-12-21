@@ -7,6 +7,7 @@ mod error;
 mod format;
 mod lexer;
 mod native;
+mod pack;
 mod parser;
 mod run;
 mod x64;
@@ -20,7 +21,10 @@ Usage: perigee <command> <file.peri>
 
   run <file>              run a program
   build <file>            make a program for 64-bit Linux that runs by itself
-  build <file> -o <name>  the same, choosing the program's name
+                          add -o <name> to choose the program's name
+                          add --open to pack the source inside
+  decompile <program>     show the source packed in an open build
+                          add -o <name> to save it as a new file
   check <file>            look for mistakes without running
   format <file>           tidy a file in place
   format --check <file>   say whether a file is tidy, without changing it
@@ -45,9 +49,21 @@ fn main() -> ExitCode {
         .unwrap_or(ExitCode::from(3))
 }
 
+/// The options that go with a command.
+struct How<'a> {
+    json: bool,
+    open: bool,
+    out: Option<&'a str>,
+}
+
 fn command(args: &[String]) -> ExitCode {
-    let json = args.iter().any(|a| a == "--json");
-    let args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| *a != "--json").collect();
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let mut how = How { json: has("--json"), open: has("--open"), out: None };
+    let args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
+    if how.open && args.first() != Some(&"build") {
+        eprintln!("Problem: --open only works with build");
+        return ExitCode::from(2);
+    }
     match args[..] {
         ["version" | "--version"] => {
             println!("perigee v{}", env!("CARGO_PKG_VERSION"));
@@ -61,9 +77,14 @@ fn command(args: &[String]) -> ExitCode {
             println!("Perigee v{}\n\n{HELP}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["build", file, "-o", out] => with_file("build", file, json, Some(out)),
-        ["format", "--check", file] => with_file("format-check", file, json, None),
-        [cmd @ ("run" | "build" | "check" | "format" | "core"), file] => with_file(cmd, file, json, None),
+        ["build", file, "-o", out] | ["build", "-o", out, file] => {
+            how.out = Some(out);
+            with_file("build", file, &how)
+        }
+        ["decompile", program] => decompile(program, None),
+        ["decompile", program, "-o", out] | ["decompile", "-o", out, program] => decompile(program, Some(out)),
+        ["format", "--check", file] => with_file("format-check", file, &how),
+        [cmd @ ("run" | "build" | "check" | "format" | "core"), file] => with_file(cmd, file, &how),
         _ => {
             eprintln!("I don't understand that command.\n\n{HELP}");
             ExitCode::from(2)
@@ -71,7 +92,7 @@ fn command(args: &[String]) -> ExitCode {
     }
 }
 
-fn with_file(cmd: &str, file: &str, json: bool, out: Option<&str>) -> ExitCode {
+fn with_file(cmd: &str, file: &str, how: &How) -> ExitCode {
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
@@ -79,12 +100,12 @@ fn with_file(cmd: &str, file: &str, json: bool, out: Option<&str>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match work(cmd, file, &source, json, out) {
+    match work(cmd, file, &source, how) {
         Ok(code) => code,
         Err(problems) => {
-            if json && cmd == "check" {
+            if how.json && cmd == "check" {
                 print!("{}", error::to_json(file, &source, &problems));
-            } else if json {
+            } else if how.json {
                 eprint!("{}", error::to_json(file, &source, &problems));
             } else {
                 show(file, &source, &problems);
@@ -105,7 +126,7 @@ fn show(file: &str, source: &str, problems: &[Error]) {
     }
 }
 
-fn work(cmd: &str, file: &str, source: &str, json: bool, out: Option<&str>) -> Result<ExitCode, Vec<Error>> {
+fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<Error>> {
     let items = parser::parse(source).map_err(|e| vec![*e.or_kind("syntax")])?;
     if cmd.starts_with("format") {
         let tidy = format::format(&items);
@@ -124,27 +145,30 @@ fn work(cmd: &str, file: &str, source: &str, json: bool, out: Option<&str>) -> R
     }
     let program = check::check(&items)?;
     match cmd {
-        "check" if json => print!("{}", error::to_json(file, source, &[])),
+        "check" if how.json => print!("{}", error::to_json(file, source, &[])),
         "check" => println!("{file} looks good"),
-        "build" => return Ok(build(&program, file, source, out)),
+        "build" => return Ok(build(&program, &items, file, source, how)),
         "core" => print!("{}", program.listing()),
         _ => run::run(&program).map_err(|e| vec![*e.or_kind("running")])?,
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn build(program: &core::Program, file: &str, source: &str, out: Option<&str>) -> ExitCode {
-    let out = out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
+fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str, how: &How) -> ExitCode {
+    let out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
     if out == Path::new(file) {
         eprintln!("Problem: the program would replace {file}; choose a name with -o");
         return ExitCode::from(2);
     }
-    let bytes = native::build(program, file, source);
+    let mut bytes = native::build(program, how.open.then_some((file, source)));
+    let tidy = how.open.then(|| format::format(items));
+    pack::finish(&mut bytes, tidy.as_deref());
     if let Err(e) = save_program(&out, &bytes) {
         eprintln!("Problem: I can't write {}: {e}", out.display());
         return ExitCode::from(2);
     }
-    println!("built {} ({} KB) for 64-bit Linux", out.display(), bytes.len().div_ceil(1024));
+    let kind = if how.open { "open, with its source inside" } else { "sealed" };
+    println!("built {} ({} KB) for 64-bit Linux; {kind}", out.display(), bytes.len().div_ceil(1024));
     ExitCode::SUCCESS
 }
 
@@ -156,4 +180,46 @@ fn save_program(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
+}
+
+fn decompile(program: &str, out: Option<&str>) -> ExitCode {
+    let bytes = match std::fs::read(program) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("Problem: I can't read {program}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let why = match pack::find(&bytes) {
+        pack::Found::Source(source) => return save_source(&source, program, out),
+        pack::Found::Sealed => "is a sealed build, so its source isn't inside",
+        pack::Found::Damaged => "has source inside, but it is damaged or was changed",
+        pack::Found::Nothing => "isn't a program built by Perigee v0.4.0 or later",
+    };
+    eprintln!("Problem: {program} {why}");
+    ExitCode::FAILURE
+}
+
+fn save_source(source: &str, program: &str, out: Option<&str>) -> ExitCode {
+    use std::io::Write;
+    let Some(out) = out else {
+        let _ = std::io::stdout().write_all(source.as_bytes());
+        return ExitCode::SUCCESS;
+    };
+    // Never replace a file: it could be the original source.
+    let saved = std::fs::File::create_new(out).and_then(|mut f| f.write_all(source.as_bytes()));
+    match saved {
+        Ok(()) => {
+            println!("saved the source of {program} as {out}");
+            ExitCode::SUCCESS
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            eprintln!("Problem: {out} already exists; choose another name");
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("Problem: I can't write {out}: {e}");
+            ExitCode::from(2)
+        }
+    }
 }

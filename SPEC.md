@@ -1,4 +1,4 @@
-# Perigee language reference, v0.3.0
+# Perigee language reference, v0.4.0
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -183,11 +183,21 @@ this reference.
 add `-o name`. It behaves the same as `perigee run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
 
+Builds are sealed unless you ask for an open one:
+
+| Build | Command | Source inside | Problem messages show |
+|---|---|---|---|
+| sealed | `perigee build file.peri` | no | line and column numbers |
+| open | `perigee build --open file.peri` | all of it, comments included | the file name and source line |
+
+`perigee decompile program` prints the source of an open build in the standard style. Add
+`-o name.peri` to save it instead; it never replaces an existing file.
+
 `perigee check --json file.peri` prints problems as data:
 
 ```
 {
-  "perigee": "0.3.0",
+  "perigee": "0.4.0",
   "file": "file.peri",
   "ok": false,
   "problems": [

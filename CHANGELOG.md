@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0
+
+**Added**
+- `perigee build --open`: packs the source into the program, comments included
+- `perigee decompile`: gets the source back from an open build
+- Tests that sealed builds contain no source, comments or private names
+
+**Removed**
+- Source lines and file names from normal builds, which are now sealed
+
+**Changed**
+- Problems in a sealed build show the line and column number instead of the source line
+
 ## v0.3.0
 
 **Added**
