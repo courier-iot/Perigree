@@ -72,6 +72,8 @@ fn settle<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
             Err(e) => {
                 let busy = if cfg!(windows) { [5, 32] } else { [26, 26] };
                 let waited = start.elapsed().as_secs() > 20;
+                let missing = e.kind() == std::io::ErrorKind::NotFound && !runner().is_empty();
+                assert!(!missing, "PERIGEE_RUNNER is '{}', but there is no such program", runner()[0]);
                 assert!(e.raw_os_error().is_some_and(|c| busy.contains(&c)) && !waited, "{e}");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -707,6 +709,49 @@ fn file_problems() {
     }
     step_fails("x = files.read(\"a\")", "add this at the top: dock files");
     fails("dock files\nmission { files.open(\"a\") }", "it has: exists, read, save");
+}
+
+/// Android's own tools check apps on GitHub too; see build.yml.
+#[test]
+fn android_apps() {
+    let p = temp(&secrets());
+    let path = p.to_str().unwrap();
+    let key = format!("{path}.key");
+    let out = format!("{path}.apk");
+    let build = |more: &[&str]| {
+        let mut args = vec!["build", "--for", "android", path, "-o", &out, "--key", &key];
+        args.extend(more);
+        perigee(&args, "")
+    };
+    let (code, text, errors) = build(&["--name", "Test é", "--id", "com.example.test_1", "--version", "1.2.3"]);
+    assert_eq!(code, 0, "{errors}");
+    assert!(text.contains("made a signing key") && text.contains("com.example.test_1, version 1.2.3"));
+    let first = std::fs::read(&out).unwrap();
+    // The library must start on a page of its own.
+    assert!(first.starts_with(b"PK\x03\x04") && first[16384..].starts_with(b"\x7fELF"));
+    assert!(!String::from_utf8_lossy(&first).contains("zq"), "a name got into a sealed app");
+    assert!(perigee(&["decompile", &out], "").2.contains("sealed build"));
+    // The same key gives the same app, down to the last byte.
+    let (_, text, _) = build(&["--name", "Test é", "--id", "com.example.test_1", "--version", "1.2.3"]);
+    assert!(!text.contains("made a signing key"));
+    assert!(first == std::fs::read(&out).unwrap());
+    assert_eq!(build(&["--open"]).0, 0);
+    gives_source_back(path, &out);
+    for (more, want) in [
+        (&["--id", "game"][..], "can't be an app's id"),
+        (&["--id", "com.1.x"], "can't be an app's id"),
+        (&["--version", "1.2"], "three numbers"),
+        (&["--version", "0.0.0"], "three numbers"),
+        (&["--name"], "--name needs something after it"),
+    ] {
+        let (code, _, errors) = build(more);
+        assert!(code == 2 && errors.contains(want), "{more:?} {errors}");
+    }
+    std::fs::write(&key, "perigee android key 1\n12").unwrap();
+    assert!(build(&[]).2.contains("isn't a Perigee signing key"));
+    for f in [path, &key, &out] {
+        std::fs::remove_file(f).unwrap();
+    }
 }
 
 /// A function so long that ordinary ARM jumps can't cross it.

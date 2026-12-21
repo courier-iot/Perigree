@@ -1,5 +1,6 @@
 //! The perigee command.
 
+mod apk;
 mod asm;
 mod ast;
 mod check;
@@ -23,9 +24,14 @@ Usage: perigee <command> <file.peri>
 
   run <file>              run a program
   build <file>            make a program that runs by itself on this kind of computer
-                          add --for and linux, linux-arm or windows to choose which kind
+                          add --for and linux, linux-arm, windows or android to choose
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
+                          for android, these are also possible:
+                          --name <text>     the app's name on the phone
+                          --id <id>         its lasting name, like com.example.game
+                          --version <1.2.3> its version
+                          --key <file>      the key to sign it with
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -58,19 +64,22 @@ struct How<'a> {
     open: bool,
     system: System,
     out: Option<&'a str>,
+    /// For apps: name, id, version and key file.
+    app: [Option<&'a str>; 4],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here() };
+    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 4] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
             Some(&"linux") => System::Linux,
             Some(&"linux-arm") => System::LinuxArm,
             Some(&"windows") => System::Windows,
+            Some(&"android") => System::Android,
             _ => {
-                eprintln!("Problem: --for needs linux, linux-arm or windows after it");
+                eprintln!("Problem: --for needs linux, linux-arm, windows or android after it");
                 return ExitCode::from(2);
             }
         };
@@ -79,6 +88,16 @@ fn command(args: &[String]) -> ExitCode {
             eprintln!("Problem: --for only works with build");
             return ExitCode::from(2);
         }
+    }
+    for (n, flag) in ["--name", "--id", "--version", "--key"].into_iter().enumerate() {
+        // 'perigee --version' alone still shows Perigee's own version.
+        let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
+        if how.system != System::Android || at + 1 == args.len() {
+            eprintln!("Problem: {flag} needs something after it, and only works with build --for android");
+            return ExitCode::from(2);
+        }
+        how.app[n] = Some(args[at + 1]);
+        args.drain(at..at + 2);
     }
     if how.open && args.first() != Some(&"build") {
         eprintln!("Problem: --open only works with build");
@@ -175,11 +194,15 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
 }
 
 fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str, how: &How) -> ExitCode {
+    let ending = match how.system {
+        System::Windows => "exe",
+        System::Android => "apk",
+        _ => "",
+    };
     let mut out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
-    let windows = how.system == System::Windows;
-    if windows && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+    if !ending.is_empty() && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case(ending)) {
         // Add to the name, so that game.v2 becomes game.v2.exe.
-        out.as_mut_os_string().push(".exe");
+        out.as_mut_os_string().push(format!(".{ending}"));
     }
     if out == Path::new(file) {
         eprintln!("Problem: the program would replace {file}; choose a name with -o");
@@ -188,6 +211,15 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     let mut bytes = native::build(program, how.system, how.open.then_some((file, source)));
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
+    if how.system == System::Android {
+        bytes = match make_app(file, &bytes, how) {
+            Ok(apk) => apk,
+            Err(e) => {
+                eprintln!("Problem: {e}");
+                return ExitCode::from(2);
+            }
+        };
+    }
     if let Err(e) = save_program(&out, &bytes) {
         eprintln!("Problem: I can't write {}: {e}", out.display());
         return ExitCode::from(2);
@@ -195,6 +227,50 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     let kind = if how.open { "open, with its source inside" } else { "sealed" };
     println!("built {} ({} KB) for {}; {kind}", out.display(), bytes.len().div_ceil(1024), how.system.describe());
     ExitCode::SUCCESS
+}
+
+/// Wrap a compiled program as an Android app.
+fn make_app(file: &str, library: &[u8], how: &How) -> Result<Vec<u8>, String> {
+    let stem = Path::new(file).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let [name, id, version, key] = how.app;
+    let id = id.map_or_else(|| default_id(&stem), String::from);
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_alphabetic())
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if !id.contains('.') || !id.split('.').all(part) || id.len() > 200 {
+        return Err(format!(
+            "'{id}' can't be an app's id; use letters, digits and _ in parts joined by dots, like com.example.game"
+        ));
+    }
+    let numbers: Vec<u32> = version.unwrap_or("1.0.0").split('.').filter_map(|n| n.parse().ok()).collect();
+    let version = match numbers[..] {
+        [a, b, c] if a <= 2000 && b < 1000 && c < 1000 && a + b + c > 0 => (a, b, c),
+        _ => return Err("a version is three numbers with dots, like 1.2.3, each below 1000".into()),
+    };
+    let key_path = match key {
+        Some(k) => PathBuf::from(k),
+        None => {
+            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .ok_or("I don't know where your home folder is; choose a key file with --key")?;
+            Path::new(&home).join(".perigee").join("android.key")
+        }
+    };
+    let key = apk::Key::at(&key_path)?;
+    if key.new {
+        println!("made a signing key: {}", key_path.display());
+        println!("  Keep a copy, and keep it private. Phones only accept an update to an app");
+        println!("  if it is signed with the same key as before.");
+    }
+    println!("app {id}, version {}.{}.{}", version.0, version.1, version.2);
+    Ok(apk::make(&apk::App { name: name.unwrap_or(&stem), id: &id, version }, library, &key))
+}
+
+/// An id made from the file's name, for when none is given.
+fn default_id(stem: &str) -> String {
+    let plain: String =
+        stem.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    format!("app.perigee.p_{plain}")
 }
 
 fn save_program(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -215,7 +291,8 @@ fn decompile(program: &str, out: Option<&str>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let why = match pack::find(&bytes) {
+    // In an app, the program is one of the files inside.
+    let why = match pack::find(apk::library_in(&bytes).unwrap_or(&bytes)) {
         pack::Found::Source(source) => return save_source(&source, program, out),
         pack::Found::Sealed => "is a sealed build, so its source isn't inside",
         pack::Found::Damaged => "has source inside, but it is damaged or was changed",

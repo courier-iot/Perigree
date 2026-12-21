@@ -12,11 +12,12 @@ mission {
 }
 ```
 
-**What it does now (v0.7.0)**
+**What it does now (v0.8.1)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
   Windows, without using C, an assembler or a linker
+- Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
 - Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
@@ -29,7 +30,8 @@ mission {
 
 - Match optimized C++ or Rust: in our tests, compiled programs take from 1.4 to 5 times as
   long as optimized C
-- Run on Android, ESP32 or the web
+- Run on ESP32 or the web
+- Give apps an icon, buttons or pictures; they show text and take typed answers
 - Use the network or draw graphics
 
 **The space terms**
@@ -52,6 +54,7 @@ mission {
 perigee run examples/probe.peri      run a program
 perigee build <file>                 make a program that runs by itself
 perigee build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
+perigee build --for android <file>   make an app to install on a phone
 perigee build --open <file>          the same, with the source packed inside
 perigee decompile <program>          get the source back from an open build
 perigee check <file>                 look for mistakes without running
@@ -81,8 +84,8 @@ source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and t
 
 - `run.rs` runs the Core directly, or
 - `native.rs` turns it into machine code. `asm.rs` writes each instruction for Intel and
-  AMD (x86-64) or ARM chips, and `program.rs` writes the program file: ELF for Linux, PE
-  for Windows
+  AMD (x86-64) or ARM chips, and `program.rs` writes the program file: ELF for Linux and
+  Android, PE for Windows. For Android, `apk.rs` then makes and signs the app
 
 `runtime.peri` is the support code inside every compiled program: memory, text, number
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
@@ -95,11 +98,13 @@ To test programs for another system, name it in `PERIGEE_FOR` and set `PERIGEE_R
 something that can run them:
 
 ```
-PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64-static cargo test
+PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64 cargo test
 PERIGEE_FOR=windows PERIGEE_RUNNER=wine cargo test
 ```
 
-GitHub Actions runs the ARM tests this way. Releases hold Perigee itself for x86-64 Linux and
+GitHub Actions runs the ARM tests this way, and checks an app with Android's own signing tool.
+To see an app run on a PC, in a pretend Android that takes pictures, use `tests/phone/run.sh`.
+ Releases hold Perigee itself for x86-64 Linux and
 Windows; to use Perigee on an ARM computer, build it there with the steps above.
 
 Windows may warn about programs you build, because they are new and not signed.
@@ -121,5 +126,11 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Next** Android: an app package and a screen dock for phones
+- **v0.9.0** a dock for drawing and touch, plus app icons
 - **Later** ESP32, then a compiler written in Perigee
+
+## Made with
+
+Signing Android apps uses the open-source Rust libraries `p256`, `sha2` and `getrandom`. The
+letters in apps come from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under
+the license in `font/OFL.txt`, which is also included in every app.

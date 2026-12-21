@@ -1,0 +1,21 @@
+// The screen and keyboard of an ordinary Linux program: its terminal.
+// android.peri has the same functions for apps.
+
+fn os_exit(code: whole) {
+  raw_syscall(sys_exit(), code, 0, 0, 0, 0, 0)
+}
+
+// Is the screen a terminal, where output should show at once?
+fn os_live() -> truth {
+  return raw_syscall(sys_ioctl(), 1, 21505, raw_global(256), 0, 0, 0) == 0
+}
+
+// Send some bytes to output 1 (the screen) or 2 (problems). Gives how many went.
+fn os_say(output: whole, p: whole, count: whole) -> whole {
+  return os_put(output, p, count)
+}
+
+// Keyboard input, up to 'size' bytes. 0 or less means it ended.
+fn os_hear(p: whole, size: whole) -> whole {
+  return os_get(0, p, size)
+}

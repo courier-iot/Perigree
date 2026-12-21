@@ -1,0 +1,862 @@
+// The screen and keyboard of an Android app, drawn dot by dot.
+//
+// Two threads share the work. Your program runs on its own, and talks to this
+// part through two pipes, just as it would to a terminal: one carries what it
+// shows, the other what gets typed. Android's main thread runs the functions
+// whose names start with 'ui_'. Those never touch the program's memory.
+//
+// Bytes that can't appear in text carry messages: 255 the program wants
+// something typed, 254 the program is done, 253 what follows is a problem.
+//
+// Numbers kept by ui_get and ui_set:
+//   0 window, 1 and 2 character width and height, 3 character pictures,
+//   5 text, 6 its length, 7 where each row starts, 8 rows, 9 columns,
+//   10 rows scrolled up, 11 keyboard is showing, 12 bytes typed so far,
+//   13 keyboard page, 14 key being pressed or -1, 15 where a problem starts,
+//   16 where the closing note starts, 17 to 20 left, top, right and bottom of
+//   the space we may use, 21 dots, 22 dots from one line to the next,
+//   23 and 24 width and height, 25 where a drag began, 26 scroll at that time,
+//   27 dragging, 28 looper, 29 and 30 output pipe, 31 and 32 input pipe,
+//   33 room for reading, 34 to 49 colors, 50 touch queue, 52 on: short-lived,
+//   60 screen density, 61 the program has reported a problem
+
+// ---- the program's side ----
+
+fn os_live() -> truth {
+  return true
+}
+
+fn os_tell(message: whole) {
+  raw_set_byte(raw_global(14), message)
+  os_put(ui_get(30), raw_global(14), 1)
+}
+
+fn os_say(output: whole, p: whole, count: whole) -> whole {
+  if output == 2 and ui_get(61) == 0 {
+    ui_set(61, 1)
+    os_tell(253)
+  }
+  return os_put(ui_get(30), p, count)
+}
+
+fn os_hear(p: whole, size: whole) -> whole {
+  os_tell(255)
+  return os_get(ui_get(31), p, size)
+}
+
+// The app stays open so its last words can be read. Nothing is ever typed
+// again, so this waits until Android closes the app.
+fn os_exit(code: whole) {
+  os_tell(254)
+  while true {
+    os_get(ui_get(31), raw_global(14), 1)
+  }
+}
+
+// ---- helpers ----
+
+fn ui_get(n: whole) -> whole {
+  return raw_load(raw_global(16640) + n * 8)
+}
+
+fn ui_set(n: whole, value: whole) {
+  raw_store(raw_global(16640) + n * 8, value)
+}
+
+// Numbers from Android are often only 4 bytes long.
+fn ui_low(n: whole) -> whole {
+  return raw_and(n, 4294967295)
+}
+
+fn ui_color(red: whole, green: whole, blue: whole) -> whole {
+  return 4278190080 + blue * 65536 + green * 256 + red
+}
+
+fn ui_background() -> whole {
+  return ui_color(10, 14, 28)
+}
+
+// ---- starting ----
+
+fn ui_create(activity: whole) {
+  calls = raw_load(activity)
+  raw_store(calls + 40, entry_ui_destroy())
+  raw_store(calls + 56, entry_ui_window())
+  raw_store(calls + 64, entry_ui_redraw())
+  raw_store(calls + 72, entry_ui_redraw())
+  raw_store(calls + 80, entry_ui_no_window())
+  raw_store(calls + 88, entry_ui_queue())
+  raw_store(calls + 96, entry_ui_no_queue())
+  raw_store(calls + 104, entry_ui_space())
+  if ui_get(5) != 0 {
+    return
+  }
+
+  // Files the program saves go in the app's own folder.
+  raw_syscall(sys_chdir(), raw_load(activity + 32), 0, 0, 0, 0, 0)
+
+  settings = ndk_AConfiguration_new()
+  ndk_AConfiguration_fromAssetManager(settings, raw_load(activity + 64))
+  density = ui_low(ndk_AConfiguration_getDensity(settings))
+  ndk_AConfiguration_delete(settings)
+  if density < 100 or density > 1000 {
+    set density = 420
+  }
+  ui_set(60, density)
+  ui_set(1, density * 24 / 420)
+  ui_set(2, ui_get(1) * 13 / 6)
+  ui_make_pictures()
+
+  ui_set(5, os_map(1048576))
+  ui_set(7, os_map(8454144))
+  ui_set(33, os_map(65536))
+  ui_set(8, 1)
+  ui_set(9, 40)
+  ui_set(14, -1)
+  ui_set(15, -1)
+  ui_set(16, -1)
+
+  for i in 0 to 1 {
+    raw_syscall(sys_pipe(), raw_global(16692), 524288, 0, 0, 0, 0)
+    ui_set(29 + i * 2, raw_four(raw_global(16692)))
+    ui_set(30 + i * 2, raw_four(raw_global(16692) + 4))
+  }
+  ui_set(28, ndk_ALooper_forThread())
+  ndk_ALooper_addFd(ui_get(28), ui_get(29), -2, 1, entry_ui_output(), 0)
+  ndk_pthread_create(raw_global(16692), 0, entry_program(), 0)
+}
+
+// Unpack the font and fit every character to this screen.
+fn ui_make_pictures() {
+  font = raw_font()
+  count = raw_four(font)
+  wide = ui_get(1)
+  high = ui_get(2)
+  pictures = os_map(count * wide * high)
+  ui_set(3, pictures)
+  plain = os_map(4096)
+  p = font + 4 + count * 4
+  q = pictures
+  for n in 1 to count {
+    at = 0
+    while at < 1248 {
+      run = raw_byte(p)
+      set p = p + 1
+      for i in 0 to raw_and(run, 15) {
+        raw_set_byte(plain + at + i, raw_shr(run, 4))
+      }
+      set at = at + raw_and(run, 15) + 1
+    }
+    for y in 0 to high - 1 {
+      for x in 0 to wide - 1 {
+        raw_set_byte(q, ui_sample(plain, x, y, wide, high))
+        set q = q + 1
+      }
+    }
+  }
+  os_unmap(plain, 4096)
+}
+
+// How solid one dot is, blending the four nearest in the original picture.
+fn ui_sample(plain: whole, x: whole, y: whole, wide: whole, high: whole) -> whole {
+  if wide == 24 {
+    return raw_byte(plain + y * 24 + x)
+  }
+  across = max(0, (x * 2 + 1) * 24 * 128 / wide - 128)
+  down = max(0, (y * 2 + 1) * 52 * 128 / high - 128)
+  left = across / 256
+  top = down / 256
+  right = min(left + 1, 23)
+  bottom = min(top + 1, 51)
+  a = across mod 256
+  b = down mod 256
+  upper = raw_byte(plain + top * 24 + left) * (256 - a) + raw_byte(plain + top * 24 + right) * a
+  lower = raw_byte(plain + bottom * 24 + left) * (256 - a) + raw_byte(plain + bottom * 24 + right) * a
+  return (upper * (256 - b) + lower * b + 32768) / 65536
+}
+
+// ---- what Android tells us ----
+
+fn ui_destroy(activity: whole) {
+  raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
+}
+
+fn ui_window(activity: whole, window: whole) {
+  ui_set(0, window)
+  ndk_ANativeWindow_setBuffersGeometry(window, 0, 0, 1)
+  ui_paint()
+}
+
+fn ui_redraw(activity: whole, window: whole) {
+  ui_paint()
+}
+
+fn ui_no_window(activity: whole, window: whole) {
+  ui_set(0, 0)
+}
+
+fn ui_queue(activity: whole, queue: whole) {
+  ui_set(50, queue)
+  ndk_AInputQueue_attachLooper(queue, ui_get(28), -2, entry_ui_input(), 0)
+}
+
+fn ui_no_queue(activity: whole, queue: whole) {
+  ndk_AInputQueue_detachLooper(queue)
+  ui_set(50, 0)
+}
+
+// The part of the screen that isn't behind the clock or the system's buttons.
+fn ui_space(activity: whole, space: whole) {
+  for i in 0 to 3 {
+    ui_set(17 + i, raw_four(space + i * 4))
+  }
+  ui_paint()
+}
+
+fn ui_input(file: whole, events: whole, data: whole) -> whole {
+  event = raw_global(16693)
+  while ui_get(50) != 0 and ui_low(ndk_AInputQueue_getEvent(ui_get(50), event)) == 0 {
+    e = raw_load(event)
+    if ui_low(ndk_AInputQueue_preDispatchEvent(ui_get(50), e)) != 0 {
+      skip
+    }
+    ours = 0
+    if ui_low(ndk_AInputEvent_getType(e)) == 2 {
+      action = ui_low(ndk_AMotionEvent_getAction(e))
+      finger = raw_and(raw_shr(action, 8), 255)
+      x = ndkf_AMotionEvent_getX(e, finger)
+      y = ndkf_AMotionEvent_getY(e, finger)
+      ui_touch(raw_and(action, 255), x, y)
+      set ours = 1
+    }
+    ndk_AInputQueue_finishEvent(ui_get(50), e, ours)
+  }
+  ui_paint()
+  return 1
+}
+
+// Something arrived from the program.
+fn ui_output(file: whole, events: whole, data: whole) -> whole {
+  room = ui_get(33)
+  got = os_get(ui_get(29), room, 65536)
+  from = 0
+  for i in 0 to got - 1 {
+    byte = raw_byte(room + i)
+    if byte >= 253 {
+      ui_add(room + from, i - from)
+      set from = i + 1
+      if byte == 255 {
+        ui_set(11, 1)
+        ui_set(12, 0)
+        ui_set(10, 0)
+      } else if byte == 254 {
+        ui_finish()
+      } else {
+        ui_set(15, ui_get(6))
+      }
+    }
+  }
+  ui_add(room + from, max(got, 0) - from)
+  ui_paint()
+  return 1
+}
+
+fn ui_add_text(t: whole) {
+  ui_add(t + 16, raw_load(t + 8))
+}
+
+fn ui_finish() {
+  length = ui_get(6)
+  if length > 0 and raw_byte(ui_get(5) + length - 1) != 10 {
+    ui_add_text(raw_addr("\n"))
+  }
+  ui_set(16, ui_get(6))
+  ui_add_text(raw_addr("\n— finished —"))
+}
+
+// ---- the text ----
+
+fn ui_size(p: whole, end: whole) -> whole {
+  a = raw_byte(p)
+  size = 1
+  if a >= 240 {
+    set size = 4
+  } else if a >= 224 {
+    set size = 3
+  } else if a >= 192 {
+    set size = 2
+  }
+  return min(size, end - p)
+}
+
+fn ui_code(p: whole, size: whole) -> whole {
+  a = raw_byte(p)
+  if size == 1 {
+    return a
+  }
+  code = raw_and(a, raw_shr(127, size))
+  for i in 1 to size - 1 {
+    set code = code * 64 + raw_and(raw_byte(p + i), 63)
+  }
+  return code
+}
+
+// Work out where rows start, from a row that is already right to the end.
+// Rows break between words when they can.
+fn ui_layout(row: whole) {
+  text_at = ui_get(5)
+  length = ui_get(6)
+  columns = ui_get(9)
+  rows = ui_get(7)
+  n = row
+  start = raw_load(rows + n * 8)
+  if n == 0 {
+    set start = 0
+  }
+  while start >= 0 {
+    raw_store(rows + n * 8, start)
+    set n = n + 1
+    p = start
+    count = 0
+    word = -1
+    next = -1
+    while p < length and next < 0 {
+      byte = raw_byte(text_at + p)
+      if byte == 10 {
+        set next = p + 1
+      } else if count == columns {
+        if byte == 32 {
+          set next = p + 1
+        } else if word > start {
+          set next = word
+        } else {
+          set next = p
+        }
+      } else {
+        set p = p + ui_size(text_at + p, text_at + length)
+        set count = count + 1
+        if byte == 32 {
+          set word = p
+        }
+      }
+    }
+    set start = next
+  }
+  ui_set(8, n)
+}
+
+fn ui_add(p: whole, count: whole) {
+  if count <= 0 {
+    return
+  }
+  if ui_get(6) + count > 1000000 {
+    ui_forget_half()
+  }
+  raw_copy(ui_get(5) + ui_get(6), p, count)
+  ui_set(6, ui_get(6) + count)
+  before = ui_get(8)
+  ui_layout(before - 1)
+  if ui_get(10) > 0 {
+    // Someone is reading further up, so keep that in place.
+    ui_set(10, ui_get(10) + ui_get(8) - before)
+  }
+}
+
+// Only the last million bytes or so can be scrolled back to.
+fn ui_forget_half() {
+  text_at = ui_get(5)
+  cut = ui_get(6) / 2
+  while raw_byte(text_at + cut) != 10 and cut < ui_get(6) * 3 / 4 {
+    set cut = cut + 1
+  }
+  while raw_and(raw_byte(text_at + cut), 192) == 128 {
+    set cut = cut + 1
+  }
+  raw_copy(text_at, text_at + cut, ui_get(6) - cut)
+  ui_set(6, ui_get(6) - cut)
+  for i in 15 to 16 {
+    if ui_get(i) >= 0 {
+      ui_set(i, max(0, ui_get(i) - cut))
+    }
+  }
+  ui_layout(0)
+}
+
+// ---- drawing ----
+
+fn ui_fill(left: whole, top: whole, wide: whole, high: whole, color: whole) {
+  x = max(left, 0)
+  y = max(top, 0)
+  end = min(left + wide, ui_get(23))
+  last = min(top + high, ui_get(24)) - 1
+  if x >= end {
+    return
+  }
+  two = raw_shl(color, 32) + color
+  for line in y to last {
+    p = ui_get(21) + (line * ui_get(22) + x) * 4
+    stop_at = p + (end - x) * 4
+    if raw_and(p, 7) != 0 {
+      raw_set_four(p, color)
+      set p = p + 4
+    }
+    while p + 8 <= stop_at {
+      raw_store(p, two)
+      set p = p + 8
+    }
+    if p < stop_at {
+      raw_set_four(p, color)
+    }
+  }
+}
+
+// A box with rounded corners.
+fn ui_box(left: whole, top: whole, wide: whole, high: whole, color: whole) {
+  round = ui_get(1) / 3
+  for i in 0 to round - 1 {
+    up = round - i
+    inset = 0
+    while (round - inset) * (round - inset) + up * up > round * round + round {
+      set inset = inset + 1
+    }
+    ui_fill(left + inset, top + i, wide - inset * 2, 1, color)
+    ui_fill(left + inset, top + high - 1 - i, wide - inset * 2, 1, color)
+  }
+  ui_fill(left, top + round, wide, high - round * 2, color)
+}
+
+// Work out the 16 blends from the background to the color of the text.
+fn ui_ink(ink: whole, paper: whole) {
+  for a in 0 to 15 {
+    mixed = 0
+    for part in 0 to 2 {
+      from = raw_and(raw_shr(paper, part * 8), 255)
+      to_color = raw_and(raw_shr(ink, part * 8), 255)
+      set mixed = mixed + raw_shl(from + (to_color - from) * a / 15, part * 8)
+    }
+    ui_set(34 + a, 4278190080 + mixed)
+  }
+}
+
+// Which picture belongs to a character. The font's last one is for all others.
+fn ui_picture(code: whole) -> whole {
+  font = raw_font()
+  if code >= 32 and code < 127 {
+    return code - 32
+  }
+  low = 0
+  high = raw_four(font) - 1
+  last = high
+  while low <= high {
+    middle = (low + high) / 2
+    found = raw_four(font + 4 + middle * 4)
+    if found == code {
+      return middle
+    }
+    if found < code {
+      set low = middle + 1
+    } else {
+      set high = middle - 1
+    }
+  }
+  return last
+}
+
+fn ui_character(code: whole, left: whole, top: whole) {
+  wide = ui_get(1)
+  high = ui_get(2)
+  if code <= 32 or left < 0 or top < 0 or left + wide > ui_get(23) or top + high > ui_get(24) {
+    return
+  }
+  colors = raw_global(16640) + 272
+  q = ui_get(3) + ui_picture(code) * wide * high
+  for y in 0 to high - 1 {
+    p = ui_get(21) + ((top + y) * ui_get(22) + left) * 4
+    for x in 1 to wide {
+      a = raw_byte(q)
+      if a != 0 {
+        raw_set_four(p, raw_load(colors + a * 8))
+      }
+      set p = p + 4
+      set q = q + 1
+    }
+  }
+}
+
+// Draw a short text in the middle of a box.
+fn ui_label(t: whole, left: whole, top: whole, wide: whole, high: whole) {
+  end = t + 16 + raw_load(t + 8)
+  x = left + (wide - rt_text_length(t) * ui_get(1)) / 2
+  p = t + 16
+  while p < end {
+    size = ui_size(p, end)
+    ui_character(ui_code(p, size), x, top + (high - ui_get(2)) / 2)
+    set x = x + ui_get(1)
+    set p = p + size
+  }
+}
+
+fn ui_text_color(at: whole) -> whole {
+  if ui_get(16) >= 0 and at >= ui_get(16) {
+    return ui_color(120, 132, 170)
+  }
+  if ui_get(15) >= 0 and at >= ui_get(15) {
+    return ui_color(255, 122, 122)
+  }
+  return ui_color(226, 234, 250)
+}
+
+// How many rows of text fit above the keyboard.
+fn ui_room_for_rows() -> whole {
+  return max(1, (ui_keyboard_top() - ui_get(18) - ui_get(1)) / ui_get(2))
+}
+
+fn ui_paint() {
+  buffer = raw_global(16694)
+  if ui_get(0) == 0 {
+    return
+  }
+  if ui_low(ndk_ANativeWindow_lock(ui_get(0), buffer, 0)) != 0 {
+    return
+  }
+  ui_set(23, raw_four(buffer))
+  ui_set(24, raw_four(buffer + 4))
+  ui_set(22, raw_four(buffer + 8))
+  ui_set(21, raw_load(buffer + 16))
+  if ui_get(19) == 0 {
+    ui_set(19, ui_get(23))
+    ui_set(20, ui_get(24))
+  }
+  ui_fill(0, 0, ui_get(23), ui_get(24), ui_background())
+
+  wide = ui_get(1)
+  high = ui_get(2)
+  left = ui_get(17) + wide / 2
+  columns = max(8, (ui_get(19) - ui_get(17) - wide) / wide)
+  if columns != ui_get(9) {
+    ui_set(9, columns)
+    ui_layout(0)
+  }
+  fits = ui_room_for_rows()
+  rows = ui_get(8)
+  ui_set(10, max(0, min(ui_get(10), rows - fits)))
+  first = max(0, rows - fits - ui_get(10))
+  y = ui_get(18) + wide / 2
+  color = 0
+  for row in first to min(rows, first + fits) - 1 {
+    p = raw_load(ui_get(7) + row * 8)
+    end = ui_get(6)
+    if row + 1 < rows {
+      set end = raw_load(ui_get(7) + row * 8 + 8)
+    }
+    x = left
+    while p < end {
+      wanted = ui_text_color(p)
+      if wanted != color {
+        set color = wanted
+        ui_ink(color, ui_background())
+      }
+      size = ui_size(ui_get(5) + p, ui_get(5) + end)
+      ui_character(ui_code(ui_get(5) + p, size), x, y)
+      set x = x + wide
+      set p = p + size
+    }
+    if row == rows - 1 and ui_get(11) != 0 {
+      ui_fill(x, y + high / 8, max(2, wide / 8), high * 3 / 4, ui_color(90, 209, 255))
+    }
+    set y = y + high
+  }
+
+  if rows > fits {
+    // A thin bar shows where we are in the text.
+    space = ui_keyboard_top() - ui_get(18)
+    length = max(high, space * fits / rows)
+    at = ui_get(18) + (space - length) * first / (rows - fits)
+    ui_fill(ui_get(19) - wide / 4, at, wide / 6, length, ui_color(70, 84, 130))
+  }
+  if ui_get(11) != 0 {
+    ui_keyboard()
+  }
+  ndk_ANativeWindow_unlockAndPost(ui_get(0))
+}
+
+// ---- the keyboard ----
+//
+// Five rows of keys, measured in half keys, twenty to a row. The last row is
+// page, comma, space, dot and enter.
+
+fn ui_key_height() -> whole {
+  return min(ui_get(60) * 48 / 160, (ui_get(20) - ui_get(18)) / 9)
+}
+
+fn ui_keyboard_top() -> whole {
+  if ui_get(11) == 0 {
+    return ui_get(20)
+  }
+  return ui_get(20) - ui_key_height() * 5 - ui_get(1) / 2
+}
+
+fn ui_keys_in(row: whole) -> whole {
+  if row == 4 {
+    return 5
+  }
+  if row >= 2 {
+    return 9
+  }
+  return 10
+}
+
+// Where a key starts, in half keys. One past the last key gives its end.
+fn ui_key_at(row: whole, key: whole) -> whole {
+  if row < 2 {
+    return key * 2
+  }
+  if row == 2 {
+    return key * 2 + 1
+  }
+  if row == 3 {
+    if key == 0 {
+      return 0
+    }
+    if key == 9 {
+      return 20
+    }
+    return key * 2 + 1
+  }
+  if key == 0 {
+    return 0
+  }
+  if key == 1 {
+    return 3
+  }
+  if key == 2 {
+    return 5
+  }
+  if key == 3 {
+    return 14
+  }
+  if key == 4 {
+    return 16
+  }
+  return 20
+}
+
+// The characters on a row of a page: letters, capitals, signs or accents.
+fn ui_signs(page: whole, row: whole) -> whole {
+  if row == 0 {
+    return raw_addr("1234567890")
+  }
+  if page == 0 {
+    if row == 1 {
+      return raw_addr("qwertyuiop")
+    }
+    if row == 2 {
+      return raw_addr("asdfghjkl")
+    }
+    return raw_addr("zxcvbnm")
+  }
+  if page == 1 {
+    if row == 1 {
+      return raw_addr("QWERTYUIOP")
+    }
+    if row == 2 {
+      return raw_addr("ASDFGHJKL")
+    }
+    return raw_addr("ZXCVBNM")
+  }
+  if page == 2 {
+    if row == 1 {
+      return raw_addr("@#$%&-+()/")
+    }
+    if row == 2 {
+      return raw_addr("*\"':;!?_=")
+    }
+    return raw_addr("<>[]\{\}~")
+  }
+  if row == 1 {
+    return raw_addr("áàâäãåæçñß")
+  }
+  if row == 2 {
+    return raw_addr("éèêëíìîïÿ")
+  }
+  return raw_addr("óôöøúùü")
+}
+
+// Where the sign on a key is written, or 0 for keys that do something else.
+fn ui_sign(row: whole, key: whole) -> whole {
+  if row == 4 {
+    if key == 1 {
+      return raw_addr(",") + 16
+    }
+    if key == 2 {
+      return raw_addr(" ") + 16
+    }
+    if key == 3 {
+      return raw_addr(".") + 16
+    }
+    return 0
+  }
+  n = key
+  if row == 3 {
+    if key == 0 or key == 8 {
+      return 0
+    }
+    set n = key - 1
+  }
+  p = ui_signs(ui_get(13), row) + 16
+  for i in 1 to n {
+    set p = p + ui_size(p, p + 4)
+  }
+  return p
+}
+
+fn ui_key_name(row: whole, key: whole) -> whole {
+  if row == 3 and key == 0 {
+    if ui_get(13) == 2 {
+      return raw_addr("éñ")
+    }
+    if ui_get(13) == 3 {
+      return raw_addr("#+=")
+    }
+    return raw_addr("Aa")
+  }
+  if row == 3 {
+    return raw_addr("⌫")
+  }
+  if key == 0 {
+    if ui_get(13) < 2 {
+      return raw_addr("#+=")
+    }
+    return raw_addr("abc")
+  }
+  return raw_addr("OK")
+}
+
+fn ui_keyboard() {
+  top = ui_keyboard_top()
+  high = ui_key_height()
+  across = ui_get(19) - ui_get(17)
+  gap = max(1, ui_get(60) * 2 / 160)
+  ui_fill(0, top, ui_get(23), ui_get(24) - top, ui_color(17, 23, 44))
+  for row in 0 to 4 {
+    y = top + ui_get(1) / 4 + row * high
+    for key in 0 to ui_keys_in(row) - 1 {
+      x = ui_get(17) + ui_key_at(row, key) * across / 20
+      right = ui_get(17) + ui_key_at(row, key + 1) * across / 20
+      if row == 2 and key == 8 {
+        set right = ui_get(17) + 19 * across / 20
+      }
+      sign = ui_sign(row, key)
+      paper = ui_color(38, 47, 82)
+      ink = ui_color(232, 238, 252)
+      if sign == 0 {
+        set paper = ui_color(27, 34, 62)
+        set ink = ui_color(150, 164, 210)
+      }
+      if row == 4 and key == 4 {
+        set paper = ui_color(90, 209, 255)
+        set ink = ui_color(8, 14, 30)
+      }
+      if row == 3 and key == 0 and ui_get(13) == 1 {
+        set ink = ui_color(90, 209, 255)
+      }
+      if ui_get(14) == row * 16 + key {
+        set paper = ui_color(110, 98, 220)
+        set ink = ui_color(255, 255, 255)
+      }
+      ui_box(x + gap, y + gap, right - x - gap * 2, high - gap * 2, paper)
+      ui_ink(ink, paper)
+      if sign == 0 {
+        ui_label(ui_key_name(row, key), x, y, right - x, high)
+      } else {
+        size = ui_size(sign, sign + 4)
+        ui_character(ui_code(sign, size), (x + right - ui_get(1)) / 2, y + (high - ui_get(2)) / 2)
+      }
+    }
+  }
+}
+
+fn ui_touch(action: whole, x: whole, y: whole) {
+  if action == 0 or action == 5 {
+    if ui_get(11) != 0 and y >= ui_keyboard_top() {
+      ui_press_at(x, y)
+    } else if action == 0 {
+      ui_set(25, y)
+      ui_set(26, ui_get(10))
+      ui_set(27, 1)
+    }
+  } else if action == 2 {
+    if ui_get(27) != 0 {
+      most = max(0, ui_get(8) - ui_room_for_rows())
+      ui_set(10, max(0, min(most, ui_get(26) + (y - ui_get(25)) / ui_get(2))))
+    }
+  } else {
+    ui_set(14, -1)
+    if action != 6 {
+      ui_set(27, 0)
+    }
+  }
+}
+
+fn ui_press_at(x: whole, y: whole) {
+  row = max(0, min(4, (y - ui_keyboard_top() - ui_get(1) / 4) / ui_key_height()))
+  place = (x - ui_get(17)) * 20 / (ui_get(19) - ui_get(17))
+  key = 0
+  for i in 1 to ui_keys_in(row) - 1 {
+    if place >= ui_key_at(row, i) {
+      set key = i
+    }
+  }
+  ui_set(14, row * 16 + key)
+  ui_press(row, key)
+}
+
+fn ui_press(row: whole, key: whole) {
+  page = ui_get(13)
+  ui_set(10, 0)
+  sign = ui_sign(row, key)
+  if sign != 0 {
+    if ui_get(12) < 2000 {
+      size = ui_size(sign, sign + 4)
+      ui_set(12, ui_get(12) + size)
+      ui_add(sign, size)
+    }
+    if page == 1 and row > 0 and row < 4 {
+      ui_set(13, 0)
+    }
+  } else if row == 3 and key == 0 {
+    // Capitals and back, or signs and accents.
+    ui_set(13, page / 2 * 2 + 1 - page mod 2)
+  } else if row == 3 {
+    ui_erase()
+  } else if key == 0 {
+    if page < 2 {
+      ui_set(13, 2)
+    } else {
+      ui_set(13, 0)
+    }
+  } else {
+    ui_send()
+  }
+}
+
+fn ui_erase() {
+  if ui_get(12) == 0 {
+    return
+  }
+  length = ui_get(6) - 1
+  while raw_and(raw_byte(ui_get(5) + length), 192) == 128 {
+    set length = length - 1
+  }
+  ui_set(12, ui_get(12) - (ui_get(6) - length))
+  ui_set(6, length)
+  ui_layout(max(0, ui_get(8) - 3))
+}
+
+fn ui_send() {
+  ui_set(11, 0)
+  ui_set(14, -1)
+  ui_add_text(raw_addr("\n"))
+  count = ui_get(12) + 1
+  os_put(ui_get(32), ui_get(5) + ui_get(6) - count, count)
+}

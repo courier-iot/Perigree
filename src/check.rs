@@ -58,10 +58,34 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_faccessat", Type::Whole, 0, Type::Whole),
     ("sys_unlinkat", Type::Whole, 0, Type::Whole),
     ("sys_folder", Type::Whole, 0, Type::Whole),
+    ("sys_pipe", Type::Whole, 0, Type::Whole),
+    ("sys_chdir", Type::Whole, 0, Type::Whole),
+    ("raw_four", Type::Whole, 1, Type::Whole),
+    ("raw_set_four", Type::Whole, 2, Type::Nothing),
+    ("raw_font", Type::Whole, 0, Type::Whole),
+    // Addresses that Android can call, for functions in android.peri.
+    ("entry_program", Type::Whole, 0, Type::Whole),
+    ("entry_ui_destroy", Type::Whole, 0, Type::Whole),
+    ("entry_ui_window", Type::Whole, 0, Type::Whole),
+    ("entry_ui_redraw", Type::Whole, 0, Type::Whole),
+    ("entry_ui_no_window", Type::Whole, 0, Type::Whole),
+    ("entry_ui_queue", Type::Whole, 0, Type::Whole),
+    ("entry_ui_no_queue", Type::Whole, 0, Type::Whole),
+    ("entry_ui_space", Type::Whole, 0, Type::Whole),
+    ("entry_ui_output", Type::Whole, 0, Type::Whole),
+    ("entry_ui_input", Type::Whole, 0, Type::Whole),
 ];
 
-/// Functions in Windows that windows.peri uses, as 'win_' and the name.
-const WINDOWS: &[&str] = &[
+/// Functions in the system that windows.peri and android.peri use: 'win_' or
+/// 'ndk_' and the name, or 'ndkf_' if the result is a real of 4 bytes.
+const SYSTEM: &[&str] = &[
+    "ndk_AConfiguration_new", "ndk_AConfiguration_delete", "ndk_AConfiguration_fromAssetManager",
+    "ndk_AConfiguration_getDensity", "ndk_AInputEvent_getType", "ndk_AInputQueue_attachLooper",
+    "ndk_AInputQueue_detachLooper", "ndk_AInputQueue_finishEvent", "ndk_AInputQueue_getEvent",
+    "ndk_AInputQueue_preDispatchEvent", "ndk_ALooper_addFd", "ndk_ALooper_forThread",
+    "ndk_AMotionEvent_getAction", "ndkf_AMotionEvent_getX", "ndkf_AMotionEvent_getY",
+    "ndk_ANativeWindow_lock", "ndk_ANativeWindow_setBuffersGeometry",
+    "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create",
     "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_ExitProcess", "win_FindClose",
     "win_FindFirstFileW", "win_FindNextFileW", "win_GetConsoleMode", "win_GetFileAttributesW",
     "win_GetLastError", "win_GetStdHandle", "win_GetSystemTimeAsFileTime", "win_ReadConsoleW",
@@ -1041,7 +1065,7 @@ impl Checker {
             let args = self.args(ctx, pos, name, &vec![r.1.clone(); r.2], args)?;
             return Ok((Ex::Builtin(Builtin::Raw(r.0), args, pos), r.3.clone()));
         }
-        if let Some(w) = WINDOWS.iter().find(|w| self.raw && **w == name) {
+        if let Some(w) = SYSTEM.iter().find(|w| self.raw && **w == name) {
             let args = self.args(ctx, pos, name, &vec![Type::Whole; args.len()], args)?;
             return Ok((Ex::Builtin(Builtin::Raw(w), args, pos), Type::Whole));
         }

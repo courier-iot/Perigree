@@ -105,6 +105,8 @@ enum Goal {
     Data(usize),
     Global(usize),
     Import(usize),
+    /// The same, but in ARM register 16.
+    ImportAside(usize),
 }
 
 pub struct Asm {
@@ -257,7 +259,7 @@ impl Asm {
                 Goal::Label(l) => code_at + self.place_of(l),
                 Goal::Data(offset) => data_at + offset,
                 Goal::Global(offset) => data_at + self.data.len() + offset,
-                Goal::Import(n) => imports_at + n * 8,
+                Goal::Import(n) | Goal::ImportAside(n) => imports_at + n * 8,
             } as i64;
             let from = (code_at + at) as i64;
             if self.x64() {
@@ -1052,6 +1054,23 @@ impl Asm {
         }
     }
 
+    /// Load and store 4 bytes.
+    pub fn load_four(&mut self) {
+        if self.x64() {
+            self.put(&[0x8B, 0x00]);
+        } else {
+            self.a64(0xB9400000);
+        }
+    }
+
+    pub fn store_four(&mut self) {
+        if self.x64() {
+            self.put(&[0x89, 0x08]);
+        } else {
+            self.a64(0xB9000001);
+        }
+    }
+
     pub fn call_reg(&mut self, reg: u8) {
         if self.x64() {
             self.put(&[0xFF, 0xD0 + reg]);
@@ -1137,17 +1156,64 @@ impl Asm {
             self.load(SECOND, VALUE, above(n));
             self.store(TOP, 32 + (n as i32 - 4) * 8, SECOND);
         }
+        let n = self.import(name);
         const R8: u8 = 8;
         const R9: u8 = 9;
         for (n, reg) in [SECOND, THIRD, R8, R9].into_iter().enumerate().take(count) {
             self.load(reg, VALUE, above(n));
         }
-        let n = self.imports.iter().position(|i| i == name).unwrap_or_else(|| {
-            self.imports.push(name.into());
-            self.imports.len() - 1
-        });
         self.put(&[0xFF, 0x15]);
         self.later(Goal::Import(n));
         self.load(TOP, TOP, saved);
+    }
+
+    fn import(&mut self, name: &str) -> usize {
+        self.imports.iter().position(|i| i == name).unwrap_or_else(|| {
+            self.imports.push(name.into());
+            self.imports.len() - 1
+        })
+    }
+
+    /// Call an Android function with values that are on our stack. Its own
+    /// stack is the ordinary one, which we leave alone.
+    pub fn call_android(&mut self, name: &str, count: usize, real_result: bool) {
+        assert!(!self.x64() && count <= 8);
+        for reg in (0..count as u32).rev() {
+            self.a64_pop(reg);
+        }
+        let n = self.import(name);
+        self.fixes.push((self.code.len(), Goal::ImportAside(n)));
+        self.a64(0x90000000 | T1);
+        self.a64(0x91000000 | T1 << 5 | T1);
+        self.a64(0xF9400000 | T1 << 5 | T1);
+        self.a64(0xD63F0000 | T1 << 5); // blr x16
+        if real_result {
+            self.a64(0x9E380000); // fcvtzs x0, s0
+        }
+    }
+
+    /// Let Android call one of our functions, which takes up to 4 values. This
+    /// saves what Android's code expects to keep, and lends 256 KB of stack.
+    pub fn android_entry(&mut self, count: usize, function: Label) {
+        assert!(!self.x64() && count <= 4);
+        const SP: u32 = 31;
+        const PAIRS: [u32; 5] = [19, 21, 23, 25, 27];
+        self.a64(0xA9800000 | (-12i32 as u32 & 0x7F) << 15 | 30 << 10 | SP << 5 | 29);
+        for (i, reg) in PAIRS.into_iter().enumerate() {
+            self.a64(0xA9000000 | (2 + 2 * i as u32) << 15 | (reg + 1) << 10 | SP << 5 | reg);
+        }
+        self.a64(0xD1400000 | 64 << 10 | SP << 5 | SP);
+        self.a64(0x91400000 | 64 << 10 | SP << 5 | 28);
+        self.a64(0x91400000 | 1 << 10 | SP << 5 | LIMIT);
+        for reg in 0..count as u32 {
+            self.a64_push(reg);
+        }
+        self.call(function);
+        self.a64(0x91400000 | 64 << 10 | SP << 5 | SP);
+        for (i, reg) in PAIRS.into_iter().enumerate() {
+            self.a64(0xA9400000 | (2 + 2 * i as u32) << 15 | (reg + 1) << 10 | SP << 5 | reg);
+        }
+        self.a64(0xA8C00000 | 12 << 15 | 30 << 10 | SP << 5 | 29);
+        self.a64(0xD65F03C0);
     }
 }

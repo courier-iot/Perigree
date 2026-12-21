@@ -1,4 +1,5 @@
-//! Writes finished program files for Linux (ELF) and Windows (PE).
+//! Writes finished program files for Linux (ELF) and Windows (PE), and the
+//! library inside an Android app (also ELF).
 
 use crate::asm::{Asm, Chip, Label};
 
@@ -8,6 +9,8 @@ const PAGE: u64 = 0x1000;
 const ARM_PAGE: u64 = 0x10000;
 /// ELF header plus three program headers.
 const HEADERS: usize = 64 + 3 * 56;
+
+const SECTION_NAMES: &[u8] = b"\0.dynsym\0.dynstr\0.hash\0.rela.dyn\0.text\0.dynamic\0.shstrtab\0";
 
 impl Asm {
     /// Put everything together as a complete Linux program (an ELF file), or
@@ -151,5 +154,155 @@ impl Asm {
         }
         f.resize(in_blocks(f.len()), 0);
         f
+    }
+
+    /// Put everything together as a library that Android loads into an app, or
+    /// nothing if it needs far jumps. Unlike a program it can go at any
+    /// address, and Android fills in the addresses of the functions it uses.
+    pub fn android_library(mut self, created: Label, global_bytes: usize) -> Option<Vec<u8>> {
+        const PARTS: usize = 4;
+        const STEP: usize = ARM_PAGE as usize;
+        self.data.resize(self.data.len().next_multiple_of(16), 0);
+
+        // Names, starting with an empty one.
+        let mut names = vec![0u8];
+        let mut name = |s: &str| {
+            let at = names.len() as u32;
+            names.extend(s.as_bytes());
+            names.push(0);
+            at
+        };
+        let libraries = [name("libandroid.so"), name("libc.so")];
+        let own_name = name("libmain.so");
+        let imports: Vec<u32> = self.imports.iter().map(|i| name(i)).collect();
+        let export = name("ANativeActivity_onCreate");
+        let count = imports.len();
+        let symbols = count + 2;
+
+        // The part that never changes: headers, symbols, names, a table for
+        // finding names, places to fill in, then the code.
+        let symbols_at = 64 + PARTS * 56;
+        let names_at = symbols_at + symbols * 24;
+        let finder_at = (names_at + names.len()).next_multiple_of(8);
+        let finder_size = (2 + 1 + symbols) * 4;
+        let fill_at = (finder_at + finder_size).next_multiple_of(8);
+        let code_at = (fill_at + count * 24).next_multiple_of(16);
+        let code_end = code_at + self.code.len();
+        // The part that changes: what the loader reads, addresses, data, globals.
+        let loader_file = code_end.next_multiple_of(16);
+        let loader_at = loader_file + STEP;
+        let loader_size = 13 * 16;
+        let addresses_at = loader_at + loader_size;
+        let data_at = (addresses_at + count * 8).next_multiple_of(16);
+        if !self.connect(code_at, data_at, addresses_at) {
+            return None;
+        }
+        let data_end = data_at + self.data.len();
+
+        let mut f: Vec<u8> = vec![0x7F, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let half = |f: &mut Vec<u8>, n: usize| f.extend((n as u16).to_le_bytes());
+        let four = |f: &mut Vec<u8>, n: usize| f.extend((n as u32).to_le_bytes());
+        let eight = |f: &mut Vec<u8>, n: usize| f.extend((n as u64).to_le_bytes());
+        let sections_at = (data_end - STEP + SECTION_NAMES.len()).next_multiple_of(8);
+        half(&mut f, 3); // a library
+        half(&mut f, 183); // for 64-bit ARM
+        four(&mut f, 1);
+        eight(&mut f, 0);
+        eight(&mut f, 64);
+        eight(&mut f, sections_at);
+        four(&mut f, 0);
+        for n in [64, 56, PARTS, 64, 8, 7] {
+            half(&mut f, n);
+        }
+        let mut part = |kind: usize, flags: usize, file: usize, at: usize, size: usize, room: usize, align: usize| {
+            four(&mut f, kind);
+            four(&mut f, flags);
+            for n in [file, at, at, size, room, align] {
+                eight(&mut f, n);
+            }
+        };
+        let changing = data_end - loader_at;
+        part(1, 5, 0, 0, code_end, code_end, STEP);
+        part(1, 6, loader_file, loader_at, changing, changing + global_bytes, STEP);
+        part(2, 6, loader_file, loader_at, loader_size, loader_size, 8);
+        part(0x6474E551, 6, 0, 0, 0, 0, 16);
+
+        // Symbols: an empty one, those we use, and the one Android looks for.
+        f.extend([0; 24]);
+        for i in &imports {
+            four(&mut f, *i as usize);
+            f.extend([0x12, 0, 0, 0]);
+            f.extend([0; 16]);
+        }
+        four(&mut f, export as usize);
+        f.extend([0x12, 0, 5, 0]);
+        eight(&mut f, code_at + self.place_of(created));
+        eight(&mut f, 4);
+        f.extend(&names);
+        f.resize(finder_at, 0);
+        // One chain through all the symbols: last to first.
+        four(&mut f, 1);
+        four(&mut f, symbols);
+        four(&mut f, symbols - 1);
+        for n in 0..symbols {
+            four(&mut f, n.saturating_sub(1));
+        }
+        f.resize(fill_at, 0);
+        for n in 0..count {
+            eight(&mut f, addresses_at + n * 8);
+            eight(&mut f, (n + 1) << 32 | 1025);
+            eight(&mut f, 0);
+        }
+        f.resize(code_at, 0);
+        f.extend(&self.code);
+        f.resize(loader_file, 0);
+        let mut notes = 0;
+        for (what, n) in [
+            (1, libraries[0] as usize),
+            (1, libraries[1] as usize),
+            (14, own_name as usize),
+            (4, finder_at),
+            (5, names_at),
+            (6, symbols_at),
+            (10, names.len()),
+            (11, 24),
+            (7, fill_at),
+            (8, count * 24),
+            (9, 24),
+            (24, 0), // fill everything in at the start
+            (0, 0),
+        ] {
+            eight(&mut f, what);
+            eight(&mut f, n);
+            notes += 16;
+        }
+        assert_eq!(notes, loader_size);
+        f.resize(data_at - STEP, 0);
+        f.extend(&self.data);
+        let section_names_at = f.len();
+        f.extend(SECTION_NAMES);
+        f.resize(sections_at, 0);
+        // Android checks that sections describe the same things as the parts.
+        for (name, kind, flags, at, file, size, link, info, align, each) in [
+            (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            (1, 11, 2, symbols_at, symbols_at, symbols * 24, 2, 1, 8, 24),
+            (9, 3, 2, names_at, names_at, names.len(), 0, 0, 1, 0),
+            (17, 5, 2, finder_at, finder_at, finder_size, 1, 0, 4, 4),
+            (23, 4, 2, fill_at, fill_at, count * 24, 1, 0, 8, 24),
+            (33, 1, 6, code_at, code_at, self.code.len(), 0, 0, 16, 0),
+            (39, 6, 3, loader_at, loader_file, loader_size, 2, 0, 8, 16),
+            (48, 3, 0, 0, section_names_at, SECTION_NAMES.len(), 0, 0, 1, 0),
+        ] {
+            four(&mut f, name);
+            four(&mut f, kind);
+            for n in [flags, at, file, size] {
+                eight(&mut f, n);
+            }
+            four(&mut f, link);
+            four(&mut f, info);
+            eight(&mut f, align);
+            eight(&mut f, each);
+        }
+        Some(f)
     }
 }

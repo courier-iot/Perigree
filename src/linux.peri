@@ -17,29 +17,10 @@ fn os_unmap(p: whole, size: whole) {
   raw_syscall(sys_munmap(), p, size, 0, 0, 0, 0)
 }
 
-fn os_exit(code: whole) {
-  raw_syscall(sys_exit(), code, 0, 0, 0, 0, 0)
-}
-
-// Is the screen a terminal, where output should show at once?
-fn os_live() -> truth {
-  return raw_syscall(sys_ioctl(), 1, 21505, raw_global(256), 0, 0, 0) == 0
-}
-
 // Milliseconds since 1970.
 fn os_now() -> whole {
   raw_syscall(sys_clock(), 0, raw_global(13), 0, 0, 0, 0)
   return raw_load(raw_global(13)) * 1000 + raw_load(raw_global(14)) / 1000000
-}
-
-// Send some bytes to output 1 (the screen) or 2 (problems). Gives how many went.
-fn os_say(output: whole, p: whole, count: whole) -> whole {
-  return os_put(output, p, count)
-}
-
-// Keyboard input, up to 'size' bytes. 0 or less means it ended.
-fn os_hear(p: whole, size: whole) -> whole {
-  return os_get(0, p, size)
 }
 
 // A copy of the path that ends with a zero byte, as Linux wants, or -1001.

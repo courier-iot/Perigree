@@ -32,21 +32,36 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - run: cargo +stable test --release --locked --target ${{ matrix.target }}
       - name: Test ARM programs
         if: matrix.os == 'ubuntu-latest'
         run: |
           for try in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y qemu-user-static && break
+            sudo apt-get update && sudo apt-get install -y qemu-user && break
             sleep 15
           done
-          PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64-static \
+          if ! command -v qemu-aarch64; then
+            echo "::error::QEMU, which runs the ARM tests, could not be installed"
+            exit 1
+          fi
+          PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64 \
             cargo +stable test --release --locked --target ${{ matrix.target }}
       - run: cargo +stable build --release --locked --target ${{ matrix.target }}
+      - name: Check an Android app with Android's own tool
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          target/${{ matrix.target }}/release/perigee build --for android examples/probe.peri \
+            -o probe.apk --key "$RUNNER_TEMP/test.key"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -x "$tools/apksigner" ]; then
+            "$tools/apksigner" verify --verbose probe.apk
+          else
+            echo "Android's tools aren't on this machine, so this check was skipped"
+          fi
       - run: mkdir out && cp target/${{ matrix.target }}/release/${{ matrix.built }} out/${{ matrix.name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
           path: out/${{ matrix.name }}
@@ -58,8 +73,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           path: out
           merge-multiple: true

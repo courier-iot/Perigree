@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.8.1
+
+**Added**
+- A clear message when the program that runs the tests is missing
+
+**Removed**
+- Nothing
+
+**Changed**
+- The GitHub build works on Ubuntu 26.04, where QEMU's program has a different name
+- The GitHub build uses newer versions of GitHub's own actions
+
+## v0.8.0
+
+**Added**
+- `perigee build --for android`: makes a signed app (APK) with no other tools
+- The app's screen: scrolling text, its own keyboard, and support for turning the phone
+- `--name`, `--id`, `--version` and `--key` for apps
+- `tests/phone`: runs an app in a pretend Android and takes pictures
+
+**Removed**
+- Nothing
+
+**Changed**
+- `decompile` also works on open apps
+- Perigee now uses three open-source Rust libraries, only for signing apps
+
 ## v0.7.0
 
 **Added**

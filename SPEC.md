@@ -1,4 +1,4 @@
-# Perigee language reference, v0.7.0
+# Perigee language reference, v0.8.1
 
 Perigee is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
@@ -201,9 +201,28 @@ another, add one of these. Any of them can build for the others.
 | `--for linux` | 64-bit Linux on Intel or AMD chips (x86-64) |
 | `--for linux-arm` | 64-bit Linux on ARM chips, such as a Raspberry Pi with a 64-bit system |
 | `--for windows` | 64-bit Windows on Intel or AMD chips |
+| `--for android` | an app (APK) for 64-bit phones and tablets with Android 7 or later |
 
-The program is named `file`, or `file.exe` for Windows, unless you add `-o name`. It behaves the same as `perigee run` and needs nothing else installed. The
+The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigee run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
+
+### Android apps
+
+An app shows its text on the whole screen, with a keyboard of its own when the program uses
+`keyboard.ask`. Drag to scroll. It stays open after the mission ends, until it is closed.
+The `files` dock works in the app's private folder.
+
+| Option | Meaning | Without it |
+|---|---|---|
+| `--name "My Game"` | the name under its icon | the file's name |
+| `--id com.example.game` | the id phones know it by; never change it later | made from the file's name |
+| `--version 1.2.3` | its version; phones refuse an older one as an update | `1.0.0` |
+| `--key my.key` | the file with your signing key | `.perigee/android.key` in your home folder |
+
+The key file is made the first time. Keep it private and keep a copy: an update must be signed
+with the same key as the app it replaces.
+
+### Open and sealed builds
 
 Builds are sealed unless you ask for an open one:
 
@@ -219,7 +238,7 @@ Builds are sealed unless you ask for an open one:
 
 ```
 {
-  "perigee": "0.7.0",
+  "perigee": "0.8.1",
   "file": "file.peri",
   "ok": false,
   "problems": [

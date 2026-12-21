@@ -28,6 +28,7 @@ pub enum System {
     Linux,
     LinuxArm,
     Windows,
+    Android,
 }
 
 impl System {
@@ -43,7 +44,7 @@ impl System {
     }
 
     pub fn chip(self) -> Chip {
-        if self == System::LinuxArm { Chip::Arm64 } else { Chip::X64 }
+        if matches!(self, System::LinuxArm | System::Android) { Chip::Arm64 } else { Chip::X64 }
     }
 
     pub fn describe(self) -> &'static str {
@@ -51,11 +52,13 @@ impl System {
             System::Linux => "64-bit Linux",
             System::LinuxArm => "64-bit ARM Linux",
             System::Windows => "64-bit Windows",
+            System::Android => "64-bit Android phones",
         }
     }
 }
-/// Globals, then the output and input buffers; see runtime.peri.
-const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536;
+/// Globals, the output and input buffers, then more globals for Android's
+/// screen; see runtime.peri and android.peri.
+const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 64 * 8;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -70,6 +73,7 @@ pub fn build(program: &Program, system: System, shown: Option<(&str, &str)>) -> 
 
 fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: bool) -> Option<Vec<u8>> {
     let mut g = Gen {
+        font: 0,
         system,
         p: program,
         shown,
@@ -91,6 +95,9 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
         stubs: vec![],
         in_runtime: false,
     };
+    if system == System::Android {
+        g.a.data.extend(include_bytes!("font.bin"));
+    }
     let start = g.start();
     for (i, f) in program.fns.iter().enumerate() {
         g.routine(&format!("fn {i}"), f, None);
@@ -107,19 +114,26 @@ fn attempt(program: &Program, system: System, shown: Option<(&str, &str)>, far: 
     }
     g.type_helpers();
 
+    let linux = include_str!("linux.peri");
     let os = match system {
-        System::Linux | System::LinuxArm => include_str!("linux.peri"),
-        System::Windows => include_str!("windows.peri"),
+        System::Linux | System::LinuxArm => [linux, include_str!("terminal.peri")].join("\n"),
+        System::Windows => include_str!("windows.peri").into(),
+        System::Android => [linux, include_str!("android.peri")].join("\n"),
     };
     let arm = if system.chip() == Chip::Arm64 { include_str!("arm.peri") } else { "" };
     let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
     g.runtime(&runtime);
+    let mut created = None;
+    if system == System::Android {
+        created = Some(g.android_entries(&runtime));
+    }
     let Gen { a, .. } = g;
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64)),
+        System::Android => a.android_library(created.unwrap(), GLOBAL_BYTES),
     }
 }
 
@@ -148,6 +162,8 @@ enum Stub {
 }
 
 struct Gen<'p> {
+    /// Where the font is in the data, for apps.
+    font: usize,
     system: System,
     p: &'p Program,
     shown: Option<(&'p str, &'p str)>,
@@ -230,6 +246,8 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_openat" => (257, 56),
         "sys_faccessat" => (269, 48),
         "sys_unlinkat" => (263, 35),
+        "sys_pipe" => (293, 59),
+        "sys_chdir" => (80, 49),
         // Not a call, but the flag that says to open only folders.
         "sys_folder" => (0x10000, 0x4000),
         _ => unreachable!("{name}"),
@@ -570,10 +588,10 @@ set i = i + 2
 
     /// Where the program begins: get a roomy stack, then run the mission.
     fn start(&mut self) -> Label {
-        let start = self.a.label();
+        let start = self.name("entry_program");
         self.a.here(start);
         match self.system {
-            System::Linux | System::LinuxArm => self.a.linux_stack(STACK_BYTES as u32),
+            System::Linux | System::LinuxArm | System::Android => self.a.linux_stack(STACK_BYTES as u32),
             System::Windows => {
                 // Windows gives us the size asked for in the file. Keep 4 MB spare.
                 self.a.limit_below_top(STACK_BYTES as i32 - (4 << 20));
@@ -584,6 +602,22 @@ set i = i + 2
         self.call("mission", 0);
         self.call("rt_finish", 0);
         start
+    }
+
+    /// Make the functions that Android calls. Gives the first one it calls.
+    fn android_entries(&mut self, runtime: &Program) -> Label {
+        let mut entry = |name: &str| {
+            let l = self.name(&format!("entry_{name}"));
+            let function = self.name(name);
+            let r = runtime.fns.iter().find(|f| f.name == name).expect("in android.peri");
+            self.a.here(l);
+            self.a.android_entry(r.params.len(), function);
+            l
+        };
+        for name in ["destroy", "window", "redraw", "no_window", "queue", "no_queue", "space", "output", "input"] {
+            entry(&format!("ui_{name}"));
+        }
+        entry("ui_create")
     }
 
     fn runtime(&mut self, runtime: &Program) {
@@ -1529,6 +1563,20 @@ set i = i + 2
         if let Some(import) = name.strip_prefix("win_") {
             return self.windows_call(import, args, rt);
         }
+        if let Some(import) = name.strip_prefix("ndk_").or(name.strip_prefix("ndkf_")) {
+            for a in args {
+                self.push_value(a, rt);
+            }
+            return self.a.call_android(import, args.len(), name.starts_with("ndkf_"));
+        }
+        if name.starts_with("entry_") {
+            let l = self.name(name);
+            return self.a.code_address(l);
+        }
+        if name == "raw_font" {
+            let at = self.font;
+            return self.a.data_address(at);
+        }
         if let ("raw_global", Ex::Whole(n)) = (name, &args[0]) {
             return self.a.global_address(*n as usize * 8);
         }
@@ -1545,6 +1593,8 @@ set i = i + 2
             "raw_byte" => self.a.load_byte(),
             "raw_store" => self.a.store(VALUE, 0, SECOND),
             "raw_set_byte" => self.a.store_byte(),
+            "raw_four" => self.a.load_four(),
+            "raw_set_four" => self.a.store_four(),
             "raw_and" => self.a.and_pair(),
             "raw_shl" => self.a.shift_pair(true),
             "raw_shr" => self.a.shift_pair(false),
