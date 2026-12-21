@@ -45,6 +45,19 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_addr", Type::Text, 1, Type::Whole),
     ("raw_run", Type::Whole, 3, Type::Nothing),
     ("raw_syscall", Type::Whole, 7, Type::Whole),
+    ("sys_read", Type::Whole, 0, Type::Whole),
+    ("sys_write", Type::Whole, 0, Type::Whole),
+    ("sys_close", Type::Whole, 0, Type::Whole),
+    ("sys_mmap", Type::Whole, 0, Type::Whole),
+    ("sys_munmap", Type::Whole, 0, Type::Whole),
+    ("sys_exit", Type::Whole, 0, Type::Whole),
+    ("sys_ioctl", Type::Whole, 0, Type::Whole),
+    ("sys_clock", Type::Whole, 0, Type::Whole),
+    ("sys_getdents", Type::Whole, 0, Type::Whole),
+    ("sys_openat", Type::Whole, 0, Type::Whole),
+    ("sys_faccessat", Type::Whole, 0, Type::Whole),
+    ("sys_unlinkat", Type::Whole, 0, Type::Whole),
+    ("sys_folder", Type::Whole, 0, Type::Whole),
 ];
 
 /// Functions in Windows that windows.peri uses, as 'win_' and the name.

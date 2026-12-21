@@ -1,0 +1,1153 @@
+//! Machine code, written by hand. Each instruction the compiler needs has a
+//! neutral name here, with its form for x86-64 and for 64-bit ARM side by side.
+//!
+//! Both chips use the same stack layout: 8 bytes per value, growing downward,
+//! with a function's values above the caller's frame and return addresses.
+//! ARM insists that its own stack register stays a multiple of 16, so there
+//! the program's stack uses an ordinary register (x28) instead.
+//!
+//! Registers: VALUE holds results; SECOND and THIRD help. SELF, KEPT1 to KEPT3,
+//! TOP (of the stack) and FRAME survive calls. Another holds the stack's limit.
+
+use crate::ast::BinOp;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Chip {
+    X64,
+    Arm64,
+}
+
+pub type Label = usize;
+
+// Registers are numbered as x86-64 does; arm() has their ARM numbers.
+pub const VALUE: u8 = 0; // rax, x0
+pub const SECOND: u8 = 1; // rcx, x1
+pub const THIRD: u8 = 2; // rdx, x2
+pub const SELF: u8 = 3; // rbx, x19
+pub const TOP: u8 = 4; // rsp, x28
+pub const FRAME: u8 = 5; // rbp, x29
+pub const KEPT1: u8 = 12; // r12, x20
+pub const KEPT2: u8 = 13; // r13, x21
+pub const KEPT3: u8 = 14; // r14, x22
+
+fn arm(reg: u8) -> u32 {
+    match reg {
+        VALUE | SECOND | THIRD => reg as u32,
+        SELF => 19,
+        TOP => 28,
+        FRAME => 29,
+        KEPT1..=KEPT3 => reg as u32 + 8,
+        _ => unreachable!("register {reg}"),
+    }
+}
+
+/// ARM registers for passing things within one instruction's worth of code.
+const T1: u32 = 16;
+const T2: u32 = 17;
+const LIMIT: u32 = 23;
+const ZERO: u32 = 31;
+
+/// Conditions, as x86-64 numbers them. 'B' and 'A' are below and above, for
+/// numbers without a sign; 'S' is negative.
+pub const B: u8 = 0x2;
+pub const AE: u8 = 0x3;
+pub const E: u8 = 0x4;
+pub const NE: u8 = 0x5;
+pub const A: u8 = 0x7;
+pub const S: u8 = 0x8;
+pub const NS: u8 = 0x9;
+pub const L: u8 = 0xC;
+pub const GE: u8 = 0xD;
+pub const LE: u8 = 0xE;
+pub const G: u8 = 0xF;
+
+fn arm_condition(cc: u8) -> u32 {
+    match cc {
+        E => 0,
+        NE => 1,
+        AE => 2,
+        B => 3,
+        S => 4,
+        NS => 5,
+        A => 8,
+        GE => 10,
+        L => 11,
+        G => 12,
+        LE => 13,
+        _ => unreachable!("condition {cc}"),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Math {
+    Move,
+    Add,
+    Subtract,
+    Compare,
+}
+
+impl Math {
+    /// The x86-64 form that reads its operand from a register or memory.
+    fn x64(self) -> u8 {
+        match self {
+            Math::Move => 0x8B,
+            Math::Add => 0x03,
+            Math::Subtract => 0x2B,
+            Math::Compare => 0x3B,
+        }
+    }
+}
+
+/// Places in the code to fill in once everything has its address.
+#[derive(Clone, Copy)]
+enum Goal {
+    Label(Label),
+    Data(usize),
+    Global(usize),
+    Import(usize),
+}
+
+pub struct Asm {
+    pub chip: Chip,
+    pub code: Vec<u8>,
+    pub data: Vec<u8>,
+    pub imports: Vec<String>,
+    labels: Vec<Option<usize>>,
+    fixes: Vec<(usize, Goal)>,
+    /// Whether the last sum was a multiplication, whose overflow ARM shows differently.
+    multiplied: bool,
+    /// ARM's conditional jumps reach 1 MB. This makes them reach 128 MB, with an
+    /// extra instruction each, for programs with an enormous function.
+    far: bool,
+}
+
+impl Asm {
+    pub fn new(chip: Chip, far: bool) -> Asm {
+        Asm {
+            chip,
+            code: vec![],
+            data: vec![],
+            imports: vec![],
+            labels: vec![],
+            fixes: vec![],
+            multiplied: false,
+            far,
+        }
+    }
+
+    fn x64(&self) -> bool {
+        self.chip == Chip::X64
+    }
+
+    fn put(&mut self, bytes: &[u8]) {
+        self.code.extend(bytes);
+    }
+
+    /// One ARM instruction; they are all 4 bytes.
+    fn a64(&mut self, instruction: u32) {
+        self.put(&instruction.to_le_bytes());
+    }
+
+    /// An ARM instruction with registers in the usual places: to, first, second.
+    fn a64_regs(&mut self, instruction: u32, to: u32, first: u32, second: u32) {
+        self.a64(instruction | second << 16 | first << 5 | to);
+    }
+
+    // ---- labels and addresses ----
+
+    pub fn label(&mut self) -> Label {
+        self.labels.push(None);
+        self.labels.len() - 1
+    }
+
+    pub fn here(&mut self, l: Label) {
+        assert!(self.labels[l].is_none());
+        self.labels[l] = Some(self.code.len());
+    }
+
+    pub fn place_of(&self, l: Label) -> usize {
+        self.labels[l].expect("every label is placed")
+    }
+
+    /// Four bytes to fill in later on x86-64.
+    fn later(&mut self, goal: Goal) {
+        self.fixes.push((self.code.len(), goal));
+        self.put(&[0; 4]);
+    }
+
+    pub fn jump(&mut self, l: Label) {
+        if self.x64() {
+            self.put(&[0xE9]);
+            self.later(Goal::Label(l));
+        } else {
+            self.fixes.push((self.code.len(), Goal::Label(l)));
+            self.a64(0x14000000);
+        }
+    }
+
+    pub fn jump_if(&mut self, cc: u8, l: Label) {
+        if self.x64() {
+            self.put(&[0x0F, 0x80 + cc]);
+            self.later(Goal::Label(l));
+        } else {
+            self.a64_jump_if(arm_condition(cc), l);
+        }
+    }
+
+    fn a64_jump_if(&mut self, condition: u32, l: Label) {
+        if self.far {
+            // Skip an ordinary jump when the condition doesn't hold.
+            self.a64(0x54000000 | 2 << 5 | condition ^ 1);
+            return self.jump(l);
+        }
+        self.fixes.push((self.code.len(), Goal::Label(l)));
+        self.a64(0x54000000 | condition);
+    }
+
+    /// Jump if the last sum on whole numbers didn't fit.
+    pub fn jump_overflow(&mut self, l: Label) {
+        if self.x64() {
+            self.put(&[0x0F, 0x80]);
+            self.later(Goal::Label(l));
+        } else {
+            // After multiplying, 'not equal' means it didn't fit; see pair_math.
+            self.a64_jump_if(if self.multiplied { 1 } else { 6 }, l);
+        }
+    }
+
+    pub fn call(&mut self, l: Label) {
+        if self.x64() {
+            self.put(&[0xE8]);
+            self.later(Goal::Label(l));
+        } else {
+            self.fixes.push((self.code.len(), Goal::Label(l)));
+            self.a64(0x94000000);
+        }
+    }
+
+    /// VALUE = an address
+    fn address_of(&mut self, goal: Goal) {
+        if self.x64() {
+            self.put(&[0x48, 0x8D, 0x05]);
+            self.later(goal);
+        } else {
+            self.fixes.push((self.code.len(), goal));
+            self.a64(0x90000000); // adrp x0: the 4 KB page
+            self.a64(0x91000000); // add x0: the place in it
+        }
+    }
+
+    pub fn code_address(&mut self, l: Label) {
+        self.address_of(Goal::Label(l));
+    }
+    pub fn data_address(&mut self, offset: usize) {
+        self.address_of(Goal::Data(offset));
+    }
+    /// Globals follow the data and start out as zero.
+    pub fn global_address(&mut self, offset: usize) {
+        self.address_of(Goal::Global(offset));
+    }
+
+    /// Fill in every address, now that it's known where the parts will be.
+    /// Gives false if a jump can't reach; then the program needs 'far' jumps.
+    #[must_use]
+    pub fn connect(&mut self, code_at: usize, data_at: usize, imports_at: usize) -> bool {
+        for (at, goal) in std::mem::take(&mut self.fixes) {
+            let to = match goal {
+                Goal::Label(l) => code_at + self.place_of(l),
+                Goal::Data(offset) => data_at + offset,
+                Goal::Global(offset) => data_at + self.data.len() + offset,
+                Goal::Import(n) => imports_at + n * 8,
+            } as i64;
+            let from = (code_at + at) as i64;
+            if self.x64() {
+                let n = i32::try_from(to - from - 4).expect("program is under 2 GB");
+                self.code[at..at + 4].copy_from_slice(&n.to_le_bytes());
+                continue;
+            }
+            let old = |at: usize| u32::from_le_bytes(self.code[at..at + 4].try_into().unwrap());
+            let first = old(at);
+            let steps = (to - from) / 4;
+            let new = match first >> 24 {
+                0x14 | 0x94 => {
+                    assert!(steps.abs() < 1 << 25, "program is under 128 MB");
+                    first | steps as u32 & 0x3FFFFFF
+                }
+                0x54 => {
+                    if steps.abs() >= 1 << 18 {
+                        return false;
+                    }
+                    first | (steps as u32 & 0x7FFFF) << 5
+                }
+                _ => {
+                    let pages = (to >> 12) - (from >> 12);
+                    let add = old(at + 4) | (to as u32 & 0xFFF) << 10;
+                    self.code[at + 4..at + 8].copy_from_slice(&add.to_le_bytes());
+                    first | (pages as u32 & 3) << 29 | (pages as u32 >> 2 & 0x7FFFF) << 5
+                }
+            };
+            self.code[at..at + 4].copy_from_slice(&new.to_le_bytes());
+        }
+        true
+    }
+
+    // ---- registers and memory ----
+
+    /// An x86-64 instruction whose operand is memory at [base + at].
+    fn mem(&mut self, op: &[u8], reg: u8, base: u8, at: i32) {
+        self.put(&[0x48 | (reg >> 3) << 2]);
+        self.put(op);
+        let short = i8::try_from(at).is_ok();
+        self.put(&[if short { 0x40 } else { 0x80 } | (reg & 7) << 3 | base]);
+        if base == TOP {
+            self.put(&[0x24]);
+        }
+        if short {
+            self.put(&[at as u8]);
+        } else {
+            self.put(&at.to_le_bytes());
+        }
+    }
+
+    /// Load (or store) an ARM register at [base + at].
+    fn a64_mem(&mut self, load: bool, reg: u32, base: u32, at: i32) {
+        let bit = (load as u32) << 22;
+        if at >= 0 && at % 8 == 0 && at < 32768 {
+            self.a64(0xF9000000 | bit | (at as u32 / 8) << 10 | base << 5 | reg);
+        } else if (-256..256).contains(&at) {
+            self.a64(0xF8000000 | bit | (at as u32 & 0x1FF) << 12 | base << 5 | reg);
+        } else {
+            self.a64_set(T2, at as i64);
+            self.a64_regs(0xF8206800 | bit, reg, base, T2);
+        }
+    }
+
+    pub fn load(&mut self, reg: u8, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[0x8B], reg, base, at);
+        } else {
+            self.a64_mem(true, arm(reg), arm(base), at);
+        }
+    }
+
+    pub fn store(&mut self, base: u8, at: i32, reg: u8) {
+        if self.x64() {
+            self.mem(&[0x89], reg, base, at);
+        } else {
+            self.a64_mem(false, arm(reg), arm(base), at);
+        }
+    }
+
+    /// Exchange a register with memory.
+    pub fn swap(&mut self, reg: u8, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[0x87], reg, base, at);
+        } else {
+            self.a64_mem(true, T1, arm(base), at);
+            self.a64_mem(false, arm(reg), arm(base), at);
+            self.a64_move(arm(reg), T1);
+        }
+    }
+
+    /// reg = base + at
+    pub fn address(&mut self, reg: u8, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[0x8D], reg, base, at);
+        } else {
+            self.a64_add(arm(reg), arm(base), at);
+        }
+    }
+
+    /// Add to a register without touching the flags.
+    fn a64_add(&mut self, to: u32, from: u32, n: i32) {
+        let size = n.unsigned_abs();
+        if size < 4096 {
+            self.a64(if n < 0 { 0xD1000000 } else { 0x91000000 } | size << 10 | from << 5 | to);
+        } else {
+            self.a64_set(T2, n as i64);
+            self.a64_regs(0x8B000000, to, from, T2);
+        }
+    }
+
+    fn a64_move(&mut self, to: u32, from: u32) {
+        self.a64_regs(0xAA0003E0, to, 0, from);
+    }
+
+    pub fn move_reg(&mut self, to: u8, from: u8) {
+        if self.x64() {
+            self.put(&[0x48, 0x89, 0xC0 | from << 3 | to]);
+        } else {
+            self.a64_move(arm(to), arm(from));
+        }
+    }
+
+    pub fn set(&mut self, reg: u8, n: i64) {
+        if !self.x64() {
+            return self.a64_set(arm(reg), n);
+        }
+        if n == 0 {
+            self.put(&[0x31, 0xC0 | (reg << 3) | reg]);
+        } else if let Ok(n) = u32::try_from(n) {
+            self.put(&[0xB8 + reg]);
+            self.put(&n.to_le_bytes());
+        } else if let Ok(n) = i32::try_from(n) {
+            self.put(&[0x48, 0xC7, 0xC0 + reg]);
+            self.put(&n.to_le_bytes());
+        } else {
+            self.put(&[0x48, 0xB8 + reg]);
+            self.put(&n.to_le_bytes());
+        }
+    }
+
+    /// ARM sets 16 bits at a time, starting from all zeros or all ones.
+    fn a64_set(&mut self, reg: u32, n: i64) {
+        let part = |i: u32| (n >> (i * 16)) as u32 & 0xFFFF;
+        let count = |x: u32| (0..4).filter(|i| part(*i) == x).count();
+        let ones = count(0xFFFF) > count(0);
+        let common = if ones { 0xFFFF } else { 0 };
+        let mut first = true;
+        for i in 0..4 {
+            if part(i) == common {
+                continue;
+            }
+            let (op, bits) = match (first, ones) {
+                (true, true) => (0x92800000, part(i) ^ 0xFFFF),
+                (true, false) => (0xD2800000, part(i)),
+                _ => (0xF2800000, part(i)),
+            };
+            self.a64(op | i << 21 | bits << 5 | reg);
+            first = false;
+        }
+        if first {
+            self.a64(if ones { 0x92800000 } else { 0xD2800000 } | reg);
+        }
+    }
+
+    // ---- the stack ----
+
+    fn a64_push(&mut self, reg: u32) {
+        self.a64(0xF81F8C00 | 28 << 5 | reg);
+    }
+    fn a64_pop(&mut self, reg: u32) {
+        self.a64(0xF8408400 | 28 << 5 | reg);
+    }
+
+    pub fn push(&mut self, reg: u8) {
+        if !self.x64() {
+            return self.a64_push(arm(reg));
+        }
+        if reg >= 8 {
+            self.put(&[0x41]);
+        }
+        self.put(&[0x50 + (reg & 7)]);
+    }
+
+    pub fn pop(&mut self, reg: u8) {
+        if self.x64() {
+            self.put(&[0x58 + reg]);
+        } else {
+            self.a64_pop(arm(reg));
+        }
+    }
+
+    pub fn push_mem(&mut self, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[0xFF], 6, base, at);
+        } else {
+            self.a64_mem(true, T1, arm(base), at);
+            self.a64_push(T1);
+        }
+    }
+
+    pub fn push_number(&mut self, n: i32) {
+        if !self.x64() {
+            if n == 0 {
+                return self.a64_push(ZERO);
+            }
+            self.a64_set(T1, n as i64);
+            return self.a64_push(T1);
+        }
+        if n == 0 {
+            self.put(&[0x6A, 0]);
+        } else {
+            self.put(&[0x68]);
+            self.put(&n.to_le_bytes());
+        }
+    }
+
+    /// Take values off the stack without reading them.
+    pub fn discard(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if self.x64() {
+            self.put(&[0x48, 0x81, 0xC4]);
+            self.put(&(count as u32 * 8).to_le_bytes());
+        } else {
+            self.a64_add(28, 28, count as i32 * 8);
+        }
+    }
+
+    /// Begin a function: save the caller's frame and start our own.
+    pub fn enter(&mut self) {
+        if self.x64() {
+            self.put(&[0x55, 0x48, 0x89, 0xE5]);
+        } else {
+            self.a64(0xA9BF0000 | 30 << 10 | 28 << 5 | 29); // push the frame and return address
+            self.a64_move(29, 28);
+        }
+    }
+
+    /// Go back to the caller.
+    pub fn leave(&mut self) {
+        if self.x64() {
+            self.put(&[0xC9, 0xC3]);
+        } else {
+            self.a64_move(28, 29);
+            self.a64(0xA8C10000 | 30 << 10 | 28 << 5 | 29);
+            self.a64(0xD65F03C0);
+        }
+    }
+
+    /// Afterwards, condition B means the stack is full.
+    pub fn compare_stack_limit(&mut self) {
+        if self.x64() {
+            self.put(&[0x4C, 0x39, 0xFC]);
+        } else {
+            self.a64_compare(28, LIMIT);
+        }
+    }
+
+    /// The stack may grow by this much from here.
+    pub fn limit_below_top(&mut self, size: i32) {
+        assert!(self.x64());
+        self.put(&[0x4C, 0x8D, 0xBC, 0x24]);
+        self.put(&(-size).to_le_bytes());
+    }
+
+    /// Linux usually gives only 8 MB, so get a bigger stack and move there.
+    pub fn linux_stack(&mut self, size: u32) {
+        // mmap(0, size, read and write, private + anonymous + no reserve, -1, 0)
+        // A negative answer means there's no room, so keep the stack we have.
+        let (small, ready) = (self.label(), self.label());
+        if self.x64() {
+            self.put(&[0x31, 0xFF, 0xBE]);
+            self.put(&size.to_le_bytes());
+            self.put(&[0xBA, 3, 0, 0, 0, 0x41, 0xBA, 0x22, 0x40, 0, 0, 0x49, 0x83, 0xC8, 0xFF, 0x45, 0x31, 0xC9]);
+            self.put(&[0xB8, 9, 0, 0, 0, 0x0F, 0x05]);
+            self.test(VALUE);
+            self.jump_if(S, small);
+            self.put(&[0x48, 0x8D, 0xA0]); // rsp = rax + size
+            self.put(&size.to_le_bytes());
+            self.put(&[0x4C, 0x8D, 0xB8, 0, 0, 0x10, 0]); // r15 = rax + 1 MB
+            self.jump(ready);
+            self.here(small);
+            self.limit_below_top(6 << 20);
+        } else {
+            for (reg, n) in [(0, 0), (1, size as i64), (2, 3), (3, 0x4022), (4, -1), (5, 0), (8, 222)] {
+                self.a64_set(reg, n);
+            }
+            self.a64(0xD4000001);
+            self.test(VALUE);
+            self.jump_if(S, small);
+            self.a64_add(28, 0, size as i32);
+            self.a64_add(LIMIT, 0, 1 << 20);
+            self.jump(ready);
+            self.here(small);
+            self.a64(0x91000000 | 31 << 5 | 28); // x28 = sp
+            self.a64_add(LIMIT, 28, -6 << 20);
+        }
+        self.here(ready);
+    }
+
+    // ---- whole numbers ----
+
+    fn a64_compare(&mut self, a: u32, b: u32) {
+        self.a64_regs(0xEB000000, ZERO, a, b);
+    }
+
+    fn a64_compare_number(&mut self, reg: u32, n: i32) {
+        self.a64_math_number(Math::Compare, reg, n);
+    }
+
+    fn a64_math(&mut self, op: Math, to: u32, first: u32, second: u32) {
+        self.multiplied = false;
+        match op {
+            Math::Move => self.a64_move(to, second),
+            Math::Add => self.a64_regs(0xAB000000, to, first, second),
+            Math::Subtract => self.a64_regs(0xEB000000, to, first, second),
+            Math::Compare => self.a64_compare(first, second),
+        }
+    }
+
+    fn a64_math_number(&mut self, op: Math, reg: u32, n: i32) {
+        self.multiplied = false;
+        if n.unsigned_abs() >= 4096 {
+            self.a64_set(T1, n as i64);
+            return self.a64_math(op, reg, reg, T1);
+        }
+        // Adding a negative number is subtracting a positive one.
+        let add = (op == Math::Add) != (n < 0);
+        let to = if op == Math::Compare { ZERO } else { reg };
+        let code = if add { 0xB1000000 } else { 0xF1000000 };
+        self.a64(code | n.unsigned_abs() << 10 | reg << 5 | to);
+    }
+
+    pub fn math_reg(&mut self, op: Math, reg: u8, other: u8) {
+        if self.x64() {
+            self.put(&[0x48 | (reg >> 3) << 2 | other >> 3, op.x64(), 0xC0 | (reg & 7) << 3 | other & 7]);
+        } else {
+            self.a64_math(op, arm(reg), arm(reg), arm(other));
+        }
+    }
+
+    pub fn math_mem(&mut self, op: Math, reg: u8, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[op.x64()], reg, base, at);
+        } else {
+            self.a64_mem(true, T1, arm(base), at);
+            self.a64_math(op, arm(reg), arm(reg), T1);
+        }
+    }
+
+    pub fn math_number(&mut self, op: Math, n: i32) {
+        if !self.x64() {
+            return self.a64_math_number(op, 0, n);
+        }
+        let number_form = match op {
+            Math::Add => 0xC0,
+            Math::Subtract => 0xE8,
+            Math::Compare => 0xF8,
+            Math::Move => unreachable!("use set"),
+        };
+        self.put(&[0x48, 0x81, number_form]);
+        self.put(&n.to_le_bytes());
+    }
+
+    /// VALUE = VALUE with SECOND added, taken away or multiplied
+    pub fn pair_math(&mut self, op: BinOp) {
+        if self.x64() {
+            return self.put(match op {
+                BinOp::Add => &[0x48, 0x01, 0xC8],
+                BinOp::Sub => &[0x48, 0x29, 0xC8],
+                _ => &[0x48, 0x0F, 0xAF, 0xC1],
+            });
+        }
+        match op {
+            BinOp::Add => self.a64_math(Math::Add, 0, 0, 1),
+            BinOp::Sub => self.a64_math(Math::Subtract, 0, 0, 1),
+            _ => {
+                // It fits if the upper half only repeats the lower half's sign.
+                self.a64_regs(0x9B407C00, T1, 0, 1); // smulh
+                self.a64_regs(0x9B007C00, 0, 0, 1); // mul
+                self.a64_regs(0xEB80FC00, ZERO, T1, 0); // cmp x16, x0, asr 63
+                self.multiplied = true;
+            }
+        }
+    }
+
+    pub fn compare_pair(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x39, 0xC8]);
+        } else {
+            self.a64_compare(0, 1);
+        }
+    }
+
+    pub fn compare_small(&mut self, reg: u8, n: i8) {
+        if self.x64() {
+            self.put(&[0x48, 0x83, 0xF8 + reg, n as u8]);
+        } else {
+            self.a64_compare_number(arm(reg), n as i32);
+        }
+    }
+
+    pub fn compare_mem_zero(&mut self, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[0x83], 7, base, at);
+            self.put(&[0]);
+        } else {
+            self.a64_mem(true, T1, arm(base), at);
+            self.a64_compare_number(T1, 0);
+        }
+    }
+
+    /// Compare a register with zero.
+    pub fn test(&mut self, reg: u8) {
+        if self.x64() {
+            self.put(&[0x48, 0x85, 0xC0 | reg << 3 | reg]);
+        } else {
+            self.a64_compare_number(arm(reg), 0);
+        }
+    }
+
+    /// The same for a truth in VALUE.
+    pub fn test_truth(&mut self) {
+        if self.x64() {
+            self.put(&[0x85, 0xC0]);
+        } else {
+            self.test(VALUE);
+        }
+    }
+
+    /// VALUE = 1 if the condition holds, otherwise 0
+    pub fn flag(&mut self, cc: u8) {
+        if self.x64() {
+            self.put(&[0x0F, 0x90 + cc, 0xC0, 0x0F, 0xB6, 0xC0]);
+        } else {
+            self.a64_flag(arm_condition(cc));
+        }
+    }
+
+    fn a64_flag(&mut self, condition: u32) {
+        // 'Set' is written as an increase of zero unless the opposite holds.
+        self.a64(0x9A9F07E0 | (condition ^ 1) << 12);
+    }
+
+    /// Swap true and false in VALUE.
+    pub fn flip_truth(&mut self) {
+        if self.x64() {
+            self.put(&[0x83, 0xF0, 1]);
+        } else {
+            self.a64(0xD2400000); // eor x0, x0, 1
+        }
+    }
+
+    pub fn negate(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0xF7, 0xD8]);
+        } else {
+            self.a64_math(Math::Subtract, 0, ZERO, 0);
+        }
+    }
+
+    pub fn add_one(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0xFF, 0xC0]);
+        } else {
+            self.a64_add(0, 0, 1);
+        }
+    }
+
+    /// VALUE = the smaller (or larger) of VALUE and SECOND
+    pub fn choose(&mut self, smaller: bool) {
+        let swap = if smaller { G } else { L };
+        self.compare_pair();
+        if self.x64() {
+            self.put(&[0x48, 0x0F, 0x40 + swap, 0xC1]);
+        } else {
+            self.a64_regs(0x9A800000 | arm_condition(swap) << 12, 0, 1, 0);
+        }
+    }
+
+    pub fn and_pair(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x21, 0xC8]);
+        } else {
+            self.a64_regs(0x8A000000, 0, 0, 1);
+        }
+    }
+
+    pub fn shift_pair(&mut self, left: bool) {
+        if self.x64() {
+            self.put(&[0x48, 0xD3, if left { 0xE0 } else { 0xE8 }]);
+        } else {
+            self.a64_regs(if left { 0x9AC02000 } else { 0x9AC02400 }, 0, 0, 1);
+        }
+    }
+
+    /// Divide VALUE by SECOND, leaving the rest in THIRD.
+    pub fn divide_pair(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x99, 0x48, 0xF7, 0xF9]);
+        } else {
+            self.a64_regs(0x9AC00C00, T1, 0, 1); // sdiv
+            self.a64_regs(0x9B008000, 2, T1, 1); // msub: x2 = x0 - x16 * x1
+            self.a64_move(0, T1);
+        }
+    }
+
+    // Dividing by a known number; see divide() in native.rs.
+
+    /// THIRD = the upper half of VALUE times THIRD
+    pub fn multiply_high(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0xF7, 0xEA]);
+        } else {
+            self.a64_regs(0x9B407C00, 2, 0, 2);
+        }
+    }
+
+    /// Add SECOND to THIRD, or take it away.
+    pub fn adjust_high(&mut self, add: bool) {
+        if self.x64() {
+            self.put(&[0x48, if add { 0x01 } else { 0x29 }, 0xCA]);
+        } else {
+            self.a64_regs(if add { 0x8B000000 } else { 0xCB000000 }, 2, 2, 1);
+        }
+    }
+
+    /// Shift THIRD down into VALUE, adding one if negative to round toward zero.
+    pub fn finish_divide(&mut self, shift: u8) {
+        if self.x64() {
+            if shift > 0 {
+                self.put(&[0x48, 0xC1, 0xFA, shift]);
+            }
+            self.put(&[0x48, 0x89, 0xD0, 0x48, 0xC1, 0xE8, 63, 0x48, 0x01, 0xD0]);
+        } else {
+            if shift > 0 {
+                self.a64(0x9340FC00 | (shift as u32) << 16 | 2 << 5 | 2);
+            }
+            self.a64_regs(0x8B400000 | 63 << 10, 0, 2, 2); // x0 = x2 + (x2 >> 63)
+        }
+    }
+
+    /// VALUE = SECOND - VALUE * n
+    pub fn rest_of(&mut self, n: i32) {
+        if self.x64() {
+            self.put(&[0x48, 0x69, 0xC0]);
+            self.put(&n.to_le_bytes());
+            self.put(&[0x48, 0x29, 0xC1, 0x48, 0x89, 0xC8]);
+        } else {
+            self.a64_set(T1, n as i64);
+            self.a64_regs(0x9B008000 | 1 << 10, 0, 0, T1);
+        }
+    }
+
+    // ---- real numbers ----
+
+    /// Get VALUE and SECOND ready for real_math or real_compare.
+    pub fn take_reals(&mut self) {
+        if self.x64() {
+            self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x66, 0x48, 0x0F, 0x6E, 0xC9]);
+        } else {
+            self.a64(0x9E670000); // fmov d0, x0
+            self.a64(0x9E670000 | 1 << 5 | 1);
+        }
+    }
+
+    fn a64_give_real(&mut self) {
+        self.a64(0x9E660000); // fmov x0, d0
+    }
+
+    pub fn real_math(&mut self, op: BinOp) {
+        if self.x64() {
+            let code = match op {
+                BinOp::Add => 0x58,
+                BinOp::Sub => 0x5C,
+                BinOp::Mul => 0x59,
+                _ => 0x5E,
+            };
+            self.put(&[0xF2, 0x0F, code, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+        } else {
+            let code = match op {
+                BinOp::Add => 0x1E602800,
+                BinOp::Sub => 0x1E603800,
+                BinOp::Mul => 0x1E600800,
+                _ => 0x1E601800,
+            };
+            self.a64_regs(code, 0, 0, 1);
+            self.a64_give_real();
+        }
+    }
+
+    /// VALUE = the rest after dividing. ARM has no instruction for this.
+    pub fn real_mod(&mut self) {
+        assert!(self.x64());
+        self.push(SECOND);
+        self.push(VALUE);
+        // fld b; fld a; repeat fprem until done; keep the rest
+        self.put(&[0xDD, 0x44, 0x24, 8, 0xDD, 0x04, 0x24, 0xD9, 0xF8, 0xDF, 0xE0, 0xF6, 0xC4, 4, 0x75, 0xF7]);
+        self.put(&[0xDD, 0xD9, 0xDD, 0x1C, 0x24]);
+        self.pop(VALUE);
+        self.discard(1);
+    }
+
+    /// Condition E when the real in SECOND is zero, with either sign.
+    pub fn test_real_zero(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x89, 0xCA, 0x48, 0xD1, 0xE2]);
+        } else {
+            self.a64(0xD37FF800 | 1 << 5 | T1); // lsl x16, x1, 1
+            self.a64_compare_number(T1, 0);
+        }
+    }
+
+    /// VALUE = whether the comparison holds. Not-a-number never compares as
+    /// equal, less or greater.
+    pub fn real_compare(&mut self, op: BinOp) {
+        if !self.x64() {
+            self.a64_regs(0x1E602000, 0, 0, 1); // fcmp d0, d1
+            return self.a64_flag(match op {
+                BinOp::Eq => 0,
+                BinOp::Ne => 1,
+                BinOp::Lt => 4,
+                BinOp::Le => 9,
+                BinOp::Gt => 12,
+                _ => 10,
+            });
+        }
+        match op {
+            // Compare the other way round, because 'above' is false for not-a-number.
+            BinOp::Lt | BinOp::Le => self.put(&[0x66, 0x0F, 0x2E, 0xC8]),
+            _ => self.put(&[0x66, 0x0F, 0x2E, 0xC1]),
+        }
+        match op {
+            BinOp::Lt | BinOp::Gt => self.flag(A),
+            BinOp::Le | BinOp::Ge => self.flag(AE),
+            // sete al; setnp cl; and al, cl
+            _ => {
+                self.put(&[0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8, 0x0F, 0xB6, 0xC0]);
+                if op == BinOp::Ne {
+                    self.flip_truth();
+                }
+            }
+        }
+    }
+
+    pub fn flip_sign(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x0F, 0xBA, 0xF8, 63]);
+        } else {
+            self.a64(0xD2410000); // eor x0, x0, 1 << 63
+        }
+    }
+
+    pub fn clear_sign(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x0F, 0xBA, 0xF0, 63]);
+        } else {
+            self.a64(0x9240F800); // and x0, x0, the other 63 bits
+        }
+    }
+
+    pub fn whole_to_real(&mut self) {
+        if self.x64() {
+            // Clear xmm0 first, or the processor waits for whatever last used it.
+            self.put(&[0x66, 0x0F, 0xEF, 0xC0]);
+            self.put(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+        } else {
+            self.a64(0x9E620000); // scvtf d0, x0
+            self.a64_give_real();
+        }
+    }
+
+    /// Drops any decimals. The number must be small enough.
+    pub fn real_to_whole(&mut self) {
+        if self.x64() {
+            self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x48, 0x0F, 0x2C, 0xC0]);
+        } else {
+            self.a64(0x9E670000);
+            self.a64(0x9E780000); // fcvtzs x0, d0
+        }
+    }
+
+    pub fn square_root(&mut self, negative: Label) {
+        if self.x64() {
+            // xmm1 = the number, xmm0 = 0; negative when 0 is above it
+            self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC8, 0x66, 0x0F, 0xEF, 0xC0, 0x66, 0x0F, 0x2E, 0xC1]);
+            self.jump_if(A, negative);
+            self.put(&[0xF2, 0x0F, 0x51, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+        } else {
+            self.a64(0x9E670000);
+            self.a64(0x1E602008); // fcmp d0, 0
+            self.a64_jump_if(4, negative); // less than, and not for not-a-number
+            self.a64(0x1E61C000); // fsqrt
+            self.a64_give_real();
+        }
+    }
+
+    // ---- lists and use counts ----
+
+    /// T1 = VALUE + SECOND * 8
+    fn a64_item(&mut self) {
+        self.a64_regs(0x8B000000 | 3 << 10, T1, 0, 1);
+    }
+
+    /// VALUE = the item of the list at VALUE, at position SECOND
+    pub fn load_item(&mut self, fixed: i32) {
+        if self.x64() {
+            self.put(&[0x48, 0x8B, 0x44, 0xC8, fixed as u8]);
+        } else {
+            self.a64_item();
+            self.a64_mem(true, 0, T1, fixed);
+        }
+    }
+
+    pub fn item_address(&mut self, fixed: i32) {
+        if self.x64() {
+            self.put(&[0x48, 0x8D, 0x44, 0xC8, fixed as u8]);
+        } else {
+            self.a64_item();
+            self.a64_add(0, T1, fixed);
+        }
+    }
+
+    /// Store THIRD as that item.
+    pub fn store_item(&mut self, fixed: i32) {
+        if self.x64() {
+            self.put(&[0x48, 0x89, 0x54, 0xC8, fixed as u8]);
+        } else {
+            self.a64_item();
+            self.a64_mem(false, 2, T1, fixed);
+        }
+    }
+
+    /// Add one to a number in memory.
+    pub fn count_up(&mut self, base: u8, at: i32) {
+        if self.x64() {
+            self.mem(&[0xFF], 0, base, at);
+        } else {
+            self.a64_mem(true, T1, arm(base), at);
+            self.a64_add(T1, T1, 1);
+            self.a64_mem(false, T1, arm(base), at);
+        }
+    }
+
+    /// One more use of the text, list, shape or body at VALUE.
+    pub fn keep(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0xFF, 0x00]);
+        } else {
+            self.count_up(VALUE, 0);
+        }
+    }
+
+    /// One use fewer. Condition E means that was the last.
+    pub fn unkeep(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0xFF, 0x08]);
+        } else {
+            self.a64_mem(true, T1, 0, 0);
+            self.a64_math_number(Math::Subtract, T1, 1);
+            self.a64_mem(false, T1, 0, 0);
+        }
+    }
+
+    /// Condition E means the thing at VALUE has exactly one use.
+    pub fn compare_uses(&mut self) {
+        if self.x64() {
+            self.put(&[0x48, 0x83, 0x38, 1]);
+        } else {
+            self.a64_mem(true, T1, 0, 0);
+            self.a64_compare_number(T1, 1);
+        }
+    }
+
+    // ---- for the runtime ----
+
+    pub fn load_byte(&mut self) {
+        if self.x64() {
+            self.put(&[0x0F, 0xB6, 0x00]);
+        } else {
+            self.a64(0x39400000);
+        }
+    }
+
+    pub fn store_byte(&mut self) {
+        if self.x64() {
+            self.put(&[0x88, 0x08]);
+        } else {
+            self.a64(0x39000001);
+        }
+    }
+
+    pub fn call_reg(&mut self, reg: u8) {
+        if self.x64() {
+            self.put(&[0xFF, 0xD0 + reg]);
+        } else {
+            self.a64(0xD63F0000 | arm(reg) << 5);
+        }
+    }
+
+    /// Copy VALUE bytes. The places to copy from and to are on the stack.
+    pub fn copy(&mut self) {
+        let (long, eights, ones, end) = (self.label(), self.label(), self.label(), self.label());
+        if !self.x64() {
+            self.a64_pop(1); // from
+            self.a64_pop(2); // to
+            self.here(eights);
+            self.a64_compare_number(0, 16);
+            self.jump_if(L, ones);
+            self.a64(0xA8C10000 | T2 << 10 | 1 << 5 | T1); // ldp x16, x17, [x1], 16
+            self.a64(0xA8810000 | T2 << 10 | 2 << 5 | T1); // stp x16, x17, [x2], 16
+            self.a64_add(0, 0, -16);
+            self.jump(eights);
+            self.here(ones);
+            self.test(VALUE);
+            self.jump_if(E, end);
+            self.a64(0x38401400 | 1 << 5 | T1); // ldrb w16, [x1], 1
+            self.a64(0x38001400 | 2 << 5 | T1); // strb w16, [x2], 1
+            self.a64_add(0, 0, -1);
+            self.jump(ones);
+            self.here(end);
+            self.here(long);
+            return;
+        }
+        // mov rcx, rax; pop rsi; pop rdi
+        self.put(&[0x48, 0x89, 0xC1, 0x5E, 0x5F]);
+        // The processor's own copy instruction is slow to get going, so
+        // short copies go 8 bytes and then 1 byte at a time.
+        self.compare_small(SECOND, 96);
+        self.jump_if(A, long);
+        self.here(eights);
+        self.compare_small(SECOND, 8);
+        self.jump_if(B, ones);
+        self.put(&[0x48, 0x8B, 0x06, 0x48, 0x89, 0x07]); // move 8 bytes
+        self.put(&[0x48, 0x83, 0xC6, 8, 0x48, 0x83, 0xC7, 8, 0x48, 0x83, 0xE9, 8]);
+        self.jump(eights);
+        self.here(long);
+        self.put(&[0xF3, 0xA4]); // rep movsb, which leaves rcx at 0
+        self.here(ones);
+        self.test(SECOND);
+        self.jump_if(E, end);
+        self.put(&[0x8A, 0x06, 0x88, 0x07, 0x48, 0xFF, 0xC6, 0x48, 0xFF, 0xC7, 0x48, 0xFF, 0xC9]);
+        self.jump(ones);
+        self.here(end);
+    }
+
+    /// Ask Linux for something. The number of the request and five values are on
+    /// the stack, with the sixth in VALUE.
+    pub fn system_call(&mut self) {
+        if self.x64() {
+            // mov r9, rax; pop r8, r10, rdx, rsi, rdi, rax; syscall
+            self.put(&[0x49, 0x89, 0xC1, 0x41, 0x58, 0x41, 0x5A, 0x5A, 0x5E, 0x5F, 0x58, 0x0F, 0x05]);
+        } else {
+            self.a64_move(5, 0);
+            for reg in [4, 3, 2, 1, 0, 8] {
+                self.a64_pop(reg);
+            }
+            self.a64(0xD4000001);
+        }
+    }
+
+    /// Call a Windows function with values that are on the stack, by its rules:
+    /// four values in registers, the others on the stack above 32 spare bytes,
+    /// and the stack lined up to 16.
+    pub fn call_windows(&mut self, name: &str, count: usize) {
+        assert!(self.x64());
+        let above = |n: usize| (count - 1 - n) as i32 * 8;
+        let saved = 32 + count.saturating_sub(4) as i32 * 8;
+        self.put(&[0x48, 0x89, 0xE0]); // mov rax, rsp
+        self.put(&[0x48, 0x81, 0xEC]); // sub rsp, room
+        self.put(&(saved + 16).to_le_bytes());
+        self.put(&[0x48, 0x83, 0xE4, 0xF0]); // and rsp, -16
+        self.store(TOP, saved, VALUE);
+        for n in 4..count {
+            self.load(SECOND, VALUE, above(n));
+            self.store(TOP, 32 + (n as i32 - 4) * 8, SECOND);
+        }
+        const R8: u8 = 8;
+        const R9: u8 = 9;
+        for (n, reg) in [SECOND, THIRD, R8, R9].into_iter().enumerate().take(count) {
+            self.load(reg, VALUE, above(n));
+        }
+        let n = self.imports.iter().position(|i| i == name).unwrap_or_else(|| {
+            self.imports.push(name.into());
+            self.imports.len() - 1
+        });
+        self.put(&[0xFF, 0x15]);
+        self.later(Goal::Import(n));
+        self.load(TOP, TOP, saved);
+    }
+}

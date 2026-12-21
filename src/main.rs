@@ -1,5 +1,6 @@
 //! The perigee command.
 
+mod asm;
 mod ast;
 mod check;
 mod core;
@@ -10,7 +11,7 @@ mod native;
 mod pack;
 mod parser;
 mod run;
-mod x64;
+mod program;
 
 use error::Error;
 use native::System;
@@ -22,7 +23,7 @@ Usage: perigee <command> <file.peri>
 
   run <file>              run a program
   build <file>            make a program that runs by itself on this kind of computer
-                          add --for linux or --for windows to choose which kind
+                          add --for and linux, linux-arm or windows to choose which kind
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
   decompile <program>     show the source packed in an open build
@@ -61,14 +62,15 @@ struct How<'a> {
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: if cfg!(windows) { System::Windows } else { System::Linux } };
+    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here() };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
             Some(&"linux") => System::Linux,
+            Some(&"linux-arm") => System::LinuxArm,
             Some(&"windows") => System::Windows,
             _ => {
-                eprintln!("Problem: --for needs linux or windows after it");
+                eprintln!("Problem: --for needs linux, linux-arm or windows after it");
                 return ExitCode::from(2);
             }
         };
@@ -191,7 +193,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         return ExitCode::from(2);
     }
     let kind = if how.open { "open, with its source inside" } else { "sealed" };
-    println!("built {} ({} KB) for 64-bit {}; {kind}", out.display(), bytes.len().div_ceil(1024), if windows { "Windows" } else { "Linux" });
+    println!("built {} ({} KB) for {}; {kind}", out.display(), bytes.len().div_ceil(1024), how.system.describe());
     ExitCode::SUCCESS
 }
 

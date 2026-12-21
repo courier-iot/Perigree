@@ -1,0 +1,52 @@
+// Extra support for ARM chips, which have no instruction for 'mod' on reals.
+// Works out the exact rest, a few bits at a time, on the numbers' own bits.
+
+fn rt_real_mod(a: real, b: real) -> real {
+  infinite = 9218868437227405312
+  x = raw_and(raw_bits(a), 9223372036854775807)
+  y = raw_and(raw_bits(b), 9223372036854775807)
+  if x >= infinite {
+    return a - a
+  }
+  if y > infinite {
+    return b
+  }
+  if x < y {
+    return a
+  }
+  one = 4503599627370496
+  x_power = raw_shr(x, 52)
+  y_power = raw_shr(y, 52)
+  rest = raw_and(x, one - 1)
+  size = raw_and(y, one - 1)
+  if x_power == 0 {
+    set x_power = 1
+  } else {
+    set rest = rest + one
+  }
+  if y_power == 0 {
+    set y_power = 1
+  } else {
+    set size = size + one
+  }
+  set rest = rest mod size
+  left = x_power - y_power
+  while left > 0 {
+    bits = min(left, 9)
+    set rest = raw_shl(rest, bits) mod size
+    set left = left - bits
+  }
+  if rest > 0 {
+    while rest < one and y_power > 1 {
+      set rest = rest * 2
+      set y_power = y_power - 1
+    }
+    if rest >= one {
+      set rest = rest - one + raw_shl(y_power, 52)
+    }
+  }
+  if raw_bits(a) < 0 {
+    return -raw_real(rest)
+  }
+  return raw_real(rest)
+}

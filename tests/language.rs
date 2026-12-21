@@ -79,18 +79,28 @@ fn settle<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
     }
 }
 
-/// Set PERIGEE_RUNNER to a program like Wine to test Windows builds on Linux.
+/// To test programs for another system, set PERIGEE_FOR to its name and
+/// PERIGEE_RUNNER to a program that can run them, like Wine or QEMU.
 fn runner() -> Vec<String> {
     let r = std::env::var("PERIGEE_RUNNER").unwrap_or_default();
     r.split_whitespace().map(String::from).collect()
 }
 
 fn system() -> &'static str {
-    if cfg!(windows) || !runner().is_empty() { "windows" } else { "linux" }
+    match std::env::var("PERIGEE_FOR").as_deref() {
+        Ok("windows") => "windows",
+        Ok("linux-arm") => "linux-arm",
+        _ if cfg!(windows) => "windows",
+        _ if cfg!(target_arch = "aarch64") => "linux-arm",
+        _ => "linux",
+    }
 }
 
 fn can_build() -> bool {
-    cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"))
+    cfg!(any(
+        all(any(target_os = "linux", windows), target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64")
+    ))
 }
 
 fn built_command(program: &str) -> Command {
@@ -673,7 +683,7 @@ fn file_problems() {
         );
         assert!(code == 1 && out == "1\n" && errors.contains(want), "{step}: {errors}");
     }
-    if system() == "linux" {
+    if system() != "windows" {
         for (step, want) in [
             ("x = files.read(\"sub\")", "it is a folder"),
             ("files.save(\"sub\", \"\")", "it is a folder"),
@@ -699,6 +709,31 @@ fn file_problems() {
     fails("dock files\nmission { files.open(\"a\") }", "it has: exists, read, save");
 }
 
+/// A function so long that ordinary ARM jumps can't cross it.
+#[test]
+fn enormous_function() {
+    let mut steps = String::from("dock screen\nmission {\nt = 1\n");
+    for i in 1..12_000 {
+        steps += &format!("if t mod {} == 1 and t > 0 or t == -{i} {{\nset t = t * 3 mod 1000003 + {i}\n}}\n", i % 7 + 2);
+    }
+    let (code, out, errors) = command("run", &format!("{steps}screen.show(t)\n}}\n"));
+    assert!(code == 0 && !out.is_empty(), "{errors}");
+}
+
+/// ARM works out the rest of dividing reals in runtime code, so check it closely.
+#[test]
+fn real_rest() {
+    let numbers = [
+        "0.0", "1.0", "0.1", "0.3", "7.5", "2.0", "3.141592653589793", "123456789.125", "1000000000000000000000.0",
+        "to_real(\"1e308\")", "to_real(\"1.7976931348623157e308\")", "to_real(\"5e-324\")", "to_real(\"1.5e-320\")",
+        "to_real(\"2.2250738585072014e-308\")", "to_real(\"3e-308\")", "to_real(\"1e308\") * 10.0",
+    ];
+    let mut steps = format!("all = [{}]\n", numbers.join(", "));
+    steps += "for a in all {\nfor b in all {\nif b != 0.0 {\nscreen.show([a mod b, -a mod b, a mod -b, a mod (b * 3.0)])\n}\n}\n}\nn = to_real(\"1e308\") * 10.0\nscreen.show((n - n) mod 2.0)\nscreen.show(2.0 mod (n - n))";
+    let (code, _, errors) = command("run", &format!("dock screen\nmission {{\n{steps}\n}}\n"));
+    assert_eq!(code, 0, "{errors}");
+}
+
 /// Dividing by known numbers takes a shortcut, which must round the same way.
 #[test]
 fn known_divisors() {
@@ -718,7 +753,8 @@ fn known_divisors() {
 fn building_for_other_systems() {
     let p = temp("dock screen\nmission { screen.show(1) }\n");
     let path = p.to_str().unwrap();
-    for (system, first) in [("linux", &b"\x7fELF"[..]), ("windows", b"MZ")] {
+    let arm = [&b"\x7fELF\x02\x01\x01"[..], &[0; 9], &[2, 0, 183, 0]].concat();
+    for (system, first) in [("linux", &b"\x7fELF"[..]), ("linux-arm", &arm), ("windows", b"MZ")] {
         let out = format!("{path}.{system}.exe");
         let mut made = vec![];
         for _ in 0..2 {

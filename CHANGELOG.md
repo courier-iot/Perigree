@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.0
+
+**Added**
+- `perigee build --for linux-arm`: programs for 64-bit ARM Linux, such as a Raspberry Pi
+- GitHub Actions runs every test on ARM programs too
+
+**Removed**
+- Nothing
+
+**Changed**
+- Every machine instruction now has a neutral name, with its Intel and ARM forms side by
+  side in `asm.rs`; writing program files moved to `program.rs`
+
 ## v0.6.0
 
 **Added**

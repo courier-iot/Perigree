@@ -1,0 +1,155 @@
+//! Writes finished program files for Linux (ELF) and Windows (PE).
+
+use crate::asm::{Asm, Chip, Label};
+
+const CODE_AT: u64 = 0x400000;
+const PAGE: u64 = 0x1000;
+/// ARM systems may use pages of up to 64 KB.
+const ARM_PAGE: u64 = 0x10000;
+/// ELF header plus three program headers.
+const HEADERS: usize = 64 + 3 * 56;
+
+impl Asm {
+    /// Put everything together as a complete Linux program (an ELF file), or
+    /// nothing if it needs far jumps.
+    pub fn linux_program(mut self, start: Label, global_bytes: usize) -> Option<Vec<u8>> {
+        self.data.resize(self.data.len().next_multiple_of(16), 0);
+        let file_code = HEADERS + self.code.len();
+        let arm = self.chip == Chip::Arm64;
+        // Code and data need pages of their own. On ARM, skipping a page's worth of
+        // addresses does that without padding the file.
+        let page = if arm { ARM_PAGE } else { PAGE };
+        let data_file = file_code.next_multiple_of(if arm { 16 } else { PAGE as usize });
+        let data_from_start = data_file + if arm { page as usize } else { 0 };
+        let data_at = CODE_AT + data_from_start as u64;
+        if !self.connect(HEADERS, data_from_start, 0) {
+            return None;
+        }
+        let mut f: Vec<u8> = vec![0x7F, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let entry = CODE_AT + (HEADERS + self.place_of(start)) as u64;
+        f.extend(2u16.to_le_bytes()); // a program
+        f.extend(if arm { 183u16 } else { 62 }.to_le_bytes()); // the kind of chip
+        f.extend(1u32.to_le_bytes());
+        for n in [entry, 64, 0] {
+            f.extend(n.to_le_bytes());
+        }
+        f.extend(0u32.to_le_bytes());
+        for n in [64u16, 56, 3, 64, 0, 0] {
+            f.extend(n.to_le_bytes());
+        }
+        let mut part = |kind: u32, flags: u32, at: u64, vaddr: u64, size: u64, room: u64, align: u64| {
+            f.extend(kind.to_le_bytes());
+            f.extend(flags.to_le_bytes());
+            for n in [at, vaddr, vaddr, size, room, align] {
+                f.extend(n.to_le_bytes());
+            }
+        };
+        let size = self.data.len() as u64;
+        part(1, 5, 0, CODE_AT, file_code as u64, file_code as u64, page); // code: read, run
+        part(1, 6, data_file as u64, data_at, size, size + global_bytes as u64, page); // data: read, write
+        part(0x6474E551, 6, 0, 0, 0, 0, 16); // the stack is never code
+        f.extend(&self.code);
+        f.resize(data_file, 0);
+        f.extend(&self.data);
+        Some(f)
+    }
+
+    /// Put everything together as a complete Windows program (a PE file).
+    pub fn windows_program(mut self, start: Label, global_bytes: usize, stack_bytes: u64) -> Vec<u8> {
+        self.data.resize(self.data.len().next_multiple_of(16), 0);
+        let page = PAGE as usize;
+        let code_at = page;
+        let data_at = (code_at + self.code.len()).next_multiple_of(page);
+        let data_size = self.data.len() + global_bytes;
+        let imports_at = (data_at + data_size).next_multiple_of(page);
+
+        // The imports: which DLL, then two copies of a table of names. Windows
+        // replaces the second copy with the functions' addresses.
+        let table = (self.imports.len() + 1) * 8;
+        let names_at = imports_at + 40 + table * 2;
+        let mut names: Vec<u8> = vec![];
+        let mut entries: Vec<u8> = vec![];
+        for name in &self.imports {
+            entries.extend(((names_at + names.len()) as u64).to_le_bytes());
+            names.extend([0, 0]);
+            names.extend(name.as_bytes());
+            names.resize((names.len() + 1).next_multiple_of(2), 0);
+        }
+        entries.extend([0; 8]);
+        let dll = names_at + names.len();
+        names.extend(b"KERNEL32.dll\0");
+        let mut imports: Vec<u8> = vec![];
+        for n in [imports_at + 40, 0, 0, dll, imports_at + 40 + table, 0, 0, 0, 0, 0] {
+            imports.extend((n as u32).to_le_bytes());
+        }
+        imports.extend(&entries);
+        imports.extend(&entries);
+        imports.extend(&names);
+        assert!(self.connect(code_at, data_at, imports_at + 40 + table), "these always reach");
+
+        const BLOCK: usize = 512;
+        let in_blocks = |n: usize| n.next_multiple_of(BLOCK);
+        let mut f: Vec<u8> = b"MZ".to_vec();
+        f.resize(60, 0);
+        f.extend(64u32.to_le_bytes());
+        f.extend(b"PE\0\0");
+        f.extend(0x8664u16.to_le_bytes()); // for x86-64
+        f.extend(3u16.to_le_bytes()); // sections
+        f.extend([0; 12]);
+        f.extend(240u16.to_le_bytes());
+        f.extend(0x23u16.to_le_bytes()); // a program, at a fixed address, that knows about large ones
+        f.extend(0x20Bu16.to_le_bytes());
+        f.extend([1, 0]);
+        let entry = code_at + self.place_of(start);
+        for n in [in_blocks(self.code.len()), in_blocks(self.data.len()), 0, entry, code_at] {
+            f.extend((n as u32).to_le_bytes());
+        }
+        f.extend(0x140000000u64.to_le_bytes());
+        f.extend((page as u32).to_le_bytes());
+        f.extend((BLOCK as u32).to_le_bytes());
+        for n in [6u16, 0, 0, 0, 6, 0] {
+            f.extend(n.to_le_bytes()); // needs Windows Vista or later
+        }
+        let end = (imports_at + imports.len()).next_multiple_of(page);
+        for n in [0, end, BLOCK, 0] {
+            f.extend((n as u32).to_le_bytes());
+        }
+        f.extend(3u16.to_le_bytes()); // a console program
+        f.extend(0x8100u16.to_le_bytes()); // data is never code
+        for n in [stack_bytes, 0x10000, 0x100000, 0x1000] {
+            f.extend(n.to_le_bytes());
+        }
+        f.extend(0u32.to_le_bytes());
+        f.extend(16u32.to_le_bytes());
+        for n in 0..16 {
+            // The second entry says where the imports are, the thirteenth their addresses.
+            let (at, size) = match n {
+                1 => (imports_at, 40),
+                12 => (imports_at + 40 + table, table),
+                _ => (0, 0),
+            };
+            f.extend((at as u32).to_le_bytes());
+            f.extend((size as u32).to_le_bytes());
+        }
+        let mut at_file = BLOCK;
+        for (name, at, room, size, flags) in [
+            (b".text\0\0\0", code_at, self.code.len(), self.code.len(), 0x60000020u32),
+            (b".data\0\0\0", data_at, data_size, self.data.len(), 0xC0000040),
+            (b".idata\0\0", imports_at, imports.len(), imports.len(), 0xC0000040),
+        ] {
+            f.extend(name);
+            for n in [room, at, in_blocks(size), at_file, 0, 0, 0] {
+                f.extend((n as u32).to_le_bytes());
+            }
+            f.extend(flags.to_le_bytes());
+            at_file += in_blocks(size);
+        }
+        assert!(f.len() <= BLOCK);
+        for part in [&self.code, &self.data, &imports] {
+            f.resize(in_blocks(f.len()), 0);
+            f.extend(part);
+        }
+        f.resize(in_blocks(f.len()), 0);
+        f
+    }
+}

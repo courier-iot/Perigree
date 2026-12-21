@@ -1,11 +1,12 @@
-// How compiled programs talk to Linux: system calls, by number.
+// How compiled programs talk to Linux: system calls. Their numbers depend on
+// the kind of chip, so 'sys_' stands for the right one; see native.rs.
 // windows.peri has the same functions for Windows. Problems come back as
 // negative numbers: -2 missing, -13 not allowed, -20 not a folder, -21 a
 // folder, -28 disk full, -1001 bad name, and others as the system gave them.
 
 // Fresh memory, or 0 when there is none left.
 fn os_map(size: whole) -> whole {
-  p = raw_syscall(9, 0, size, 3, 34, -1, 0)
+  p = raw_syscall(sys_mmap(), 0, size, 3, 34, -1, 0)
   if p < 0 and p > -4096 {
     return 0
   }
@@ -13,21 +14,21 @@ fn os_map(size: whole) -> whole {
 }
 
 fn os_unmap(p: whole, size: whole) {
-  raw_syscall(11, p, size, 0, 0, 0, 0)
+  raw_syscall(sys_munmap(), p, size, 0, 0, 0, 0)
 }
 
 fn os_exit(code: whole) {
-  raw_syscall(231, code, 0, 0, 0, 0, 0)
+  raw_syscall(sys_exit(), code, 0, 0, 0, 0, 0)
 }
 
 // Is the screen a terminal, where output should show at once?
 fn os_live() -> truth {
-  return raw_syscall(16, 1, 21505, raw_global(256), 0, 0, 0) == 0
+  return raw_syscall(sys_ioctl(), 1, 21505, raw_global(256), 0, 0, 0) == 0
 }
 
 // Milliseconds since 1970.
 fn os_now() -> whole {
-  raw_syscall(228, 0, raw_global(13), 0, 0, 0, 0)
+  raw_syscall(sys_clock(), 0, raw_global(13), 0, 0, 0, 0)
   return raw_load(raw_global(13)) * 1000 + raw_load(raw_global(14)) / 1000000
 }
 
@@ -55,7 +56,7 @@ fn os_path(path: whole) -> whole {
   return p
 }
 
-// Make a system call whose first value is a path.
+// Make a system call about a path. -100 means paths start from this folder.
 fn os_with_path(call: whole, path: whole, b: whole, c: whole) -> whole {
   p = os_path(path)
   if p < 0 {
@@ -63,7 +64,7 @@ fn os_with_path(call: whole, path: whole, b: whole, c: whole) -> whole {
   }
   result = -4
   while result == -4 {
-    set result = raw_syscall(call, p, b, c, 0, 0, 0)
+    set result = raw_syscall(call, -100, p, b, c, 0, 0)
   }
   rt_free(p, raw_load(path + 8) + 1)
   return result
@@ -72,18 +73,18 @@ fn os_with_path(call: whole, path: whole, b: whole, c: whole) -> whole {
 // Open a file: 0 to read, 1 to replace, 2 to add to the end.
 fn os_open(path: whole, how: whole) -> whole {
   if how == 0 {
-    return os_with_path(2, path, 524288, 0)
+    return os_with_path(sys_openat(), path, 524288, 0)
   }
   if how == 1 {
-    return os_with_path(2, path, 524865, 438)
+    return os_with_path(sys_openat(), path, 524865, 438)
   }
-  return os_with_path(2, path, 525377, 438)
+  return os_with_path(sys_openat(), path, 525377, 438)
 }
 
 fn os_get(file: whole, p: whole, size: whole) -> whole {
   got = -4
   while got == -4 {
-    set got = raw_syscall(0, file, p, size, 0, 0, 0)
+    set got = raw_syscall(sys_read(), file, p, size, 0, 0, 0)
   }
   return got
 }
@@ -91,33 +92,33 @@ fn os_get(file: whole, p: whole, size: whole) -> whole {
 fn os_put(file: whole, p: whole, count: whole) -> whole {
   done = -4
   while done == -4 {
-    set done = raw_syscall(1, file, p, count, 0, 0, 0)
+    set done = raw_syscall(sys_write(), file, p, count, 0, 0, 0)
   }
   return done
 }
 
 fn os_close(file: whole) {
-  raw_syscall(3, file, 0, 0, 0, 0, 0)
+  raw_syscall(sys_close(), file, 0, 0, 0, 0, 0)
 }
 
 fn os_exists(path: whole) -> truth {
-  return os_with_path(21, path, 0, 0) == 0
+  return os_with_path(sys_faccessat(), path, 0, 0) == 0
 }
 
 fn os_remove(path: whole) -> whole {
-  return os_with_path(87, path, 0, 0)
+  return os_with_path(sys_unlinkat(), path, 0, 0)
 }
 
 // Add the names in a folder to the list in global 15.
 fn os_names(path: whole) -> whole {
-  file = os_with_path(2, path, 589824, 0)
+  file = os_with_path(sys_openat(), path, sys_folder() + 524288, 0)
   if file < 0 {
     return file
   }
   room = rt_alloc(65536)
   got = 1
   while got > 0 {
-    set got = raw_syscall(217, file, room, 65536, 0, 0, 0)
+    set got = raw_syscall(sys_getdents(), file, room, 65536, 0, 0, 0)
     p = room
     while p < room + got {
       // Each entry has its size at byte 16 and its name from byte 19.

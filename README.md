@@ -12,12 +12,12 @@ mission {
 }
 ```
 
-**What it does now (v0.6.0)**
+**What it does now (v0.7.0)**
 
 - Checks types and names before a program runs
-- Compiles programs to machine code for 64-bit Linux and Windows, without using C, an
-  assembler or a linker
-- Builds for either system from either one
+- Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
+  Windows, without using C, an assembler or a linker
+- Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
 - Reads, saves and lists files
@@ -51,7 +51,7 @@ mission {
 ```
 perigee run examples/probe.peri      run a program
 perigee build <file>                 make a program that runs by itself
-perigee build --for windows <file>   make it for Windows (or linux), wherever you are
+perigee build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
 perigee build --open <file>          the same, with the source packed inside
 perigee decompile <program>          get the source back from an open build
 perigee check <file>                 look for mistakes without running
@@ -80,15 +80,27 @@ been released yet, GitHub Actions also publishes both programs as a release.
 source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and then either:
 
 - `run.rs` runs the Core directly, or
-- `native.rs` turns it into machine code, and `x64.rs` writes the instructions and the
-  program file: ELF for Linux, PE for Windows
+- `native.rs` turns it into machine code. `asm.rs` writes each instruction for Intel and
+  AMD (x86-64) or ARM chips, and `program.rs` writes the program file: ELF for Linux, PE
+  for Windows
 
 `runtime.peri` is the support code inside every compiled program: memory, text, number
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
-which system they run on. All three are written in Perigee and compiled by our own compiler.
+which system they run on, and `arm.peri` adds what ARM chips lack. All are written in
+Perigee and compiled by our own compiler.
 
 On 64-bit Linux and Windows, the tests run programs both ways and require identical results.
-To test Windows programs on Linux, set `PERIGEE_RUNNER` to the command that starts Wine.
+
+To test programs for another system, name it in `PERIGEE_FOR` and set `PERIGEE_RUNNER` to
+something that can run them:
+
+```
+PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64-static cargo test
+PERIGEE_FOR=windows PERIGEE_RUNNER=wine cargo test
+```
+
+GitHub Actions runs the ARM tests this way. Releases hold Perigee itself for x86-64 Linux and
+Windows; to use Perigee on an ARM computer, build it there with the steps above.
 
 Windows may warn about programs you build, because they are new and not signed.
 
@@ -109,4 +121,5 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Later** Android, ESP32, then a compiler written in Perigee
+- **Next** Android: an app package and a screen dock for phones
+- **Later** ESP32, then a compiler written in Perigee
