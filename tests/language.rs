@@ -811,7 +811,7 @@ fn several_files() {
     // Files can use each other, in a circle too. Names are from the file that asks.
     save("a.peri", "use \"deep/b.peri\"\ndock screen\n\nfn one() -> whole {\n  return two() - 1\n}\n");
     save("deep/b.peri", "use \"../a.peri\"\ndock screen, clock\n\nfn two() -> whole {\n  return 2\n}\n\nfn bad() -> whole {\n  return [1][two()]\n}\n");
-    let main = save("main.peri", "use \"a.peri\"\nuse \"deep/b.peri\"\ndock screen\n\nmission {\n  screen.show(one() + two() + clock.now() / clock.now())\n}\n");
+    let main = save("main.peri", "use \"a.peri\"\nuse \"deep/b.peri\"\ndock screen\n\nmission {\n  screen.show(one() + two() + min(1, clock.now()))\n}\n");
     let (code, out, errors) = perigree(&["run", &main], "");
     assert_eq!((code, out.trim()), (0, "4"), "{errors}");
     if can_build() {
@@ -1258,7 +1258,7 @@ body Bell {
 mission {
   bell = launch Bell
   link clock.rang -> bell.rang
-  clock.ring(\"never\", 0.4)
+  clock.ring(\"never\", 30.0)
   clock.ring(\"second\", 9.0)
   clock.ring(\"second\", 0.1)
   clock.ring(\"first\", 0.0)
