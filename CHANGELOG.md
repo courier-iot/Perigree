@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.6.0
+
+**Added**
+- `perigee build` makes Windows programs
+- `--for linux` and `--for windows`, to build for either system from either one
+- Tests that run compiled programs on Windows
+
+**Removed**
+- Nothing
+
+**Changed**
+- On Windows, `perigee build` now makes a Windows program unless you add `--for linux`
+- Everything that depends on the system is now in `linux.peri` and `windows.peri`
+
 ## v0.5.0
 
 **Added**

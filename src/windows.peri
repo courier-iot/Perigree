@@ -1,0 +1,334 @@
+// How compiled programs talk to Windows: functions in kernel32.dll.
+// linux.peri has the same functions for Linux and explains the results.
+// Windows keeps text as 16-bit units, so names and console text are converted.
+
+fn os_map(size: whole) -> whole {
+  return win_VirtualAlloc(0, size, 12288, 4)
+}
+
+fn os_unmap(p: whole, size: whole) {
+  win_VirtualFree(p, 0, 32768)
+}
+
+fn os_exit(code: whole) {
+  win_ExitProcess(code)
+}
+
+fn os_live() -> truth {
+  return os_console(win_GetStdHandle(-11))
+}
+
+fn os_now() -> whole {
+  win_GetSystemTimeAsFileTime(raw_global(13))
+  return raw_load(raw_global(13)) / 10000 - 11644473600000
+}
+
+// ---- small numbers in memory ----
+
+fn os_low(n: whole) -> whole {
+  return raw_and(n, 4294967295)
+}
+
+fn os_unit(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256
+}
+
+fn os_set_unit(p: whole, unit: whole) {
+  raw_set_byte(p, raw_and(unit, 255))
+  raw_set_byte(p + 1, raw_shr(unit, 8))
+}
+
+// ---- text ----
+
+// Turn UTF-8 into 16-bit units and give back how many.
+fn os_widen(start: whole, end: whole, into: whole) -> whole {
+  p = start
+  q = into
+  while p < end {
+    a = raw_byte(p)
+    code = a
+    more = 0
+    if a >= 240 {
+      set code = a - 240
+      set more = 3
+    } else if a >= 224 {
+      set code = a - 224
+      set more = 2
+    } else if a >= 192 {
+      set code = a - 192
+      set more = 1
+    }
+    for i in 1 to more {
+      set code = code * 64 + raw_byte(p + i) - 128
+    }
+    if code >= 65536 {
+      // Two units: high and low halves.
+      os_set_unit(q, 55296 + raw_shr(code - 65536, 10))
+      set q = q + 2
+      set code = 56320 + raw_and(code, 1023)
+    }
+    os_set_unit(q, code)
+    set q = q + 2
+    set p = p + more + 1
+  }
+  return (q - into) / 2
+}
+
+// Turn 16-bit units into UTF-8 and give back how many bytes. A half without
+// its partner becomes the usual replacement character.
+fn os_narrow(start: whole, count: whole, into: whole) -> whole {
+  p = start
+  end = start + count * 2
+  q = into
+  while p < end {
+    code = os_unit(p)
+    set p = p + 2
+    if code >= 55296 and code <= 57343 {
+      low = 0
+      if code <= 56319 and p < end {
+        set low = os_unit(p)
+      }
+      if low >= 56320 and low <= 57343 {
+        set code = 65536 + (code - 55296) * 1024 + low - 56320
+        set p = p + 2
+      } else {
+        set code = 65533
+      }
+    }
+    if code < 128 {
+      raw_set_byte(q, code)
+      set q = q + 1
+    } else if code < 2048 {
+      raw_set_byte(q, 192 + raw_shr(code, 6))
+      raw_set_byte(q + 1, 128 + raw_and(code, 63))
+      set q = q + 2
+    } else if code < 65536 {
+      raw_set_byte(q, 224 + raw_shr(code, 12))
+      raw_set_byte(q + 1, 128 + raw_and(raw_shr(code, 6), 63))
+      raw_set_byte(q + 2, 128 + raw_and(code, 63))
+      set q = q + 3
+    } else {
+      raw_set_byte(q, 240 + raw_shr(code, 18))
+      raw_set_byte(q + 1, 128 + raw_and(raw_shr(code, 12), 63))
+      raw_set_byte(q + 2, 128 + raw_and(raw_shr(code, 6), 63))
+      raw_set_byte(q + 3, 128 + raw_and(code, 63))
+      set q = q + 4
+    }
+  }
+  return q - into
+}
+
+// ---- screen and keyboard ----
+
+fn os_console(handle: whole) -> truth {
+  return os_low(win_GetConsoleMode(handle, raw_global(13))) != 0
+}
+
+fn os_say(output: whole, p: whole, count: whole) -> whole {
+  handle = win_GetStdHandle(-10 - output)
+  if not os_console(handle) {
+    return os_put(handle, p, count)
+  }
+  // Take a piece that doesn't cut a character in half.
+  size = min(count, 8192)
+  if size < count {
+    while raw_and(raw_byte(p + size), 192) == 128 {
+      set size = size - 1
+    }
+  }
+  wide = rt_alloc(16384)
+  units = os_widen(p, p + size, wide)
+  sent = 0
+  worked = true
+  while sent < units and worked {
+    set worked = os_low(win_WriteConsoleW(handle, wide + sent * 2, units - sent, raw_global(13), 0)) != 0
+    if worked {
+      set sent = sent + os_low(raw_load(raw_global(13)))
+    }
+  }
+  rt_free(wide, 16384)
+  if not worked {
+    return -1
+  }
+  return size
+}
+
+fn os_hear(p: whole, size: whole) -> whole {
+  handle = win_GetStdHandle(-10)
+  if not os_console(handle) {
+    return os_get(handle, p, size)
+  }
+  wide = rt_alloc(8192)
+  raw_store(raw_global(13), 0)
+  win_ReadConsoleW(handle, wide, 4096, raw_global(13), 0)
+  units = os_low(raw_load(raw_global(13)))
+  got = 0
+  // Ctrl+Z at the start of a line means the input has ended.
+  if units > 0 and os_unit(wide) != 26 {
+    set got = os_narrow(wide, units, p)
+  }
+  rt_free(wide, 8192)
+  return got
+}
+
+// ---- files ----
+
+fn os_problem() -> whole {
+  code = os_low(win_GetLastError())
+  if code == 2 or code == 3 or code == 15 or code == 53 or code == 67 {
+    return -2
+  }
+  if code == 5 {
+    return -13
+  }
+  if code == 267 {
+    return -20
+  }
+  if code == 336 {
+    return -21
+  }
+  if code == 39 or code == 112 {
+    return -28
+  }
+  return -100000 - code
+}
+
+fn os_path_room(path: whole) -> whole {
+  return raw_load(path + 8) * 2 + 8
+}
+
+// The path in 16-bit units, ending with a zero, or -1001. 'inside' adds the
+// ending that means everything in this folder.
+fn os_path(path: whole, inside: truth) -> whole {
+  length = raw_load(path + 8)
+  for i in 0 to length - 1 {
+    if raw_byte(path + 16 + i) == 0 {
+      return -1001
+    }
+  }
+  p = rt_alloc(os_path_room(path))
+  q = p + os_widen(path + 16, path + 16 + length, p) * 2
+  if inside {
+    last = 0
+    if length > 0 {
+      set last = raw_byte(path + 15 + length)
+    }
+    if last != 92 and last != 47 and last != 58 {
+      os_set_unit(q, 92)
+      set q = q + 2
+    }
+    os_set_unit(q, 42)
+    set q = q + 2
+  }
+  os_set_unit(q, 0)
+  return p
+}
+
+fn os_open(path: whole, how: whole) -> whole {
+  p = os_path(path, false)
+  if p < 0 {
+    return p
+  }
+  access = 2147483648
+  making = 3
+  if how == 1 {
+    set access = 1073741824
+    set making = 2
+  } else if how == 2 {
+    set access = 1179924
+    set making = 4
+  }
+  file = win_CreateFileW(p, access, 7, 0, making, 128, 0)
+  if file == -1 {
+    set file = os_problem()
+  }
+  rt_free(p, os_path_room(path))
+  return file
+}
+
+fn os_get(file: whole, p: whole, size: whole) -> whole {
+  raw_store(raw_global(13), 0)
+  if os_low(win_ReadFile(file, p, min(size, 1073741824), raw_global(13), 0)) == 0 {
+    return os_problem()
+  }
+  return os_low(raw_load(raw_global(13)))
+}
+
+fn os_put(file: whole, p: whole, count: whole) -> whole {
+  raw_store(raw_global(13), 0)
+  if os_low(win_WriteFile(file, p, min(count, 1073741824), raw_global(13), 0)) == 0 {
+    return os_problem()
+  }
+  return os_low(raw_load(raw_global(13)))
+}
+
+fn os_close(file: whole) {
+  win_CloseHandle(file)
+}
+
+fn os_exists(path: whole) -> truth {
+  p = os_path(path, false)
+  if p < 0 {
+    return false
+  }
+  found = os_low(win_GetFileAttributesW(p)) != 4294967295
+  rt_free(p, os_path_room(path))
+  return found
+}
+
+fn os_remove(path: whole) -> whole {
+  p = os_path(path, false)
+  if p < 0 {
+    return p
+  }
+  result = 0
+  if os_low(win_DeleteFileW(p)) == 0 {
+    set result = os_problem()
+  }
+  rt_free(p, os_path_room(path))
+  return result
+}
+
+fn os_names(path: whole) -> whole {
+  if raw_load(path + 8) == 0 {
+    return -2
+  }
+  p = os_path(path, true)
+  if p < 0 {
+    return p
+  }
+  // Each entry's name is at byte 44, after its dates and sizes.
+  entry = rt_alloc(600)
+  name = rt_alloc(1024)
+  result = 0
+  search = win_FindFirstFileW(p, entry)
+  if search == -1 {
+    // An empty drive has no entries at all, which is fine.
+    if os_low(win_GetLastError()) != 2 {
+      set result = os_problem()
+    }
+  } else {
+    more = true
+    while more {
+      units = 0
+      proper = true
+      while os_unit(entry + 44 + units * 2) != 0 {
+        set units = units + 1
+      }
+      size = os_narrow(entry + 44, units, name)
+      // Skip names that can't be turned into text and back.
+      spare = rt_alloc(1024)
+      set proper = os_widen(name, name + size, spare) == units and rt_same_bytes(spare, entry + 44, units * 2)
+      rt_free(spare, 1024)
+      if proper {
+        rt_add_name(name, name + size)
+      }
+      set more = os_low(win_FindNextFileW(search, entry)) != 0
+    }
+    win_FindClose(search)
+  }
+  rt_free(p, os_path_room(path))
+  rt_free(entry, 600)
+  rt_free(name, 1024)
+  return result
+}

@@ -1,4 +1,4 @@
-//! Turns Core into machine code for 64-bit Linux.
+//! Turns Core into machine code for 64-bit Linux and Windows.
 //!
 //! How compiled code works:
 //! - Every value is 8 bytes: a number, or the address of a text, list, shape or body.
@@ -8,7 +8,8 @@
 //!   belong to that function. In a body's code rbx is the body; r15 is the end of
 //!   the stack. Busy number variables live in r12 to r14, and in rbx elsewhere.
 //!   Every function puts those registers back before it returns.
-//! - runtime.peri supplies the rest and is compiled along with the program.
+//! - runtime.peri supplies the rest, with linux.peri or windows.peri, and is
+//!   compiled along with the program.
 
 use crate::ast::BinOp;
 use crate::check::check_runtime;
@@ -19,6 +20,13 @@ use crate::x64::*;
 use std::collections::HashMap;
 
 const RUNTIME: &str = include_str!("runtime.peri");
+
+/// The kind of computer a program is for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum System {
+    Linux,
+    Windows,
+}
 /// Globals, then the output and input buffers; see runtime.peri.
 const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536;
 const STACK_BYTES: i64 = 512 << 20;
@@ -28,8 +36,9 @@ const BODY: i32 = 56;
 
 /// `shown` is the file name and source to use in messages about problems.
 /// Without it, nothing from the source goes in except what the program needs.
-pub fn build(program: &Program, shown: Option<(&str, &str)>) -> Vec<u8> {
+pub fn build(program: &Program, system: System, shown: Option<(&str, &str)>) -> Vec<u8> {
     let mut g = Gen {
+        system,
         p: program,
         shown,
         a: Asm::default(),
@@ -66,12 +75,19 @@ pub fn build(program: &Program, shown: Option<(&str, &str)>) -> Vec<u8> {
     }
     g.type_helpers();
 
-    let text = format!("{RUNTIME}\n{}\nmission {{ }}\n", g.extra);
+    let os = match system {
+        System::Linux => include_str!("linux.peri"),
+        System::Windows => include_str!("windows.peri"),
+    };
+    let text = format!("{RUNTIME}\n{os}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
     g.runtime(&runtime);
     let Gen { a, .. } = g;
-    a.program(start, GLOBAL_BYTES)
+    match system {
+        System::Linux => a.linux_program(start, GLOBAL_BYTES),
+        System::Windows => a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -99,6 +115,7 @@ enum Stub {
 }
 
 struct Gen<'p> {
+    system: System,
     p: &'p Program,
     shown: Option<(&'p str, &'p str)>,
     a: Asm,
@@ -500,6 +517,23 @@ set i = i + 2
     fn start(&mut self) -> Label {
         let start = self.a.label();
         self.a.here(start);
+        match self.system {
+            System::Linux => self.linux_stack(),
+            System::Windows => {
+                // Windows gives us the size asked for in the file: r15 = rsp - 508 MB
+                self.a.put(&[0x4C, 0x8D, 0xBC, 0x24]);
+                self.a.put(&(-(STACK_BYTES as i32 - (4 << 20))).to_le_bytes());
+            }
+        }
+        self.a.set(RBX, 0);
+        self.call("rt_start", 0);
+        self.call("mission", 0);
+        self.call("rt_finish", 0);
+        start
+    }
+
+    /// Linux usually gives only 8 MB, so get a bigger stack and move there.
+    fn linux_stack(&mut self) {
         // mmap(0, size, read and write, private + anonymous + no reserve, -1, 0)
         self.a.put(&[0x31, 0xFF, 0xBE]);
         self.a.put(&(STACK_BYTES as u32).to_le_bytes());
@@ -516,11 +550,6 @@ set i = i + 2
         self.a.put(&[0x4C, 0x8D, 0xBC, 0x24]); // r15 = rsp - 6 MB
         self.a.put(&(-6i32 << 20).to_le_bytes());
         self.a.here(ready);
-        self.a.set(RBX, 0);
-        self.call("rt_start", 0);
-        self.call("mission", 0);
-        self.call("rt_finish", 0);
-        start
     }
 
     fn runtime(&mut self, runtime: &Program) {
@@ -1196,12 +1225,12 @@ set i = i + 2
             Ex::Dock(d, args, pos) => match d {
                 Dock::ScreenShow => self.print(&args[0], true),
                 Dock::ScreenWrite => self.print(&args[0], false),
-                Dock::ClockNow => self.call("rt_now", 0),
-                Dock::FilesExists => self.call_looking("rt_file_exists", args),
+                Dock::ClockNow => self.call("os_now", 0),
+                Dock::FilesExists => self.call_looking("os_exists", args),
                 Dock::FilesRead => self.files("rt_file_read", *d, args, *pos),
                 Dock::FilesSave => self.files("rt_file_save", *d, args, *pos),
                 Dock::FilesAppend => self.files("rt_file_append", *d, args, *pos),
-                Dock::FilesRemove => self.files("rt_file_remove", *d, args, *pos),
+                Dock::FilesRemove => self.files("os_remove", *d, args, *pos),
                 Dock::FilesList => self.files("rt_file_list", *d, args, *pos),
                 Dock::KeyboardAsk => {
                     self.print(&args[0], false);
@@ -1500,7 +1529,36 @@ set i = i + 2
         }
     }
 
+    /// Call a Windows function by its rules: four values in registers, the
+    /// others on the stack above 32 spare bytes, and the stack lined up to 16.
+    fn windows_call(&mut self, name: &str, args: &[Ex], rt: Option<&Program>) {
+        for a in args {
+            self.push_value(a, rt);
+        }
+        let above = |n: usize| (args.len() - 1 - n) as i32 * 8;
+        let extra = args.len().saturating_sub(4) as i32 * 8;
+        let saved = 32 + extra;
+        self.a.put(&[0x48, 0x89, 0xE0]); // mov rax, rsp
+        self.a.put(&[0x48, 0x81, 0xEC]); // sub rsp, room
+        self.a.put(&(saved + 16).to_le_bytes());
+        self.a.put(&[0x48, 0x83, 0xE4, 0xF0]); // and rsp, -16
+        self.a.store(RSP, saved, RAX);
+        for n in 4..args.len() {
+            self.a.load(RCX, RAX, above(n));
+            self.a.store(RSP, 32 + (n as i32 - 4) * 8, RCX);
+        }
+        for (n, reg) in [RCX, RDX, R8, R9].into_iter().enumerate().take(args.len()) {
+            self.a.load(reg, RAX, above(n));
+        }
+        self.a.call_import(name);
+        self.a.load(RSP, RSP, saved);
+        self.a.discard(args.len());
+    }
+
     fn raw(&mut self, name: &str, args: &[Ex], rt: Option<&Program>) {
+        if let Some(import) = name.strip_prefix("win_") {
+            return self.windows_call(import, args, rt);
+        }
         if let ("raw_global", Ex::Whole(n)) = (name, &args[0]) {
             return self.a.global_address(*n as usize * 8);
         }

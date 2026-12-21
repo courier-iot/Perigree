@@ -1,5 +1,6 @@
 // The support code inside every compiled program, written in Perigee itself.
-// It works with raw memory, through 'raw_' functions only this file may use.
+// It works with raw memory, through 'raw_' functions that programs can't use.
+// The 'os_' functions are in linux.peri and windows.peri.
 //
 // Memory layouts, in 8-byte steps:
 //   text:  uses, length in bytes, then the bytes
@@ -13,13 +14,14 @@
 // Globals: 0 next free byte, 1 end of free bytes, 2 builder, 3 builder length,
 //   4 builder room, 5 waiting output, 6 current orbit, 7 bodies launched,
 //   8 input position, 9 input end, 10 screen is live, 12 last parsed number,
+//   13 and 14 short-lived results from the system, 15 names of files,
 //   16 on: free blocks by size, 256 on: output, then input
 
 // ---- memory ----
 
 fn rt_map(size: whole) -> whole {
-  p = raw_syscall(9, 0, size, 3, 34, -1, 0)
-  if p < 0 and p > -4096 {
+  p = os_map(size)
+  if p == 0 {
     rt_stop_with(raw_addr("Problem: this computer has run out of memory\n"))
   }
   return p
@@ -87,7 +89,7 @@ fn rt_free(p: whole, size: whole) {
   }
   room = rt_room(size)
   if room >= 1048576 {
-    raw_syscall(11, p, room, 0, 0, 0, 0)
+    os_unmap(p, room)
     return
   }
   shelf = rt_shelf(room)
@@ -198,17 +200,17 @@ fn rt_take(mark: whole) -> whole {
 
 // ---- screen, keyboard and clock ----
 
-fn rt_write(file: whole, start: whole, count: whole) {
+fn rt_write(output: whole, start: whole, count: whole) {
   p = start
   left = count
   while left > 0 {
-    done = raw_syscall(1, file, p, left, 0, 0, 0)
-    if done >= 0 {
-      set p = p + done
-      set left = left - done
-    } else if done != -4 {
-      raw_syscall(231, 0, 0, 0, 0, 0, 0)
+    done = os_say(output, p, left)
+    if done < 0 {
+      // Whoever was reading the output has gone away.
+      os_exit(0)
     }
+    set p = p + done
+    set left = left - done
   }
 }
 
@@ -251,10 +253,7 @@ fn rt_ask() -> whole {
   while true {
     p = raw_load(raw_global(8))
     if p == raw_load(raw_global(9)) {
-      count = raw_syscall(0, 0, raw_global(8448), 65536, 0, 0, 0)
-      if count == -4 {
-        skip
-      }
+      count = os_hear(raw_global(8448), 65536)
       if count <= 0 {
         stop
       }
@@ -331,16 +330,8 @@ fn rt_is_text(start: whole, end: whole) -> truth {
   return true
 }
 
-fn rt_now() -> whole {
-  rt_make_room(16)
-  p = raw_load(raw_global(2)) + raw_load(raw_global(3))
-  raw_syscall(228, 0, p, 0, 0, 0, 0)
-  return raw_load(p) * 1000 + raw_load(p + 8) / 1000000
-}
-
 fn rt_start() {
-  p = rt_alloc(64)
-  if raw_syscall(16, 1, 21505, p, 0, 0, 0) == 0 {
+  if os_live() {
     raw_store(raw_global(10), 1)
   }
   rt_orbit_begin()
@@ -349,67 +340,31 @@ fn rt_start() {
 fn rt_finish() {
   rt_orbit_end()
   rt_flush()
-  raw_syscall(231, 0, 0, 0, 0, 0, 0)
+  os_exit(0)
 }
 
 // ---- files ----
-//
-// These give back a system error as a small negative number. -1000 means the
-// file isn't text, and -1001 that its name isn't allowed.
 
-// A copy of the path that ends with a zero byte, as Linux wants, or -1001.
-fn rt_path(path: whole) -> whole {
-  length = raw_load(path + 8)
-  for i in 0 to length - 1 {
-    if raw_byte(path + 16 + i) == 0 {
-      return -1001
-    }
-  }
-  p = rt_alloc(length + 1)
-  raw_copy(p, path + 16, length)
-  raw_set_byte(p + length, 0)
-  return p
-}
-
-// Make a system call whose first value is a path.
-fn rt_with_path(call: whole, path: whole, b: whole, c: whole) -> whole {
-  p = rt_path(path)
-  if p < 0 {
-    return p
-  }
-  result = -4
-  while result == -4 {
-    set result = raw_syscall(call, p, b, c, 0, 0, 0)
-  }
-  rt_free(p, raw_load(path + 8) + 1)
-  return result
-}
-
-fn rt_file_exists(path: whole) -> truth {
-  return rt_with_path(21, path, 0, 0) == 0
-}
-
-fn rt_file_remove(path: whole) -> whole {
-  return rt_with_path(87, path, 0, 0)
-}
+// These give back a problem as a negative number; see linux.peri for the list.
+// -1000 is ours, and means the file isn't text.
 
 fn rt_file_read(path: whole) -> whole {
-  file = rt_with_path(2, path, 524288, 0)
+  file = os_open(path, 0)
   if file < 0 {
     return file
   }
   mark = raw_load(raw_global(3))
   got = 1
-  while got > 0 or got == -4 {
+  while got > 0 {
     rt_make_room(65536)
     length = raw_load(raw_global(3))
     space = raw_load(raw_global(4)) - length
-    set got = raw_syscall(0, file, raw_load(raw_global(2)) + length, space, 0, 0, 0)
+    set got = os_get(file, raw_load(raw_global(2)) + length, space)
     if got > 0 {
       raw_store(raw_global(3), length + got)
     }
   }
-  raw_syscall(3, file, 0, 0, 0, 0, 0)
+  os_close(file)
   start = raw_load(raw_global(2)) + mark
   if got == 0 and not rt_is_text(start, raw_load(raw_global(2)) + raw_load(raw_global(3))) {
     set got = -1000
@@ -421,8 +376,8 @@ fn rt_file_read(path: whole) -> whole {
   return rt_take(mark)
 }
 
-fn rt_file_write(path: whole, content: whole, flags: whole) -> whole {
-  file = rt_with_path(2, path, flags, 438)
+fn rt_file_write(path: whole, content: whole, how: whole) -> whole {
+  file = os_open(path, how)
   if file < 0 {
     return file
   }
@@ -430,64 +385,53 @@ fn rt_file_write(path: whole, content: whole, flags: whole) -> whole {
   left = raw_load(content + 8)
   result = 0
   while left > 0 and result == 0 {
-    done = raw_syscall(1, file, p, left, 0, 0, 0)
+    done = os_put(file, p, left)
     if done >= 0 {
       set p = p + done
       set left = left - done
-    } else if done != -4 {
+    } else {
       set result = done
     }
   }
-  raw_syscall(3, file, 0, 0, 0, 0, 0)
+  os_close(file)
   return result
 }
 
 fn rt_file_save(path: whole, content: whole) -> whole {
-  return rt_file_write(path, content, 524865)
+  return rt_file_write(path, content, 1)
 }
 
 fn rt_file_append(path: whole, content: whole) -> whole {
-  return rt_file_write(path, content, 525377)
+  return rt_file_write(path, content, 2)
+}
+
+// Add a name to the list in global 15, unless it isn't text or only means
+// this folder or the one above.
+fn rt_add_name(p: whole, end: whole) {
+  dots = raw_byte(p) == 46 and (end == p + 1 or end == p + 2 and raw_byte(p + 1) == 46)
+  if dots or not rt_is_text(p, end) {
+    return
+  }
+  names = raw_load(raw_global(15))
+  if raw_load(names + 8) == raw_load(names + 16) {
+    set names = rt_list_grow(names)
+    raw_store(raw_global(15), names)
+  }
+  count = raw_load(names + 8)
+  raw_store(names + 24 + count * 8, rt_text(p, end - p))
+  raw_store(names + 8, count + 1)
 }
 
 fn rt_file_list(path: whole) -> whole {
-  file = rt_with_path(2, path, 589824, 0)
-  if file < 0 {
-    return file
-  }
-  names = rt_list(0)
-  room = rt_alloc(65536)
-  got = 1
-  while got > 0 {
-    set got = raw_syscall(217, file, room, 65536, 0, 0, 0)
-    p = room
-    while p < room + got {
-      // Each entry has its size at byte 16 and its name from byte 19.
-      size = raw_byte(p + 16) + raw_byte(p + 17) * 256
-      end = p + 19
-      while raw_byte(end) != 0 {
-        set end = end + 1
-      }
-      dots = raw_byte(p + 19) == 46 and (end == p + 20 or end == p + 21 and raw_byte(p + 20) == 46)
-      if not dots and rt_is_text(p + 19, end) {
-        if raw_load(names + 8) == raw_load(names + 16) {
-          set names = rt_list_grow(names)
-        }
-        count = raw_load(names + 8)
-        raw_store(names + 24 + count * 8, rt_text(p + 19, end - p - 19))
-        raw_store(names + 8, count + 1)
-      }
-      set p = p + size
-    }
-  }
-  raw_syscall(3, file, 0, 0, 0, 0, 0)
-  rt_free(room, 65536)
-  if got < 0 {
+  raw_store(raw_global(15), rt_list(0))
+  problem = os_names(path)
+  names = raw_load(raw_global(15))
+  if problem < 0 {
     for i in 0 to raw_load(names + 8) - 1 {
       rt_text_free(raw_load(names + 24 + i * 8))
     }
     rt_list_free(names)
-    return got
+    return problem
   }
   rt_sort(names + 24, raw_load(names + 8))
   return names
@@ -566,7 +510,11 @@ fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
     rt_put(raw_addr("its name isn't allowed"))
   } else {
     rt_put(raw_addr("the system gave error "))
-    rt_put_whole(-problem)
+    if problem < -100000 {
+      rt_put_whole(-problem - 100000)
+    } else {
+      rt_put_whole(-problem)
+    }
   }
   rt_put(place)
   rt_stop_with(rt_take(mark))
@@ -577,7 +525,7 @@ fn rt_bad_file(path: whole, problem: whole, deed: whole, place: whole) {
 fn rt_stop_with(t: whole) {
   rt_flush()
   rt_write(2, t + 16, raw_load(t + 8))
-  raw_syscall(231, 1, 0, 0, 0, 0, 0)
+  os_exit(1)
 }
 
 fn rt_bad_index(i: whole, length: whole, place: whole) {

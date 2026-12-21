@@ -1,0 +1,135 @@
+// How compiled programs talk to Linux: system calls, by number.
+// windows.peri has the same functions for Windows. Problems come back as
+// negative numbers: -2 missing, -13 not allowed, -20 not a folder, -21 a
+// folder, -28 disk full, -1001 bad name, and others as the system gave them.
+
+// Fresh memory, or 0 when there is none left.
+fn os_map(size: whole) -> whole {
+  p = raw_syscall(9, 0, size, 3, 34, -1, 0)
+  if p < 0 and p > -4096 {
+    return 0
+  }
+  return p
+}
+
+fn os_unmap(p: whole, size: whole) {
+  raw_syscall(11, p, size, 0, 0, 0, 0)
+}
+
+fn os_exit(code: whole) {
+  raw_syscall(231, code, 0, 0, 0, 0, 0)
+}
+
+// Is the screen a terminal, where output should show at once?
+fn os_live() -> truth {
+  return raw_syscall(16, 1, 21505, raw_global(256), 0, 0, 0) == 0
+}
+
+// Milliseconds since 1970.
+fn os_now() -> whole {
+  raw_syscall(228, 0, raw_global(13), 0, 0, 0, 0)
+  return raw_load(raw_global(13)) * 1000 + raw_load(raw_global(14)) / 1000000
+}
+
+// Send some bytes to output 1 (the screen) or 2 (problems). Gives how many went.
+fn os_say(output: whole, p: whole, count: whole) -> whole {
+  return os_put(output, p, count)
+}
+
+// Keyboard input, up to 'size' bytes. 0 or less means it ended.
+fn os_hear(p: whole, size: whole) -> whole {
+  return os_get(0, p, size)
+}
+
+// A copy of the path that ends with a zero byte, as Linux wants, or -1001.
+fn os_path(path: whole) -> whole {
+  length = raw_load(path + 8)
+  for i in 0 to length - 1 {
+    if raw_byte(path + 16 + i) == 0 {
+      return -1001
+    }
+  }
+  p = rt_alloc(length + 1)
+  raw_copy(p, path + 16, length)
+  raw_set_byte(p + length, 0)
+  return p
+}
+
+// Make a system call whose first value is a path.
+fn os_with_path(call: whole, path: whole, b: whole, c: whole) -> whole {
+  p = os_path(path)
+  if p < 0 {
+    return p
+  }
+  result = -4
+  while result == -4 {
+    set result = raw_syscall(call, p, b, c, 0, 0, 0)
+  }
+  rt_free(p, raw_load(path + 8) + 1)
+  return result
+}
+
+// Open a file: 0 to read, 1 to replace, 2 to add to the end.
+fn os_open(path: whole, how: whole) -> whole {
+  if how == 0 {
+    return os_with_path(2, path, 524288, 0)
+  }
+  if how == 1 {
+    return os_with_path(2, path, 524865, 438)
+  }
+  return os_with_path(2, path, 525377, 438)
+}
+
+fn os_get(file: whole, p: whole, size: whole) -> whole {
+  got = -4
+  while got == -4 {
+    set got = raw_syscall(0, file, p, size, 0, 0, 0)
+  }
+  return got
+}
+
+fn os_put(file: whole, p: whole, count: whole) -> whole {
+  done = -4
+  while done == -4 {
+    set done = raw_syscall(1, file, p, count, 0, 0, 0)
+  }
+  return done
+}
+
+fn os_close(file: whole) {
+  raw_syscall(3, file, 0, 0, 0, 0, 0)
+}
+
+fn os_exists(path: whole) -> truth {
+  return os_with_path(21, path, 0, 0) == 0
+}
+
+fn os_remove(path: whole) -> whole {
+  return os_with_path(87, path, 0, 0)
+}
+
+// Add the names in a folder to the list in global 15.
+fn os_names(path: whole) -> whole {
+  file = os_with_path(2, path, 589824, 0)
+  if file < 0 {
+    return file
+  }
+  room = rt_alloc(65536)
+  got = 1
+  while got > 0 {
+    set got = raw_syscall(217, file, room, 65536, 0, 0, 0)
+    p = room
+    while p < room + got {
+      // Each entry has its size at byte 16 and its name from byte 19.
+      end = p + 19
+      while raw_byte(end) != 0 {
+        set end = end + 1
+      }
+      rt_add_name(p + 19, end)
+      set p = p + raw_byte(p + 16) + raw_byte(p + 17) * 256
+    }
+  }
+  os_close(file)
+  rt_free(room, 65536)
+  return got
+}

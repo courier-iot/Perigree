@@ -14,16 +14,16 @@ fn perigee(args: &[&str], input: &str) -> (i32, String, String) {
 /// Build a program, run it, and make sure it does exactly what the interpreter does.
 fn same_when_built(path: &str, input: &[u8]) {
     sealed_acts_the_same(path, input);
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !can_build() {
         return;
     }
-    let out = format!("{path}.{}.bin", NEXT.fetch_add(1, Ordering::SeqCst));
+    let out = format!("{path}.{}.exe", NEXT.fetch_add(1, Ordering::SeqCst));
     // Building in a separate process keeps the new file closed before it runs.
-    let (code, _, errors) = perigee(&["build", "--open", path, "-o", &out], "");
+    let (code, _, errors) = perigee(&["build", "--open", "--for", system(), path, "-o", &out], "");
     assert_eq!(code, 0, "{errors}");
     gives_source_back(path, &out);
     let built = run_new(&out, input);
-    std::fs::remove_file(&out).unwrap();
+    settle(|| std::fs::remove_file(&out));
     let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
     assert_eq!(built, run, "built and interpreted programs differ:\n{}", std::fs::read_to_string(path).unwrap());
 }
@@ -39,13 +39,13 @@ fn gives_source_back(path: &str, program: &str) {
 
 /// A sealed build behaves the same, apart from saying less about problems.
 fn sealed_acts_the_same(path: &str, input: &[u8]) {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !can_build() {
         return;
     }
-    let out = format!("{path}.{}.sealed", NEXT.fetch_add(1, Ordering::SeqCst));
-    assert_eq!(perigee(&["build", path, "-o", &out], "").0, 0);
+    let out = format!("{path}.{}.sealed.exe", NEXT.fetch_add(1, Ordering::SeqCst));
+    assert_eq!(perigee(&["build", "--for", system(), path, "-o", &out], "").0, 0);
     let sealed = run_new(&out, input);
-    std::fs::remove_file(&out).unwrap();
+    settle(|| std::fs::remove_file(&out));
     let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
     assert_eq!((sealed.0, &sealed.1), (run.0, &run.1), "{}", sealed.2);
     assert_eq!(sealed.2.starts_with("Problem: "), run.2.starts_with("Problem: "));
@@ -54,17 +54,51 @@ fn sealed_acts_the_same(path: &str, input: &[u8]) {
 
 /// Run a program that was only just written.
 fn run_new(program: &str, input: &[u8]) -> (i32, String, String) {
-    // Another test may be starting a process just now, which holds the file briefly.
+    settle(|| built_command(program).stdin(Stdio::null()).output());
+    let runner = runner();
+    let Some((first, rest)) = runner.split_first() else { return start(program, &[], input) };
+    let mut args: Vec<&str> = rest.iter().map(|s| s.as_str()).collect();
+    args.push(program);
+    start(first, &args, input)
+}
+
+/// Try again while something briefly holds a new file: another test starting a
+/// process on Linux, or a virus scanner on Windows.
+fn settle<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
+    let start = std::time::Instant::now();
     loop {
-        match Command::new(program).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-            Err(e) if e.raw_os_error() == Some(26) => std::thread::yield_now(),
-            Err(e) => panic!("{e}"),
-            Ok(mut c) => {
-                let _ = c.wait();
-                return start(program, &[], input);
+        match f() {
+            Ok(v) => return v,
+            Err(e) => {
+                let busy = if cfg!(windows) { [5, 32] } else { [26, 26] };
+                let waited = start.elapsed().as_secs() > 20;
+                assert!(e.raw_os_error().is_some_and(|c| busy.contains(&c)) && !waited, "{e}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
     }
+}
+
+/// Set PERIGEE_RUNNER to a program like Wine to test Windows builds on Linux.
+fn runner() -> Vec<String> {
+    let r = std::env::var("PERIGEE_RUNNER").unwrap_or_default();
+    r.split_whitespace().map(String::from).collect()
+}
+
+fn system() -> &'static str {
+    if cfg!(windows) || !runner().is_empty() { "windows" } else { "linux" }
+}
+
+fn can_build() -> bool {
+    cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"))
+}
+
+fn built_command(program: &str) -> Command {
+    let runner = runner();
+    let Some((first, rest)) = runner.split_first() else { return Command::new(program) };
+    let mut c = Command::new(first);
+    c.args(rest).arg(program);
+    c
 }
 
 fn start(program: &str, args: &[&str], input: &[u8]) -> (i32, String, String) {
@@ -482,19 +516,19 @@ fn secrets() -> String {
 fn sealed_builds_keep_secrets() {
     let p = temp(&secrets());
     let path = p.to_str().unwrap();
-    let out = format!("{path}.bin");
+    let out = format!("{path}.exe");
     let read = || String::from_utf8_lossy(&std::fs::read(&out).unwrap()).to_lowercase();
-    assert_eq!(perigee(&["build", path, "-o", &out], "").0, 0);
+    assert_eq!(perigee(&["build", "--for", system(), path, "-o", &out], "").0, 0);
     let sealed = read();
     assert!(!sealed.contains("zq"), "a name got into a sealed build");
     assert!(!sealed.contains("note") && !sealed.contains(".peri"));
     let (code, text, errors) = perigee(&["decompile", &out], "");
     assert_eq!((code, text.as_str()), (1, ""));
     assert!(errors.contains("sealed build"));
-    assert_eq!(perigee(&["build", "--open", path, "-o", &out], "").0, 0);
+    assert_eq!(perigee(&["build", "--open", "--for", system(), path, "-o", &out], "").0, 0);
     assert!(read().contains("zqnote"));
     gives_source_back(path, &out);
-    std::fs::remove_file(&out).unwrap();
+    settle(|| std::fs::remove_file(&out));
     same_when_built(path, b"");
     std::fs::remove_file(p).unwrap();
 }
@@ -503,7 +537,7 @@ fn sealed_builds_keep_secrets() {
 fn decompiling_is_careful() {
     let p = temp(&secrets());
     let path = p.to_str().unwrap();
-    let out = format!("{path}.bin");
+    let out = format!("{path}.exe");
     let saved = format!("{path}.saved.peri");
     perigee(&["build", path, "--open", "-o", &out], "");
     assert_eq!(perigee(&["decompile", &out, "-o", &saved], "").0, 0);
@@ -545,25 +579,19 @@ fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String,
         let folder = base.join(way);
         std::fs::create_dir(&folder).unwrap();
         prepare(&folder);
-        let native = cfg!(all(target_os = "linux", target_arch = "x86_64"));
         let mut command = Command::new(env!("CARGO_BIN_EXE_perigee"));
         command.args(["run", path]);
-        if way != "run" && native {
-            let out = base.join(format!("{way}.bin"));
-            let mut build = vec!["build", path, "-o", out.to_str().unwrap()];
+        if way != "run" && can_build() {
+            let out = base.join(format!("{way}.exe"));
+            let mut build = vec!["build", "--for", system(), path, "-o", out.to_str().unwrap()];
             if way == "--open" {
                 build.push(way);
             }
             assert_eq!(perigee(&build, "").0, 0);
-            command = Command::new(out);
+            command = built_command(out.to_str().unwrap());
         }
         command.current_dir(&folder);
-        let o = loop {
-            match command.output() {
-                Err(e) if e.raw_os_error() == Some(26) => std::thread::yield_now(),
-                o => break o.unwrap(),
-            }
-        };
+        let o = settle(|| command.output());
         let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|f| f.unwrap())
@@ -576,7 +604,7 @@ fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String,
         let what = errors.lines().next().unwrap_or("").to_string();
         results.push((o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap(), what, files));
     }
-    std::fs::remove_dir_all(base).unwrap();
+    settle(|| std::fs::remove_dir_all(&base));
     assert_eq!(results[0], results[1]);
     assert_eq!(results[0], results[2]);
     let r = results.remove(0);
@@ -645,7 +673,7 @@ fn file_problems() {
         );
         assert!(code == 1 && out == "1\n" && errors.contains(want), "{step}: {errors}");
     }
-    if cfg!(target_os = "linux") {
+    if system() == "linux" {
         for (step, want) in [
             ("x = files.read(\"sub\")", "it is a folder"),
             ("files.save(\"sub\", \"\")", "it is a folder"),
@@ -683,6 +711,30 @@ fn known_divisors() {
     }
     let (code, out, errors) = command("run", &format!("dock screen\nmission {{\n{steps}}}\n}}\n"));
     assert!(code == 0 && !out.contains("wrong"), "{errors}");
+}
+
+/// Any computer can build for any system, and the same source gives the same program.
+#[test]
+fn building_for_other_systems() {
+    let p = temp("dock screen\nmission { screen.show(1) }\n");
+    let path = p.to_str().unwrap();
+    for (system, first) in [("linux", &b"\x7fELF"[..]), ("windows", b"MZ")] {
+        let out = format!("{path}.{system}.exe");
+        let mut made = vec![];
+        for _ in 0..2 {
+            assert_eq!(perigee(&["build", path, "-o", &out, "--for", system], "").0, 0);
+            made.push(std::fs::read(&out).unwrap());
+        }
+        assert!(made[0] == made[1] && made[0].starts_with(first));
+        settle(|| std::fs::remove_file(&out));
+    }
+    // Windows programs always end in .exe.
+    let named = format!("{path}.v2");
+    assert_eq!(perigee(&["build", path, "-o", &named, "--for", "windows"], "").0, 0);
+    settle(|| std::fs::remove_file(format!("{named}.exe")));
+    assert_eq!(perigee(&["build", path, "--for", "mars"], "").0, 2);
+    assert_eq!(perigee(&["run", path, "--for", "linux"], "").0, 2);
+    std::fs::remove_file(p).unwrap();
 }
 
 /// Damaged programs must give an error, never a crash.

@@ -47,6 +47,14 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_syscall", Type::Whole, 7, Type::Whole),
 ];
 
+/// Functions in Windows that windows.peri uses, as 'win_' and the name.
+const WINDOWS: &[&str] = &[
+    "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_ExitProcess", "win_FindClose",
+    "win_FindFirstFileW", "win_FindNextFileW", "win_GetConsoleMode", "win_GetFileAttributesW",
+    "win_GetLastError", "win_GetStdHandle", "win_GetSystemTimeAsFileTime", "win_ReadConsoleW",
+    "win_ReadFile", "win_VirtualAlloc", "win_VirtualFree", "win_WriteConsoleW", "win_WriteFile",
+];
+
 /// Marks an error caused only by an earlier one, which isn't worth reporting.
 const ECHO: &str = "echo";
 
@@ -1019,6 +1027,10 @@ impl Checker {
         if let Some(r) = RAW.iter().find(|r| self.raw && r.0 == name) {
             let args = self.args(ctx, pos, name, &vec![r.1.clone(); r.2], args)?;
             return Ok((Ex::Builtin(Builtin::Raw(r.0), args, pos), r.3.clone()));
+        }
+        if let Some(w) = WINDOWS.iter().find(|w| self.raw && **w == name) {
+            let args = self.args(ctx, pos, name, &vec![Type::Whole; args.len()], args)?;
+            return Ok((Ex::Builtin(Builtin::Raw(w), args, pos), Type::Whole));
         }
         if !BUILTINS.contains(&name) {
             let known = self.fn_ids.keys().map(|k| k.as_str()).chain(BUILTINS.iter().copied());

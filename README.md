@@ -12,10 +12,12 @@ mission {
 }
 ```
 
-**What it does now (v0.5.0)**
+**What it does now (v0.6.0)**
 
 - Checks types and names before a program runs
-- Compiles programs to machine code for 64-bit Linux, without using C, an assembler or a linker
+- Compiles programs to machine code for 64-bit Linux and Windows, without using C, an
+  assembler or a linker
+- Builds for either system from either one
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
 - Reads, saves and lists files
@@ -27,7 +29,7 @@ mission {
 
 - Match optimized C++ or Rust: in our tests, compiled programs take from 1.4 to 5 times as
   long as optimized C
-- Compile for Windows, or run on Android, ESP32 or the web
+- Run on Android, ESP32 or the web
 - Use the network or draw graphics
 
 **The space terms**
@@ -48,7 +50,8 @@ mission {
 
 ```
 perigee run examples/probe.peri      run a program
-perigee build <file>                 make a Linux program that runs by itself
+perigee build <file>                 make a program that runs by itself
+perigee build --for windows <file>   make it for Windows (or linux), wherever you are
 perigee build --open <file>          the same, with the source packed inside
 perigee decompile <program>          get the source back from an open build
 perigee check <file>                 look for mistakes without running
@@ -78,12 +81,16 @@ source → `lexer.rs` → `parser.rs` → `check.rs` → Core (`core.rs`), and t
 
 - `run.rs` runs the Core directly, or
 - `native.rs` turns it into machine code, and `x64.rs` writes the instructions and the
-  program file
+  program file: ELF for Linux, PE for Windows
 
 `runtime.peri` is the support code inside every compiled program: memory, text, number
-formatting, signals and orbits. It is written in Perigee and compiled by our own compiler.
+formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
+which system they run on. All three are written in Perigee and compiled by our own compiler.
 
-On 64-bit Linux, the tests run programs both ways and require identical results.
+On 64-bit Linux and Windows, the tests run programs both ways and require identical results.
+To test Windows programs on Linux, set `PERIGEE_RUNNER` to the command that starts Wine.
+
+Windows may warn about programs you build, because they are new and not signed.
 
 ### Open and sealed builds
 
@@ -102,4 +109,4 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Later** Windows, Android, ESP32, then a compiler written in Perigee
+- **Later** Android, ESP32, then a compiler written in Perigee

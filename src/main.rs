@@ -13,6 +13,7 @@ mod run;
 mod x64;
 
 use error::Error;
+use native::System;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -20,7 +21,8 @@ const HELP: &str = "\
 Usage: perigee <command> <file.peri>
 
   run <file>              run a program
-  build <file>            make a program for 64-bit Linux that runs by itself
+  build <file>            make a program that runs by itself on this kind of computer
+                          add --for linux or --for windows to choose which kind
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
   decompile <program>     show the source packed in an open build
@@ -53,13 +55,29 @@ fn main() -> ExitCode {
 struct How<'a> {
     json: bool,
     open: bool,
+    system: System,
     out: Option<&'a str>,
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None };
-    let args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
+    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: if cfg!(windows) { System::Windows } else { System::Linux } };
+    let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
+    if let Some(at) = args.iter().position(|a| *a == "--for") {
+        how.system = match args.get(at + 1) {
+            Some(&"linux") => System::Linux,
+            Some(&"windows") => System::Windows,
+            _ => {
+                eprintln!("Problem: --for needs linux or windows after it");
+                return ExitCode::from(2);
+            }
+        };
+        args.drain(at..at + 2);
+        if args.first() != Some(&"build") {
+            eprintln!("Problem: --for only works with build");
+            return ExitCode::from(2);
+        }
+    }
     if how.open && args.first() != Some(&"build") {
         eprintln!("Problem: --open only works with build");
         return ExitCode::from(2);
@@ -155,12 +173,17 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
 }
 
 fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str, how: &How) -> ExitCode {
-    let out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
+    let mut out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
+    let windows = how.system == System::Windows;
+    if windows && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        // Add to the name, so that game.v2 becomes game.v2.exe.
+        out.as_mut_os_string().push(".exe");
+    }
     if out == Path::new(file) {
         eprintln!("Problem: the program would replace {file}; choose a name with -o");
         return ExitCode::from(2);
     }
-    let mut bytes = native::build(program, how.open.then_some((file, source)));
+    let mut bytes = native::build(program, how.system, how.open.then_some((file, source)));
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
     if let Err(e) = save_program(&out, &bytes) {
@@ -168,7 +191,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         return ExitCode::from(2);
     }
     let kind = if how.open { "open, with its source inside" } else { "sealed" };
-    println!("built {} ({} KB) for 64-bit Linux; {kind}", out.display(), bytes.len().div_ceil(1024));
+    println!("built {} ({} KB) for 64-bit {}; {kind}", out.display(), bytes.len().div_ceil(1024), if windows { "Windows" } else { "Linux" });
     ExitCode::SUCCESS
 }
 
