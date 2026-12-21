@@ -1,0 +1,83 @@
+// The tools dock: programs that a program runs. In apps these are packed in with
+// --tools; on a computer they are the ones that are installed.
+//
+// Slot 231 has 16 places, laid out like requests in web.peri, with the result at
+// step 10. Slot 232 says how many are running. child.peri and user32.peri have
+// os_tool, os_tool_look and os_tool_stop.
+
+fn tl_run(name: whole, tool: whole, values: whole, input: whole) {
+  if ui_get(231) == 0 {
+    ui_set(231, os_map(16384))
+  }
+  r = ui_get(231)
+  while raw_load(r) != 0 {
+    set r = r + 1024
+    if r == ui_get(231) + 16384 {
+      cv_emit21(tl_kept(name), -1, tl_kept(raw_addr("too many tools are running")), ui_get(221))
+      return
+    }
+  }
+  for i in 0 to 127 {
+    raw_store(r + i * 8, 0)
+  }
+  raw_store(r, 1)
+  raw_store(r + 8, tl_kept(name))
+  raw_store(r + 80, -1)
+  ui_set(232, ui_get(232) + 1)
+  os_tool(r, tool, values, input)
+}
+
+fn tl_kept(t: whole) -> whole {
+  rt_keep(t)
+  return t
+}
+
+fn tl_stop(name: whole) {
+  if ui_get(232) > 0 {
+    for i in 0 to 15 {
+      r = ui_get(231) + i * 1024
+      if raw_load(r) == 1 {
+        if rt_text_same(raw_load(r + 8), name) {
+          os_tool_stop(r)
+        }
+      }
+    }
+  }
+}
+
+fn tl_look() -> truth {
+  found = false
+  if ui_get(232) > 0 {
+    for i in 0 to 15 {
+      r = ui_get(231) + i * 1024
+      if raw_load(r) != 0 {
+        done = raw_load(r) == 2
+        if not done {
+          set done = os_tool_look(r)
+        }
+        if done {
+          answer = raw_load(r + 48)
+          if answer == 0 {
+            start = raw_load(r + 24)
+            count = raw_load(r + 32)
+            if rt_is_text(start, start + count) {
+              set answer = rt_text(start, count)
+            } else {
+              set answer = tl_kept(raw_addr("what it wrote isn't text"))
+            }
+          }
+          name = raw_load(r + 8)
+          result = raw_load(r + 80)
+          if raw_load(r + 40) > 0 {
+            os_unmap(raw_load(r + 24), raw_load(r + 40))
+          }
+          raw_store(r, 0)
+          ui_set(232, ui_get(232) - 1)
+          cv_emit21(name, result, answer, ui_get(221))
+          set found = true
+        }
+      }
+    }
+  }
+  return found
+}

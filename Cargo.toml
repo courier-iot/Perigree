@@ -1,7 +1,8 @@
 [package]
 name = "perigree"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
+license = "MIT"
 description = "A statically typed programming language based on independent objects that communicate by messages"
 
 [dependencies]

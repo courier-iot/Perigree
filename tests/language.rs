@@ -1036,6 +1036,17 @@ fn broken_code_never_crashes() {
 #[test]
 fn shapes_and_tools() {
     program(include_str!("shapes.peri"), include_str!("shapes.txt").trim_end());
+    let both = "dock screen, files
+shape P { a: whole }
+mission {
+  p = read P from files.read(\"none\") else P { a = 7 }
+  screen.show(p)
+  q = read P from files.read(\"none\") else why { screen.show(why)
+return }
+}
+";
+    let (code, out, _) = with_files(both, &|_| {});
+    assert!(code == 0 && out.starts_with("P { a = 7 }\n") && out.contains("doesn't exist"), "{out}");
     program(include_str!("tools.peri"), include_str!("tools.txt").trim_end());
     let days = [
         ("2026-12-20", 1797724800000i64),
@@ -1197,6 +1208,39 @@ fn radar_example() {
     for f in [p.to_str().unwrap(), &out, &key] {
         std::fs::remove_file(f).unwrap();
     }
+}
+
+#[test]
+fn running_tools() {
+    if system() == "windows" && !cfg!(windows) {
+        return; // Wine keeps its own programs apart from this one
+    }
+    // Perigree itself is a tool that is there on every system.
+    let tool = env!("CARGO_BIN_EXE_perigree").replace('\\', "/");
+    let source = format!(
+        "dock screen, tools, files
+body B {{
+  on done(name: text, result: whole, output: text) {{
+    screen.show(\"{{name}} {{result}} {{has(output, \"perigree v\")}} {{has(output, \"I can't read a  \\\"b\\\"\")}}\")
+    if name == \"version\" {{
+      tools.run(\"missing\", \"no-such-tool\", [] of text, \"\")
+    }} else if name == \"missing\" {{
+      tools.run(\"problem\", \"{tool}\", [\"check\", \"a  \\\"b\\\"\"], \"unread\")
+    }}
+  }}
+}}
+mission {{
+  b = launch B
+  link tools.done -> b.done
+  screen.show(files.packed(\"none.txt\") else \"not packed\")
+  tools.run(\"version\", \"{tool}\", [\"version\"], \"\")
+}}
+"
+    );
+    let (code, out, errors) = with_files(&source, &|_| {});
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, "not packed\nversion 0 true false\nmissing -1 false false\nproblem 2 false true\n");
+    fails("dock tools\nmission { tools.run(\"a\", \"b\", \"c\", \"\") }", "list of text");
 }
 
 #[test]

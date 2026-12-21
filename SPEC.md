@@ -165,7 +165,8 @@ planets = read list of Planet from files.read("planets.json") else [] of Planet
 - The text is JSON, which most other programs and websites can read too.
 - Fields that are missing in the text get 0, `""`, `false` or nothing in them, so files that
   were saved by an older version of a program still work. Unknown fields are left out.
-- A field of the wrong type is a problem, which says where it is.
+- A field of the wrong type is a problem, which says where it is. An `else` covers both the file and
+  what is in it, as above.
 - Lists and tables inside other lists and tables need a shape around them.
 
 ## Bodies and signals
@@ -242,6 +243,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
 | `web` | see The web |
+| `tools` | see Running other programs |
 
 `clock.ring(name, seconds)` sends the signal `clock.rang(name: text)` after that time, once. A new one
 with the same name replaces the old one, and `clock.forget(name)` cancels it. The program keeps
@@ -273,6 +275,7 @@ mission {
 | `files.remove(path)` | deletes a file for good |
 | `files.list(path)` | gives the names in a folder, sorted, as `list of text` |
 | `files.make_folder(path)` | makes a folder |
+| `files.packed(name)` | gives the text in a file from the folder given to `--with` |
 | `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
 
 Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
@@ -307,7 +310,7 @@ and down is larger. Later drawings cover earlier ones, and stay until something 
 | `canvas.text_width(text, size)` | how wide those letters are, as `real` |
 | `canvas.only(x, y, width, height)` | from now on, only draws inside this part |
 | `canvas.everywhere()` | draws everywhere again |
-| `canvas.typing(truth)` | on a phone, shows or hides the keyboard; does nothing on a computer |
+| `canvas.typing(truth)` | on a phone, shows or hides a keyboard that Perigree draws; does nothing on a computer |
 
 Pictures are PNG files, or on phones also JPEG and WebP, from the folder given to `--with` when building:
 
@@ -337,7 +340,10 @@ On a computer, the left mouse button counts as a finger. Keys are called by what
 small letters, like `"a"` and `"7"`, or by name: `left`, `right`, `up`, `down`, `space`, `enter`,
 `escape`, `backspace`, `tab`, `shift` and `control`.
 
-To let people type, call `canvas.typing(true)`, add each `canvas.typed` to a text, and watch
+More names are `home`, `end`, `page_up`, `page_down` and `delete`.
+
+To let people type, call `phone.keyboard(true)` for the keyboard they are used to, or
+`canvas.typing(true)` for one that Perigree draws. Add each `canvas.typed` to a text, and watch
 `canvas.pressed` for `"backspace"` and `"enter"`. A phone's keyboard sends these two as well. While it
 is there, the canvas is less high, and `canvas.sized` says so. `examples/release_radar.peri` does all this.
 
@@ -396,6 +402,9 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `phone.close()` | closes the app |
 | `phone.notify(name, title, text)` | shows a notification; another with the same name replaces it |
 | `phone.remind(name, time, title, text)` | the same at a later `time`, in milliseconds since 1970, even if the app is closed by then |
+| `phone.keyboard(truth)` | shows or hides the phone's own keyboard |
+| `phone.copy(text)`, `phone.paste()` | puts a text on the clipboard, or gives the one there |
+| `phone.install(path)` | asks whether to install an app; the answer comes as `phone.installed` |
 | `phone.forget(name)` | takes back a notification or reminder |
 | `phone.work(text)`, `phone.rest()` | keeps the app working out of sight, until `rest`; the text says why |
 | `phone.pick(path, kind)` | lets someone choose a file, and copies it to `path` |
@@ -413,6 +422,7 @@ Programs that also use the canvas can link these signals:
 | `music.next()`, `music.previous()` | someone wants another song, with a button outside the app |
 | `phone.picked(path: text, name: text)` | after `phone.pick`: where the copy is and what the file was called; both empty if nothing was picked |
 | `phone.exported(done: truth)` | after `phone.export` |
+| `phone.installed(done: truth, problem: text)` | after `phone.install` |
 | `phone.back()` | the back button, which closes an app without this link, or Escape |
 
 No frames are sent while the app is out of sight. Android stops apps that nobody sees after a
@@ -475,7 +485,33 @@ mission {
   systems; if not, install it. Headers and content are never visible to other programs.
 - Never put a password or key into a program that you give to others.
 
-### JSON
+## Running other programs
+
+`tools.run(name, tool, values, input)` starts a program and returns at once. `values` is a
+`list of text` with what goes after its name on a command line, and `input` is what it reads. When
+it ends, `tools.done(name: text, result: whole, output: text)` arrives. `result` is 0 if all went well,
+and -1 if it couldn't be started. `tools.end(name)` stops it.
+
+```
+dock screen, tools
+
+body Log {
+  on done(name: text, result: whole, output: text) {
+    screen.show("{name}: {result}\n{output}")
+  }
+}
+
+mission {
+  log = launch Log
+  link tools.done -> log.done
+  tools.run("today", "date", ["+%Y"], "")
+}
+```
+
+On a computer, the tool must be installed there. For an app, put programs for 64-bit ARM Linux in a
+folder and add it with `--tools`. They must be able to run without other files, so link them statically.
+
+## JSON
 
 `read_json(text)` gives a `Json`, and can fail. Then find things by their path, with dots and
 positions, as in `"items.0.name"`:
@@ -574,6 +610,7 @@ The `files` dock works in the app's private folder.
 | `--version 1.2.3` | its version; phones refuse an older one as an update | `1.0.0` |
 | `--icon picture.png` | its picture: a square PNG, 48 to 1024 dots wide; phones may cut off the edges | a planet |
 | `--with folder` | pictures and sounds to pack in, also from folders inside it | nothing |
+| `--tools folder` | programs for 64-bit ARM Linux that it can run | nothing |
 | `--key my.key` | the file with your signing key | `.perigree/android.key` in your home folder |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed

@@ -70,8 +70,8 @@ fn wn_key(key: whole, name: whole, down: truth) {
   if name == 0 {
     return
   }
-  // Only backspace goes on while it is held down.
-  if down and raw_byte(p) != 0 and not rt_text_same(name, raw_addr("backspace")) {
+  // Only keys for moving around in text go on while they are held down.
+  if down and raw_byte(p) != 0 and not wn_repeats(name) {
     return
   }
   if down {
@@ -84,6 +84,10 @@ fn wn_key(key: whole, name: whole, down: truth) {
     raw_set_byte(p, 0)
     wn_tell(13, name, 0)
   }
+}
+
+fn wn_repeats(name: whole) -> truth {
+  return rt_text_same(name, raw_addr("backspace")) or rt_text_same(name, raw_addr("delete")) or rt_text_same(name, raw_addr("left")) or rt_text_same(name, raw_addr("right")) or rt_text_same(name, raw_addr("up")) or rt_text_same(name, raw_addr("down"))
 }
 
 // A letter was typed, by its number.
@@ -300,6 +304,41 @@ fn pk_look() -> truth {
   rt_text_free(theirs)
   pk_said(what, done, name)
   return true
+}
+
+// What was copied stays inside the program for now, in slot 233.
+fn ph_copy(t: whole) {
+  rt_keep(t)
+  ui_set(233, t)
+}
+
+fn ph_paste() -> whole {
+  if ui_get(233) == 0 {
+    return rt_text(0, 0)
+  }
+  rt_keep(ui_get(233))
+  return ui_get(233)
+}
+
+fn ph_keyboard(yes: truth) { }
+
+fn ph_install(path: whole) {
+  cv_emit22(0, tl_kept(raw_addr("only phones can install apps")), ui_get(222))
+}
+
+// The text in a file from the folder given to --with.
+fn fl_packed(name: whole) -> whole {
+  file = wn_packed(name)
+  if file == 0 {
+    rt_say(raw_addr("that file wasn't packed in"))
+    return 0
+  }
+  start = raw_packed() + raw_load(file + 16)
+  if not rt_is_text(start, start + raw_load(file + 24)) {
+    rt_say(raw_addr("that file isn't text"))
+    return 0
+  }
+  return rt_text(start, raw_load(file + 24))
 }
 
 // These never happen on a computer.

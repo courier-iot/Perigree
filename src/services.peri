@@ -157,9 +157,17 @@ fn jv_text(t: whole) -> whole {
 
 // Our kind of text from Java's, whose letters are numbers of two bytes.
 fn jv_read(thing: whole) -> whole {
+  return jv_read_some(thing, 10000)
+}
+
+fn jv_read_all(thing: whole) -> whole {
+  return jv_read_some(thing, 10000000)
+}
+
+fn jv_read_some(thing: whole, most: whole) -> whole {
   mark = raw_load(raw_global(3))
   if thing != 0 {
-    count = min(ui_low(jv_do(164, thing, 0, 0, 0)), 10000)
+    count = min(ui_low(jv_do(164, thing, 0, 0, 0)), most)
     room = rt_alloc(count * 2 + 8)
     jv_do(220, thing, 0, count, room)
     jv_well()

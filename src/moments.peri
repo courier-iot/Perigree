@@ -1,7 +1,7 @@
 // Things that happen after a while: clock.ring. Also what picking a file has in
 // common on all systems.
 //
-// Slot 225 has 256 places: when, in nanoseconds, and the name. Slot 222 says how
+// Slot 225 has 256 places: when, in nanoseconds, and the name. Slot 238 says how
 // many are taken.
 
 fn tm_ring(name: whole, seconds: real) {
@@ -20,11 +20,11 @@ fn tm_ring(name: whole, seconds: real) {
   rt_keep(name)
   raw_store(p, cv_nanoseconds() + raw_trunc(max(0.0, min(1000000000.0, seconds)) * 1000000000.0))
   raw_store(p + 8, name)
-  ui_set(222, ui_get(222) + 1)
+  ui_set(238, ui_get(238) + 1)
 }
 
 fn tm_stop(name: whole) {
-  if ui_get(222) > 0 {
+  if ui_get(238) > 0 {
     for i in 0 to 255 {
       p = ui_get(225) + i * 16
       t = raw_load(p + 8)
@@ -43,7 +43,7 @@ fn tm_stop(name: whole) {
 
 fn tm_free(p: whole) {
   raw_store(p + 8, 0)
-  ui_set(222, ui_get(222) - 1)
+  ui_set(238, ui_get(238) - 1)
 }
 
 // Pass on what is due, the oldest first. Says whether there was anything.
@@ -76,7 +76,7 @@ fn tm_first() -> whole {
 
 // How many milliseconds until the next one, or -1 if there is none.
 fn tm_left() -> whole {
-  if ui_get(222) == 0 {
+  if ui_get(238) == 0 {
     return -1
   }
   left = raw_load(tm_first()) - cv_nanoseconds()
@@ -89,7 +89,7 @@ fn tm_left() -> whole {
 // How long we may wait for a message, in milliseconds, or -1 for as long as it takes.
 fn tm_patience() -> whole {
   left = tm_left()
-  if mu_watched() or wb_running() or pk_waiting() {
+  if mu_watched() or wb_running() or pk_waiting() or ui_get(232) > 0 {
     if left < 0 or left > 50 {
       return 50
     }
@@ -104,6 +104,9 @@ fn tm_busy() -> truth {
     set found = true
   }
   if wb_look() {
+    set found = true
+  }
+  if tl_look() {
     set found = true
   }
   if pk_look() {

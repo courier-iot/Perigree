@@ -13,6 +13,9 @@ const MAIN: &str = "Lapp/perigree/Main;";
 const KEEPER: &str = "Lapp/perigree/Keeper;";
 const BUTTONS: &str = "Lapp/perigree/Buttons;";
 const BELL: &str = "Lapp/perigree/Bell;";
+const ANSWER: &str = "Lapp/perigree/Answer;";
+const TYPIST: &str = "Lapp/perigree/Typist;";
+const WIRE: &str = "Lapp/perigree/Wire;";
 const INTENT: &str = "Landroid/content/Intent;";
 const NOTE: &str = "Landroid/app/Notification;";
 const MANAGER: &str = "Landroid/app/NotificationManager;";
@@ -22,6 +25,11 @@ const PARCEL: &str = "Landroid/os/Parcelable;";
 
 /// Whose method it is, its name, what it takes and what it gives.
 type Method = (&'static str, &'static str, &'static [&'static str], &'static str);
+
+/// Whose number it is, its kind and its name.
+type Field = (&'static str, &'static str, &'static str);
+const READY: Field = (MAIN, "Z", "ready");
+const LETTERS: &str = "Ljava/lang/CharSequence;";
 
 /// What we call to pass something on: what it is, a number and a thing.
 const SAY: Method = (MAIN, "say", &["I", "J", OBJECT], "V");
@@ -45,6 +53,10 @@ enum Op {
     /// Go on that many units further if the register is zero.
     IfZero(u8, i16),
     Ready(u8),
+    Large(u8, u32),
+    /// Put a number, from the first register, in a field of the thing in the second.
+    Put(u8, u8, Field),
+    New(u8, &'static str),
     /// The way of calling, the method and its registers.
     Call(u8, Method, &'static [u8]),
     Result(u8),
@@ -88,6 +100,24 @@ fn classes() -> Vec<Class> {
     const RECEIVER: &str = "Landroid/content/BroadcastReceiver;";
     const CALLBACK: &str = "Landroid/media/session/MediaSession$Callback;";
     const CONTEXT: &str = "Landroid/content/Context;";
+    const VIEW: &str = "Landroid/view/View;";
+    const BASE: &str = "Landroid/view/inputmethod/BaseInputConnection;";
+    const EDITOR: &str = "Landroid/view/inputmethod/EditorInfo;";
+    // Letters that were typed, and how many to take away before the cursor.
+    let typed = |name: &'static str, n: u32| {
+        on(
+            (WIRE, name, &[LETTERS, "I"], "Z"),
+            6,
+            vec![Large(0, n), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Small(0, 1), ReturnNumber(0)],
+        )
+    };
+    let erased = |name: &'static str| {
+        on(
+            (WIRE, name, &["I", "I"], "Z"),
+            7,
+            vec![Large(0, 13), Widen(1, 5), Small(3, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Small(0, 1), ReturnNumber(0)],
+        )
+    };
     vec![
         // The app itself, which hears what someone picked.
         Class {
@@ -209,6 +239,77 @@ fn classes() -> Vec<Class> {
                 ),
             ],
         },
+        // Hears how installing an app is going.
+        Class {
+            name: ANSWER,
+            parent: RECEIVER,
+            also: &[],
+            methods: vec![
+                begin(ANSWER, RECEIVER),
+                on(
+                    (ANSWER, "onReceive", &[CONTEXT, INTENT], "V"),
+                    7,
+                    vec![Large(0, 22), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 6]), Return],
+                ),
+            ],
+        },
+        // Something for the phone's keyboard to type into. Nobody sees it; it only
+        // passes on what is typed, as plain letters without suggestions.
+        Class {
+            name: TYPIST,
+            parent: VIEW,
+            also: &[],
+            methods: vec![
+                Code {
+                    method: (TYPIST, "<init>", &[CONTEXT], "V"),
+                    access: 0x10001,
+                    registers: 2,
+                    ops: vec![Call(DIRECT, (VIEW, "<init>", &[CONTEXT], "V"), &[0, 1]), Return],
+                },
+                on((TYPIST, "onCheckIsTextEditor", &[], "Z"), 2, vec![Small(0, 1), ReturnNumber(0)]),
+                on(
+                    (TYPIST, "onCreateInputConnection", &[EDITOR], "Landroid/view/inputmethod/InputConnection;"),
+                    5,
+                    vec![
+                        Large(0, 0x80091),
+                        Put(0, 4, (EDITOR, "I", "inputType")),
+                        Large(0, 0x12000001),
+                        Put(0, 4, (EDITOR, "I", "imeOptions")),
+                        New(0, WIRE),
+                        Small(1, 0),
+                        Call(DIRECT, (WIRE, "<init>", &[VIEW, "Z"], "V"), &[0, 3, 1]),
+                        ReturnThing(0),
+                    ],
+                ),
+            ],
+        },
+        Class {
+            name: WIRE,
+            parent: BASE,
+            also: &[],
+            methods: vec![
+                Code {
+                    method: (WIRE, "<init>", &[VIEW, "Z"], "V"),
+                    access: 0x10001,
+                    registers: 3,
+                    ops: vec![Call(DIRECT, (BASE, "<init>", &[VIEW, "Z"], "V"), &[0, 1, 2]), Return],
+                },
+                typed("commitText", 10),
+                typed("setComposingText", 11),
+                on(
+                    (WIRE, "finishComposingText", &[], "Z"),
+                    5,
+                    vec![Large(0, 12), Long(1, 0), Small(3, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Small(0, 1), ReturnNumber(0)],
+                ),
+                erased("deleteSurroundingText"),
+                erased("deleteSurroundingTextInCodePoints"),
+                on(
+                    (WIRE, "sendKeyEvent", &["Landroid/view/KeyEvent;"], "Z"),
+                    5,
+                    vec![Large(0, 14), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Small(0, 1), ReturnNumber(0)],
+                ),
+            ],
+        },
     ]
 }
 
@@ -229,6 +330,7 @@ struct Lists {
     types: Vec<String>,
     kinds: Vec<(usize, Vec<usize>)>,
     methods: Vec<(usize, usize, usize)>,
+    fields: Vec<(usize, usize, usize)>,
 }
 
 impl Lists {
@@ -248,10 +350,16 @@ impl Lists {
         self.methods.iter().position(|x| *x == wanted).unwrap()
     }
 
+    fn field(&self, f: &Field) -> usize {
+        let wanted = (self.class(f.0), self.text(f.2), self.class(f.1));
+        self.fields.iter().position(|x| *x == wanted).unwrap()
+    }
+
     fn new(all: &[Class]) -> Lists {
         let mut methods: Vec<Method> = vec![];
-        let mut texts: BTreeSet<String> = ["Z", "ready"].map(String::from).into();
-        let mut types: BTreeSet<String> = ["Z"].map(String::from).into();
+        let mut fields: Vec<Field> = vec![READY];
+        let mut texts: BTreeSet<String> = BTreeSet::new();
+        let mut types: BTreeSet<String> = BTreeSet::new();
         for c in all {
             types.extend([c.name, c.parent].iter().chain(c.also).map(|t| t.to_string()));
             for m in &c.methods {
@@ -260,7 +368,8 @@ impl Lists {
                     match op {
                         Call(_, m, _) => methods.push(*m),
                         Text(_, t) => drop(texts.insert(t.to_string())),
-                        Cast(_, t) => drop(types.insert(t.to_string())),
+                        Cast(_, t) | New(_, t) => drop(types.insert(t.to_string())),
+                        Put(_, _, f) => fields.push(*f),
                         _ => {}
                     }
                 }
@@ -270,8 +379,12 @@ impl Lists {
             texts.extend([m.1.to_string(), shorty(m)]);
             types.extend([m.0, m.3].iter().chain(m.2).map(|t| t.to_string()));
         }
+        for f in &fields {
+            texts.insert(f.2.to_string());
+            types.extend([f.0, f.1].map(String::from));
+        }
         texts.extend(types.iter().cloned());
-        let mut l = Lists { texts: texts.into_iter().collect(), types: types.into_iter().collect(), kinds: vec![], methods: vec![] };
+        let mut l = Lists { texts: texts.into_iter().collect(), types: types.into_iter().collect(), kinds: vec![], methods: vec![], fields: vec![] };
         let kinds: BTreeSet<_> = methods.iter().map(|m| l.kind(m)).collect();
         l.kinds = kinds.into_iter().collect();
         let sorted: BTreeSet<_> = methods
@@ -279,6 +392,8 @@ impl Lists {
             .map(|m| (l.class(m.0), l.text(m.1), l.kinds.iter().position(|k| *k == l.kind(m)).unwrap()))
             .collect();
         l.methods = sorted.into_iter().collect();
+        let sorted: BTreeSet<_> = fields.iter().map(|f| (l.class(f.0), l.text(f.2), l.class(f.1))).collect();
+        l.fields = sorted.into_iter().collect();
         l
     }
 }
@@ -298,7 +413,10 @@ fn units(ops: &[Op], l: &Lists) -> Vec<u16> {
             Text(r, t) => out.extend([one(0x1A, *r), l.text(t) as u16]),
             Cast(r, t) => out.extend([one(0x1F, *r), l.class(t) as u16]),
             IfZero(r, far) => out.extend([one(0x38, *r), *far as u16]),
-            Ready(r) => out.extend([one(0x63, *r), 0]),
+            Ready(r) => out.extend([one(0x63, *r), l.field(&READY) as u16]),
+            Large(r, n) => out.extend([one(0x14, *r), *n as u16, (n >> 16) as u16]),
+            Put(r, of, field) => out.extend([one(0x59, r | of << 4), l.field(field) as u16]),
+            New(r, t) => out.extend([one(0x22, *r), l.class(t) as u16]),
             Result(r) => out.push(one(0x0A, *r)),
             ResultThing(r) => out.push(one(0x0C, *r)),
             Call(how, m, with) => {
@@ -323,8 +441,8 @@ fn number(out: &mut Vec<u8>, mut n: usize) {
 pub fn file() -> Vec<u8> {
     let all = classes();
     let l = Lists::new(&all);
-    let sizes = [l.texts.len() * 4, l.types.len() * 4, l.kinds.len() * 12, 8, l.methods.len() * 8, all.len() * 32];
-    let counts = [l.texts.len(), l.types.len(), l.kinds.len(), 1, l.methods.len(), all.len()];
+    let sizes = [l.texts.len() * 4, l.types.len() * 4, l.kinds.len() * 12, l.fields.len() * 8, l.methods.len() * 8, all.len() * 32];
+    let counts = [l.texts.len(), l.types.len(), l.kinds.len(), l.fields.len(), l.methods.len(), all.len()];
     let mut at = 0x70;
     let mut map: Vec<(u16, usize, usize)> = vec![(0, 1, 0)];
     let mut places = vec![];
@@ -397,7 +515,7 @@ pub fn file() -> Vec<u8> {
             number(&mut data, n);
         }
         if fields == 1 {
-            number(&mut data, 0);
+            number(&mut data, l.field(&READY));
             number(&mut data, 9);
         }
         for list in [direct, others] {
@@ -448,9 +566,10 @@ pub fn file() -> Vec<u8> {
         four(&mut out, *gives);
         four(&mut out, list_at(takes));
     }
-    let main = l.class(MAIN) as u16;
-    out.extend([main, l.class("Z") as u16].iter().flat_map(|n| n.to_le_bytes()));
-    four(&mut out, l.text("ready"));
+    for (class, name, kind) in &l.fields {
+        out.extend([*class as u16, *kind as u16].iter().flat_map(|n| n.to_le_bytes()));
+        four(&mut out, *name);
+    }
     for (class, name, kind) in &l.methods {
         out.extend([*class as u16, *kind as u16].iter().flat_map(|n| n.to_le_bytes()));
         four(&mut out, *name);
@@ -517,7 +636,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 4);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 7);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();

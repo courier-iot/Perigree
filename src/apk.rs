@@ -21,6 +21,8 @@ pub struct App<'a> {
     pub needs: &'a [Need],
     /// Names and contents of files to pack in.
     pub files: &'a [(String, Vec<u8>)],
+    /// Programs that this one runs.
+    pub tools: &'a [(String, Vec<u8>)],
 }
 
 /// Something an app may only do if its description says so.
@@ -33,6 +35,7 @@ pub enum Need {
     MusicGoesOn,
     WorkGoesOn,
     Notify,
+    Install,
     /// The classes from dex.rs.
     Classes,
 }
@@ -61,6 +64,10 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
     let mut zip = Zip::default();
     zip.add("AndroidManifest.xml", &manifest(app), 4);
     zip.add(LIBRARY, library, 16384);
+    for (name, program) in app.tools {
+        // Android only lets an app run what looks like a library.
+        zip.add(&format!("lib/arm64-v8a/lib{name}.so"), program, 16384);
+    }
     if app.needs.contains(&Need::Classes) {
         zip.add("classes.dex", &crate::dex::file(), 4);
     }
@@ -324,6 +331,9 @@ fn manifest(app: &App) -> Vec<u8> {
     if goes_on || has(Need::Notify) {
         permission("POST_NOTIFICATIONS", None);
     }
+    if has(Need::Install) {
+        permission("REQUEST_INSTALL_PACKAGES", None);
+    }
     let classes = has(Need::Classes);
     x.open(
         "application",
@@ -374,6 +384,10 @@ fn manifest(app: &App) -> Vec<u8> {
     }
     if has(Need::Notify) {
         x.open("receiver", &[("name", Is::Text("app.perigree.Bell")), ("exported", Is::Truth(false))]);
+        x.close("receiver");
+    }
+    if has(Need::Install) {
+        x.open("receiver", &[("name", Is::Text("app.perigree.Answer")), ("exported", Is::Truth(false))]);
         x.close("receiver");
     }
     x.close("application");

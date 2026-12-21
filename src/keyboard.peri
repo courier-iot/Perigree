@@ -1,0 +1,430 @@
+// The phone's own keyboard, copying and pasting, and installing apps.
+//
+// The keyboard types into something invisible, whose classes are in dex.rs. What
+// arrives there goes to the program as letters and keys, just as on a computer.
+//
+// More numbers for ui_get and ui_set:
+//   234 the invisible thing, 235 a request like those in fetch.peri, for calling
+//   Java on Android's own thread, 236 letters that the keyboard may still change
+//   and 239 how many, 240 which app is being installed
+
+// ---- on Android's thread ----
+
+// Get ready to call Java from here. Ends with kb_end().
+fn kb_begin(env: whole) -> whole {
+  if ui_get(235) == 0 {
+    r = os_map(4096)
+    raw_store(r + 64, os_map(131072))
+    ui_set(235, r)
+    ui_set(236, os_map(65536))
+  }
+  r = ui_get(235)
+  raw_store(r + 128, env)
+  raw_store(r + 152, 0)
+  wk_do(r, 19, 64, 0, 0, 0)
+  return r
+}
+
+fn kb_end(r: whole) {
+  wk_do(r, 20, 0, 0, 0, 0)
+}
+
+// Show or hide the keyboard.
+fn kb_show(yes: truth) {
+  r = kb_begin(raw_load(ui_get(83) + 16))
+  app = ui_get(84)
+  us = raw_addr("android/app/NativeActivity")
+  if ui_get(234) == 0 and yes {
+    loader = wk_call(r, 36, app, us, raw_addr("getClassLoader"), raw_addr("()Ljava/lang/ClassLoader;"))
+    wk_put(r, 0, wk_text(r, wk_name(r, raw_addr("app.perigree.Typist"), 1024)))
+    class = wk_call(r, 36, loader, raw_addr("java/lang/ClassLoader"), raw_addr("loadClass"), raw_addr("(Ljava/lang/String;)Ljava/lang/Class;"))
+    if class != 0 {
+      method = wk_do(r, 33, class, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("(Landroid/content/Context;)V"), 2048), 0)
+      wk_put(r, 0, app)
+      typist = wk_do(r, 30, class, method, raw_load(r + 64), 0)
+      if not wk_wrong(r) and typist != 0 {
+        view = raw_addr("android/view/View")
+        wk_put(r, 0, 1)
+        wk_call(r, 63, typist, view, raw_addr("setFocusable"), raw_addr("(Z)V"))
+        wk_call(r, 63, typist, view, raw_addr("setFocusableInTouchMode"), raw_addr("(Z)V"))
+        place = wk_class(r, raw_addr("android/view/ViewGroup$LayoutParams"))
+        maker = wk_do(r, 33, place, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("(II)V"), 2048), 0)
+        wk_put(r, 0, 1)
+        wk_put(r, 1, 1)
+        size = wk_do(r, 30, place, maker, raw_load(r + 64), 0)
+        wk_put(r, 0, typist)
+        wk_put(r, 1, size)
+        wk_call(r, 63, app, us, raw_addr("addContentView"), raw_addr("(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"))
+        ui_set(234, wk_do(r, 21, typist, 0, 0, 0))
+      }
+    }
+  }
+  typist = ui_get(234)
+  if typist != 0 {
+    wk_put(r, 0, wk_text(r, wk_name(r, raw_addr("input_method"), 1024)))
+    keys = wk_call(r, 36, app, us, raw_addr("getSystemService"), raw_addr("(Ljava/lang/String;)Ljava/lang/Object;"))
+    board = raw_addr("android/view/inputmethod/InputMethodManager")
+    if yes {
+      wk_call(r, 39, typist, raw_addr("android/view/View"), raw_addr("requestFocus"), raw_addr("()Z"))
+      wk_put(r, 0, typist)
+      wk_put(r, 1, 0)
+      wk_call(r, 39, keys, board, raw_addr("showSoftInput"), raw_addr("(Landroid/view/View;I)Z"))
+    } else {
+      token = wk_call(r, 36, typist, raw_addr("android/view/View"), raw_addr("getWindowToken"), raw_addr("()Landroid/os/IBinder;"))
+      wk_put(r, 0, token)
+      wk_put(r, 1, 0)
+      wk_call(r, 39, keys, board, raw_addr("hideSoftInputFromWindow"), raw_addr("(Landroid/os/IBinder;I)Z"))
+    }
+  }
+  kb_end(r)
+}
+
+fn kb_told(env: whole, what: whole, value: whole, thing: whole) {
+  r = kb_begin(env)
+  if what == 10 or what == 11 {
+    kb_letters(r, thing, what == 11)
+  } else if what == 12 {
+    ui_set(239, 0)
+  } else if what == 13 {
+    ui_set(239, 0)
+    for i in 1 to min(10000, value) {
+      ui_message(17, 1, 0)
+    }
+  } else if thing != 0 {
+    event = raw_addr("android/view/KeyEvent")
+    down = wk_call(r, 51, thing, event, raw_addr("getAction"), raw_addr("()I")) == 0
+    code = wk_call(r, 51, thing, event, raw_addr("getKeyCode"), raw_addr("()I"))
+    letter = wk_call(r, 51, thing, event, raw_addr("getUnicodeChar"), raw_addr("()I"))
+    kb_key(code, letter, down)
+  }
+  kb_end(r)
+}
+
+// Letters from the keyboard. While someone is still busy with a word, it can
+// send the whole word again and again, so only pass on what is different.
+fn kb_letters(r: whole, thing: whole, busy: truth) {
+  t = wk_call(r, 36, thing, raw_addr("java/lang/CharSequence"), raw_addr("toString"), raw_addr("()Ljava/lang/String;"))
+  if t == 0 {
+    return
+  }
+  count = min(60000, ui_low(wk_do(r, 164, t, 0, 0, 0)))
+  room = os_map(131072)
+  wk_do(r, 220, t, 0, count, room)
+  old = ui_get(236)
+  before = ui_get(239)
+  same = 0
+  while same < min(before, count) and kb_unit(old, same) == kb_unit(room, same) {
+    set same = same + 1
+  }
+  if same > 0 and kb_unit(room, same - 1) >= 55296 and kb_unit(room, same - 1) < 56320 {
+    // Don't split a letter that has two halves.
+    set same = same - 1
+  }
+  for i in same to before - 1 {
+    unit = kb_unit(old, i)
+    if unit < 56320 or unit >= 57344 {
+      ui_message(17, 1, 0)
+    }
+  }
+  i = same
+  while i < count {
+    code = kb_unit(room, i)
+    set i = i + 1
+    if code >= 55296 and code < 56320 and i < count {
+      set code = 65536 + (code - 55296) * 1024 + kb_unit(room, i) - 56320
+      set i = i + 1
+    }
+    if code == 10 {
+      ui_message(17, 2, 0)
+    } else if code >= 32 {
+      ui_message(16, code, 0)
+    }
+  }
+  if busy and count < 1000 {
+    raw_copy(old, room, count * 2)
+    ui_set(239, count)
+  } else {
+    ui_set(239, 0)
+  }
+  os_unmap(room, 131072)
+}
+
+fn kb_unit(p: whole, n: whole) -> whole {
+  return raw_byte(p + n * 2) + raw_byte(p + n * 2 + 1) * 256
+}
+
+// A key by Android's number for it.
+fn kb_key(code: whole, letter: whole, down: truth) {
+  name = kb_name(code)
+  ui_set(239, 0)
+  if name != 0 {
+    if down {
+      ui_message(12, name, 0)
+    } else {
+      ui_message(13, name, 0)
+    }
+  }
+  if down and letter >= 32 and letter < 1114112 {
+    ui_message(16, letter, 0)
+  }
+}
+
+fn kb_name(code: whole) -> whole {
+  if code == 67 {
+    return raw_addr("backspace")
+  }
+  if code == 66 or code == 160 {
+    return raw_addr("enter")
+  }
+  if code == 19 {
+    return raw_addr("up")
+  }
+  if code == 20 {
+    return raw_addr("down")
+  }
+  if code == 21 {
+    return raw_addr("left")
+  }
+  if code == 22 {
+    return raw_addr("right")
+  }
+  if code == 61 {
+    return raw_addr("tab")
+  }
+  if code == 62 {
+    return raw_addr("space")
+  }
+  if code == 111 {
+    return raw_addr("escape")
+  }
+  if code == 112 {
+    return raw_addr("delete")
+  }
+  if code == 113 or code == 114 {
+    return raw_addr("control")
+  }
+  if code == 59 or code == 60 {
+    return raw_addr("shift")
+  }
+  if code == 122 {
+    return raw_addr("home")
+  }
+  if code == 123 {
+    return raw_addr("end")
+  }
+  if code == 92 {
+    return raw_addr("page_up")
+  }
+  if code == 93 {
+    return raw_addr("page_down")
+  }
+  if code >= 29 and code <= 54 {
+    return kb_letter(code + 68)
+  }
+  if code >= 7 and code <= 16 {
+    return kb_letter(code + 41)
+  }
+  return 0
+}
+
+// These are made once, by the program's thread, and never change.
+fn kb_letter(code: whole) -> whole {
+  if ui_get(241) == 0 {
+    return 0
+  }
+  return raw_load(ui_get(241) + code * 8)
+}
+
+// ---- on the program's thread ----
+
+fn ph_keyboard(yes: truth) {
+  bg_ready()
+  if ui_get(241) == 0 {
+    names = os_map(1024)
+    for code in 48 to 122 {
+      t = rt_letter(code)
+      // Every use takes one off this count, so it must never run out.
+      raw_store(t, 1000000000000)
+      raw_store(names + code * 8, t)
+    }
+    ui_set(241, names)
+  }
+  if yes {
+    os_tell(248)
+  } else {
+    os_tell(247)
+  }
+}
+
+fn ph_copy(t: whole) {
+  jv_begin()
+  board = jv_service(raw_addr("clipboard"))
+  label = jv_text(raw_addr("text"))
+  words = jv_text(t)
+  jv_put(0, label)
+  jv_put(1, words)
+  clip = jv_static(116, jv_class(raw_addr("android/content/ClipData")), raw_addr("newPlainText"), raw_addr("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"))
+  jv_put(0, clip)
+  jv_call(63, board, raw_addr("setPrimaryClip"), raw_addr("(Landroid/content/ClipData;)V"))
+  jv_end()
+}
+
+fn ph_paste() -> whole {
+  jv_begin()
+  board = jv_service(raw_addr("clipboard"))
+  clip = jv_call(36, board, raw_addr("getPrimaryClip"), raw_addr("()Landroid/content/ClipData;"))
+  words = 0
+  if clip != 0 {
+    jv_put(0, 0)
+    item = jv_call(36, clip, raw_addr("getItemAt"), raw_addr("(I)Landroid/content/ClipData$Item;"))
+    jv_put(0, ui_get(84))
+    letters_ = jv_call(36, item, raw_addr("coerceToText"), raw_addr("(Landroid/content/Context;)Ljava/lang/CharSequence;"))
+    set words = jv_call(36, letters_, raw_addr("toString"), raw_addr("()Ljava/lang/String;"))
+  }
+  t = jv_read_all(words)
+  jv_end()
+  return t
+}
+
+// The text in a file from the folder given to --with.
+fn fl_packed(name: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("files/"))
+  rt_put(name)
+  rt_put_byte(0)
+  raw_store(raw_global(3), mark)
+  file = ndk_AAssetManager_open(raw_load(ui_get(83) + 64), raw_load(raw_global(2)) + mark, 3)
+  if file == 0 {
+    rt_say(raw_addr("that file wasn't packed in"))
+    return 0
+  }
+  start = ndk_AAsset_getBuffer(file)
+  size = ndk_AAsset_getLength(file)
+  t = 0
+  if rt_is_text(start, start + size) {
+    set t = rt_text(start, size)
+  } else {
+    rt_say(raw_addr("that file isn't text"))
+  }
+  ndk_AAsset_close(file)
+  return t
+}
+
+// A tool that was packed into the app. Android puts those in a folder of its own.
+fn os_find_tool(tool: whole, p: whole) -> truth {
+  jv_begin()
+  about = jv_call(36, ui_get(84), raw_addr("getApplicationInfo"), raw_addr("()Landroid/content/pm/ApplicationInfo;"))
+  class = jv_class(raw_addr("android/content/pm/ApplicationInfo"))
+  field = jv_checked(jv_do(94, class, jv_name(raw_addr("nativeLibraryDir"), 1024), jv_name(raw_addr("Ljava/lang/String;"), 2048), 0))
+  folder = jv_read(jv_do(95, about, field, 0, 0))
+  jv_end()
+  q = os_join_text(os_join_text(p, folder), raw_addr("/lib"))
+  os_join_text(os_join_text(q, tool), raw_addr(".so"))
+  rt_text_free(folder)
+  return raw_syscall(sys_faccessat(), -100, p, 1, 0, 0, 0) == 0
+}
+
+// ---- installing ----
+
+fn in_said(done: whole, why: whole) {
+  ui_set(240, 0)
+  cv_emit22(done, why, ui_get(222))
+}
+
+// Hand an app to Android, which asks whether to install it.
+fn ph_install(path: whole) {
+  size = pc_file(path)
+  if size < 0 {
+    in_said(0, tl_kept(raw_addr("the file can't be read")))
+    return
+  }
+  bg_ready()
+  jv_begin()
+  apps = jv_call(36, ui_get(84), raw_addr("getPackageManager"), raw_addr("()Landroid/content/pm/PackageManager;"))
+  installer = jv_call(36, apps, raw_addr("getPackageInstaller"), raw_addr("()Landroid/content/pm/PackageInstaller;"))
+  jv_put(0, 1)
+  about = jv_new(raw_addr("android/content/pm/PackageInstaller$SessionParams"), raw_addr("(I)V"))
+  jv_put(0, about)
+  number = jv_call(51, installer, raw_addr("createSession"), raw_addr("(Landroid/content/pm/PackageInstaller$SessionParams;)I"))
+  jv_put(0, number)
+  session = jv_call(36, installer, raw_addr("openSession"), raw_addr("(I)Landroid/content/pm/PackageInstaller$Session;"))
+  name = jv_text(raw_addr("app"))
+  jv_put(0, name)
+  jv_put(1, 0)
+  jv_put(2, size)
+  out = jv_call(36, session, raw_addr("openWrite"), raw_addr("(Ljava/lang/String;JJ)Ljava/io/OutputStream;"))
+  well = out != 0
+  if well {
+    data = jv_checked(jv_do(176, size, 0, 0, 0))
+    if data == 0 {
+      set well = false
+    } else {
+      jv_do(208, data, 0, size, ui_get(185))
+      jv_put(0, data)
+      method = jv_find(out, raw_addr("write"), raw_addr("([B)V"))
+      jv_do(63, out, method, ui_get(85), 0)
+      set well = jv_well()
+      jv_call(63, out, raw_addr("close"), raw_addr("()V"))
+    }
+  }
+  if well {
+    wish = bg_wish(raw_addr("app.perigree.Answer"))
+    // Android fills in how it went, so this one may be changed.
+    jv_put(0, ui_get(84))
+    jv_put(1, number)
+    jv_put(2, wish)
+    if ui_get(115) >= 31 {
+      jv_put(3, 167772160)
+    } else {
+      jv_put(3, 134217728)
+    }
+    later = jv_static(116, jv_class(raw_addr("android/app/PendingIntent")), raw_addr("getBroadcast"), raw_addr("(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"))
+    sender = jv_call(36, later, raw_addr("getIntentSender"), raw_addr("()Landroid/content/IntentSender;"))
+    jv_put(0, sender)
+    method = jv_find(session, raw_addr("commit"), raw_addr("(Landroid/content/IntentSender;)V"))
+    jv_do(63, session, method, ui_get(85), 0)
+    set well = jv_well()
+  }
+  if session != 0 {
+    jv_call(63, session, raw_addr("close"), raw_addr("()V"))
+  }
+  jv_end()
+  os_unmap(ui_get(185), ui_get(186))
+  ui_set(240, 1)
+  if not well {
+    in_said(0, tl_kept(raw_addr("Android wouldn't take the app")))
+  }
+}
+
+// Android has something to say about it.
+fn in_told(news: whole) {
+  if news == 0 {
+    return
+  }
+  jv_begin()
+  name = jv_text(raw_addr("android.content.pm.extra.STATUS"))
+  jv_put(0, name)
+  jv_put(1, 1)
+  status = jv_call(51, news, raw_addr("getIntExtra"), raw_addr("(Ljava/lang/String;I)I"))
+  why = 0
+  if status == -1 {
+    // It wants to ask first.
+    set name = jv_text(raw_addr("android.intent.extra.INTENT"))
+    jv_put(0, name)
+    question = jv_call(36, news, raw_addr("getParcelableExtra"), raw_addr("(Ljava/lang/String;)Landroid/os/Parcelable;"))
+    jv_put(0, question)
+    jv_call(63, ui_get(84), raw_addr("startActivity"), raw_addr("(Landroid/content/Intent;)V"))
+  } else {
+    set name = jv_text(raw_addr("android.content.pm.extra.STATUS_MESSAGE"))
+    jv_put(0, name)
+    set why = jv_read(jv_call(36, news, raw_addr("getStringExtra"), raw_addr("(Ljava/lang/String;)Ljava/lang/String;")))
+  }
+  jv_do(22, news, 0, 0, 0)
+  jv_end()
+  if status == 0 {
+    rt_text_free(why)
+    in_said(1, rt_text(0, 0))
+  } else if status > 0 {
+    in_said(0, why)
+  }
+}

@@ -38,6 +38,7 @@ Usage: perigree <command> <file.peri>
                           --version <1.2.3> its version
                           --key <file>      the key to sign it with
                           --icon <file>     its picture: a square PNG
+                          --tools <folder>  programs for ARM Linux that it can run
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -70,13 +71,14 @@ struct How<'a> {
     open: bool,
     system: System,
     out: Option<&'a str>,
-    /// For apps: name, id, version, key file, icon and folder to pack in.
-    app: [Option<&'a str>; 6],
+    /// For apps: name, id, version, key file, icon, folder to pack in and
+    /// folder with tools.
+    app: [Option<&'a str>; 7],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 6] };
+    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 7] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -95,7 +97,7 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools"].into_iter().enumerate() {
         // 'perigree --version' alone still shows Perigree's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         // The name and packed files also mean something for a window.
@@ -309,7 +311,18 @@ fn make_app(
     how: &How,
 ) -> Result<Vec<u8>, String> {
     let stem = name_of(file);
-    let [name, id, version, key, icon, _] = how.app;
+    let [name, id, version, key, icon, _, tools_in] = how.app;
+    let mut tools = vec![];
+    if let Some(folder) = tools_in {
+        gather(Path::new(folder), "", &mut tools)?;
+        tools.sort();
+        for (name, program) in &tools {
+            // An ELF file for 64-bit ARM.
+            if !program.starts_with(b"\x7fELF\x02") || program.get(18..20) != Some(&[183, 0]) || name.contains('/') {
+                return Err(format!("{name} can't be a tool, because it isn't a program for 64-bit ARM"));
+            }
+        }
+    }
     let id = id.map_or_else(|| default_id(&stem), String::from);
     let part = |p: &str| {
         p.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -350,7 +363,8 @@ fn make_app(
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install"], apk::Need::Classes),
+        (&["ph_install"], apk::Need::Install),
     ] {
         if uses(names) {
             needs.push(need);
@@ -379,7 +393,7 @@ fn make_app(
         println!("  if it is signed with the same key as before.");
     }
     println!("app {id}, version {}.{}.{}", version.0, version.1, version.2);
-    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files };
+    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files, tools: &tools };
     Ok(apk::make(&app, library, &key))
 }
 

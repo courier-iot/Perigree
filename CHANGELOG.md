@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.14.0
+
+**Added**
+- `phone.keyboard`: the phone's own keyboard, and keyboards connected to a phone
+- `phone.copy` and `phone.paste`
+- The `tools` dock, which runs other programs, and `--tools` to pack them into an app
+- `phone.install`, which hands a finished app to Android
+- `files.packed`, for texts from the `--with` folder
+- The keys `home`, `end`, `page_up`, `page_down` and `delete`
+- Perigree itself for ARM Linux, which also runs inside Android apps
+- A license: MIT
+
+**Removed**
+- Nothing
+
+**Changed**
+- `read Shape from files.read(path) else ...` now also covers a missing file, as the reference said
+- Arrow keys and `delete` repeat while they are held down
+
 ## v0.13.0
 
 **Added**

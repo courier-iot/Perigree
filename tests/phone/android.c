@@ -32,6 +32,7 @@ void AInputQueue_finishEvent(void*q_,void*e,int h){ev*x=(ev*)((uintptr_t)e&0xfff
 long AInputEvent_getType(ev*e){R(HI(e->key?1:2))}
 
 long AKeyEvent_getKeyCode(ev*e){R(HI(e->key))}
+long AKeyEvent_getMetaState(ev*e){R(HI(0))}
 long AKeyEvent_getAction(ev*e){R(HI(e->action))}
 long AMotionEvent_getAction(ev*e){R(HI(e->action))}
 float AMotionEvent_getX(ev*e,long i){float v=e->x;SMASH();return v;}

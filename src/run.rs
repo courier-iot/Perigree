@@ -569,7 +569,20 @@ impl<'p> Machine<'p> {
                 item(&from, &i, *pos)
             }
             Ex::Call(f, args, pos, _) => {
-                let v = self.call(*f, args, *pos)?;
+                let v = if self.program.fns[*f].name.starts_with("lib_read_") && args[0].can_fail() {
+                    // 'read A from files.read(b) else c' is about both.
+                    match self.attempt(&args[0])? {
+                        Ok(v) => {
+                            let base = self.stack.len();
+                            self.stack.push(v);
+                            self.enter(&self.program.fns[*f], base, *pos)
+                        }
+                        problem => return Ok(problem),
+                    }
+                } else {
+                    self.call(*f, args, *pos)
+                };
+                let v = v?;
                 return Ok(self.failed.take().map_or(Ok(v), |why| Err(why.to_string())));
             }
             Ex::Member(x, n) => return Ok(self.attempt(x)?.map(|v| items(v)[*n].clone())),

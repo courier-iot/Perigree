@@ -4,7 +4,8 @@
 // Android tells apps about these through classes, which dex.rs makes. They call
 // ui_tell, on Android's thread, and that sends the program a message of kind 18:
 // 0 headphones pulled out, 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 move to
-// a place, 7 another app wants to make sounds, 20 a file was picked and 21 a
+// a place, 7 another app wants to make sounds, 10 to 14 typing, 22 news about
+// installing, 20 a file was picked and 21 a
 // place to save one.
 //
 // More numbers for ui_get and ui_set:
@@ -12,7 +13,7 @@
 //   buttons, 191 keeps the processor awake, 192 why we go on out of sight:
 //   1 for music, 2 for other work, 193 music is waiting for another app,
 //   195 title and 196 artist to show, 197 a notification waiting for permission
-//   and 198 its number, 199 path for a picked file, 221 our small picture,
+//   and 198 its number, 199 path for a picked file, 237 our small picture,
 //   223 what is being asked: 20 or 21, 226 the music changed, 227 what the other
 //   work is, 228 Android knows that we go on, 229 kinds of notifications made,
 //   230 permission to notify was asked for
@@ -20,6 +21,10 @@
 fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
   a = ui_low(what)
   b = value
+  if a >= 10 and a <= 14 {
+    kb_told(env, a, value, thing)
+    return
+  }
   if a >= 20 {
     set b = 0
     if thing != 0 and value == -1 {
@@ -102,8 +107,8 @@ fn bg_later(kind: whole, number: whole, wish: whole) -> whole {
 
 // A small planet for the row at the top of the screen, where only the shape counts.
 fn nt_picture() -> whole {
-  if ui_get(221) != 0 {
-    return ui_get(221)
+  if ui_get(237) != 0 {
+    return ui_get(237)
   }
   dots = rt_alloc(20736)
   for y in 0 to 71 {
@@ -138,8 +143,8 @@ fn nt_picture() -> whole {
   image = jv_static(116, jv_class(raw_addr("android/graphics/Bitmap")), raw_addr("createBitmap"), raw_addr("([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"))
   jv_put(0, image)
   icon = jv_static(116, jv_class(raw_addr("android/graphics/drawable/Icon")), raw_addr("createWithBitmap"), raw_addr("(Landroid/graphics/Bitmap;)Landroid/graphics/drawable/Icon;"))
-  ui_set(221, jv_keep(icon))
-  return ui_get(221)
+  ui_set(237, jv_keep(icon))
+  return ui_get(237)
 }
 
 // Begin a notification. 'loud' is 1 for news and 0 for what just goes on.
@@ -632,6 +637,8 @@ fn bg_told(what: whole, value: whole) {
         ui_set(193, 1)
       }
     }
+  } else if what == 22 {
+    in_told(value)
   } else if what == 20 or what == 21 {
     pk_answer(what, value)
   }

@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder and move"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move and packed"),
     ("dice", "roll"),
     (
         "canvas",
@@ -21,8 +21,9 @@ const DOCKS: &[(&str, &str)] = &[
         "music",
         "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume, repeat, background and label",
     ),
-    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide and close"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install and close"),
     ("web", "get, ask, save and read"),
+    ("tools", "run and end"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -100,6 +101,14 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ph_export", "phone", "export", &[Text, Text], Nothing),
         ("ph_buzz", "phone", "buzz", &[Real], Nothing),
         ("ph_stay_awake", "phone", "stay_awake", &[Truth], Nothing),
+        ("ph_keyboard", "phone", "keyboard", &[Truth], Nothing),
+        ("ph_copy", "phone", "copy", &[Text], Nothing),
+        ("ph_paste", "phone", "paste", &[], Text),
+        ("ph_install", "phone", "install", &[Text], Nothing),
+        ("fl_packed", "files", "packed", &[Text], Text),
+        // The third is really a list of text.
+        ("tl_run", "tools", "run", &[Text, Text, Nothing, Text], Nothing),
+        ("tl_stop", "tools", "end", &[Text], Nothing),
         ("ph_hide", "phone", "hide", &[], Nothing),
         ("ph_close", "phone", "close", &[], Nothing),
         ("ph_open", "phone", "open", &[Text], Nothing),
@@ -146,6 +155,8 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("phone", "picked", &[Type::Text, Type::Text]),
     ("phone", "exported", &[Type::Truth]),
     ("clock", "rang", &[Type::Text]),
+    ("tools", "done", &[Type::Text, Type::Whole, Type::Text]),
+    ("phone", "installed", &[Type::Truth, Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -191,6 +202,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_dup3", Type::Whole, 0, Type::Whole),
     ("sys_execve", Type::Whole, 0, Type::Whole),
     ("sys_wait4", Type::Whole, 0, Type::Whole),
+    ("sys_kill", Type::Whole, 0, Type::Whole),
     ("sys_folder", Type::Whole, 0, Type::Whole),
     ("sys_socket", Type::Whole, 0, Type::Whole),
     ("sys_connect", Type::Whole, 0, Type::Whole),
@@ -226,7 +238,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
 /// first value of 'raw_call' is the address of the function to call.
 const SYSTEM: &[&str] = &[
     "raw_call", "ndk_AAssetManager_open", "ndk_AAsset_close", "ndk_AAsset_getBuffer",
-    "ndk_AAsset_getLength", "ndk_AKeyEvent_getAction", "ndk_AKeyEvent_getKeyCode",
+    "ndk_AAsset_getLength", "ndk_AKeyEvent_getMetaState", "ndk_AKeyEvent_getAction", "ndk_AKeyEvent_getKeyCode",
     "ndk_ANativeActivity_finish", "ndk_ANativeActivity_setWindowFlags",
     "ndk_AConfiguration_new", "ndk_AConfiguration_delete", "ndk_AConfiguration_fromAssetManager",
     "ndk_AConfiguration_getDensity", "ndk_AInputEvent_getType", "ndk_AInputQueue_attachLooper",
@@ -235,7 +247,7 @@ const SYSTEM: &[&str] = &[
     "ndk_AMotionEvent_getAction", "ndkf_AMotionEvent_getX", "ndkf_AMotionEvent_getY",
     "ndk_ANativeWindow_lock", "ndk_ANativeWindow_setBuffersGeometry",
     "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create",
-    "win_CreatePipe", "win_SetHandleInformation", "win_CreateProcessW", "win_PeekNamedPipe",
+    "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
     "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_ExitProcess", "win_FindClose",
@@ -710,7 +722,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1110,7 +1122,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -1596,7 +1608,11 @@ impl Checker {
                 let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
                 let mut takes = takes.to_vec();
                 for t in takes.iter_mut().filter(|t| **t == Type::Nothing) {
-                    *t = Type::Table(Box::new(Type::Text), Box::new(Type::Text));
+                    *t = if dock == "tools" {
+                        Type::List(Box::new(Type::Text))
+                    } else {
+                        Type::Table(Box::new(Type::Text), Box::new(Type::Text))
+                    };
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 self.native.set(true);

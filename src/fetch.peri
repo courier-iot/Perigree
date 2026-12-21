@@ -112,6 +112,19 @@ fn wk_call(r: whole, kind: whole, thing: whole, class: whole, name: whole, takes
   return result
 }
 
+fn wk_static(r: whole, class: whole, name: whole, takes: whole) -> whole {
+  place = wk_class(r, class)
+  method = wk_do(r, 113, place, wk_name(r, name, 1024), wk_name(r, takes, 2048), 0)
+  if wk_wrong(r) or method == 0 {
+    return 0
+  }
+  result = wk_do(r, 116, place, method, raw_load(r + 64), 0)
+  if wk_wrong(r) {
+    return 0
+  }
+  return result
+}
+
 // If the last call went wrong, keep what it says about it.
 fn wk_wrong(r: whole) -> truth {
   if raw_and(wk_do(r, 228, 0, 0, 0, 0), 255) == 0 {

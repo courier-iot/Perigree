@@ -144,6 +144,21 @@ fn w_key_name(code: whole) -> whole {
   if code == 9 {
     return raw_addr("tab")
   }
+  if code == 36 {
+    return raw_addr("home")
+  }
+  if code == 35 {
+    return raw_addr("end")
+  }
+  if code == 33 {
+    return raw_addr("page_up")
+  }
+  if code == 34 {
+    return raw_addr("page_down")
+  }
+  if code == 46 {
+    return raw_addr("delete")
+  }
   if code == 16 {
     return raw_addr("shift")
   }
@@ -286,6 +301,23 @@ fn os_curl_more() -> whole {
 
 fn os_curl(r: whole, orders: whole) {
   room = os_map(65536)
+  count = os_low(win_GetSystemDirectoryW(room, 1000))
+  rest = raw_addr("\\curl.exe")
+  end = room + (count + os_widen(rest + 16, rest + 16 + raw_load(rest + 8), room + count * 2)) * 2
+  os_set_unit(end, 0)
+  orders_line = raw_addr("curl.exe -K -")
+  line = room + 8192
+  os_set_unit(line + os_widen(orders_line + 16, orders_line + 16 + raw_load(orders_line + 8), line) * 2, 0)
+  if not w_start(r, room, line, orders, false) {
+    wb_wrong(r, raw_addr("this needs curl.exe, which comes with Windows 10 and later"))
+  }
+  os_unmap(room, 65536)
+}
+
+// Run a program and give it something to read. Its problems go with the rest of
+// what it writes if 'all' is true.
+fn w_start(r: whole, path: whole, line: whole, orders: whole, all: truth) -> truth {
+  room = os_map(65536)
   // Our ends of the pipes stay ours; the new program gets the others.
   raw_set_four(room, 24)
   raw_set_four(room + 16, 1)
@@ -298,21 +330,15 @@ fn os_curl(r: whole, orders: whole) {
   raw_set_four(about + 60, 256)
   raw_store(about + 80, raw_load(room + 32))
   raw_store(about + 88, raw_load(room + 56))
-  path = room + 1024
-  count = os_low(win_GetSystemDirectoryW(path, 1000))
-  rest = raw_addr("\\curl.exe")
-  end = path + (count + os_widen(rest + 16, rest + 16 + raw_load(rest + 8), path + count * 2)) * 2
-  os_set_unit(end, 0)
-  orders_line = raw_addr("curl.exe -K -")
-  line = room + 8192
-  os_set_unit(line + os_widen(orders_line + 16, orders_line + 16 + raw_load(orders_line + 8), line) * 2, 0)
+  if all {
+    raw_store(about + 96, raw_load(room + 56))
+  }
   made = os_low(win_CreateProcessW(path, line, 0, 0, 1, 134217728, 0, 0, about, room + 512))
   win_CloseHandle(raw_load(room + 32))
   win_CloseHandle(raw_load(room + 56))
   if made == 0 {
     win_CloseHandle(raw_load(room + 40))
     win_CloseHandle(raw_load(room + 48))
-    wb_wrong(r, raw_addr("this needs curl.exe, which comes with Windows 10 and later"))
   } else {
     win_CloseHandle(raw_load(room + 520))
     raw_store(r + 64, raw_load(room + 512))
@@ -329,6 +355,7 @@ fn os_curl(r: whole, orders: whole) {
     win_CloseHandle(raw_load(room + 40))
   }
   os_unmap(room, 65536)
+  return made != 0
 }
 
 fn os_curl_read(r: whole) -> whole {
@@ -437,4 +464,75 @@ fn os_narrow_text(p: whole) -> whole {
 
 fn os_chosen() -> whole {
   return ui_get(190)
+}
+
+// ---- tools ----
+
+// Windows finds the program itself, and gets everything in one line, with quotes.
+fn os_tool(r: whole, tool: whole, values: whole, input: whole) {
+  mark = raw_load(raw_global(3))
+  w_quote(tool)
+  for i in 0 to raw_load(values + 8) - 1 {
+    rt_put_byte(32)
+    w_quote(raw_load(values + 24 + i * 8))
+  }
+  t = rt_take(mark)
+  size = raw_load(t + 8) * 2 + 16
+  line = os_map(size)
+  os_set_unit(line + os_widen(t + 16, t + 16 + raw_load(t + 8), line) * 2, 0)
+  rt_text_free(t)
+  if not w_start(r, 0, line, input, true) {
+    wb_wrong(r, raw_addr("this tool isn't here"))
+  }
+  os_unmap(line, size)
+}
+
+fn w_quote(t: whole) {
+  rt_put_byte(34)
+  slashes = 0
+  for i in 0 to raw_load(t + 8) - 1 {
+    byte = raw_byte(t + 16 + i)
+    if byte == 92 {
+      set slashes = slashes + 1
+    } else {
+      if byte == 34 {
+        // Slashes before a quote count double, and the quote needs one too.
+        for n in 0 to slashes {
+          rt_put_byte(92)
+        }
+      }
+      set slashes = 0
+    }
+    rt_put_byte(byte)
+  }
+  for n in 1 to slashes {
+    rt_put_byte(92)
+  }
+  rt_put_byte(34)
+}
+
+fn os_tool_look(r: whole) -> truth {
+  while true {
+    if os_low(win_PeekNamedPipe(raw_load(r + 72), 0, 0, 0, raw_global(205), 0)) != 0 {
+      if raw_four(raw_global(205)) == 0 {
+        return false
+      }
+      got = os_get(raw_load(r + 72), wb_room(r, 65536), 65536)
+      if got > 0 {
+        raw_store(r + 32, raw_load(r + 32) + got)
+        skip
+      }
+    }
+    win_CloseHandle(raw_load(r + 72))
+    win_WaitForSingleObject(raw_load(r + 64), 5000)
+    win_GetExitCodeProcess(raw_load(r + 64), raw_global(205))
+    raw_store(r + 80, raw_four(raw_global(205)))
+    win_CloseHandle(raw_load(r + 64))
+    return true
+  }
+  return true
+}
+
+fn os_tool_stop(r: whole) {
+  win_TerminateProcess(raw_load(r + 64), 137)
 }

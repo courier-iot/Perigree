@@ -10,6 +10,9 @@
 # question is how Android asks about the music. Pictures must be PPM files here.
 # button=<number> is a button on headphones or a notification: 1 play, 2 pause,
 # 3 next, 4 previous. picked=20,<file> answers a question for a file; picked=20 says no.
+# The phone's own keyboard: keys=<text>, word=<text> for one that isn't finished,
+# worddone, erase=<count> and key=<Android's number>; room=<y> is where it begins.
+# plug=<number> is a key on a real keyboard, and news=<status> is about installing.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,10 +22,17 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cc=aarch64-linux-gnu-gcc
 qemu=$(command -v qemu-aarch64 || command -v qemu-aarch64-static)
+unzip -q "$apk" -d "$work/x"
 $cc -w -O1 -shared -fPIC -ffixed-x18 "$here/android.c" "$here/java.c" -o "$work/libandroid.so" -lm
 $cc -w -O1 "$here/host.c" -o "$work/host" -L"$work" -landroid -ldl -lpthread
+for tool in "$work"/x/lib/arm64-v8a/lib*.so; do
+  # This PC can't run the app's tools by itself.
+  case "$tool" in */libmain.so | *'*'*) continue ;; esac
+  mv "$tool" "$tool.arm"
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$qemu" "$tool.arm" > "$tool"
+  chmod +x "$tool" "$tool.arm"
+done
 mkdir "$work/c"
 $cc -shared -o "$work/c/libc.so" -x c /dev/null -Wl,-soname,libc.so -Wl,--no-as-needed -lc
-unzip -q "$apk" -d "$work"
 "$qemu" -L /usr/aarch64-linux-gnu -E "LD_LIBRARY_PATH=$work:$work/c" \
-  "$work/host" "$work/lib/arm64-v8a/libmain.so" "$work/assets" "$@"
+  "$work/host" "$work/x/lib/arm64-v8a/libmain.so" "$work/x/assets" "$@"

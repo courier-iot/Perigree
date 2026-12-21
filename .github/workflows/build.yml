@@ -78,8 +78,38 @@ jobs:
           name: ${{ matrix.name }}
           path: out/${{ matrix.name }}
 
+  # The compiler for ARM: for phones, where Stellar Forge IDE uses it, and for
+  # computers like a Raspberry Pi. It needs nothing else installed.
+  arm:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: aarch64-unknown-linux-musl
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --target $TARGET
+      - run: sudo apt-get update && sudo apt-get install -y qemu-user gcc-aarch64-linux-gnu
+      - name: Build it
+        run: |
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+            cargo +stable build --release --locked --target $TARGET ||
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc \
+            cargo +stable build --release --locked --target $TARGET
+      - name: Make an app with it, and with the ordinary one
+        run: |
+          mkdir -p out && cp target/$TARGET/release/perigree out/perigree-linux-arm64
+          file out/perigree-linux-arm64 | grep -E "statically linked|static-pie"
+          app="build --for android examples/star_catch.peri --key test.key"
+          qemu-aarch64 out/perigree-linux-arm64 $app -o phone.apk
+          RUSTFLAGS= cargo +stable run --release --locked -- $app -o here.apk
+          cmp phone.apk here.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: perigree-linux-arm64
+          path: out/perigree-linux-arm64
+
   release:
-    needs: build
+    needs: [build, arm]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

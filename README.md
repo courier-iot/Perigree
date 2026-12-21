@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.13.0)**
+**What it does now (v0.14.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -28,6 +28,7 @@ mission {
 - Draws shapes, glows, letters and pictures, on a phone or in a window on Linux and Windows,
   and follows fingers, the mouse, keys and typing. The same file works on all of them
 - Makes sounds everywhere, and on phones also plays your music, in the background too
+- Runs on phones itself: Stellar Forge IDE makes apps with it, without a computer
 - Shows notifications and reminders, and lets people pick and save files
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
@@ -112,6 +113,9 @@ computers and `fetch.peri` on Android.
 the app's own, so `dex.rs` writes those, instruction by instruction and without Java. Apps that don't need them
 don't get them.
 
+`keyboard.peri` connects the phone's own keyboard and clipboard, and `tools.peri` with `child.peri` runs
+other programs.
+
 A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
 Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,
 so programs need no libraries at all. `png.peri` reads pictures.
@@ -128,8 +132,8 @@ PERIGREE_FOR=windows PERIGREE_RUNNER=wine cargo test
 
 GitHub Actions runs the ARM tests this way, and checks an app with Android's own signing tool.
 To see an app run on a PC, in a pretend Android that takes pictures, use `tests/phone/run.sh`.
-Releases hold Perigree itself for x86-64 Linux and
-Windows; to use Perigree on an ARM computer, build it there with the steps above.
+Releases hold Perigree itself for Linux on
+Intel, AMD and ARM chips, and for Windows.
 
 Windows may warn about programs you build, because they are new and not signed.
 
@@ -150,10 +154,15 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Next** an IDE for Android, written in Perigree, that builds and installs apps on the phone itself
+- **Now** Stellar Forge IDE, an app written in Perigree that makes, builds and installs apps on the phone itself
 - **Also** encryption, photos, and phones that talk to each other
 - **Then** rebuild complete apps in Perigree, starting with a music player
 - **Later** ESP32, a compiler written in Perigree, and an operating system
+
+## License
+
+Perigree is free to use, change and share under the MIT license, in [LICENSE](LICENSE). What you
+make with it is yours.
 
 ## Made with
 

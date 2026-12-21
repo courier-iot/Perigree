@@ -155,17 +155,17 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
-        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri")],
+        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri")]);
     }
     if rich && system != System::Android {
         os.extend([include_str!("window.peri"), include_str!("png.peri"), include_str!("curl.peri")]);
         if system == System::Windows {
             os.push(include_str!("user32.peri"));
         } else {
-            os.extend([include_str!("process.peri"), include_str!("x11.peri")]);
+            os.extend([include_str!("child.peri"), include_str!("process.peri"), include_str!("x11.peri")]);
         }
     } else {
         os.push("fn os_show_problem(t: whole) { }");
@@ -289,6 +289,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_sigaction" => (13, 134),
         "sys_dup3" => (292, 24),
         "sys_execve" => (59, 221),
+        "sys_kill" => (62, 129),
         "sys_wait4" => (61, 260),
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
@@ -818,7 +819,7 @@ set i = i + 2
                 self.call("wn_stay", 0);
             }
         }
-        if !canvas && (self.p.phone.contains(&"web") || self.p.uses.contains("tm_ring")) {
+        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.uses.contains("tm_ring")) {
             self.call("wb_run", 0);
         }
         if self.system != System::Android && !self.p.phone.is_empty() {
@@ -1607,8 +1608,8 @@ set i = i + 2
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("os_now", 0),
                 Dock::ClockLocal => self.call("os_local", 0),
-                Dock::Phone("wb_read", _) => {
-                    self.call_looking("wb_read", args);
+                Dock::Phone(f @ ("wb_read" | "fl_packed"), _) => {
+                    self.call_looking(f, args);
                     let place = self.place(*pos);
                     let at = self.text(&place);
                     let failed = self.stub(Stub::Failed(at));
@@ -1891,9 +1892,15 @@ set i = i + 2
                 return self.drop_top(&whole);
             }
             Ex::Call(f, args, pos, _) => {
-                // The values of the call may have calls of their own.
-                for a in args {
-                    self.push_value(a, None);
+                if self.p.fns[*f].name.starts_with("lib_read_") && args[0].can_fail() {
+                    // 'read A from files.read(b) else c' is about both.
+                    self.attempt(&args[0], failed);
+                    self.a.push(VALUE);
+                } else {
+                    // The values of the call may have calls of their own.
+                    for a in args {
+                        self.push_value(a, None);
+                    }
                 }
                 let full = self.too_deep(&self.p.fns[*f].name, *pos);
                 self.a.compare_stack_limit();
@@ -1949,8 +1956,8 @@ set i = i + 2
                     self.call("rt_say", 1);
                 }
             }
-            Ex::Dock(Dock::Phone("wb_read", _), args, _) => {
-                self.call_looking("wb_read", args);
+            Ex::Dock(Dock::Phone(f @ ("wb_read" | "fl_packed"), _), args, _) => {
+                self.call_looking(f, args);
                 self.jump_failed(bad);
                 self.a.jump(end);
                 self.a.here(bad);

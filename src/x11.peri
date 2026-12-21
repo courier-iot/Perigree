@@ -429,6 +429,21 @@ fn x_key_name(key: whole) -> whole {
   if code == 65289 {
     return raw_addr("tab")
   }
+  if code == 65360 {
+    return raw_addr("home")
+  }
+  if code == 65367 {
+    return raw_addr("end")
+  }
+  if code == 65365 {
+    return raw_addr("page_up")
+  }
+  if code == 65366 {
+    return raw_addr("page_down")
+  }
+  if code == 65535 {
+    return raw_addr("delete")
+  }
   if code == 65505 or code == 65506 {
     return raw_addr("shift")
   }
