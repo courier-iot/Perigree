@@ -1,6 +1,8 @@
 # Perigee
 
-A space-themed programming language built around independent bodies that talk by signals.
+Perigee is a statically typed, general-purpose programming language. Programs are made
+of independent objects, called bodies, that share no data and communicate only by sending
+messages, called signals.
 
 ```
 dock screen
@@ -9,6 +11,33 @@ mission {
   screen.show("Hello, universe!")
 }
 ```
+
+**What it does now (v0.1.1)**
+
+- Checks types and names before a program runs
+- Runs programs with an interpreter on Linux and Windows
+- Formats all code in one standard style
+- Reports errors in plain English
+
+**What it doesn't do yet**
+
+- Compile to machine code, so it is slower than C++, Rust or Java
+- Manage memory with orbits
+- Run on Android, ESP32 or the web
+- Read or write files, use the network, or draw graphics
+
+**The space terms**
+
+| Perigee | Meaning |
+|---|---|
+| `mission` | where the program starts, like `main` |
+| `body` | an object with private data that runs code when a signal arrives |
+| signal | a message sent to or from a body |
+| `launch` | create a body |
+| `link` | connect a body's outgoing signal to a receiver |
+| `dock` | a device feature the program uses, such as the screen |
+| `shape` | a group of named values, like a struct |
+| Core | the checked, internal form of a program |
 
 ## Use it
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.1
+
+**Added**
+- README: what works now, what doesn't yet, and a table explaining the space terms
+
+**Removed**
+- The "space-themed" tagline
+
+**Changed**
+- Rewrote the language description and tightened the wording of the language reference
+
 ## v0.1.0
 
 **Added**

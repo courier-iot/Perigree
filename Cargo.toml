@@ -1,8 +1,8 @@
 [package]
 name = "perigee"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
-description = "The Perigee programming language: formatter, Core and interpreter"
+description = "A statically typed programming language based on independent objects that communicate by messages"
 
 [dependencies]
 

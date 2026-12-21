@@ -1,15 +1,16 @@
-# Perigee language reference, v0.1.0
+# Perigee language reference, v0.1.1
 
-This is the whole language. It is short on purpose: paste it into a chat and an AI
-can write Perigee. Source files end in `.peri`.
+Perigee is a statically typed language. A program is a set of bodies (objects with private
+data) that communicate by signals (messages). This file describes the whole language.
+Source files end in `.peri`.
 
 ## A program
 
-The top level holds `dock`, `shape`, `fn`, `body` and exactly one `mission`, in any
-order. The program starts at the mission. One statement per line, no semicolons.
+The top level can contain `dock`, `shape`, `fn` and `body`, plus exactly one `mission`, in
+any order. The program starts at the mission. Write one statement per line, without semicolons.
 Comments start with `//` and sit on their own line or at the end of a line.
 
-Shapes and bodies start with a capital letter. Everything else must not.
+Names of shapes and bodies start with a capital letter. All other names must not.
 
 ## Types
 
@@ -23,13 +24,14 @@ Shapes and bodies start with a capital letter. Everything else must not.
 | a shape's name | a group of named values | `Planet { name = "Mars" }` |
 | a body's name | a launched body | `launch Probe` |
 
-Types are fixed and checked before running. Variables get theirs from their first
-value; parameters and shape fields state theirs. Types never convert by themselves.
+Types are fixed and checked before running. A variable's type
+comes from its first value. Parameters and shape fields must state their type. There are no
+automatic conversions.
 
 Lists and shapes are copied when stored or sent, so changing one never affects another.
 Bodies are not copied.
 
-Text puts values in with `{ }`. Quotes can't appear inside the braces.
+`{ }` inside text inserts a value. Quotes can't appear inside the braces.
 Escapes: `\n \t \r \" \\ \{ \}`.
 
 ## Statements
@@ -86,10 +88,10 @@ Functions can use docks but can't `launch`, `link`, `send` or `emit`.
 
 ```
 body Probe {
-  hull = 100                      // private field with its starting value
-  emits found(report: text)       // a signal it can send out
+  hull = 100                      // private field and its starting value
+  emits found(report: text)       // a signal this body can send
 
-  on scan(target: text) {         // what it does when a signal arrives
+  on scan(target: text) {         // runs when a 'scan' signal arrives
     set hull = hull - 5
     emit found("{target}: hull at {hull}")
   }
@@ -102,16 +104,19 @@ mission {
 }
 ```
 
-- Bodies share nothing. Fields are private; `self` is the body itself.
-- `send` puts a signal in one queue and carries on. The mission finishes first, then
-  signals are delivered oldest first. Each `on` block finishes before the next starts.
-- `emit` goes to everything linked, in link order. The screen shows it at once; bodies
-  get it through the queue. With no links it does nothing.
+- Bodies share no data, and their fields can't be read from outside. `self` is the body
+  whose code is running.
+- `send` adds a signal to a queue and continues without waiting. The mission runs to the
+  end first, then signals are delivered oldest first. Each `on` block finishes before the next starts.
+- `emit` sends a signal to every linked receiver, in the order they were linked. A linked
+  screen prints immediately; a linked body receives it through the queue. With no links,
+  `emit` does nothing.
 - The program ends when the queue is empty.
 
 ## Docks
 
-Ask for device features at the top: `dock screen, keyboard`.
+A dock gives access to a device feature. List the ones the program uses at the top level:
+`dock screen, keyboard`.
 
 | Dock | Actions |
 |---|---|
@@ -138,4 +143,4 @@ Ask for device features at the top: `dock screen, keyboard`.
 `dock shape fn body emits on mission launch link send emit set add to if else while for
 in return stop skip true false and or not mod list of self orbit`
 
-`orbit` is kept for v0.2.0 and gives an error for now.
+`orbit` is reserved for v0.2.0. Using it now is an error.
