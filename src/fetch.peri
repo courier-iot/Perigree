@@ -10,6 +10,12 @@
 // The first 64 KB of the room are for values and names.
 
 fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: whole, path: whole) {
+  if path != 0 {
+    if os_outside(path) {
+      wb_wrong(r, raw_addr("a preview can't save there"))
+      return
+    }
+  }
   size = 131072 + raw_load(address + 8) + raw_load(how + 8)
   if headers != 0 {
     for i in 0 to raw_load(headers + 8) - 1 {

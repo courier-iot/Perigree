@@ -40,12 +40,15 @@ Usage: perigree <command> <file.peri>
                           --icon <file>     its picture: a square PNG
                           --backup          let the phone back up what it saves, to Google
                           --tools <folder>  programs for ARM Linux that it can run
+                          --preview <folder>  for phone.preview instead of installing;
+                                            it can only use files in that folder
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
   format <file>           tidy a file in place
   format --check <file>   say whether a file is tidy, without changing it
   core <file>             show the program's Core
+  actions                 list all actions and signals, with what they take
   spec                    print the language reference (handy for an AI chat)
   version                 show the version
 
@@ -54,6 +57,7 @@ the others print it as error output, and only when something is wrong.
 ";
 
 const SPEC: &str = include_str!("../SPEC.md");
+const ACTIONS: &str = include_str!("actions.txt");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -74,13 +78,13 @@ struct How<'a> {
     system: System,
     out: Option<&'a str>,
     /// For apps: name, id, version, key file, icon, folder to pack in and
-    /// folder with tools.
-    app: [Option<&'a str>; 7],
+    /// folder with tools, and the folder that a preview stays in.
+    app: [Option<&'a str>; 8],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 7] };
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 8] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -99,7 +103,7 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview"].into_iter().enumerate() {
         // 'perigree --version' alone still shows Perigree's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         // The name and packed files also mean something for a window.
@@ -119,6 +123,10 @@ fn command(args: &[String]) -> ExitCode {
     match args[..] {
         ["version" | "--version"] => {
             println!("perigree v{}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        ["actions"] => {
+            print!("{ACTIONS}");
             ExitCode::SUCCESS
         }
         ["spec"] => {
@@ -229,6 +237,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
 fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str, how: &How) -> ExitCode {
     let ending = match how.system {
         System::Windows => "exe",
+        System::Android if how.app[7].is_some() => "so",
         System::Android => "apk",
         _ => "",
     };
@@ -241,6 +250,10 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         eprintln!("Problem: the program would replace {file}; choose a name with -o");
         return ExitCode::from(2);
     }
+    if let Some(problem) = preview_problem(program, how) {
+        eprintln!("Problem: {file} uses {problem}, which a preview can't do\n\nTry: install the app instead");
+        return ExitCode::from(4);
+    }
     let extras = match extras(file, how) {
         Ok(e) => e,
         Err(e) => {
@@ -251,7 +264,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     let mut bytes = native::build(program, how.system, how.open.then_some((file, source)), &extras);
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
-    if how.system == System::Android {
+    if how.system == System::Android && how.app[7].is_none() {
         bytes = match make_app(program, file, &bytes, &extras.files, how) {
             Ok(apk) => apk,
             Err(e) => {
@@ -269,15 +282,37 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     ExitCode::SUCCESS
 }
 
+/// What a program uses that needs an app of its own, if this is for a preview.
+fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
+    how.app[7]?;
+    let docks = [("music", "the music dock"), ("tools", "the tools dock")];
+    let actions = [
+        ("ph_notify", "phone.notify"),
+        ("ph_remind", "phone.remind"),
+        ("ph_work", "phone.work"),
+        ("ph_install", "phone.install"),
+        ("ph_preview", "phone.preview"),
+        ("sd_play", "sound.play"),
+    ];
+    let dock = docks.into_iter().find(|d| program.phone.contains(&d.0));
+    dock.or(actions.into_iter().find(|a| program.uses.contains(a.0))).map(|found| found.1)
+}
+
 /// The title and the files to pack in.
 fn extras(file: &str, how: &How) -> Result<native::Extras, String> {
+    if let Some(fence) = how.app[7] {
+        let fine = |p: &str| !["", ".", ".."].contains(&p) && !p.contains(['\\', '\0']);
+        if fence.len() > 500 || !fence.split('/').all(fine) {
+            return Err(format!("'{fence}' can't be the folder of a preview; use one like try/game"));
+        }
+    }
     let title = how.app[0].map_or_else(|| name_of(file), String::from);
     let mut files = vec![];
     if let Some(folder) = how.app[5] {
         gather(Path::new(folder), "", &mut files)?;
         files.sort();
     }
-    Ok(native::Extras { title, files })
+    Ok(native::Extras { title, files, fence: how.app[7].map(String::from) })
 }
 
 /// A file's name without its folder and ending.
@@ -313,7 +348,7 @@ fn make_app(
     how: &How,
 ) -> Result<Vec<u8>, String> {
     let stem = name_of(file);
-    let [name, id, version, key, icon, _, tools_in] = how.app;
+    let [name, id, version, key, icon, _, tools_in, _] = how.app;
     let mut tools = vec![];
     if let Some(folder) = tools_in {
         gather(Path::new(folder), "", &mut tools)?;
@@ -365,8 +400,9 @@ fn make_app(
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview"], apk::Need::Classes),
         (&["ph_install"], apk::Need::Install),
+        (&["ph_preview"], apk::Need::Look),
     ] {
         if uses(names) {
             needs.push(need);

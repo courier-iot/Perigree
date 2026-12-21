@@ -5,8 +5,8 @@
 // ui_tell, on Android's thread, and that sends the program a message of kind 18:
 // 0 headphones pulled out, 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 move to
 // a place, 7 another app wants to make sounds, 10 to 14 typing, 22 news about
-// installing, 20 a file was picked and 21 a
-// place to save one.
+// installing, 20 a file was picked and 21 a place to save one, and 23 a preview
+// was closed: 77 if it never came.
 //
 // More numbers for ui_get and ui_set:
 //   188 finds our own classes, 189 what others see of our music, 190 hears the
@@ -14,7 +14,7 @@
 //   1 for music, 2 for other work, 193 music is waiting for another app,
 //   195 title and 196 artist to show, 197 a notification waiting for permission
 //   and 198 its number, 199 path for a picked file, 237 our small picture,
-//   223 what is being asked: 20 or 21, 226 the music changed, 227 what the other
+//   243 what is being asked: 20 or 21, 226 the music changed, 227 what the other
 //   work is, 228 Android knows that we go on, 229 kinds of notifications made,
 //   230 permission to notify was asked for
 
@@ -25,7 +25,7 @@ fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
     kb_told(env, a, value, thing)
     return
   }
-  if a >= 20 {
+  if a >= 20 and a != 23 {
     set b = 0
     if thing != 0 and value == -1 {
       // Hold on to it, because the program looks at it later.
@@ -641,6 +641,12 @@ fn bg_told(what: whole, value: whole) {
     in_told(value)
   } else if what == 20 or what == 21 {
     pk_answer(what, value)
+  } else if what == 23 {
+    well = 1
+    if value == 77 {
+      set well = 0
+    }
+    cv_emit23(well, ui_get(223))
   }
 }
 
@@ -678,10 +684,10 @@ fn pk_ask(what: whole, action: whole, kind: whole, name: whole) {
 }
 
 fn pk_begin(what: whole, path: whole) -> truth {
-  if ui_get(223) != 0 {
+  if ui_get(243) != 0 {
     return false
   }
-  ui_set(223, what)
+  ui_set(243, what)
   bg_hold(199, path)
   return true
 }
@@ -700,10 +706,10 @@ fn ph_export(path: whole, name: whole) {
 
 // 'thing' has the address of what was picked, or is 0.
 fn pk_answer(what: whole, thing: whole) {
-  if ui_get(223) == 0 {
+  if ui_get(243) == 0 {
     return
   }
-  ui_set(223, 0)
+  ui_set(243, 0)
   done = false
   name = rt_text(0, 0)
   if thing != 0 {

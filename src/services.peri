@@ -795,6 +795,17 @@ fn cv_load(name: whole) -> whole {
   if known > 0 {
     return known
   }
+  if raw_load(raw_fence() + 8) > 0 {
+    inside = wn_packed(name)
+    if inside == 0 {
+      return -1004
+    }
+    shown = pc_unpack_bytes(raw_packed() + raw_load(inside + 16), raw_load(inside + 24))
+    if shown == 0 {
+      return -1002
+    }
+    return pc_add(name, shown)
+  }
   mark = raw_load(raw_global(3))
   rt_put(raw_addr("files/"))
   rt_put(name)

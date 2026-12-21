@@ -72,6 +72,7 @@ perigree run --with pictures <file>   pack in a folder of pictures and sounds
 perigree format <file>                tidy a file in place
 perigree core <file>                  show the program's Core
 perigree check --json <file>          get problems as JSON
+perigree actions                      list every action and signal, for editors
 perigree spec                         print the language reference, to paste into an AI chat
 ```
 
@@ -114,7 +115,7 @@ the app's own, so `dex.rs` writes those, instruction by instruction and without 
 don't get them.
 
 `keyboard.peri` connects the phone's own keyboard and clipboard, and `tools.peri` with `child.peri` runs
-other programs.
+other programs, also ones that arrived later. `zip.peri` makes and opens zips.
 
 A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
 Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,

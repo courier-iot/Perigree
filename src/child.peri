@@ -147,12 +147,156 @@ fn os_start(path: whole, values: whole, input: whole, output: whole, errors: who
     raw_syscall(sys_dup3(), into, 1, 0, 0, 0, 0)
     raw_syscall(sys_dup3(), bad, 2, 0, 0, 0, 0)
     raw_syscall(sys_execve(), path, values, settings, 0, 0, 0)
+    os_become(path, values, settings)
     raw_syscall(sys_exit(), 127, 0, 0, 0, 0, 0)
   }
   os_close(nowhere)
   os_unmap(settings, 1048576)
   os_unmap(room, 4096)
   return child
+}
+
+// ---- programs that arrived later ----
+//
+// Android only runs programs that came with the app. It does let an app load
+// code from its own files, so we can do what the system does when it starts a
+// program: put its parts where they belong, set up a stack, and jump in. This
+// works for programs that need no libraries. It only happens in a new process,
+// after the system said no, and gives up quietly if something isn't right.
+
+fn os_become(path: whole, values: whole, settings: whole) {
+  file = raw_syscall(sys_openat(), -100, path, 524288, 0, 0, 0)
+  if file < 0 {
+    return
+  }
+  head = os_map(65536)
+  size = os_get(file, head, 65536)
+  if size < 64 or raw_four(head) != 1179403647 {
+    return
+  }
+  // Is this for the same kind of chip as we are? Then sys_exit has the same number.
+  chip = raw_byte(head + 18)
+  if chip != 183 and sys_exit() == 94 or chip != 62 and sys_exit() == 231 {
+    return
+  }
+  parts = head + raw_load(head + 32)
+  count = raw_byte(head + 56)
+  if parts + count * 56 > head + size {
+    return
+  }
+  // Pages can have different sizes: is a quarter of the largest one enough?
+  page = 16384
+  probe = os_map(65536)
+  if raw_syscall(sys_mprotect(), probe + 4096, 4096, 3, 0, 0, 0) == 0 {
+    set page = 4096
+  }
+  low = 9223372036854775807
+  high = 0
+  for i in 0 to count - 1 {
+    p = parts + i * 56
+    if raw_four(p) == 3 {
+      // It needs another program to load it.
+      return
+    }
+    if raw_four(p) == 1 {
+      set low = min(low, raw_load(p + 16))
+      set high = max(high, raw_load(p + 16) + raw_load(p + 40))
+    }
+  }
+  set low = raw_and(low, -65536)
+  if high <= low {
+    return
+  }
+  // Some programs can go anywhere, others need their own place to be free.
+  base = 0
+  if raw_byte(head + 16) == 3 {
+    place = raw_syscall(sys_mmap(), 0, high - low + 65536, 0, 34, -1, 0)
+    if place < 0 {
+      return
+    }
+    set base = raw_and(place + 65535, -65536) - low
+  } else {
+    place = raw_syscall(sys_mmap(), low, high - low, 0, 1048610, -1, 0)
+    if place != low {
+      return
+    }
+  }
+  table = 0
+  for i in 0 to count - 1 {
+    p = parts + i * 56
+    if raw_four(p) == 1 {
+      from = raw_load(p + 8)
+      at = base + raw_load(p + 16)
+      held = raw_load(p + 32)
+      extra = raw_and(at, page - 1)
+      flags = raw_byte(p + 4)
+      allowed = raw_and(flags, 2) + raw_shr(flags, 2) + raw_and(flags, 1) * 4
+      if raw_syscall(sys_mmap(), at - extra, held + extra, allowed, 18, file, from - extra) < 0 {
+        return
+      }
+      if raw_load(p + 40) > held {
+        // The rest starts out as zeros.
+        end = at + held
+        edge = raw_and(end + page - 1, -page)
+        while end < edge {
+          raw_set_byte(end, 0)
+          set end = end + 1
+        }
+        more = at + raw_load(p + 40) - edge
+        if more > 0 {
+          raw_syscall(sys_mmap(), edge, more, allowed, 50, -1, 0)
+        }
+      }
+      if from == 0 {
+        set table = at + raw_load(head + 32)
+      }
+    }
+  }
+  // What the system would have cleared away. Files are only closed now, because
+  // until here we may still go back.
+  plain = os_map(4096)
+  for i in 1 to 64 {
+    raw_syscall(sys_sigaction(), i, plain, 0, 8, 0, 0)
+  }
+  raw_syscall(sys_sigmask(), 2, plain, 0, 8, 0, 0)
+  raw_store(plain + 8, 2)
+  raw_syscall(sys_sigstack(), plain, 0, 0, 0, 0, 0)
+  for i in 3 to 4096 {
+    os_close(i)
+  }
+  // Its stack: how many values, the values, the settings, and notes for it.
+  top = os_map(8388608) + 8380000
+  many = 0
+  while raw_load(values + many * 8) != 0 {
+    set many = many + 1
+  }
+  others = 0
+  while raw_load(settings + others * 8) != 0 {
+    set others = others + 1
+  }
+  s = raw_and(top - (many + others + 32) * 8, -16)
+  raw_store(s, many)
+  raw_copy(s + 8, values, many * 8)
+  raw_store(s + 8 + many * 8, 0)
+  q = s + 16 + many * 8
+  raw_copy(q, settings, others * 8)
+  raw_store(q + others * 8, 0)
+  set q = q + others * 8 + 8
+  raw_store(q, 3)
+  raw_store(q + 8, table)
+  raw_store(q + 16, 4)
+  raw_store(q + 24, 56)
+  raw_store(q + 32, 5)
+  raw_store(q + 40, count)
+  raw_store(q + 48, 6)
+  raw_store(q + 56, page)
+  raw_store(q + 64, 9)
+  raw_store(q + 72, base + raw_load(head + 24))
+  raw_store(q + 80, 25)
+  raw_store(q + 88, plain)
+  raw_store(q + 96, 0)
+  raw_store(q + 104, 0)
+  raw_jump(s, base + raw_load(head + 24))
 }
 
 // Two ends of a pipe, at p: read from the first, write to the second. New
@@ -172,7 +316,23 @@ fn os_tool(r: whole, tool: whole, values: whole, input: whole) {
     set size = size + raw_load(raw_load(values + 24 + i * 8) + 8) + 1
   }
   room = os_map(size)
-  if not os_find_tool(tool, room) {
+  // A name with a folder is a file of the program's own.
+  own = false
+  for i in 0 to raw_load(tool + 8) - 1 {
+    if raw_byte(tool + 16 + i) == 47 {
+      set own = true
+    }
+  }
+  if own {
+    os_join_text(room, tool)
+    if raw_syscall(sys_faccessat(), -100, room, 0, 0, 0, 0) != 0 {
+      set own = false
+    } else if raw_syscall(sys_faccessat(), -100, room, 1, 0, 0, 0) != 0 {
+      // It was only downloaded so far, so allow running it.
+      raw_syscall(sys_fchmodat(), -100, room, 320, 0, 0, 0)
+    }
+  }
+  if not own and not os_find_tool(tool, room) {
     os_unmap(room, size)
     wb_wrong(r, raw_addr("this tool isn't here"))
     return

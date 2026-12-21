@@ -907,7 +907,10 @@ fn files(kind: Dock, args: Vec<Value>, pos: Pos) -> Res<Value> {
             .open(path)
             .and_then(|mut f| f.write_all(texts[1].as_bytes()))
             .map(|_| Value::Nothing),
-        Dock::FilesRemove => std::fs::remove_file(path).map(|_| Value::Nothing),
+        Dock::FilesRemove => {
+            let folder = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+            if folder { std::fs::remove_dir(path) } else { std::fs::remove_file(path) }.map(|_| Value::Nothing)
+        }
         Dock::FilesFolder => std::fs::create_dir(path).map(|_| Value::Nothing),
         Dock::FilesMove => std::fs::rename(path, &*texts[1]).map(|_| Value::Nothing),
         _ => list_folder(path),
@@ -920,6 +923,7 @@ fn files(kind: Dock, args: Vec<Value>, pos: Pos) -> Res<Value> {
             io::ErrorKind::IsADirectory => "it is a folder".into(),
             io::ErrorKind::NotADirectory => "it isn't in a folder, or isn't one".into(),
             io::ErrorKind::AlreadyExists => "it exists already".into(),
+            io::ErrorKind::DirectoryNotEmpty => "the folder isn't empty".into(),
             io::ErrorKind::StorageFull => "the disk is full".into(),
             io::ErrorKind::InvalidData => "it isn't text".into(),
             io::ErrorKind::InvalidInput if e.raw_os_error().is_none() => "its name isn't allowed".into(),

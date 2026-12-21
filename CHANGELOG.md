@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.16.0
+
+**Added**
+- `files.zip` and `files.unzip`
+- `web.fetch`, which gets a file with headers of your own
+- `phone.preview` and `--preview`: an app can show another program without installing it, kept inside one folder
+- `tools.run` with a downloaded program, also in apps
+- `perigree actions`, a list of all actions and signals for editors
+
+**Removed**
+- Nothing
+
+**Changed**
+- `files.remove` also deletes a folder, if nothing is in it
+
 ## v0.15.0
 
 **Added**

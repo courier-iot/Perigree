@@ -31,6 +31,9 @@ fn os_now() -> whole {
 
 // A copy of the path that ends with a zero byte, as Linux wants, or -1001.
 fn os_path(path: whole) -> whole {
+  if os_outside(path) {
+    return -13
+  }
   length = raw_load(path + 8)
   for i in 0 to length - 1 {
     if raw_byte(path + 16 + i) == 0 {
@@ -44,6 +47,32 @@ fn os_path(path: whole) -> whole {
 }
 
 // Make a system call about a path. -100 means paths start from this folder.
+// A preview inside another app has to stay in its own folder.
+fn os_outside(path: whole) -> truth {
+  if raw_load(raw_fence() + 8) == 0 {
+    return false
+  }
+  dots = 0
+  size = raw_load(path + 8)
+  for i in 0 to size {
+    byte = 47
+    if i < size {
+      set byte = raw_byte(path + 16 + i)
+    }
+    if byte == 47 {
+      if i == 0 and size > 0 or dots == 2 {
+        return true
+      }
+      set dots = 0
+    } else if byte == 46 and dots >= 0 {
+      set dots = dots + 1
+    } else {
+      set dots = -1
+    }
+  }
+  return false
+}
+
 fn os_with_path(call: whole, path: whole, b: whole, c: whole) -> whole {
   p = os_path(path)
   if p < 0 {
@@ -93,7 +122,12 @@ fn os_exists(path: whole) -> truth {
 }
 
 fn os_remove(path: whole) -> whole {
-  return os_with_path(sys_unlinkat(), path, 0, 0)
+  result = os_with_path(sys_unlinkat(), path, 0, 0)
+  if result == -21 {
+    // A folder, which only goes away if nothing is in it.
+    return os_with_path(sys_unlinkat(), path, 512, 0)
+  }
+  return result
 }
 
 // Add the names in a folder to the list in global 15.

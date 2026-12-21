@@ -217,6 +217,10 @@ fn wb_save(name: whole, address: whole, path: whole) {
   wb_begin(name, raw_addr("GET"), address, 0, 0, path)
 }
 
+fn wb_fetch(name: whole, address: whole, headers: whole, path: whole) {
+  wb_begin(name, raw_addr("GET"), address, headers, 0, path)
+}
+
 // Send a file. Slot 242 has its path while the request begins, for systems that
 // read the file themselves.
 fn wb_upload(name: whole, address: whole, headers: whole, path: whole) {

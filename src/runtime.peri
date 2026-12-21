@@ -510,6 +510,8 @@ fn rt_put_file_problem(path: whole, problem: whole, deed: whole) {
     rt_put(raw_addr("it is a folder"))
   } else if problem == -20 {
     rt_put(raw_addr("it isn't in a folder, or isn't one"))
+  } else if problem == -39 {
+    rt_put(raw_addr("the folder isn't empty"))
   } else if problem == -28 {
     rt_put(raw_addr("the disk is full"))
   } else if problem == -1000 {

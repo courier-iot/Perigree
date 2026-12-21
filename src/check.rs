@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64 and packed"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, zip, unzip and packed"),
     ("dice", "roll"),
     (
         "canvas",
@@ -21,8 +21,8 @@ const DOCKS: &[(&str, &str)] = &[
         "music",
         "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume, repeat, background and label",
     ),
-    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install and close"),
-    ("web", "get, ask, save, upload and read"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install, preview and close"),
+    ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
 ];
 
@@ -105,6 +105,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ph_copy", "phone", "copy", &[Text], Nothing),
         ("ph_paste", "phone", "paste", &[], Text),
         ("ph_install", "phone", "install", &[Text], Nothing),
+        ("ph_preview", "phone", "preview", &[Text], Nothing),
         ("fl_packed", "files", "packed", &[Text], Text),
         // The third is really a list of text.
         ("tl_run", "tools", "run", &[Text, Text, Nothing, Text], Nothing),
@@ -118,6 +119,10 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // The third is a table, as for web.ask.
         ("wb_upload", "web", "upload", &[Text, Text, Nothing, Text], Nothing),
         ("fl_base64", "files", "read_base64", &[Text], Text),
+        ("fl_zip", "files", "zip", &[Text, Text], Whole),
+        ("fl_unzip", "files", "unzip", &[Text, Text], Whole),
+        // The third is a table here too.
+        ("wb_fetch", "web", "fetch", &[Text, Text, Nothing, Text], Nothing),
         ("wb_save", "web", "save", &[Text, Text, Text], Nothing),
         ("wb_read", "web", "read", &[Text], Text),
     ]
@@ -130,6 +135,9 @@ pub fn phone_result(function: &str) -> Type {
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
     }
 }
+
+/// Those that can fail with a reason of their own, for 'else'.
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_zip", "fl_unzip"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_open_file", "sd_play", "mu_play_file"];
@@ -160,6 +168,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("clock", "rang", &[Type::Text]),
     ("tools", "done", &[Type::Text, Type::Whole, Type::Text]),
     ("phone", "installed", &[Type::Truth, Type::Text]),
+    ("phone", "previewed", &[Type::Truth]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -211,9 +220,15 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_connect", Type::Whole, 0, Type::Whole),
     ("raw_title", Type::Whole, 0, Type::Whole),
     ("raw_packed", Type::Whole, 0, Type::Whole),
+    ("raw_fence", Type::Whole, 0, Type::Whole),
+    ("raw_jump", Type::Whole, 2, Type::Whole),
     ("sys_ppoll", Type::Whole, 0, Type::Whole),
     ("sys_pipe", Type::Whole, 0, Type::Whole),
     ("sys_chdir", Type::Whole, 0, Type::Whole),
+    ("sys_mprotect", Type::Whole, 0, Type::Whole),
+    ("sys_fchmodat", Type::Whole, 0, Type::Whole),
+    ("sys_sigmask", Type::Whole, 0, Type::Whole),
+    ("sys_sigstack", Type::Whole, 0, Type::Whole),
     ("raw_four", Type::Whole, 1, Type::Whole),
     ("raw_set_four", Type::Whole, 2, Type::Nothing),
     ("raw_font", Type::Whole, 0, Type::Whole),
@@ -249,11 +264,11 @@ const SYSTEM: &[&str] = &[
     "ndk_AInputQueue_preDispatchEvent", "ndk_ALooper_addFd", "ndk_ALooper_forThread",
     "ndk_AMotionEvent_getAction", "ndkf_AMotionEvent_getX", "ndkf_AMotionEvent_getY",
     "ndk_ANativeWindow_lock", "ndk_ANativeWindow_setBuffersGeometry",
-    "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create",
+    "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create", "ndk_dlopen", "ndk_dlsym", "ndk_dlerror",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
-    "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_ExitProcess", "win_FindClose",
+    "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_RemoveDirectoryW", "win_ExitProcess", "win_FindClose",
     "win_FindFirstFileW", "win_FindNextFileW", "win_GetConsoleMode", "win_GetFileAttributesW",
     "win_GetLastError", "win_GetStdHandle", "win_GetSystemTimeAsFileTime", "win_ReadConsoleW",
     "win_ReadFile", "win_VirtualAlloc", "win_VirtualFree", "win_WriteConsoleW", "win_WriteFile",
@@ -1634,4 +1649,24 @@ impl Checker {
             }
         }
     }
+}
+
+/// Editors show this list, so nothing may be missing or left over.
+#[test]
+fn list_of_actions() {
+    let (actions, signals) = include_str!("actions.txt").split_once("\n\n").unwrap();
+    let names = |part: &str| -> Vec<String> {
+        let mut names: Vec<String> = part.lines().map(|l| l.split('(').next().unwrap().into()).collect();
+        assert!(names.is_sorted());
+        names.retain(|n| n.contains('.'));
+        names
+    };
+    let mut have: Vec<String> = PHONE.iter().map(|p| format!("{}.{}", p.1, p.2)).collect();
+    have.extend(FILES.iter().map(|f| format!("files.{}", f.0)));
+    have.extend(["clock.local", "clock.now", "dice.roll", "keyboard.ask", "screen.show", "screen.write"].map(String::from));
+    have.sort();
+    assert_eq!(names(actions), have);
+    let mut have: Vec<String> = DOCK_SIGNALS.iter().map(|s| format!("{}.{}", s.0, s.1)).collect();
+    have.sort();
+    assert_eq!(names(signals), have);
 }

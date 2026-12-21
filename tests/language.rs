@@ -532,7 +532,10 @@ fn sealed_builds_keep_secrets() {
     let read = || String::from_utf8_lossy(&std::fs::read(&out).unwrap()).to_lowercase();
     assert_eq!(perigree(&["build", "--for", system(), path, "-o", &out], "").0, 0);
     let sealed = read();
-    assert!(!sealed.contains("zq"), "a name got into a sealed build");
+    // Every name starts with zq and goes on with a letter. Two bytes of an address
+    // can look like the start of one.
+    let name = |rest: &str| rest.starts_with(|c: char| c.is_ascii_lowercase());
+    assert!(!sealed.split("zq").skip(1).any(name), "a name got into a sealed build");
     assert!(!sealed.contains("note") && !sealed.contains(".peri"));
     let (code, text, errors) = perigree(&["decompile", &out], "");
     assert_eq!((code, text.as_str()), (1, ""));
@@ -678,6 +681,7 @@ fn file_problems() {
         ("files.remove(\"none\")", "\"none\" can't be removed: it doesn't exist"),
         ("x = files.list(\"none\")", "\"none\" can't be listed: it doesn't exist"),
         ("x = files.read(\"odd\")", "\"odd\" can't be read: it isn't text"),
+        ("files.make_folder(\"n\")\nfiles.make_folder(\"n/m\")\nfiles.remove(\"n\")", "\"n\" can't be removed: the folder isn't empty"),
     ] {
         let (code, out, errors) = with_files(
             &format!("dock screen, files\nmission {{\nscreen.show(1)\n{step}\nscreen.show(2)\n}}\n"),
@@ -689,7 +693,6 @@ fn file_problems() {
         for (step, want) in [
             ("x = files.read(\"sub\")", "it is a folder"),
             ("files.save(\"sub\", \"\")", "it is a folder"),
-            ("files.remove(\"sub\")", "it is a folder"),
             ("x = files.list(\"odd\")", "it isn't in a folder, or isn't one"),
             ("files.save(\"/dev/full\", \"a\")", "the disk is full"),
             ("x = files.read(files.read(\"zero\"))", "its name isn't allowed"),
@@ -1168,7 +1171,9 @@ body Desk {
       screen.show(files.read_base64(\"gone\") else \"gone\")
       web.upload(\"no\", \"SITE/bytes\", table of text to text, \"gone\")
       web.upload(\"up\", \"SITE/bytes\", [\"X-Key\" to \"k\"], \"b\")
-    } else if length(answers) == 10 {
+      web.fetch(\"get\", \"SITE/key\", [\"X-Key\" to \"k\"], \"key\")
+    } else if length(answers) == 11 {
+      screen.show(files.read(\"key\"))
       screen.show(\"{answers[\"no\"]}; {answers[\"up\"]}\")
       set answers[\"end\"] = \"\"
     }
@@ -1183,7 +1188,7 @@ mission {
   screen.show(web.read(\"SITE/none\") else \"none\")
   web.get(\"a\", \"SITE/first?x=1\")
   web.save(\"b\", \"SITE/bytes\", \"b\")
-  web.save(\"c\", \"SITE/none\", \"c\")
+  web.fetch(\"c\", \"SITE/none\", [\"X-Key\" to \"k\"], \"c\")
   web.get(\"d\", \"SITE/bytes\")
   web.get(\"e\", \"SITE/none\")
   web.get(\"f\", \"ftp://x\")
@@ -1199,10 +1204,10 @@ mission {
          d failed: what came back isn't text; use web.save for files\ne failed: the site answered 404: nothing here\n\
          f failed: an address starts with https:// or http://\ng PUT /up, a \"secret\"\\, é \"line\"\nnext\t.\n\
          GET /after, no key,  true false false\n\
-         AP/+Cg==\nYWI=\ngone\nfailed: the file can't be read; k [0, 255, 254, 10]\n"
+         AP/+Cg==\nYWI=\ngone\nGET /key, k, \nfailed: the file can't be read; k [0, 255, 254, 10]\n"
     );
     fails("mission { web.get(\"a\", \"b\") }", "hasn't asked for the web dock");
-    fails("dock web\nmission { web.look() }", "it has: get, ask, save, upload and read");
+    fails("dock web\nmission { web.look() }", "it has: get, ask, save, fetch, upload and read");
     fails("dock web\nbody B { on a(x: text) { } }\nmission {\nb = launch B\nlink web.answered -> b.a\n}", "'web.answered' sends (text, text)");
 }
 
@@ -1216,6 +1221,113 @@ fn radar_example() {
     let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
     assert_eq!(code, 0, "{errors}");
     for f in [p.to_str().unwrap(), &out, &key] {
+        std::fs::remove_file(f).unwrap();
+    }
+}
+
+/// A zip with these names, as others may make them. Nothing in it is packed.
+fn zip_of(names: &[&str]) -> Vec<u8> {
+    let (mut out, mut list) = (vec![], vec![]);
+    for name in names {
+        let at = out.len() as u32;
+        // The check number of "1".
+        let about = [&[20, 0, 0, 0, 0, 0, 0, 0, 33, 0, 0xB7, 0xEF, 0xDC, 0x83, 1, 0, 0, 0, 1, 0, 0, 0][..], &[name.len() as u8, 0, 0, 0]].concat();
+        out.extend([b"PK\x03\x04", &about[..], name.as_bytes(), b"1"].concat());
+        list.extend([b"PK\x01\x02\x14\x00", &about[..], &[0; 10], &at.to_le_bytes(), name.as_bytes()].concat());
+    }
+    let count = [names.len() as u8, 0];
+    let (size, start) = ((list.len() as u32).to_le_bytes(), (out.len() as u32).to_le_bytes());
+    [&out[..], &list, b"PK\x05\x06\0\0\0\0", &count, &count, &size, &start, &[0, 0]].concat()
+}
+
+#[test]
+fn zips() {
+    let source = "dock screen, files
+mission {
+  files.make_folder(\"in\")
+  files.make_folder(\"in/deep\")
+  files.save(\"in/a\", \"letters é\\n\")
+  files.save(\"in/deep/b\", \"\")
+  screen.show(files.zip(\"in\", \"ours\"))
+  screen.show(files.unzip(\"ours\", \"out\"))
+  screen.show([files.read(\"out/a\"), files.read(\"out/deep/b\")])
+  screen.show(\"{files.unzip(\"packed\", \"p\")} {length(files.read(\"p/many\"))}\")
+  for name in [\"fine\", \"up\", \"root\", \"slash\", \"disk\", \"middle\", \"cut\", \"text\", \"none\"] {
+    n = files.unzip(name, \"new\") else problem {
+      screen.show(\"{name}: {problem}\")
+      skip
+    }
+    screen.show(\"{name} {n} {files.list(\"new\")}\")
+    files.move(\"new\", \"old\")
+  }
+  screen.show(\"{files.exists(\"new\")} {files.exists(\"x\")}\")
+  files.remove(\"in/deep/b\")
+  files.remove(\"in/deep\")
+  screen.show(files.list(\"in\"))
+  screen.show(files.zip(\"gone\", \"g\") else -1)
+}
+";
+    // 'many' has 100 letters a, packed into a few bytes.
+    let mut packed = zip_of(&["many"]);
+    let small = [0x4B, 0x4C, 0xA4, 0x3D, 0x00, 0x00];
+    let sum = 0xAF707A64u32.to_le_bytes();
+    packed.splice(34..35, small);
+    for at in [0, 40 + 2] {
+        packed[at + 8] = 8;
+        packed[at + 14..at + 18].copy_from_slice(&sum);
+        packed[at + 18] = small.len() as u8;
+        packed[at + 22] = 100;
+    }
+    let end = packed.len() - 6;
+    packed[end] = 40;
+    let (code, out, errors) = with_files(source, &|folder| {
+        let put = |name: &str, data: &[u8]| std::fs::write(folder.join(name), data).unwrap();
+        put("packed", &packed);
+        put("fine", &zip_of(&["x", "y/z", "y/..w", "y\\v"]));
+        put("up", &zip_of(&["ok", "../x"]));
+        put("root", &zip_of(&["/x"]));
+        put("slash", &zip_of(&["..\\x"]));
+        put("disk", &zip_of(&["c:x"]));
+        put("middle", &zip_of(&["a/../../x"]));
+        put("cut", &zip_of(&["x"])[..40]);
+        put("text", b"not a zip");
+    });
+    assert_eq!((code, errors.as_str()), (0, ""));
+    let outside = "this zip has a file that wants to be outside its folder";
+    assert_eq!(
+        out,
+        format!(
+            "2\n2\n[\"letters é\\n\", \"\"]\n1 100\nfine 4 [\"x\", \"y\"]\nup: {outside}\nroot: {outside}\nslash: {outside}\n\
+             disk: {outside}\nmiddle: {outside}\ncut: this isn't a zip, or it is damaged\n\
+             text: this isn't a zip, or it is damaged\nnone: the zip can't be read\nfalse false\n[\"a\"]\n-1\n"
+        )
+    );
+}
+
+/// Previews of apps, which can't do everything that apps can.
+#[test]
+fn previews() {
+    let p = temp("");
+    let path = p.to_str().unwrap();
+    let out = format!("{path}.so");
+    let build = |steps: &str, fence: &str| {
+        std::fs::write(path, format!("dock canvas, music, phone, sound\nmission {{\n{steps}\n}}\n")).unwrap();
+        std::fs::write(path, std::fs::read_to_string(path).unwrap().replace("music, ", if steps.contains("music") { "music, " } else { "" })).unwrap();
+        perigree(&["build", "--for", "android", "--preview", fence, path, "-o", &out], "")
+    };
+    let (code, _, errors) = build("phone.buzz(1.0)", "try/this one");
+    assert_eq!((code, errors.as_str()), (0, ""));
+    let made = std::fs::read(&out).unwrap();
+    assert!(made.starts_with(b"\x7fELF") && made.windows(12).any(|w| w == b"try/this one"));
+    for (steps, what) in [("music.pause()", "the music dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install")] {
+        let (code, _, errors) = build(steps, "try");
+        assert!(code == 4 && errors.contains(&format!("uses {what}, which a preview can't do")), "{code} {errors}");
+    }
+    for fence in ["/try", "..", "try/../x", "", "try/", "."] {
+        let (code, _, errors) = build("phone.buzz(1.0)", fence);
+        assert!(code == 2 && errors.contains("can't be the folder of a preview"), "{fence}: {code} {errors}");
+    }
+    for f in [path, &out] {
         std::fs::remove_file(f).unwrap();
     }
 }

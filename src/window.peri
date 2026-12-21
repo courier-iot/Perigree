@@ -322,6 +322,10 @@ fn ph_paste() -> whole {
 
 fn ph_keyboard(yes: truth) { }
 
+fn ph_preview(path: whole) {
+  cv_emit23(0, ui_get(223))
+}
+
 fn ph_install(path: whole) {
   cv_emit22(0, tl_kept(raw_addr("only phones can install apps")), ui_get(222))
 }
@@ -373,17 +377,6 @@ fn wn_letter(code: whole) -> whole {
 //
 // How many, then for each: where its name, its contents and their sizes are,
 // counted from the start.
-
-fn wn_packed(name: whole) -> whole {
-  all = raw_packed()
-  for i in 0 to raw_load(all) - 1 {
-    p = all + 8 + i * 32
-    if raw_load(p + 8) == raw_load(name + 8) and rt_same_bytes(all + raw_load(p), name + 16, raw_load(name + 8)) {
-      return p
-    }
-  }
-  return 0
-}
 
 fn cv_load(name: whole) -> whole {
   known = pc_known(name)

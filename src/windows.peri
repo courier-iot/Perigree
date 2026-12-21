@@ -193,6 +193,9 @@ fn os_problem() -> whole {
   if code == 267 {
     return -20
   }
+  if code == 145 {
+    return -39
+  }
   if code == 336 {
     return -21
   }
@@ -291,7 +294,13 @@ fn os_remove(path: whole) -> whole {
     return p
   }
   result = 0
-  if os_low(win_DeleteFileW(p)) == 0 {
+  about = os_low(win_GetFileAttributesW(p))
+  if about != 4294967295 and raw_and(about, 16) != 0 {
+    // A folder, which only goes away if nothing is in it.
+    if os_low(win_RemoveDirectoryW(p)) == 0 {
+      set result = os_problem()
+    }
+  } else if os_low(win_DeleteFileW(p)) == 0 {
     set result = os_problem()
   }
   rt_free(p, os_path_room(path))

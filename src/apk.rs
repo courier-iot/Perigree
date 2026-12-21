@@ -36,6 +36,8 @@ pub enum Need {
     WorkGoesOn,
     Notify,
     Install,
+    /// Shows other apps on top of itself.
+    Look,
     /// What it saves goes into the phone's backup.
     Backup,
     /// The classes from dex.rs.
@@ -188,6 +190,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("name", 0x01010003),
     ("hasCode", 0x0101000C),
     ("exported", 0x01010010),
+    ("process", 0x01010011),
     ("launchMode", 0x0101001D),
     ("configChanges", 0x0101001F),
     ("value", 0x01010024),
@@ -373,6 +376,23 @@ fn manifest(app: &App) -> Vec<u8> {
     x.close("category");
     x.close("intent-filter");
     x.close("activity");
+    if has(Need::Look) {
+        x.open(
+            "activity",
+            &[
+                ("theme", Is::Built(0x01030129)),
+                ("label", Is::Text(app.name)),
+                ("name", Is::Text("app.perigree.Look")),
+                ("exported", Is::Truth(false)),
+                // Apart from the app itself, so that neither can harm the other.
+                ("process", Is::Text(":look")),
+                ("configChanges", Is::Bits(0x5000FFFF)),
+            ],
+        );
+        x.open("meta-data", &[("name", Is::Text("android.app.lib_name")), ("value", Is::Text("main"))]);
+        x.close("meta-data");
+        x.close("activity");
+    }
     if goes_on {
         let kinds = 2 * has(Need::MusicGoesOn) as u32 + has(Need::WorkGoesOn) as u32;
         x.open(

@@ -272,16 +272,22 @@ mission {
 | `files.read(path)` | gives everything in a text file as `text` |
 | `files.save(path, text)` | makes a file, or replaces what is in it |
 | `files.append(path, text)` | adds to the end of a file, making it if needed |
-| `files.remove(path)` | deletes a file for good |
+| `files.remove(path)` | deletes a file, or an empty folder, for good |
 | `files.list(path)` | gives the names in a folder, sorted, as `list of text` |
 | `files.make_folder(path)` | makes a folder |
 | `files.packed(name)` | gives the text in a file from the folder given to `--with` |
 | `files.read_base64(path)` | gives any file as a text of letters and digits, as many websites want it |
+| `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
+| `files.unzip(zip, folder)` | takes everything out of a zip, and gives how many files that were |
 | `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
 
 Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
 a line should end. If an action fails, the program stops and says why, unless an `else`
 follows; see When something goes wrong.
+
+`files.unzip` never puts anything outside the folder, whatever the zip says. It makes that folder if
+needed, and replaces files with the same names. Zips can have up to 5000 files and 500 MB. If a zip turns
+out to be damaged halfway, some files may be there already.
 
 ## The canvas
 
@@ -406,6 +412,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `phone.keyboard(truth)` | shows or hides the phone's own keyboard |
 | `phone.copy(text)`, `phone.paste()` | puts a text on the clipboard, or gives the one there |
 | `phone.install(path)` | asks whether to install an app; the answer comes as `phone.installed` |
+| `phone.preview(path)` | shows a program built with `--preview` on top of this app; see Previews |
 | `phone.forget(name)` | takes back a notification or reminder |
 | `phone.work(text)`, `phone.rest()` | keeps the app working out of sight, until `rest`; the text says why |
 | `phone.pick(path, kind)` | lets someone choose a file, and copies it to `path` |
@@ -424,6 +431,7 @@ Programs that also use the canvas can link these signals:
 | `phone.picked(path: text, name: text)` | after `phone.pick`: where the copy is and what the file was called; both empty if nothing was picked |
 | `phone.exported(done: truth)` | after `phone.export` |
 | `phone.installed(done: truth, problem: text)` | after `phone.install` |
+| `phone.previewed(worked: truth)` | a preview was closed; `false` if the phone couldn't show it |
 | `phone.back()` | the back button, which closes an app without this link, or Escape |
 
 No frames are sent while the app is out of sight. Android stops apps that nobody sees after a
@@ -449,6 +457,7 @@ have them.
 | `web.get(name, address)` | asks for a page or data |
 | `web.ask(name, method, address, headers, content)` | the same, with a method like `"POST"`, a `table of text to text` and a text to send |
 | `web.save(name, address, path)` | puts what comes back into a file |
+| `web.fetch(name, address, headers, path)` | the same, with a `table of text to text` to send along |
 | `web.upload(name, address, headers, path)` | sends a file, with the method `"POST"` |
 | `web.read(address)` | waits for the answer and gives it as `text`; can fail |
 
@@ -457,7 +466,7 @@ name you gave. The program keeps running until every answer is there.
 
 | Signal | When |
 |---|---|
-| `web.answered(name: text, answer: text)` | it worked; `answer` is empty after `web.save` |
+| `web.answered(name: text, answer: text)` | it worked; `answer` is empty after `web.save` and `web.fetch` |
 | `web.failed(name: text, problem: text)` | there is no connection, or the site refused: `the site answered 404: ...` |
 
 ```
@@ -512,6 +521,10 @@ mission {
 
 On a computer, the tool must be installed there. For an app, put programs for 64-bit ARM Linux in a
 folder and add it with `--tools`. They must be able to run without other files, so link them statically.
+
+A name with a `/` in it, like `"tools/perigree"`, is a file of the program's own, for example one that
+`web.save` got. This also works in apps, for the same kind of programs. Only run what you trust: a tool
+can do everything that your program can.
 
 ## JSON
 
@@ -614,10 +627,26 @@ The `files` dock works in the app's private folder.
 | `--with folder` | pictures and sounds to pack in, also from folders inside it | nothing |
 | `--backup` | lets the phone copy what the app saves to its Google backup | not copied |
 | `--tools folder` | programs for 64-bit ARM Linux that it can run | nothing |
+| `--preview folder` | makes a file for `phone.preview` instead of an app; see Previews | an app |
 | `--key my.key` | the file with your signing key | `.perigree/android.key` in your home folder |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed
 with the same key as the app it replaces.
+
+### Previews
+
+An app can show another program without installing it, which is how Stellar Forge IDE tries out what you
+write. Build it with `--preview` and a folder, then give the file to `phone.preview`:
+
+```
+perigree build --for android --preview try/game game.peri -o game.so
+```
+
+The preview runs in a process of its own, so if it stops, the app goes on. Its `files` dock only reaches
+the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
+permissions, and can use the web and the clipboard. A preview can't use the `music` and `tools` docks,
+`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install` and `phone.preview`; building one
+that does gives the exit code 4.
 
 ### Open and sealed builds
 
@@ -630,6 +659,8 @@ Builds are sealed unless you ask for an open one:
 
 `perigree decompile program` prints the source of an open build in the standard style. Add
 `-o name.peri` to save it instead; it never replaces an existing file.
+
+`perigree actions` lists every action and signal with what it takes, for editors.
 
 `perigree check --json file.peri` prints problems as data:
 

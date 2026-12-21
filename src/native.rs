@@ -13,7 +13,7 @@
 //!   compiled along with the program.
 
 use crate::ast::BinOp;
-use crate::check::{check_runtime, phone_result, DOCK_SIGNALS};
+use crate::check::{check_runtime, phone_result, DOCK_SIGNALS, GIVES_REASON};
 use crate::core::*;
 use crate::error::{err_hint, err, location, Error, Pos, Res};
 use crate::inline::{improve, only_used};
@@ -75,6 +75,8 @@ pub struct Extras {
     pub title: String,
     /// Names and contents of files packed in. Android apps have them elsewhere.
     pub files: Vec<(String, Vec<u8>)>,
+    /// For a preview inside another app: the folder that it has to stay in.
+    pub fence: Option<String>,
 }
 
 /// `shown` is the file name and source to use in messages about problems.
@@ -95,6 +97,7 @@ fn attempt(
     let mut g = Gen {
         font: 0,
         packed: 0,
+        fence: 0,
         title: 0,
         system,
         p: program,
@@ -128,8 +131,9 @@ fn attempt(
             // The letters' license has to come along. In apps it is a file.
             g.a.data.extend(include_bytes!("../font/OFL.txt"));
         }
-        g.packed = g.pack_files(if system == System::Android { &[] } else { &extras.files });
+        g.packed = g.pack_files(if system == System::Android && extras.fence.is_none() { &[] } else { &extras.files });
     }
+    g.fence = g.text(extras.fence.as_deref().unwrap_or_default());
     let start = g.start();
     for (i, f) in program.fns.iter().enumerate() {
         g.routine(&format!("fn {i}"), f, None);
@@ -158,10 +162,10 @@ fn attempt(
         System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri")]);
     }
     if rich && system != System::Android {
-        os.extend([include_str!("window.peri"), include_str!("png.peri"), include_str!("curl.peri")]);
+        os.extend([include_str!("window.peri"), include_str!("curl.peri")]);
         if system == System::Windows {
             os.push(include_str!("user32.peri"));
         } else {
@@ -221,6 +225,7 @@ struct Gen<'p> {
     font: usize,
     /// Where packed files and the title are.
     packed: usize,
+    fence: usize,
     title: usize,
     system: System,
     p: &'p Program,
@@ -293,6 +298,10 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_wait4" => (61, 260),
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
+        "sys_mprotect" => (10, 226),
+        "sys_fchmodat" => (268, 53),
+        "sys_sigmask" => (14, 135),
+        "sys_sigstack" => (131, 132),
         "sys_ppoll" => (271, 73),
         "sys_socket" => (41, 198),
         "sys_connect" => (42, 203),
@@ -1608,7 +1617,7 @@ set i = i + 2
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("os_now", 0),
                 Dock::ClockLocal => self.call("os_local", 0),
-                Dock::Phone(f @ ("wb_read" | "fl_packed" | "fl_base64"), _) => {
+                Dock::Phone(f, _) if GIVES_REASON.contains(f) => {
                     self.call_looking(f, args);
                     let place = self.place(*pos);
                     let at = self.text(&place);
@@ -1956,7 +1965,7 @@ set i = i + 2
                     self.call("rt_say", 1);
                 }
             }
-            Ex::Dock(Dock::Phone(f @ ("wb_read" | "fl_packed" | "fl_base64"), _), args, _) => {
+            Ex::Dock(Dock::Phone(f, _), args, _) if GIVES_REASON.contains(f) => {
                 self.call_looking(f, args);
                 self.jump_failed(bad);
                 self.a.jump(end);
@@ -2136,8 +2145,12 @@ set i = i + 2
             let l = self.name(name);
             return self.a.code_address(l);
         }
-        if name == "raw_title" || name == "raw_packed" {
-            let at = if name == "raw_title" { self.title } else { self.packed };
+        if let "raw_title" | "raw_packed" | "raw_fence" = name {
+            let at = match name {
+                "raw_title" => self.title,
+                "raw_packed" => self.packed,
+                _ => self.fence,
+            };
             return self.a.data_address(at);
         }
         if name == "raw_font" {
@@ -2181,6 +2194,7 @@ set i = i + 2
                 self.a.pop(SELF);
             }
             "raw_syscall" => self.a.system_call(),
+            "raw_jump" => self.a.jump_away(),
             _ => unreachable!("raw: {name}"),
         }
     }

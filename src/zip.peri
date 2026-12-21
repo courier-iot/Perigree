@@ -1,0 +1,388 @@
+// Zip files: a whole folder in one file.
+//
+// A zip ends with a list of what is in it, and that list says where each file
+// begins. Files are either stored as they are (0) or packed by 'deflate' (8),
+// which png.peri can undo. Ours only store, because apps and pictures are
+// packed already and code is small.
+
+fn zp_two(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256
+}
+
+fn zp_wrong(why: whole) -> whole {
+  rt_say(why)
+  return 0
+}
+
+// The table for zp_check, or 0 for the next one.
+fn zp_table() -> whole {
+  table = rt_alloc(2048)
+  for i in 0 to 255 {
+    n = i
+    for bit in 1 to 8 {
+      if raw_and(n, 1) == 1 {
+        set n = raw_xor(raw_shr(n, 1), 3988292384)
+      } else {
+        set n = raw_shr(n, 1)
+      }
+    }
+    raw_store(table + i * 8, n)
+  }
+  return table
+}
+
+// The number that shows whether bytes arrived as they were sent.
+fn zp_check(table: whole, p: whole, count: whole) -> whole {
+  n = 4294967295
+  for i in 0 to count - 1 {
+    set n = raw_xor(raw_shr(n, 8), raw_load(table + raw_and(raw_xor(n, raw_byte(p + i)), 255) * 8))
+  }
+  return raw_xor(n, 4294967295)
+}
+
+// ---- unpacking ----
+
+// How many files came out. Nothing is written outside the folder.
+fn fl_unzip(path: whole, folder: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return zp_wrong(raw_addr("the zip can't be read"))
+  }
+  start = ui_get(185)
+  room = ui_get(186)
+  table = zp_table()
+  why = zp_all(start, size, folder, table)
+  rt_free(table, 2048)
+  os_unmap(start, room)
+  if why != 0 {
+    return zp_wrong(why)
+  }
+  return raw_load(raw_global(204))
+}
+
+// Gives what went wrong, or 0. The first round only looks, so that a zip with
+// something wrong in its list leaves nothing behind.
+fn zp_all(start: whole, size: whole, folder: whole, table: whole) -> whole {
+  // The end of the list is near the end of the file, before a note of any size.
+  at = size - 22
+  while at >= 0 and at > size - 65600 and raw_four(start + max(0, at)) != 101010256 {
+    set at = at - 1
+  }
+  if at < 0 or at <= size - 65600 {
+    return raw_addr("this isn't a zip, or it is damaged")
+  }
+  count = zp_two(start + at + 10)
+  first = raw_four(start + at + 16)
+  if count > 5000 {
+    return raw_addr("this zip has more than 5000 files")
+  }
+  made = 0
+  for round in 0 to 1 {
+    total = 0
+    p = first
+    for i in 1 to count {
+      if p + 46 > at or raw_four(start + min(p, size - 4)) != 33639248 {
+        return raw_addr("this isn't a zip, or it is damaged")
+      }
+      q = start + p
+      wide = zp_two(q + 28)
+      packed = raw_four(q + 20)
+      full = raw_four(q + 24)
+      from = raw_four(q + 42)
+      set p = p + 46 + wide + zp_two(q + 30) + zp_two(q + 32)
+      if p > at {
+        return raw_addr("this isn't a zip, or it is damaged")
+      }
+      kind = zp_two(q + 10)
+      if raw_and(zp_two(q + 8), 1) == 1 {
+        return raw_addr("this zip is locked with a password")
+      }
+      if kind != 0 and kind != 8 {
+        return raw_addr("this zip is packed in a way I don't know")
+      }
+      set total = total + full
+      if full > 268435456 or total > 536870912 {
+        return raw_addr("this zip is too large; the most is 500 MB, and 250 MB for one file")
+      }
+      name = zp_name(folder, q + 46, wide)
+      if name == 0 {
+        return raw_addr("this zip has a file that wants to be outside its folder")
+      }
+      why = 0
+      if from + 30 > size or raw_four(start + min(from, size - 4)) != 67324752 {
+        set why = raw_addr("this isn't a zip, or it is damaged")
+      } else {
+        set from = from + 30 + zp_two(start + from + 26) + zp_two(start + from + 28)
+        if from + packed > size or kind == 0 and packed != full {
+          set why = raw_addr("this isn't a zip, or it is damaged")
+        } else if round == 1 {
+          zp_folders(name, raw_load(folder + 8) + 1)
+          if raw_byte(name + 15 + raw_load(name + 8)) != 47 {
+            set why = zp_one(start + from, packed, full, kind, raw_four(q + 16), name, table)
+            set made = made + 1
+          }
+        }
+      }
+      rt_text_free(name)
+      if why != 0 {
+        return why
+      }
+    }
+  }
+  raw_store(raw_global(204), made)
+  return 0
+}
+
+// Where a file goes, or 0 if its name leads somewhere else.
+fn zp_name(folder: whole, p: whole, count: whole) -> whole {
+  if count == 0 {
+    return 0
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(folder)
+  rt_put_byte(47)
+  readable = rt_is_text(p, p + count)
+  dots = 0
+  plain = false
+  bad = false
+  for i in 0 to count - 1 {
+    byte = raw_byte(p + i)
+    if byte == 92 {
+      set byte = 47
+    }
+    if byte == 47 {
+      // "", "." and ".." aren't names. ":" is for disks on Windows.
+      if not plain {
+        set bad = true
+      }
+      set dots = 0
+      set plain = false
+    } else {
+      set dots = dots + 1
+      if byte != 46 or dots > 2 {
+        set plain = true
+      }
+      if byte < 32 or byte == 58 {
+        set bad = true
+      }
+      if byte > 127 and not readable {
+        // Old zips have letters that nobody can tell any more.
+        set byte = 95
+      }
+    }
+    rt_put_byte(byte)
+  }
+  if dots > 0 and not plain {
+    set bad = true
+  }
+  name = rt_take(mark)
+  if bad {
+    rt_text_free(name)
+    return 0
+  }
+  return name
+}
+
+// Make the folders on the way to a file.
+fn zp_folders(name: whole, from: whole) {
+  for i in from - 1 to raw_load(name + 8) - 1 {
+    if raw_byte(name + 16 + i) == 47 {
+      part = rt_text(name + 16, i)
+      os_make_folder(part)
+      rt_text_free(part)
+    }
+  }
+}
+
+fn zp_one(p: whole, packed: whole, full: whole, kind: whole, sum: whole, name: whole, table: whole) -> whole {
+  data = p
+  if kind == 8 {
+    set data = os_map(full + 8)
+    z = rt_alloc(8192)
+    for i in 0 to 1023 {
+      raw_store(z + i * 8, 0)
+    }
+    raw_store(z, p)
+    raw_store(z + 8, p + packed)
+    raw_store(z + 32, data)
+    raw_store(z + 48, full)
+    pn_blocks(z)
+    good = raw_load(z + 40) == full and raw_load(z + 56) == 0
+    rt_free(z, 8192)
+    if not good {
+      os_unmap(data, full + 8)
+      return raw_addr("a file in this zip is damaged")
+    }
+  }
+  why = 0
+  if zp_check(table, data, full) != sum {
+    set why = raw_addr("a file in this zip is damaged")
+  } else if not zp_save(name, data, full) {
+    set why = raw_addr("a file from this zip can't be saved")
+  }
+  if kind == 8 {
+    os_unmap(data, full + 8)
+  }
+  return why
+}
+
+fn zp_save(path: whole, p: whole, count: whole) -> truth {
+  file = os_open(path, 1)
+  if file < 0 {
+    return false
+  }
+  done = 0
+  while done < count {
+    n = os_put(file, p + done, count - done)
+    if n <= 0 {
+      os_close(file)
+      return false
+    }
+    set done = done + n
+  }
+  os_close(file)
+  return true
+}
+
+// ---- packing ----
+
+// What we have so far, in 8-byte steps: 0 bytes, 1 how many, 2 room for them;
+// 3 to 5 the same for the list, 6 how many files, 7 a table, 8 what went wrong.
+fn fl_zip(folder: whole, path: whole) -> whole {
+  s = rt_alloc(72)
+  for i in 0 to 8 {
+    raw_store(s + i * 8, 0)
+  }
+  raw_store(s + 56, zp_table())
+  zp_folder(s, folder, 0)
+  many = raw_load(s + 48)
+  why = raw_load(s + 64)
+  if why == 0 {
+    start = raw_load(s + 8)
+    size = raw_load(s + 32)
+    zp_put(s, raw_load(s + 24), size)
+    zp_numbers(s, 101010256, 4)
+    zp_numbers(s, 0, 4)
+    zp_numbers(s, many, 2)
+    zp_numbers(s, many, 2)
+    zp_numbers(s, size, 4)
+    zp_numbers(s, start, 4)
+    zp_numbers(s, 0, 2)
+    if not zp_save(path, raw_load(s), raw_load(s + 8)) {
+      set why = raw_addr("the zip can't be saved there")
+    }
+  }
+  rt_free(raw_load(s + 56), 2048)
+  for i in 0 to 1 {
+    if raw_load(s + i * 24 + 16) > 0 {
+      os_unmap(raw_load(s + i * 24), raw_load(s + i * 24 + 16))
+    }
+  }
+  rt_free(s, 72)
+  if why != 0 {
+    return zp_wrong(why)
+  }
+  return many
+}
+
+fn zp_put(s: whole, p: whole, count: whole) {
+  need = raw_load(s + 8) + count
+  if need > raw_load(s + 16) {
+    room = max(65536, raw_load(s + 16) * 2)
+    while room < need {
+      set room = room * 2
+    }
+    q = os_map(room)
+    if raw_load(s + 16) > 0 {
+      raw_copy(q, raw_load(s), raw_load(s + 8))
+      os_unmap(raw_load(s), raw_load(s + 16))
+    }
+    raw_store(s, q)
+    raw_store(s + 16, room)
+  }
+  raw_copy(raw_load(s) + raw_load(s + 8), p, count)
+  raw_store(s + 8, need)
+}
+
+fn zp_numbers(s: whole, value: whole, bytes: whole) {
+  raw_store(raw_global(203), value)
+  zp_put(s, raw_global(203), bytes)
+}
+
+// A name inside a folder, as a text.
+fn zp_inside(folder: whole, name: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  if folder != 0 {
+    rt_put(folder)
+    rt_put_byte(47)
+  }
+  rt_put(name)
+  return rt_take(mark)
+}
+
+fn zp_folder(s: whole, folder: whole, inside: whole) {
+  names = rt_file_list(folder)
+  if names < 0 {
+    raw_store(s + 64, raw_addr("the folder can't be read"))
+    return
+  }
+  for i in 0 to raw_load(names + 8) - 1 {
+    name = raw_load(names + 24 + i * 8)
+    path = zp_inside(folder, name)
+    short = zp_inside(inside, name)
+    if raw_load(s + 64) == 0 {
+      size = pc_file(path)
+      if size >= 0 {
+        zp_file(s, short, size)
+        os_unmap(ui_get(185), ui_get(186))
+      } else {
+        // Then it is a folder, or can't be read.
+        zp_folder(s, path, short)
+      }
+    }
+    rt_text_free(path)
+    rt_text_free(short)
+    raw_store(name, raw_load(name) - 1)
+    if raw_load(name) == 0 {
+      rt_text_free(name)
+    }
+  }
+  rt_list_free(names)
+}
+
+fn zp_file(s: whole, name: whole, size: whole) {
+  if raw_load(s + 48) >= 5000 or raw_load(s + 8) + size > 536870912 {
+    raw_store(s + 64, raw_addr("the folder is too large; the most is 5000 files and 500 MB"))
+    return
+  }
+  data = ui_get(185)
+  sum = zp_check(raw_load(s + 56), data, size)
+  at = raw_load(s + 8)
+  notes = s + 24
+  zp_numbers(s, 67324752, 4)
+  zp_about(s, sum, size, name)
+  zp_put(s, name + 16, raw_load(name + 8))
+  zp_put(s, data, size)
+  zp_numbers(notes, 33639248, 4)
+  zp_numbers(notes, 20, 2)
+  zp_about(notes, sum, size, name)
+  zp_numbers(notes, 0, 8)
+  zp_numbers(notes, 0, 2)
+  zp_numbers(notes, at, 4)
+  zp_put(notes, name + 16, raw_load(name + 8))
+  raw_store(s + 48, raw_load(s + 48) + 1)
+}
+
+// What both places say about a file. The name is UTF-8, and the time is the
+// first one that zips know.
+fn zp_about(s: whole, sum: whole, size: whole, name: whole) {
+  zp_numbers(s, 20, 2)
+  zp_numbers(s, 2048, 2)
+  zp_numbers(s, 0, 2)
+  zp_numbers(s, 2162688, 4)
+  zp_numbers(s, sum, 4)
+  zp_numbers(s, size, 4)
+  zp_numbers(s, size, 4)
+  zp_numbers(s, raw_load(name + 8), 2)
+  zp_numbers(s, 0, 2)
+}

@@ -314,3 +314,14 @@ fn pc_file(path: whole) -> whole {
   }
   return size
 }
+
+fn wn_packed(name: whole) -> whole {
+  all = raw_packed()
+  for i in 0 to raw_load(all) - 1 {
+    p = all + 8 + i * 32
+    if raw_load(p + 8) == raw_load(name + 8) and rt_same_bytes(all + raw_load(p), name + 16, raw_load(name + 8)) {
+      return p
+    }
+  }
+  return 0
+}

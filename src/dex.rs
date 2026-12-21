@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 const MAIN: &str = "Lapp/perigree/Main;";
+const LOOK: &str = "Lapp/perigree/Look;";
 const KEEPER: &str = "Lapp/perigree/Keeper;";
 const BUTTONS: &str = "Lapp/perigree/Buttons;";
 const BELL: &str = "Lapp/perigree/Bell;";
@@ -140,6 +141,8 @@ fn classes() -> Vec<Class> {
                 ),
             ],
         },
+        // The same for a preview of another app.
+        Class { name: LOOK, parent: MAIN, also: &[], methods: vec![begin(LOOK, MAIN)] },
         // Tells Android that the app is busy, even when out of sight. It shows the
         // notification that must go with that, and hears when a button there is used.
         Class {
@@ -636,7 +639,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 7);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 8);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();

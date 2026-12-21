@@ -68,7 +68,76 @@ fn ui_background() -> whole {
 
 // ---- starting ----
 
+// Whether this is the process for previews.
+fn ui_is_look() -> truth {
+  room = os_map(8192)
+  os_join_text(room, raw_addr("/proc/self/cmdline"))
+  size = os_slurp(room, room + 4096, 4000)
+  p = room + 4096
+  while raw_byte(p) != 0 {
+    set p = p + 1
+  }
+  found = p > room + 4101 and rt_same_bytes(p - 5, raw_addr(":look") + 16, 5)
+  os_unmap(room, 8192)
+  return found
+}
+
+// Give the screen to another app that was built with --preview. Its own
+// ui_create does the rest.
+fn ui_look(activity: whole) {
+  ui_set(82, raw_load(activity + 8))
+  ui_set(84, raw_load(activity + 24))
+  // Android's own thread knows its way into Java already.
+  ui_set(85, os_map(8192))
+  ui_set(81, raw_load(activity + 16))
+  jv_begin()
+  wish = jv_call(36, ui_get(84), raw_addr("getIntent"), raw_addr("()Landroid/content/Intent;"))
+  jv_put(0, jv_text(raw_addr("look")))
+  path = jv_call(36, wish, raw_addr("getStringExtra"), raw_addr("(Ljava/lang/String;)Ljava/lang/String;"))
+  start = 0
+  if path != 0 {
+    room = os_map(16384)
+    p = os_join(room, raw_load(activity + 32))
+    raw_set_byte(p, 47)
+    os_join(p + 1, jv_do(169, path, 0, 0, 0))
+    library = ndk_dlopen(room, 2)
+    if library != 0 {
+      os_join_text(room, raw_addr("ANativeActivity_onCreate"))
+      set start = ndk_dlsym(library, room)
+    }
+  }
+  if start == 0 {
+    jv_put(0, 77)
+    jv_call(63, ui_get(84), raw_addr("setResult"), raw_addr("(I)V"))
+  }
+  jv_end()
+  if start == 0 {
+    raw_store(raw_load(activity) + 40, entry_ui_destroy())
+    ndk_ANativeActivity_finish(activity)
+  } else {
+    raw_call(start, activity, 0, 0)
+  }
+}
+
+// Go to the app's own folder, or to where a preview has to stay.
+fn ui_home(folder: whole) -> truth {
+  raw_syscall(sys_chdir(), folder, 0, 0, 0, 0, 0)
+  if raw_load(raw_fence() + 8) == 0 {
+    return true
+  }
+  room = os_map(8192)
+  os_join_text(room, raw_fence())
+  raw_syscall(sys_mkdirat(), -100, room, 511, 0, 0, 0)
+  result = raw_syscall(sys_chdir(), room, 0, 0, 0, 0, 0)
+  os_unmap(room, 8192)
+  return result >= 0
+}
+
 fn ui_create(activity: whole) {
+  if raw_load(raw_fence() + 8) == 0 and ui_is_look() {
+    ui_look(activity)
+    return
+  }
   calls = raw_load(activity)
   raw_store(calls, entry_ui_start())
   raw_store(calls + 8, entry_ui_resume())
@@ -91,7 +160,10 @@ fn ui_create(activity: whole) {
   ui_set(115, raw_four(activity + 48))
 
   // Files the program saves go in the app's own folder.
-  raw_syscall(sys_chdir(), raw_load(activity + 32), 0, 0, 0, 0, 0)
+  if not ui_home(raw_load(activity + 32)) {
+    ndk_ANativeActivity_finish(activity)
+    return
+  }
 
   settings = ndk_AConfiguration_new()
   ndk_AConfiguration_fromAssetManager(settings, raw_load(activity + 64))

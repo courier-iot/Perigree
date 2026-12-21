@@ -288,6 +288,19 @@ fn ph_paste() -> whole {
 
 // The text in a file from the folder given to --with.
 fn fl_packed(name: whole) -> whole {
+  if raw_load(raw_fence() + 8) > 0 {
+    inside = wn_packed(name)
+    if inside == 0 {
+      rt_say(raw_addr("that file wasn't packed in"))
+      return 0
+    }
+    words = raw_packed() + raw_load(inside + 16)
+    if not rt_is_text(words, words + raw_load(inside + 24)) {
+      rt_say(raw_addr("that file isn't text"))
+      return 0
+    }
+    return rt_text(words, raw_load(inside + 24))
+  }
   mark = raw_load(raw_global(3))
   rt_put(raw_addr("files/"))
   rt_put(name)
@@ -426,5 +439,34 @@ fn in_told(news: whole) {
     in_said(1, rt_text(0, 0))
   } else if status > 0 {
     in_said(0, why)
+  }
+}
+
+// ---- previews ----
+
+// Show an app that was built with --preview, on top of this one. It gets a
+// process of its own, where ui_look in android.peri loads it.
+fn ph_preview(path: whole) {
+  room = os_map(8192)
+  os_join_text(room, path)
+  // Android doesn't like to run what can still be changed.
+  raw_syscall(sys_fchmodat(), -100, room, 256, 0, 0, 0)
+  os_unmap(room, 8192)
+  bg_ready()
+  jv_begin()
+  wish = bg_wish(raw_addr("app.perigree.Look"))
+  name = jv_text(raw_addr("look"))
+  value = jv_text(path)
+  jv_put(0, name)
+  jv_put(1, value)
+  jv_call(36, wish, raw_addr("putExtra"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"))
+  jv_put(0, wish)
+  jv_put(1, 23)
+  method = jv_find(ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
+  jv_do(63, ui_get(84), method, ui_get(85), 0)
+  well = jv_well()
+  jv_end()
+  if not well {
+    cv_emit23(0, ui_get(223))
   }
 }

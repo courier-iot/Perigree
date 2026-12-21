@@ -1159,6 +1159,19 @@ impl Asm {
         }
     }
 
+    /// Go to an address in another program, with a stack of its own, and never
+    /// come back. The stack is in VALUE and the address in SECOND.
+    pub fn jump_away(&mut self) {
+        if self.x64() {
+            // mov rsp, rax; xor edx, edx; jmp rcx
+            self.put(&[0x48, 0x89, 0xC4, 0x31, 0xD2, 0xFF, 0xE1]);
+        } else {
+            self.a64(0x9100001F); // mov sp, x0
+            self.a64(0xD2800000); // mov x0, 0
+            self.a64(0xD61F0020); // br x1
+        }
+    }
+
     /// Call a Windows function with values that are on the stack, by its rules:
     /// four values in registers, the others on the stack above 32 spare bytes,
     /// and the stack lined up to 16.

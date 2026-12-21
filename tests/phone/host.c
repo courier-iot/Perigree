@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 struct cb{int fd;int(*f)(int,int,void*);void*d;}; extern struct cb cbs[]; extern int ncb,qn,W,H,STRIDE,DENS,painted;
-typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); void*java_env(); void java_types(int,const char*); void java_news(int); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
+typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); void*java_env(); void java_types(int,const char*); void java_news(int); void java_looked(int); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
 typedef struct{void*cb[16];}calls;
 typedef struct{calls*c;void*vm,*env,*clazz;const char*in,*ex;int32_t sdk;void*inst,*assets;const char*obb;}act;
 static calls c; static act a; static int32_t rect[4];
@@ -20,12 +20,12 @@ static void touch(int act_,float x,float y){q[qn++]=(ev){act_,x,y,0};CHECKED(qf(
 static void space(int l,int t,int r,int b){rect[0]=l;rect[1]=t;rect[2]=r;rect[3]=b;CHECKED(((void(*)(act*,int32_t*))c.cb[13])(&a,rect));}
 static void life(int k){CHECKED(((void(*)(act*))c.cb[k])(&a));}
 int main(int n,char**v){
- setvbuf(stdout,0,_IONBF,0); char dir[]="/tmp/appXXXXXX";mkdtemp(dir);
+ setvbuf(stdout,0,_IONBF,0); char dir[300]="/tmp/appXXXXXX";if(getenv("APPDIR"))strcpy(dir,getenv("APPDIR"));else mkdtemp(dir);
  void*h=dlopen(v[1],RTLD_NOW);if(!h){puts(dlerror());return 1;}
  void(*create)(act*,void*,size_t)=dlsym(h,"ANativeActivity_onCreate");
  for(int i=3;i<n;i++)if(sscanf(v[i],"android=%d",&sdk)==1||sscanf(v[i],"answer=%d",&answer)==1);else if(!strncmp(v[i],"size=",5)){sscanf(v[i],"size=%d,%d,%d",&W,&H,&DENS);STRIDE=W+8;}
  a.c=&c;a.in=dir;a.vm=the_vm;a.clazz=the_window;a.sdk=sdk;a.env=java_env();strcpy(apk_files,v[2]);a.assets=(void*)0x1234;
- CHECKED(create(&a,0,0));life(0);life(1);run(100);
+ CHECKED(create(&a,0,0));if(!c.cb[11]){puts("nothing to show");((void(*)(act*))c.cb[5])(&a);return 9;}life(0);life(1);run(100);
  int top=H/27,bottom=H-H/50;
  CHECKED(((void(*)(act*,void*))c.cb[11])(&a,(void*)0x9999));
  CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));space(0,top,W,bottom);run(300);
@@ -41,6 +41,7 @@ int main(int n,char**v){
   if(!strncmp(s,"key=",4)){CHECKED(java_types(14,s+4));run(60);continue;}
   if(!strncmp(s,"plug=",5)){int k=atoi(s+5);q[qn++]=(ev){0,0,0,k};CHECKED(qf(0,1,0));q[qn++]=(ev){1,0,0,k};CHECKED(qf(0,1,0));run(60);continue;}
   if(!strncmp(s,"news=",5)){CHECKED(java_news(atoi(s+5)));run(100);continue;}
+  if(!strncmp(s,"looked=",7)){CHECKED(java_looked(atoi(s+7)));run(100);continue;}
   if(!strncmp(s,"room=",5)){space(0,H/27,W,atoi(s+5));run(100);continue;}
   if(!strncmp(s,"picked=",7)){int w;char p[500]="";sscanf(s,"picked=%d,%499s",&w,p);CHECKED(java_picked(w,*p?p:0));run(150);continue;}
   if(!strcmp(s,"away")){life(3);CHECKED(((void(*)(act*,void*))c.cb[10])(&a,(void*)0x7777));life(4);run(100);continue;}
@@ -58,5 +59,5 @@ int main(int n,char**v){
    for(char*p=s+5;*p;p++){char ch=*p=='|'?'\n':*p;for(int r=0;r<5;r++){const char*f=strchr(rows[r],ch);if(!f||(ch==' '&&r!=4))continue;int k=f-rows[r];double hx=r<2?k*2+1:r==2?k*2+2:r==3?(k==8?18.5:k*2+2):(double[]){1.5,4,9,15,18}[k];float X=rect[0]+hx*u,Y=kt+kh*(r+.5);touch(0,X,Y);touch(1,X,Y);run(15);break;}}}
   else printf("? %s\n",s);}
  printf("painted %d times\n",painted);java_report();
- char ls[99];sprintf(ls,"ls -la %s | tail -n +4",dir);fflush(stdout);system(ls);
+ char ls[400];sprintf(ls,"ls -la %s | tail -n +4",dir);fflush(stdout);system(ls);
  fflush(stdout);((void(*)(act*))c.cb[5])(&a);puts("should have ended");return 9;}

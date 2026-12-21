@@ -152,6 +152,10 @@ fn pn_order(i: whole) -> whole {
 
 fn pn_unpack(z: whole) {
   pn_bits(z, 16)
+  pn_blocks(z)
+}
+
+fn pn_blocks(z: whole) {
   last = 0
   while last == 0 and raw_load(z + 56) == 0 {
     set last = pn_bits(z, 1)

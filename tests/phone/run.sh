@@ -13,6 +13,9 @@
 # The phone's own keyboard: keys=<text>, word=<text> for one that isn't finished,
 # worddone, erase=<count> and key=<Android's number>; room=<y> is where it begins.
 # plug=<number> is a key on a real keyboard, and news=<status> is about installing.
+# looked=77 says that a preview couldn't be shown, and looked=0 that it was.
+# With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
+# this is the app's other process, which shows previews.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -34,5 +37,6 @@ for tool in "$work"/x/lib/arm64-v8a/lib*.so; do
 done
 mkdir "$work/c"
 $cc -shared -o "$work/c/libc.so" -x c /dev/null -Wl,-soname,libc.so -Wl,--no-as-needed -lc
-"$qemu" -L /usr/aarch64-linux-gnu -E "LD_LIBRARY_PATH=$work:$work/c" \
+$cc -shared -o "$work/c/libdl.so" -x c /dev/null -Wl,-soname,libdl.so -Wl,--no-as-needed -lc
+"$qemu" -L /usr/aarch64-linux-gnu ${LOOK:+-0 com.example.app:look} -E "LD_LIBRARY_PATH=$work:$work/c" \
   "$work/host" "$work/x/lib/arm64-v8a/libmain.so" "$work/x/assets" "$@"

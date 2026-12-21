@@ -183,7 +183,7 @@ impl Ex {
             Ex::Member(x, _) => x.can_fail(),
             Ex::Builtin(b, ..) => matches!(b, Builtin::TextToWhole | Builtin::TextToReal),
             Ex::Dock(d, ..) => match d {
-                Dock::Phone(name, file) => *file || ["wb_read", "fl_packed", "fl_base64"].contains(name),
+                Dock::Phone(name, file) => *file || crate::check::GIVES_REASON.contains(name),
                 Dock::ScreenShow | Dock::ScreenWrite | Dock::ClockNow | Dock::ClockLocal | Dock::FilesExists | Dock::DiceRoll => false,
                 _ => true,
             },

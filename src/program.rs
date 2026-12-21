@@ -204,7 +204,9 @@ impl Asm {
             names.push(0);
             at
         };
-        let libraries = [name("libandroid.so"), name("libc.so")];
+        // Only apps that show previews need the last one.
+        let more = self.imports.iter().any(|i| i.starts_with("dl"));
+        let libraries = [name("libandroid.so"), name("libc.so"), if more { name("libdl.so") } else { 0 }];
         let own_name = name("libmain.so");
         let imports: Vec<u32> = self.imports.iter().map(|i| name(i)).collect();
         let export = name("ANativeActivity_onCreate");
@@ -223,7 +225,7 @@ impl Asm {
         // The part that changes: what the loader reads, addresses, data, globals.
         let loader_file = code_end.next_multiple_of(16);
         let loader_at = loader_file + STEP;
-        let loader_size = 13 * 16;
+        let loader_size = (13 + more as usize) * 16;
         let addresses_at = loader_at + loader_size;
         let data_at = (addresses_at + count * 8).next_multiple_of(16);
         if !self.connect(code_at, data_at, addresses_at) {
@@ -289,7 +291,8 @@ impl Asm {
         f.extend(&self.code);
         f.resize(loader_file, 0);
         let mut notes = 0;
-        for (what, n) in [
+        let last = more.then_some((1, libraries[2] as usize));
+        for (what, n) in last.into_iter().chain([
             (1, libraries[0] as usize),
             (1, libraries[1] as usize),
             (14, own_name as usize),
@@ -303,7 +306,7 @@ impl Asm {
             (9, 24),
             (24, 0), // fill everything in at the start
             (0, 0),
-        ] {
+        ]) {
             eight(&mut f, what);
             eight(&mut f, n);
             notes += 16;
