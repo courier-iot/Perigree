@@ -12,14 +12,17 @@ use crate::lexer::{lex, Part, Tok, Token, SYMS, WORDS};
 use crate::parser::parse_tokens;
 use std::collections::HashMap;
 
-const OPEN: &[u8; 8] = b"PERIGEEo";
-const SEALED: &[u8; 8] = b"PERIGEEs";
+const OPEN: &[u8; 8] = b"PERIGREo";
+const SEALED: &[u8; 8] = b"PERIGREs";
+/// The same from before v0.13.0, when the name was spelled with one r less.
+const OLD_OPEN: &[u8; 8] = b"PERIGEEo";
+const OLD_SEALED: &[u8; 8] = b"PERIGEEs";
 const START: Pos = Pos { line: 1, col: 1, file: 0 };
 
 pub enum Found {
     Source(String),
     Sealed,
-    /// A Perigee program whose packed source can't be trusted.
+    /// A Perigree program whose packed source can't be trusted.
     Damaged,
     Nothing,
 }
@@ -39,10 +42,10 @@ pub fn finish(program: &mut Vec<u8>, open_source: Option<&str>) {
 }
 
 pub fn find(program: &[u8]) -> Found {
-    if program.ends_with(SEALED) {
+    if program.ends_with(SEALED) || program.ends_with(OLD_SEALED) {
         return Found::Sealed;
     }
-    if !program.ends_with(OPEN) {
+    if !program.ends_with(OPEN) && !program.ends_with(OLD_OPEN) {
         return Found::Nothing;
     }
     source_of(program).map_or(Found::Damaged, Found::Source)

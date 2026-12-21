@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 struct cb{int fd;int(*f)(int,int,void*);void*d;}; extern struct cb cbs[]; extern int ncb,qn,W,H,STRIDE,DENS,painted;
-typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
+typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
 typedef struct{void*cb[16];}calls;
 typedef struct{calls*c;void*vm,*env,*clazz;const char*in,*ex;int32_t sdk;void*inst,*assets;const char*obb;}act;
 static calls c; static act a; static int32_t rect[4];
@@ -33,6 +33,8 @@ int main(int n,char**v){
   if(!strncmp(s,"size=",5)||!strncmp(s,"android=",8)||!strncmp(s,"answer=",7))continue;
   if(!strcmp(s,"back")){q[qn++]=(ev){0,0,0,4};CHECKED(qf(0,1,0));q[qn++]=(ev){1,0,0,4};CHECKED(qf(0,1,0));printf("back %s\n",handled?"handled":"closes the app");run(60);continue;}
   if(!strcmp(s,"question")){life(3);run(50);life(1);run(60);continue;}
+  if(!strncmp(s,"button=",7)){long w,x=0;sscanf(s,"button=%ld,%ld",&w,&x);CHECKED(java_tell(w,x,0));run(100);continue;}
+  if(!strncmp(s,"picked=",7)){int w;char p[500]="";sscanf(s,"picked=%d,%499s",&w,p);CHECKED(java_picked(w,*p?p:0));run(150);continue;}
   if(!strcmp(s,"away")){life(3);CHECKED(((void(*)(act*,void*))c.cb[10])(&a,(void*)0x7777));life(4);run(100);continue;}
   if(!strcmp(s,"return")){life(0);life(1);CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));run(100);continue;}
   if(!strncmp(s,"shot=",5))shot(s+5);

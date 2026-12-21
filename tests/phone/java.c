@@ -1,8 +1,9 @@
-// A pretend Java with the few Android services Perigee uses. It stops the test
+// A pretend Java with the few Android services Perigree uses. It stops the test
 // at anything a real phone could crash on: a call while a problem is waiting,
 // a dead or missing thing, or a method that doesn't exist. With JAVA_LOG set to
 // a file, it writes down each method used, to compare with the real Android.
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -18,7 +19,7 @@ typedef struct{char cls[80],name[64],sig[200];int stat;}mid;
 #define SMASH() __asm__ volatile("mov x1,#-1\nmov x2,#-1\nmov x3,#-1\nmov x4,#-1\nmov x5,#-1\nmov x6,#-1\nmov x7,#-1\nmov x8,#-1\nmov x9,#-1\nmov x10,#-1\nmov x11,#-1\nmov x12,#-1\nmov x13,#-1\nmov x14,#-1\nmov x15,#-1\nmov x16,#-1\nmov x17,#-1\n":::"x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17")
 #define DIE(...) {printf("JAVA: " __VA_ARGS__);puts("");fflush(stdout);abort();}
 #define HI(v) (0xdead00000000L|(uint32_t)(v))
-char apk_files[500]; int sdk=34,answer=1; static int granted; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
+extern void*the_window; char apk_files[500]; int sdk=34,answer=1; static int granted,may_notify; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
 static __thread obj*locals[5000]; static __thread int nl,frames[100],nf; static int most,asked,threads; static int tones,effects,buzzes,songs,focus;
 static double now(){struct timespec t;clock_gettime(1,&t);return t.tv_sec+t.tv_nsec/1e9;}
 static void on(){if(!attached)DIE("wrong thread");}
@@ -59,6 +60,13 @@ static J SetField(void*e,obj*o,mid*m,int v){calm("field");*field(o,m)=v;SMASH();
 static float F(J v){float f;memcpy(&f,&v,4);return f;}
 static double at(obj*p){double v=p->pos+(p->a==4?now()-p->t0:0);double len=p->n/1000.0;if(p->c&&len>0)v=fmod(v,len);return v>len?len:v;}
 static const char*TITLES[]={"Blue Orbit","Café at Midnight","Dust & Starlight","東京 Drift 🚀","Echoes of a Very Long Song Title That Keeps Going","Falling Up","Gravity Well","Halo"};
+static J tellfn; static obj main_class={LIVE,"java/lang/Class",2,"app/perigree/Main"}; static int ready,notes,serves,awake,has_classes=-1; static obj*session,*pending_note;
+static const char*ours[]={"app.perigree.Main","app.perigree.Keeper","app.perigree.Buttons","app.perigree.Bell"};
+// Any thing that is put together step by step keeps what it was told, as text.
+static void note_down(obj*o,const char*n,const char*sig,J*v){char*t=o->data?o->data:calloc(1,20000);o->data=t;if(strlen(t)>15000)return;t+=strlen(t);t+=sprintf(t,"%s(",n);
+ for(const char*p=sig+1;*p!=')';p++,v++){if(*p=='L'||*p=='['){obj*x=(obj*)*v;while(*p=='[')p++;if(*p=='L')while(*p!=';')p++;if(!x)t+=sprintf(t,"null");else{ok(x,n);if(!strcmp(x->cls,"java/lang/String"))t+=sprintf(t,"%.300s",(char*)x->data);else if(!strcmp(x->cls,"android/app/PendingIntent")||!strcmp(x->cls,"android/app/Notification$Action"))t+=sprintf(t,"<%.600s>",(char*)x->data);else t+=sprintf(t,"%s",strrchr(x->cls,'/')?strrchr(x->cls,'/')+1:x->cls);}}
+  else if(*p=='J')t+=sprintf(t,"%ld",*v);else if(*p=='F')t+=sprintf(t,"%g",F(*v));else t+=sprintf(t,"%d",(int)*v);if(p[1]!=')')t+=sprintf(t,",");}sprintf(t,") ");}
+static int is_in(const char*c,const char**list){for(;*list;list++)if(!strcmp(c,*list))return 1;return 0;}
 // ---- the web ----
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -77,15 +85,16 @@ static J call(void*e,obj*o,mid*m,J*v){
  if(e!=&mine)DIE("another thread's way into Java");
  calm(m->name);ok(o,m->name);J r=0;const char*n=m->name,*c=m->stat==1?m->cls:o->cls;
  if(m->stat==0&&strcmp(o->cls,m->cls))DIE("%s of another class",n);
+ static const char*makers[]={"android/app/Notification$Builder","android/media/session/PlaybackState$Builder","android/media/MediaMetadata$Builder","android/app/Notification$MediaStyle","android/app/Notification$Action$Builder","android/content/Intent",0};
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
  #define ACT "android/app/NativeActivity"
- if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":"?");}
+ if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":"?");}
  else if(IS(ACT,"getAssets"))r=(J)make("android/content/res/AssetManager");
  else if(IS(ACT,"getContentResolver"))r=(J)make("android/content/ContentResolver");
- else if(IS(ACT,"checkSelfPermission")){const char*w=ok((obj*)v[0],n)->data;if(strcmp(w,sdk>=33?"android.permission.READ_MEDIA_AUDIO":"android.permission.READ_EXTERNAL_STORAGE"))DIE("asks for %s",w);r=HI(granted?0:-1);}
- else if(IS(ACT,"requestPermissions")){ok(((obj**)ok((obj*)v[0],n)->data)[0],n);puts("asked about music");granted=answer;}
+ else if(IS(ACT,"checkSelfPermission")){const char*w=ok((obj*)v[0],n)->data;if(!strcmp(w,"android.permission.POST_NOTIFICATIONS")){r=HI(may_notify?0:-1);SMASH();return r;}if(strcmp(w,sdk>=33?"android.permission.READ_MEDIA_AUDIO":"android.permission.READ_EXTERNAL_STORAGE"))DIE("asks for %s",w);r=HI(granted?0:-1);}
+ else if(IS(ACT,"requestPermissions")){obj*w=ok(((obj**)ok((obj*)v[0],n)->data)[0],n);if(strstr(w->data,"NOTIFICATIONS")){puts("asked about notifications");may_notify=answer;}else{puts("asked about music");granted=answer;}}
  else if(IS("android/os/Vibrator","vibrate")){buzzes++;}
- else if(IS("android/media/AudioManager","requestAudioFocus")){if((int)v[1]!=3||(int)v[2]!=1||v[0])DIE("focus");focus++;r=HI(1);}
+ else if(IS("android/media/AudioManager","requestAudioFocus")){if((int)v[1]!=3||(int)v[2]!=1||(v[0]&&strcmp(ok((obj*)v[0],n)->cls,"app/perigree/Buttons")))DIE("focus");focus++;r=HI(1);}
  else if(IS("android/content/res/AssetManager","openFd")){char p[800];sprintf(p,"%s/%s",apk_files,(char*)ok((obj*)v[0],n)->data);if(access(p,0))throw_("FileNotFound");else{obj*f=make("android/content/res/AssetFileDescriptor");f->data=strdup(p);r=(J)f;}}
  else if(IS("android/content/res/AssetFileDescriptor","getStartOffset"))r=1000;
  else if(IS("android/content/res/AssetFileDescriptor","getLength"))r=2500;
@@ -93,13 +102,14 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/content/res/AssetFileDescriptor","close"));
  else if(IS("android/net/Uri","parse")){obj*u=make("android/net/Uri");u->data=strdup(ok((obj*)v[0],n)->data);r=(J)u;}
  else if(IS("android/content/ContentResolver","query")){
-  if(!granted)throw_("Security");else{
+  if(!strcmp(m->cls,"android/content/ContentResolver")&&strncmp(ok((obj*)v[0],n)->data,"content:",8)){obj*k=make("android/database/Cursor");k->n=1;k->a=-1;k->data=strdup(strrchr(ok((obj*)v[0],n)->data,'/')+1);r=(J)k;}else if(!granted)throw_("Security");else{
   if(strcmp(ok((obj*)v[0],n)->data,"content://media/external/audio/media"))DIE("query %s",(char*)((obj*)v[0])->data);
   static const char*want[]={"_id","title","artist","album","duration"};for(int i=0;i<5;i++)if(strcmp(ok(((obj**)ok((obj*)v[1],n)->data)[i],n)->data,want[i]))DIE("columns");
   if(v[3])DIE("args");ok((obj*)v[2],n);ok((obj*)v[4],n);obj*k=make("android/database/Cursor");k->n=getenv("SONGS")?atoi(getenv("SONGS")):8;k->a=-1;r=(J)k;}}
  else if(IS("android/database/Cursor","getCount"))r=HI(o->n);
  else if(IS("android/database/Cursor","moveToNext"))r=0xab00|(++o->a<o->n);
  else if(IS("android/database/Cursor","getLong")){if((int)v[0]==0)r=5000000000+o->a;else if((int)v[0]==4)r=o->a==2?1200:180000+o->a*7000;else DIE("column");}
+ else if(IS("android/database/Cursor","getString")&&o->data)r=text(o->data);
  else if(IS("android/database/Cursor","getString")){char s[200];int k=v[0];if(k==1){if(o->a<8)strcpy(s,TITLES[o->a]);else sprintf(s,"Song %ld",(long)o->a);}else if(k==2)strcpy(s,o->a==5?"<unknown>":"The Nebulas");else if(k==3){if(o->a==6)goto null;strcpy(s,"First Light");}else DIE("column");r=text(s);null:;}
  else if(IS("android/database/Cursor","close"));
  else if(!strcmp(c,"android/media/MediaPlayer")){ // a: 0 idle, 2 has a source, 3 prepared, 4 started, 5 paused, 6 completed
@@ -133,6 +143,36 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/graphics/Bitmap","getWidth"))r=HI(o->a); else if(IS("android/graphics/Bitmap","getHeight"))r=HI(o->b);
  else if(IS("android/graphics/Bitmap","getPixels")){obj*t=ok((obj*)v[0],n);if(t->n<o->a*o->b||(int)v[2]!=o->a||(int)v[5]!=o->a||(int)v[6]!=o->b)DIE("getPixels");memcpy(t->data,o->data,4L*o->a*o->b);}
  else if(IS("android/graphics/Bitmap","recycle"))free(o->data);
+ else if(!strcmp(c,"android/content/Intent")&&!strcmp(n,"getData")){obj*u=make("android/net/Uri");u->data=strdup(o->data);r=(J)u;}
+ else if(is_in(c,makers)&&strcmp(n,"build")){if(!strcmp(n,"putBitmap"))ok((obj*)v[1],n);note_down(o,n,strchr(m->sig,'('),v);r=(J)make(c);((obj*)r)->n=99;}
+ else if(is_in(c,makers)){char k[80];strcpy(k,c);*strrchr(k,'$')=0;obj*b=make(k);b->data=strdup(o->data);r=(J)b;}
+ else if(IS(ACT,"getClassLoader"))r=(J)make("dalvik/system/PathClassLoader");
+ else if(IS("dalvik/system/PathClassLoader","loadClass")){const char*w=ok((obj*)v[0],n)->data;if(has_classes<0){char p[800];sprintf(p,"%s/../classes.dex",apk_files);has_classes=!access(p,0);}int i=0;for(;i<4&&strcmp(w,ours[i]);i++);if(i==4||!has_classes)throw_("ClassNotFound");else{obj*k=make("java/lang/Class");char*q=k->data=strdup(w);for(;*q;q++)if(*q=='.')*q='/';r=(J)k;}}
+ else if(IS(ACT,"getPackageManager"))r=(J)make("android/content/pm/PackageManager");
+ else if(IS(ACT,"getPackageName"))r=text("com.example.app");
+ else if(IS("android/content/pm/PackageManager","getLaunchIntentForPackage")){obj*k=make("android/content/Intent");k->data=calloc(1,20000);strcpy(k->data,"open the app ");r=(J)k;}
+ else if(!strcmp(c,"android/app/PendingIntent")){if(v[0]!=(J)the_window||(int)v[3]!=201326592)DIE("PendingIntent");obj*k=make("android/app/PendingIntent");char t[900];snprintf(t,900,"%s %d: %.700s",n+3,(int)v[1],(char*)ok((obj*)v[2],n)->data);k->data=strdup(t);r=(J)k;}
+ else if(IS("android/app/NotificationManager","createNotificationChannel")){if(sdk<26)DIE("channel");ok((obj*)v[0],n);}
+ else if(IS("android/app/NotificationManager","notify")){if(sdk>=33&&!may_notify&&(int)v[0]!=1)DIE("notifies without permission");printf("notifies %d: %s\n",(int)v[0],(char*)ok((obj*)v[1],n)->data);notes++;}
+ else if(IS("android/app/NotificationManager","cancel"))printf("takes back %d\n",(int)v[0]);
+ else if(IS("android/app/AlarmManager","setAndAllowWhileIdle")){if((int)v[0])DIE("alarm");printf("reminds at %ld: %s\n",(long)v[1],(char*)ok((obj*)v[2],n)->data);}
+ else if(IS("android/app/AlarmManager","cancel")){ok((obj*)v[0],n);puts("cancels a reminder");}
+ else if(IS("android/os/PowerManager","newWakeLock")){if((int)v[0]!=1)DIE("wake lock");ok((obj*)v[1],n);r=(J)make("android/os/PowerManager$WakeLock");}
+ else if(!strcmp(c,"android/os/PowerManager$WakeLock")){if(!strcmp(n,"acquire"))awake=1;else if(!strcmp(n,"release"))awake=0;else if(strcmp(n,"setReferenceCounted"))DIE("%s",n);}
+ else if(IS(ACT,"startForegroundService")||IS(ACT,"startService")){if((sdk>=26)!=(strlen(n)>12))DIE("wrong way to start for this version");const char*w=ok((obj*)v[0],n)->data;if(!strstr(w,"putExtra(n,Notification"))DIE("no notification: %s",w);printf("goes on: %.300s\n",w);serves=1;r=(J)make("android/content/ComponentName");}
+ else if(IS(ACT,"stopService")){puts("no longer goes on");serves=0;r=0x101;}
+ else if(IS(ACT,"moveTaskToBack")){puts("hides");r=0x101;}
+ else if(IS(ACT,"registerReceiver")){if(strcmp(ok((obj*)v[0],n)->cls,"app/perigree/Bell"))DIE("receiver");ok((obj*)v[1],n);r=0;}
+ else if(IS(ACT,"startActivityForResult")){printf("asks %d: %s\n",(int)v[1],(char*)ok((obj*)v[0],n)->data);}
+ else if(IS("android/os/Looper","getMainLooper"))r=(J)make("android/os/Looper");
+ else if(!strcmp(c,"android/media/session/MediaSession")){if(!strcmp(n,"setCallback")){if(strcmp(ok((obj*)v[0],n)->cls,"app/perigree/Buttons")||ok((obj*)v[0],n)->local!=2)DIE("callback");ok((obj*)v[1],n);}
+  else if(!strcmp(n,"setPlaybackState")||!strcmp(n,"setMetadata"))printf("others see %s\n",(char*)ok((obj*)v[0],n)->data);
+  else if(!strcmp(n,"getSessionToken"))r=(J)make("android/media/session/MediaSession$Token");
+  else if(strcmp(n,"setFlags")&&strcmp(n,"setActive")&&strcmp(n,"release"))DIE("session %s",n);}
+ else if(IS("android/graphics/Bitmap","createBitmap")){if(ok((obj*)v[0],n)->n!=v[1]*v[2]||!v[3])DIE("createBitmap");obj*i=make("android/graphics/Bitmap");i->a=(int)v[1];i->b=(int)v[2];i->data=malloc(4*i->a*i->b);memcpy(i->data,((obj*)v[0])->data,4*i->a*i->b);FILE*f=fopen("/tmp/small.pgm","wb");fprintf(f,"P5 %ld %ld 255\n",i->a,i->b);for(int k=0;k<i->a*i->b;k++)fputc(((uint32_t*)i->data)[k]>>24,f);fclose(f);r=(J)i;}
+ else if(IS("android/graphics/drawable/Icon","createWithBitmap")){ok((obj*)v[0],n);r=(J)make("android/graphics/drawable/Icon");}
+ else if(IS("android/content/ContentResolver","openFileDescriptor")){const char*u=ok((obj*)v[0],n)->data,*how=ok((obj*)v[1],n)->data;int f=!strcmp(how,"r")?open(u,0):open(u,O_WRONLY|O_CREAT|O_TRUNC,0644);if(f<0)throw_("FileNotFound");else{obj*k=make("android/os/ParcelFileDescriptor");k->n=f;r=(J)k;}}
+ else if(IS("android/os/ParcelFileDescriptor","detachFd"))r=HI(o->n);
  else if(IS("java/lang/Throwable","getMessage"))r=text(o->data);
  else if(IS("java/net/URL","openConnection")){obj*k=make("java/net/HttpURLConnection");net*w=k->data=calloc(1,sizeof*w);strcpy(w->url,o->data);strcpy(w->method,"GET");w->out=malloc(1);r=(J)k;asked++;}
  else if(!strcmp(c,"java/net/HttpURLConnection")){net*w=o->data;
@@ -157,15 +197,27 @@ static J call(void*e,obj*o,mid*m,J*v){
 static J NewObject(void*e,obj*c,mid*m,J*v){calm("new");if(strcmp(ok(c,"new")->data,m->cls)||strcmp(m->name,"<init>"))DIE("new");obj*o=make(m->cls);
  if(!strcmp(m->cls,"android/media/AudioTrack")){if((int)v[0]!=3||(int)v[1]!=44100||(int)v[2]!=4||(int)v[3]!=2||(int)v[5])DIE("AudioTrack");o->n=(int)v[4];}
  if(!strcmp(m->cls,"java/net/URL")){char*u=ok((obj*)v[0],"URL")->data;if(strncmp(u,"http",4)){throw_("no protocol");return 0;}o->data=strdup(u);}
+ if(!strcmp(m->cls,"android/content/Intent")&&!strstr(m->sig,"Uri")){o->data=calloc(1,20000);if(strstr(m->sig,"Context")){if(v[0]!=(J)the_window||!strstr(ok((obj*)v[1],"Intent")->data,"app/perigree/"))DIE("Intent");sprintf(o->data,"%s ",strrchr(((obj*)v[1])->data,'/')+1);}else sprintf(o->data,"%s ",(char*)ok((obj*)v[0],"Intent")->data);SMASH();return(J)o;}
+ if(!strcmp(m->cls,"android/app/Notification$Action$Builder"))note_down(o,"action",m->sig,v);
+ if(!strcmp(m->cls,"android/app/Notification$Builder")){if((sdk>=26)!=!!strstr(m->sig,"String"))DIE("builder for another version");if(strstr(m->sig,"String"))ok((obj*)v[1],"Builder");}
+ if(!strcmp(m->cls,"android/media/session/MediaSession")){ok((obj*)v[1],"MediaSession");}
  if(!strcmp(m->cls,"android/content/Intent")){if(strcmp(ok((obj*)v[0],"Intent")->data,"android.intent.action.VIEW"))DIE("Intent");o->data=strdup(ok((obj*)v[1],"Intent")->data);}
  SMASH();return(J)o;}
+static J GetStaticObjectField(void*e,obj*c,mid*m){calm("static field");if(strcmp(m->name,"ARGB_8888"))DIE("static field");obj*o=make("android/graphics/Bitmap$Config");SMASH();return(J)o;}
+static J SetStaticBoolean(void*e,obj*c,mid*m,int v){calm("ready");if(strcmp(m->name,"ready")||strcmp(m->cls,"app/perigree/Main"))DIE("ready");ready=v&255;SMASH();return 0;}
+static J RegisterNatives(void*e,obj*c,void**t,int n){calm("natives");if(n!=1||strcmp(ok(c,"natives")->data,"app/perigree/Main")||strcmp(t[0],"tell")||strcmp(t[1],"(IJLjava/lang/Object;)V"))DIE("natives");tellfn=(J)t[2];SMASH();return HI(0);}
 static J none(){DIE("a Java function this test doesn't have");}
 static void*env[240]; static void*vm[8]; static void**vmp=vm; void*the_vm=&vmp; static obj win={LIVE,"android/app/NativeActivity",2}; void*the_window=&win;
+// What Android would do with one of the app's own classes; see dex.rs.
+void java_tell(int what,J value,void*thing){if(!ready){puts("(nobody listens)");return;}((J(*)(void*,void*,J,J,void*))tellfn)(&mine,&main_class,HI(what),value,thing);}
+
 static J Attach(void*v,void**e,void*x){if(v!=&vmp||attached)DIE("attach");attached=1;__sync_fetch_and_add(&threads,1);mine=env;*e=&mine;SMASH();return HI(0);}
 static J Detach(void*v){on();if(nf||pending)DIE("left something behind");attached=0;__sync_fetch_and_add(&threads,-1);SMASH();return 0;}
 __attribute__((constructor))static void fill(){for(int i=0;i<240;i++)env[i]=none;for(int i=0;i<8;i++)vm[i]=none;vm[4]=Attach;vm[5]=Detach;env[15]=ExceptionOccurred;
- env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=GetFieldID;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[171]=GetArrayLength;env[172]=NewObjectArray;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
-void java_report(){printf("songs %d, tones %d, effects %d, buzzes %d, most things %d, threads %d, web %d\n",songs,tones,effects,buzzes,most,threads,asked);}
+ env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=env[144]=GetFieldID;env[145]=GetStaticObjectField;env[155]=SetStaticBoolean;env[215]=RegisterNatives;env[211]=put;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[171]=GetArrayLength;env[172]=NewObjectArray;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
+void java_report(){printf("songs %d, tones %d, effects %d, buzzes %d, most things %d, threads %d, web %d, notes %d, awake %d, goes on %d\n",songs,tones,effects,buzzes,most,threads,asked,notes,awake,serves);}
+// Someone picked a file, or didn't.
+void java_picked(int what,const char*path){attached=1;mine=env;nf=1;obj*o=0;if(path){o=make("android/content/Intent");o->data=strdup(path);}java_tell(what,path?-1:0,o);if(o&&o->local==1)DIE("the picked file wasn't kept");}
 // ---- packed files, and the app's window, for native code ----
 typedef struct{char*d;long n;}file;
 J AAssetManager_open(void*m,const char*n,int how){if(m!=(void*)0x1234||how!=3)DIE("assets");char p[800];sprintf(p,"%s/%s",apk_files,n);FILE*f=fopen(p,"rb");if(!f){SMASH();return 0;}file*a=malloc(sizeof*a);fseek(f,0,2);a->n=ftell(f);rewind(f);a->d=malloc(a->n+1);fread(a->d,1,a->n,f);fclose(f);SMASH();return(J)a;}

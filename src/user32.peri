@@ -53,7 +53,7 @@ fn wn_sys_open(width: whole, height: whole) {
   raw_store(kind + 24, ours)
   raw_store(kind + 40, win_LoadCursorW(0, 32512))
   raw_store(kind + 48, win_GetStockObject(4))
-  raw_store(kind + 64, w_text(raw_addr("Perigee"), 1024))
+  raw_store(kind + 64, w_text(raw_addr("Perigree"), 1024))
   win_RegisterClassExW(kind)
   edge = room + 8192
   raw_set_four(edge + 8, wide)
@@ -358,4 +358,83 @@ fn ph_open(address: whole) {
     win_ShellExecuteW(0, room, room + 32, 0, 0, 1)
     os_unmap(room, size)
   }
+}
+
+// ---- notifications ----
+
+// Slot 189 says that our picture is next to the clock. Windows removes it when
+// the program ends or the pointer goes there.
+fn ph_notify(name: whole, title: whole, words: whole) {
+  about = os_map(8192)
+  raw_set_four(about, 976)
+  raw_store(about + 8, ui_get(150))
+  raw_set_four(about + 16, 1)
+  // It has a picture, and shows words.
+  raw_set_four(about + 20, 18)
+  raw_store(about + 32, win_LoadIconW(0, 32516))
+  w_cut(words, about + 304, 255)
+  w_cut(title, about + 820, 63)
+  raw_set_four(about + 948, 1)
+  if ui_get(189) == 0 {
+    win_Shell_NotifyIconW(0, about)
+    ui_set(189, 1)
+  } else {
+    win_Shell_NotifyIconW(1, about)
+  }
+  os_unmap(about, 8192)
+}
+
+// Put a text in Windows' own letters, but not more than fit.
+fn w_cut(t: whole, into: whole, most: whole) {
+  size = raw_load(t + 8) * 2 + 16
+  room = os_map(size)
+  count = min(most, os_widen(t + 16, t + 16 + raw_load(t + 8), room))
+  raw_copy(into, room, count * 2)
+  os_set_unit(into + count * 2, 0)
+  os_unmap(room, size)
+}
+
+// ---- choosing files ----
+//
+// Slot 190 has the answer. The window for it works by itself until it is closed.
+
+fn os_choose(saving: truth, name: whole) {
+  room = os_map(131072)
+  path = room + 1024
+  about = room
+  raw_set_four(about, 152)
+  raw_store(about + 8, ui_get(150))
+  raw_store(about + 48, path)
+  raw_set_four(about + 56, 32000)
+  // Stay in the program's folder, and only take what can be used.
+  made = 0
+  if saving {
+    w_cut(name, path, 1000)
+    raw_set_four(about + 96, 526346)
+    set made = os_low(win_GetSaveFileNameW(about))
+  } else {
+    raw_set_four(about + 96, 530444)
+    set made = os_low(win_GetOpenFileNameW(about))
+  }
+  if made == 0 {
+    os_set_unit(path, 0)
+  }
+  ui_set(190, os_narrow_text(path))
+  os_unmap(room, 131072)
+}
+
+// Our kind of text from Windows' own, up to a zero.
+fn os_narrow_text(p: whole) -> whole {
+  count = 0
+  while raw_byte(p + count * 2) != 0 or raw_byte(p + count * 2 + 1) != 0 {
+    set count = count + 1
+  }
+  room = os_map(count * 4 + 16)
+  t = rt_text(room, os_narrow(p, count, room))
+  os_unmap(room, count * 4 + 16)
+  return t
+}
+
+fn os_chosen() -> whole {
+  return ui_get(190)
 }

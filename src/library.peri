@@ -1,4 +1,4 @@
-// Functions that every program can use, written in Perigee itself. load.rs adds
+// Functions that every program can use, written in Perigree itself. load.rs adds
 // only those that a program mentions. A program may define its own with the same
 // name, so the ones in here only count on each other by names with 'lib_'.
 

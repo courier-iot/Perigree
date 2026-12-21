@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
-    ("clock", "now and local"),
+    ("clock", "now, local, ring and forget"),
     ("files", "exists, read, save, append, remove, list, make_folder and move"),
     ("dice", "roll"),
     (
@@ -19,9 +19,9 @@ const DOCKS: &[(&str, &str)] = &[
     ("sound", "play, tone, slide and noise"),
     (
         "music",
-        "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume and repeat",
+        "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume, repeat, background and label",
     ),
-    ("phone", "buzz, stay_awake, open and close"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide and close"),
     ("web", "get, ask, save and read"),
 ];
 
@@ -87,8 +87,20 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_playing", "music", "playing", &[], Truth),
         ("mu_volume", "music", "volume", &[Real], Nothing),
         ("mu_repeat", "music", "repeat", &[Truth], Nothing),
+        ("mu_background", "music", "background", &[Truth], Nothing),
+        ("mu_label", "music", "label", &[Text, Text], Nothing),
+        ("tm_ring", "clock", "ring", &[Text, Real], Nothing),
+        ("tm_stop", "clock", "forget", &[Text], Nothing),
+        ("ph_notify", "phone", "notify", &[Text, Text, Text], Nothing),
+        ("ph_remind", "phone", "remind", &[Text, Whole, Text, Text], Nothing),
+        ("ph_forget", "phone", "forget", &[Text], Nothing),
+        ("ph_work", "phone", "work", &[Text], Nothing),
+        ("ph_rest", "phone", "rest", &[], Nothing),
+        ("ph_pick", "phone", "pick", &[Text, Text], Nothing),
+        ("ph_export", "phone", "export", &[Text, Text], Nothing),
         ("ph_buzz", "phone", "buzz", &[Real], Nothing),
         ("ph_stay_awake", "phone", "stay_awake", &[Truth], Nothing),
+        ("ph_hide", "phone", "hide", &[], Nothing),
         ("ph_close", "phone", "close", &[], Nothing),
         ("ph_open", "phone", "open", &[Text], Nothing),
         ("wb_get", "web", "get", &[Text, Text], Nothing),
@@ -129,6 +141,11 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("canvas", "typed", &[Type::Text]),
     ("web", "answered", &[Type::Text, Type::Text]),
     ("web", "failed", &[Type::Text, Type::Text]),
+    ("music", "next", &[]),
+    ("music", "previous", &[]),
+    ("phone", "picked", &[Type::Text, Type::Text]),
+    ("phone", "exported", &[Type::Truth]),
+    ("clock", "rang", &[Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -199,6 +216,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("entry_ui_start", Type::Whole, 0, Type::Whole),
     ("entry_ui_stop", Type::Whole, 0, Type::Whole),
     ("entry_ui_pause", Type::Whole, 0, Type::Whole),
+    ("entry_ui_tell", Type::Whole, 0, Type::Whole),
     ("entry_wk_main", Type::Whole, 0, Type::Whole),
     ("entry_ui_resume", Type::Whole, 0, Type::Whole),
 ];
@@ -218,7 +236,7 @@ const SYSTEM: &[&str] = &[
     "ndk_ANativeWindow_lock", "ndk_ANativeWindow_setBuffersGeometry",
     "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create",
     "win_CreatePipe", "win_SetHandleInformation", "win_CreateProcessW", "win_PeekNamedPipe",
-    "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_TranslateMessage",
+    "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
     "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_ExitProcess", "win_FindClose",
     "win_FindFirstFileW", "win_FindNextFileW", "win_GetConsoleMode", "win_GetFileAttributesW",
@@ -227,7 +245,7 @@ const SYSTEM: &[&str] = &[
     "win_AdjustWindowRectEx", "win_CreateWindowExW", "win_DispatchMessageW",
     "win_GetClientRect", "win_GetDC", "win_GetDeviceCaps",
     "win_GetModuleHandleW", "win_GetProcAddress", "win_GetStockObject",
-    "win_IsIconic", "win_IsWindow", "win_LoadCursorW",
+    "win_IsIconic", "win_IsWindow", "win_LoadCursorW", "win_LoadIconW",
     "win_MsgWaitForMultipleObjects", "win_PeekMessageW", "win_QueryPerformanceCounter",
     "win_QueryPerformanceFrequency", "win_RegisterClassExW", "win_ReleaseCapture",
     "win_ReleaseDC", "win_SetCapture", "win_SetDIBitsToDevice",
@@ -310,6 +328,7 @@ struct Checker {
     raw: bool,
     /// Whether something needs the program to be compiled.
     native: Cell<bool>,
+    uses: RefCell<std::collections::BTreeSet<&'static str>>,
 }
 
 /// The closest known name, for "did you mean" hints.
@@ -695,8 +714,9 @@ impl Checker {
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
+        let uses = self.uses.into_inner();
         let native = self.native.get() || !phone.is_empty();
-        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, native })
+        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, uses, native })
     }
 
     fn routine(
@@ -1090,7 +1110,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if dock != "web" && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -1579,6 +1599,8 @@ impl Checker {
                     *t = Type::Table(Box::new(Type::Text), Box::new(Type::Text));
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
+                self.native.set(true);
+                self.uses.borrow_mut().insert(*function);
                 Ok((Ex::Dock(Dock::Phone(function, NEEDS_FILE.contains(function)), args, pos), phone_result(function)))
             }
             ("files", _) if FILES.iter().any(|f| f.0 == name) => {

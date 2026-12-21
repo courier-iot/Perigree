@@ -1,10 +1,11 @@
-//! The perigee command.
+//! The perigree command.
 
 mod apk;
 mod asm;
 mod ast;
 mod check;
 mod core;
+mod dex;
 mod error;
 mod format;
 mod inline;
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-Usage: perigee <command> <file.peri>
+Usage: perigree <command> <file.peri>
 
   run <file>              run a program
   build <file>            make a program that runs by itself on this kind of computer
@@ -95,7 +96,7 @@ fn command(args: &[String]) -> ExitCode {
         }
     }
     for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with"].into_iter().enumerate() {
-        // 'perigee --version' alone still shows Perigee's own version.
+        // 'perigree --version' alone still shows Perigree's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         // The name and packed files also mean something for a window.
         let anywhere = ["--name", "--with"].contains(&flag);
@@ -113,7 +114,7 @@ fn command(args: &[String]) -> ExitCode {
     }
     match args[..] {
         ["version" | "--version"] => {
-            println!("perigee v{}", env!("CARGO_PKG_VERSION"));
+            println!("perigree v{}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         ["spec"] => {
@@ -121,7 +122,7 @@ fn command(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         [] | ["help" | "--help" | "-h"] => {
-            println!("Perigee v{}\n\n{HELP}", env!("CARGO_PKG_VERSION"));
+            println!("Perigree v{}\n\n{HELP}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         ["build", file, "-o", out] | ["build", "-o", out, file] => {
@@ -180,7 +181,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         if tidy == source {
             println!("{file} is tidy");
         } else if cmd == "format-check" {
-            println!("{file} is not tidy; run: perigee format {file}");
+            println!("{file} is not tidy; run: perigree format {file}");
             return Ok(ExitCode::FAILURE);
         } else if let Err(e) = std::fs::write(file, tidy) {
             eprintln!("Problem: I can't write {file}: {e}");
@@ -206,7 +207,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     let app = how.system == System::Android;
     if (cmd == "run" || cmd == "build" && !app) && program.phone.contains(&"music") {
         eprintln!("Problem: {file} uses the music dock, which only works in Android apps for now");
-        eprintln!("\nTry: perigee build --for android {file}");
+        eprintln!("\nTry: perigree build --for android {file}");
         return Ok(ExitCode::from(2));
     }
     match cmd {
@@ -285,7 +286,7 @@ fn run_built(program: &core::Program, file: &str, source: &str, how: &How) -> Ex
     let done = extras(file, how).and_then(|extras| {
         let bytes = native::build(program, System::here(), Some((file, source)), &extras);
         let ending = if cfg!(windows) { ".exe" } else { "" };
-        let out = std::env::temp_dir().join(format!("perigee-{}{ending}", std::process::id()));
+        let out = std::env::temp_dir().join(format!("perigree-{}{ending}", std::process::id()));
         let done = save_program(&out, &bytes).and_then(|_| std::process::Command::new(&out).status());
         let _ = std::fs::remove_file(&out);
         done.map_err(|e| format!("I can't run it: {e}"))
@@ -344,12 +345,31 @@ fn make_app(
     if program.phone.contains(&"web") {
         needs.push(apk::Need::Web);
     }
+    let uses = |names: &[&str]| names.iter().any(|n| program.uses.contains(n));
+    for (names, need) in [
+        (&["mu_background"][..], apk::Need::MusicGoesOn),
+        (&["ph_work"], apk::Need::WorkGoesOn),
+        (&["ph_notify", "ph_remind"], apk::Need::Notify),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export"], apk::Need::Classes),
+    ] {
+        if uses(names) {
+            needs.push(need);
+        }
+    }
     let key_path = match key {
         Some(k) => PathBuf::from(k),
         None => {
             let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .ok_or("I don't know where your home folder is; choose a key file with --key")?;
-            Path::new(&home).join(".perigee").join("android.key")
+            // Keys made before v0.13.0 are in a folder with the old spelling. Apps
+            // signed with one of those can only be updated with the same key.
+            let old = Path::new(&home).join(".perigee").join("android.key");
+            let now = Path::new(&home).join(".perigree").join("android.key");
+            if old.exists() && !now.exists() {
+                old
+            } else {
+                now
+            }
         }
     };
     let key = apk::Key::at(&key_path)?;
@@ -390,7 +410,7 @@ fn gather(folder: &Path, inside: &str, files: &mut Vec<(String, Vec<u8>)>) -> Re
 fn default_id(stem: &str) -> String {
     let plain: String =
         stem.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    format!("app.perigee.p_{plain}")
+    format!("app.perigree.p_{plain}")
 }
 
 fn save_program(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -416,7 +436,7 @@ fn decompile(program: &str, out: Option<&str>) -> ExitCode {
         pack::Found::Source(source) => return save_source(&source, program, out),
         pack::Found::Sealed => "is a sealed build, so its source isn't inside",
         pack::Found::Damaged => "has source inside, but it is damaged or was changed",
-        pack::Found::Nothing => "isn't a program built by Perigee v0.4.0 or later",
+        pack::Found::Nothing => "isn't a program built by Perigree v0.4.0 or later",
     };
     eprintln!("Problem: {program} {why}");
     ExitCode::FAILURE

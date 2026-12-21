@@ -155,10 +155,10 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
-        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri")],
+        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri")]);
     }
     if rich && system != System::Android {
         os.extend([include_str!("window.peri"), include_str!("png.peri"), include_str!("curl.peri")]);
@@ -238,7 +238,7 @@ struct Gen<'p> {
     tell: bool,
     /// Signals linked to the screen somewhere: body, signal.
     on_screen: Vec<(usize, usize)>,
-    /// Helper functions, written as Perigee source.
+    /// Helper functions, written as Perigree source.
     extra: String,
 
     // About the routine being compiled:
@@ -519,7 +519,7 @@ impl<'p> Gen<'p> {
         }
     }
 
-    /// Perigee code that ends one use of a value.
+    /// Perigree code that ends one use of a value.
     fn drop_source(&mut self, t: &Type, value: &str) -> String {
         if !counted(t) {
             return String::new();
@@ -818,7 +818,7 @@ set i = i + 2
                 self.call("wn_stay", 0);
             }
         }
-        if !canvas && self.p.phone.contains(&"web") {
+        if !canvas && (self.p.phone.contains(&"web") || self.p.uses.contains("tm_ring")) {
             self.call("wb_run", 0);
         }
         if self.system != System::Android && !self.p.phone.is_empty() {
@@ -844,6 +844,7 @@ set i = i + 2
         }
         if web {
             entry("wk_main");
+            entry("ui_tell");
         }
         entry("ui_create")
     }
@@ -1033,7 +1034,7 @@ set i = i + 2
     /// Somewhere to jump to that shows this problem and stops.
     fn problem(&mut self, r: Res<()>) -> Label {
         let shown = if self.in_runtime {
-            "Problem: Perigee's own support code failed. This is a bug in Perigee.\n".into()
+            "Problem: Perigree's own support code failed. This is a bug in Perigree.\n".into()
         } else {
             let e = r.unwrap_err();
             let hint = e.hint.map(|h| format!("\nTry: {h}\n")).unwrap_or_default();

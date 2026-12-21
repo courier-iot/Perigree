@@ -119,13 +119,13 @@ impl Lexer {
             .find(|s| s.chars().enumerate().all(|(n, sc)| self.peek(n) == sc));
         let Some(&s) = found else {
             return match c {
-                '%' => err_hint(pos, "'%' is not used in Perigee", "write 'mod', as in: 7 mod 2"),
+                '%' => err_hint(pos, "'%' is not used in Perigree", "write 'mod', as in: 7 mod 2"),
                 '&' | '|' | '!' => err_hint(
                     pos,
-                    format!("'{c}' is not used in Perigee"),
+                    format!("'{c}' is not used in Perigree"),
                     "write the words 'and', 'or' and 'not'",
                 ),
-                ';' => err_hint(pos, "';' is not used in Perigee", "end the statement with a new line"),
+                ';' => err_hint(pos, "';' is not used in Perigree", "end the statement with a new line"),
                 '\'' => err_hint(pos, "text uses double quotes", "write \"like this\""),
                 _ => err(pos, format!("I don't know the character '{c}'")),
             };

@@ -89,7 +89,7 @@ pub fn to_json(file: &str, source: &str, problems: &[Error]) -> String {
         .collect();
     let end = if list.is_empty() { "" } else { "\n  " };
     format!(
-        "{{\n  \"perigee\": {},\n  \"file\": {},\n  \"ok\": {},\n  \"problems\": [{}{end}]\n}}\n",
+        "{{\n  \"perigree\": {},\n  \"file\": {},\n  \"ok\": {},\n  \"problems\": [{}{end}]\n}}\n",
         json_text(env!("CARGO_PKG_VERSION")),
         json_text(file),
         problems.is_empty(),

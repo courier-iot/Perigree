@@ -184,8 +184,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "perigee"
-version = "0.12.0"
+name = "perigree"
+version = "0.13.0"
 dependencies = [
  "getrandom",
  "p256",

@@ -1,4 +1,4 @@
-// The support code inside every compiled program, written in Perigee itself.
+// The support code inside every compiled program, written in Perigree itself.
 // It works with raw memory, through 'raw_' functions that programs can't use.
 // The 'os_' functions are in linux.peri and windows.peri.
 //

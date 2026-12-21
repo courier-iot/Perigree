@@ -188,7 +188,7 @@ fn wk_ask(r: whole) {
   wk_call(r, 63, line, way, raw_addr("setRequestMethod"), raw_addr("(Ljava/lang/String;)V"))
   agent = raw_load(r + 64) + 3072
   raw_copy(agent, raw_addr("User-Agent") + 16, 10)
-  raw_copy(agent + 16, raw_addr("Perigee") + 16, 7)
+  raw_copy(agent + 16, raw_addr("Perigree") + 16, 7)
   wk_put(r, 0, wk_text(r, agent))
   wk_put(r, 1, wk_text(r, agent + 16))
   wk_call(r, 63, line, way, raw_addr("setRequestProperty"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)V"))

@@ -1,4 +1,4 @@
-//! The Core: Perigee's own compact form of a checked program.
+//! The Core: Perigree's own compact form of a checked program.
 //!
 //! Every name is resolved to a numbered slot and every operation knows its
 //! type, so nothing has to be looked up or guessed later. The structure and
@@ -305,6 +305,8 @@ pub struct Program {
     /// The docks it uses that need more than a terminal: canvas, sound, music
     /// and phone.
     pub phone: Vec<&'static str>,
+    /// Which of their actions it uses, by the name of the function for it.
+    pub uses: std::collections::BTreeSet<&'static str>,
     /// Whether it has to be compiled, because the interpreter can't do it all.
     pub native: bool,
 }
@@ -327,7 +329,7 @@ impl Program {
     }
 
     pub fn listing(&self) -> String {
-        let mut o = String::from("perigee-core 3\n");
+        let mut o = String::from("perigree-core 3\n");
         for (i, s) in self.shapes.iter().enumerate() {
             o += &format!("\nshape #{i} {}\n", s.name);
             for (n, (name, t)) in s.fields.iter().enumerate() {

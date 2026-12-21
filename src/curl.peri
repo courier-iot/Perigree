@@ -33,7 +33,11 @@ fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: w
   rt_put(raw_addr("silent\nlocation\nconnect-timeout = 20\nproto = \"=http,https\"\n"))
   rt_put(os_curl_more())
   // At the end, it writes the site's answer as a number, and any problem.
-  rt_put(raw_addr("write-out = \"\\n%\{http_code\} %\{errormsg\}\"\n"))
+  // A byte that texts don't have goes before those. A new line wouldn't do,
+  // because on Windows curl sometimes turns that into two bytes.
+  rt_put(raw_addr("write-out = \""))
+  rt_put_byte(1)
+  rt_put(raw_addr("%\{http_code\} %\{errormsg\}\"\n"))
   wc_put(raw_addr("url"), address)
   ours = true
   if headers != 0 {
@@ -53,7 +57,7 @@ fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: w
     }
   }
   if ours {
-    rt_put(raw_addr("user-agent = \"Perigee\"\n"))
+    rt_put(raw_addr("user-agent = \"Perigree\"\n"))
   }
   if content != 0 and raw_load(content + 8) > 0 {
     wc_put(raw_addr("data-raw"), content)
@@ -81,11 +85,11 @@ fn os_web_look(r: whole) -> truth {
   if got == 0 {
     return false
   }
-  // Take the last line off.
+  // Take off what comes after that byte.
   came = raw_load(r + 24)
   end = raw_load(r + 32)
   at = end - 1
-  while at >= 0 and raw_byte(came + at) != 10 {
+  while at >= 0 and raw_byte(came + at) != 1 {
     set at = at - 1
   }
   if at < 0 or end - at < 4 {

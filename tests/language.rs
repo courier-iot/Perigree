@@ -1,4 +1,4 @@
-//! Runs the real perigee command on small programs.
+//! Runs the real perigree command on small programs.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-fn perigee(args: &[&str], input: &str) -> (i32, String, String) {
-    start(env!("CARGO_BIN_EXE_perigee"), args, input.as_bytes())
+fn perigree(args: &[&str], input: &str) -> (i32, String, String) {
+    start(env!("CARGO_BIN_EXE_perigree"), args, input.as_bytes())
 }
 
 /// Build a program, run it, and make sure it does exactly what the interpreter does.
@@ -19,22 +19,22 @@ fn same_when_built(path: &str, input: &[u8]) {
     }
     let out = format!("{path}.{}.exe", NEXT.fetch_add(1, Ordering::SeqCst));
     // Building in a separate process keeps the new file closed before it runs.
-    let (code, _, errors) = perigee(&["build", "--open", "--for", system(), path, "-o", &out], "");
+    let (code, _, errors) = perigree(&["build", "--open", "--for", system(), path, "-o", &out], "");
     assert_eq!(code, 0, "{errors}");
     gives_source_back(path, &out);
     let built = run_new(&out, input);
     settle(|| std::fs::remove_file(&out));
-    let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
+    let run = start(env!("CARGO_BIN_EXE_perigree"), &["run", path], input);
     assert_eq!(built, run, "built and interpreted programs differ:\n{}", std::fs::read_to_string(path).unwrap());
 }
 
 /// Decompiling an open build must give exactly the tidy source.
 fn gives_source_back(path: &str, program: &str) {
     let copy = temp(&std::fs::read_to_string(path).unwrap());
-    assert_eq!(perigee(&["format", copy.to_str().unwrap()], "").0, 0);
+    assert_eq!(perigree(&["format", copy.to_str().unwrap()], "").0, 0);
     let tidy = std::fs::read_to_string(&copy).unwrap();
     std::fs::remove_file(copy).unwrap();
-    assert_eq!(perigee(&["decompile", program], ""), (0, tidy, String::new()));
+    assert_eq!(perigree(&["decompile", program], ""), (0, tidy, String::new()));
 }
 
 /// A sealed build behaves the same, apart from saying less about problems.
@@ -43,10 +43,10 @@ fn sealed_acts_the_same(path: &str, input: &[u8]) {
         return;
     }
     let out = format!("{path}.{}.sealed.exe", NEXT.fetch_add(1, Ordering::SeqCst));
-    assert_eq!(perigee(&["build", "--for", system(), path, "-o", &out], "").0, 0);
+    assert_eq!(perigree(&["build", "--for", system(), path, "-o", &out], "").0, 0);
     let sealed = run_new(&out, input);
     settle(|| std::fs::remove_file(&out));
-    let run = start(env!("CARGO_BIN_EXE_perigee"), &["run", path], input);
+    let run = start(env!("CARGO_BIN_EXE_perigree"), &["run", path], input);
     assert_eq!((sealed.0, &sealed.1), (run.0, &run.1), "{}", sealed.2);
     assert_eq!(sealed.2.starts_with("Problem: "), run.2.starts_with("Problem: "));
     assert!(!sealed.2.contains(path));
@@ -73,7 +73,7 @@ fn settle<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
                 let busy = if cfg!(windows) { [5, 32] } else { [26, 26] };
                 let waited = start.elapsed().as_secs() > 20;
                 let missing = e.kind() == std::io::ErrorKind::NotFound && !runner().is_empty();
-                assert!(!missing, "PERIGEE_RUNNER is '{}', but there is no such program", runner()[0]);
+                assert!(!missing, "PERIGREE_RUNNER is '{}', but there is no such program", runner()[0]);
                 assert!(e.raw_os_error().is_some_and(|c| busy.contains(&c)) && !waited, "{e}");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -81,15 +81,15 @@ fn settle<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
     }
 }
 
-/// To test programs for another system, set PERIGEE_FOR to its name and
-/// PERIGEE_RUNNER to a program that can run them, like Wine or QEMU.
+/// To test programs for another system, set PERIGREE_FOR to its name and
+/// PERIGREE_RUNNER to a program that can run them, like Wine or QEMU.
 fn runner() -> Vec<String> {
-    let r = std::env::var("PERIGEE_RUNNER").unwrap_or_default();
+    let r = std::env::var("PERIGREE_RUNNER").unwrap_or_default();
     r.split_whitespace().map(String::from).collect()
 }
 
 fn system() -> &'static str {
-    match std::env::var("PERIGEE_FOR").as_deref() {
+    match std::env::var("PERIGREE_FOR").as_deref() {
         Ok("windows") => "windows",
         Ok("linux-arm") => "linux-arm",
         _ if cfg!(windows) => "windows",
@@ -129,15 +129,15 @@ fn start(program: &str, args: &[&str], input: &[u8]) -> (i32, String, String) {
 
 fn temp(source: &str) -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
-    let p = std::env::temp_dir().join(format!("perigee-{}-{n}.peri", std::process::id()));
+    let p = std::env::temp_dir().join(format!("perigree-{}-{n}.peri", std::process::id()));
     std::fs::write(&p, source).unwrap();
     p
 }
 
 fn command(cmd: &str, source: &str) -> (i32, String, String) {
     let p = temp(source);
-    let r = perigee(&[cmd, p.to_str().unwrap()], "");
-    if cmd == "run" && perigee(&["check", p.to_str().unwrap()], "").0 == 0 {
+    let r = perigree(&[cmd, p.to_str().unwrap()], "");
+    if cmd == "run" && perigree(&["check", p.to_str().unwrap()], "").0 == 0 {
         same_when_built(p.to_str().unwrap(), b"");
     }
     std::fs::remove_file(p).unwrap();
@@ -159,10 +159,10 @@ fn program(source: &str, want: &str) {
 fn keeps_meaning(source: &str) {
     let p = temp(source);
     let path = p.to_str().unwrap();
-    let before = perigee(&["core", path], "").1;
-    assert_eq!(perigee(&["format", path], "").0, 0);
-    let after = perigee(&["core", path], "").1;
-    let check = perigee(&["format", "--check", path], "");
+    let before = perigree(&["core", path], "").1;
+    assert_eq!(perigree(&["format", path], "").0, 0);
+    let after = perigree(&["core", path], "").1;
+    let check = perigree(&["format", "--check", path], "");
     let tidy = std::fs::read_to_string(&p).unwrap();
     std::fs::remove_file(&p).unwrap();
     assert_eq!(before, after, "formatting changed the program:\n{tidy}");
@@ -265,7 +265,7 @@ fn signals_arrive_in_order() {
 fn formatter() {
     let messy = "dock   screen\nmission{\n//note\n\n\n  if  1<2{screen.show( \"hi\" )}   //why\n   else_ok=1\n}\n";
     let p = temp(messy);
-    perigee(&["format", p.to_str().unwrap()], "");
+    perigree(&["format", p.to_str().unwrap()], "");
     let tidy = std::fs::read_to_string(&p).unwrap();
     std::fs::remove_file(p).unwrap();
     assert_eq!(
@@ -290,8 +290,8 @@ fn examples_work() {
     ] {
         let path = dir.join(format!("{name}.peri"));
         let path = path.to_str().unwrap();
-        assert_eq!(perigee(&["format", "--check", path], "").0, 0, "{name} isn't tidy");
-        let (code, out, errors) = perigee(&["run", path], input);
+        assert_eq!(perigree(&["format", "--check", path], "").0, 0, "{name} isn't tidy");
+        let (code, out, errors) = perigree(&["run", path], input);
         assert_eq!(code, 0, "{name}: {errors}");
         assert_eq!(out.lines().last(), Some(want), "{name}");
         let copy = temp(&std::fs::read_to_string(path).unwrap());
@@ -408,7 +408,7 @@ fn every_mistake_is_reported_once() {
 fn problems_as_data() {
     let p = temp("dock screen\nmission {\n\tx = \"a\" + 1\n\tset y = 1\n}\n");
     let path = p.to_str().unwrap();
-    let (code, out, errors) = perigee(&["check", "--json", path], "");
+    let (code, out, errors) = perigree(&["check", "--json", path], "");
     assert_eq!((code, errors.as_str()), (1, ""));
     for part in [
         "\"ok\": false",
@@ -419,11 +419,11 @@ fn problems_as_data() {
         assert!(out.contains(part), "missing {part} in {out}");
     }
     std::fs::write(&p, "dock screen\nmission {\nscreen.show(1)\nx = 0\nscreen.show(1 / x)\n}\n").unwrap();
-    let (code, out, errors) = perigee(&["run", path, "--json"], "");
+    let (code, out, errors) = perigree(&["run", path, "--json"], "");
     assert_eq!((code, out.as_str()), (1, "1\n"));
     assert!(errors.contains("\"kind\": \"running\", \"line\": 5"), "{errors}");
     std::fs::write(&p, "mission { }").unwrap();
-    let (code, out, _) = perigee(&["check", "--json", path], "");
+    let (code, out, _) = perigree(&["check", "--json", path], "");
     assert!(code == 0 && out.contains("\"ok\": true") && out.contains("\"problems\": []"));
     std::fs::remove_file(p).unwrap();
 }
@@ -530,14 +530,14 @@ fn sealed_builds_keep_secrets() {
     let path = p.to_str().unwrap();
     let out = format!("{path}.exe");
     let read = || String::from_utf8_lossy(&std::fs::read(&out).unwrap()).to_lowercase();
-    assert_eq!(perigee(&["build", "--for", system(), path, "-o", &out], "").0, 0);
+    assert_eq!(perigree(&["build", "--for", system(), path, "-o", &out], "").0, 0);
     let sealed = read();
     assert!(!sealed.contains("zq"), "a name got into a sealed build");
     assert!(!sealed.contains("note") && !sealed.contains(".peri"));
-    let (code, text, errors) = perigee(&["decompile", &out], "");
+    let (code, text, errors) = perigree(&["decompile", &out], "");
     assert_eq!((code, text.as_str()), (1, ""));
     assert!(errors.contains("sealed build"));
-    assert_eq!(perigee(&["build", "--open", "--for", system(), path, "-o", &out], "").0, 0);
+    assert_eq!(perigree(&["build", "--open", "--for", system(), path, "-o", &out], "").0, 0);
     assert!(read().contains("zqnote"));
     gives_source_back(path, &out);
     settle(|| std::fs::remove_file(&out));
@@ -551,11 +551,11 @@ fn decompiling_is_careful() {
     let path = p.to_str().unwrap();
     let out = format!("{path}.exe");
     let saved = format!("{path}.saved.peri");
-    perigee(&["build", path, "--open", "-o", &out], "");
-    assert_eq!(perigee(&["decompile", &out, "-o", &saved], "").0, 0);
-    assert_eq!(perigee(&["run", &saved], "").1, "true 2\n");
+    perigree(&["build", path, "--open", "-o", &out], "");
+    assert_eq!(perigree(&["decompile", &out, "-o", &saved], "").0, 0);
+    assert_eq!(perigree(&["run", &saved], "").1, "true 2\n");
     // It never writes over a file that exists.
-    let (code, _, errors) = perigee(&["decompile", &out, "-o", path], "");
+    let (code, _, errors) = perigree(&["decompile", &out, "-o", path], "");
     assert!(code == 2 && errors.contains("already exists"));
     // Changed, cut or unrelated files give an error, never a crash or wrong source.
     let good = std::fs::read(&out).unwrap();
@@ -564,18 +564,18 @@ fn decompiling_is_careful() {
         let at = bad.len() - 8 - n * 5;
         bad[at] ^= 1 << (n % 8);
         std::fs::write(&out, &bad).unwrap();
-        let (code, text, errors) = perigee(&["decompile", &out], "");
+        let (code, text, errors) = perigree(&["decompile", &out], "");
         assert!(code == 1 && text.is_empty() && errors.contains("damaged"), "{code} {errors}");
     }
-    for bad in [&good[..good.len() - 1], b"PERIGEEo", b"xPERIGEEo", b"", b"hello", &good[good.len() - 24..]] {
+    for bad in [&good[..good.len() - 1], b"PERIGREo", b"xPERIGREo", b"", b"hello", &good[good.len() - 24..]] {
         std::fs::write(&out, bad).unwrap();
-        assert_eq!(perigee(&["decompile", &out], "").0, 1);
+        assert_eq!(perigree(&["decompile", &out], "").0, 1);
     }
     for f in [&out, &saved] {
         std::fs::remove_file(f).unwrap();
     }
     std::fs::remove_file(p).unwrap();
-    assert_eq!(perigee(&["run", "--open", "x.peri"], "").0, 2);
+    assert_eq!(perigree(&["run", "--open", "x.peri"], "").0, 2);
 }
 
 /// Run a program in its own folder in all three ways; everything must match.
@@ -591,7 +591,7 @@ fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String,
         let folder = base.join(way);
         std::fs::create_dir(&folder).unwrap();
         prepare(&folder);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_perigee"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_perigree"));
         command.args(["run", path]);
         if way != "run" && can_build() {
             let out = base.join(format!("{way}.exe"));
@@ -599,7 +599,7 @@ fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String,
             if way == "--open" {
                 build.push(way);
             }
-            assert_eq!(perigee(&build, "").0, 0);
+            assert_eq!(perigree(&build, "").0, 0);
             command = built_command(out.to_str().unwrap());
         }
         command.current_dir(&folder);
@@ -666,7 +666,7 @@ fn log_book_example() {
     let (code, out, _) = with_files(&source, &|folder| std::fs::write(folder.join("log.txt"), "launched\n").unwrap());
     assert_eq!((code, out.as_str()), (0, "The log has 1 entries.\n- launched\nSaved.\n"));
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/log_book.peri");
-    assert_eq!(perigee(&["format", "--check", path], "").0, 0);
+    assert_eq!(perigree(&["format", "--check", path], "").0, 0);
 }
 
 #[test]
@@ -735,11 +735,11 @@ fn canvas_programs() {
     let ok = "dock canvas\nbody B {\non t(x: real, y: real) { canvas.circle(x, y, 5.0, canvas.color(1, 2, 3)) }\n}\nmission {\nb = launch B\nlink canvas.touched -> b.t\n}\n";
     let p = temp(ok);
     let path = p.to_str().unwrap();
-    assert_eq!(perigee(&["check", path], "").0, 0);
+    assert_eq!(perigree(&["check", path], "").0, 0);
     // Windows programs with a window don't get a console too, and need more of Windows.
     let out = format!("{path}.exe");
     for (system, starts) in [("linux", &b"\x7fELF"[..]), ("linux-arm", b"\x7fELF"), ("windows", b"MZ")] {
-        let (code, _, errors) = perigee(&["build", "--for", system, "--name", "Zoé", path, "-o", &out], "");
+        let (code, _, errors) = perigree(&["build", "--for", system, "--name", "Zoé", path, "-o", &out], "");
         assert_eq!(code, 0, "{errors}");
         let made = std::fs::read(&out).unwrap();
         assert!(made.starts_with(starts) && String::from_utf8_lossy(&made).contains("Zoé"));
@@ -757,8 +757,8 @@ fn canvas_programs() {
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
     for name in ["star_catch", "star_player"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
-        assert_eq!(perigee(&["format", "--check", &file], "").0, 0);
-        assert_eq!(perigee(&["check", &file], "").0, 0);
+        assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
+        assert_eq!(perigree(&["check", &file], "").0, 0);
     }
 }
 
@@ -801,7 +801,7 @@ fn text_inside_braces() {
 
 #[test]
 fn several_files() {
-    let folder = std::env::temp_dir().join(format!("perigee-files-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("perigree-files-{}", std::process::id()));
     std::fs::create_dir_all(folder.join("deep")).unwrap();
     let save = |name: &str, source: &str| {
         let path = folder.join(name);
@@ -812,33 +812,33 @@ fn several_files() {
     save("a.peri", "use \"deep/b.peri\"\ndock screen\n\nfn one() -> whole {\n  return two() - 1\n}\n");
     save("deep/b.peri", "use \"../a.peri\"\ndock screen, clock\n\nfn two() -> whole {\n  return 2\n}\n\nfn bad() -> whole {\n  return [1][two()]\n}\n");
     let main = save("main.peri", "use \"a.peri\"\nuse \"deep/b.peri\"\ndock screen\n\nmission {\n  screen.show(one() + two() + clock.now() / clock.now())\n}\n");
-    let (code, out, errors) = perigee(&["run", &main], "");
+    let (code, out, errors) = perigree(&["run", &main], "");
     assert_eq!((code, out.trim()), (0, "4"), "{errors}");
     if can_build() {
         sealed_acts_the_same(&main, b"");
         // An open build gives back one file that does the same.
         let built = format!("{main}.exe");
         let back = format!("{main}.back.peri");
-        assert_eq!(perigee(&["build", "--open", &main, "-o", &built], "").0, 0);
-        assert_eq!(perigee(&["decompile", &built, "-o", &back], "").0, 0);
-        assert_eq!(perigee(&["run", &back], "").1.trim(), "4");
-        assert_eq!(perigee(&["format", "--check", &back], "").0, 0);
+        assert_eq!(perigree(&["build", "--open", &main, "-o", &built], "").0, 0);
+        assert_eq!(perigree(&["decompile", &built, "-o", &back], "").0, 0);
+        assert_eq!(perigree(&["run", &back], "").1.trim(), "4");
+        assert_eq!(perigree(&["format", "--check", &back], "").0, 0);
     }
-    assert!(perigee(&["check", &save("part.peri", "fn f() { }\n")], "").1.contains("no mission"));
+    assert!(perigree(&["check", &save("part.peri", "fn f() { }\n")], "").1.contains("no mission"));
     let bad = save("bad.peri", "use \"deep/b.peri\"\nmission { x = bad() }\n");
-    let errors = perigee(&["run", &bad], "").2;
+    let errors = perigree(&["run", &bad], "").2;
     assert!(errors.contains("b.peri, line 9, column 13") && errors.contains("return [1][two()]"), "{errors}");
     let twice = save("twice.peri", "mission { }\n");
     let wrong = save("wrong.peri", "use \"twice.peri\"\nmission { }\n");
-    assert!(perigee(&["check", &wrong], "").2.contains("has a mission, and this one is used"));
-    assert!(perigee(&["check", &save("gone.peri", "use \"nope.peri\"\nmission { }\n")], "").2.contains("I can't read \"nope.peri\""));
+    assert!(perigree(&["check", &wrong], "").2.contains("has a mission, and this one is used"));
+    assert!(perigree(&["check", &save("gone.peri", "use \"nope.peri\"\nmission { }\n")], "").2.contains("I can't read \"nope.peri\""));
     let _ = twice;
     let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/word_count.peri");
-    let (_, out, errors) = perigee(&["run", example], "");
+    let (_, out, errors) = perigree(&["run", example], "");
     assert!(out.ends_with("star: 3\nsaw: 2\nship: 2\n7 different words\n"), "{out}{errors}");
     for name in ["word_count", "parts/words"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
-        assert_eq!(perigee(&["format", "--check", &file], "").0, 0);
+        assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
     }
     settle(|| std::fs::remove_dir_all(&folder));
 }
@@ -855,8 +855,8 @@ fn phone_docks() {
     let ok = "dock canvas, music, phone, sound\nmission {\nfor s in music.songs() {\nt = \"{music.title(s)} {music.seconds(s) + 0.5}\"\nif music.playing() and length(t) > to_whole(\"1\") { music.repeat(true) }\n}\ncanvas.disc(canvas.load(\"a.png\"), 1.0, 1.0, 1.0, 1.0)\nsound.play(\"b.wav\", 1.0)\n}\n";
     let p = temp(ok);
     let path = p.to_str().unwrap();
-    assert_eq!(perigee(&["check", path], "").0, 0);
-    assert!(perigee(&["run", path], "").2.contains("only works in Android apps"));
+    assert_eq!(perigree(&["check", path], "").0, 0);
+    assert!(perigree(&["run", path], "").2.contains("only works in Android apps"));
 
     // Files are packed in, except hidden ones, and permissions are asked for.
     let folder = format!("{path}.pack");
@@ -865,7 +865,7 @@ fn phone_docks() {
     std::fs::write(format!("{folder}/deep/é.wav"), "second file").unwrap();
     std::fs::write(format!("{folder}/.hidden"), "third file").unwrap();
     let (out, key) = (format!("{path}.apk"), format!("{path}.key"));
-    let build = |with: &str| perigee(&["build", "--for", "android", path, "-o", &out, "--key", &key, "--with", with], "");
+    let build = |with: &str| perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key, "--with", with], "");
     let (code, _, errors) = build(&folder);
     assert_eq!(code, 0, "{errors}");
     let app = std::fs::read(&out).unwrap();
@@ -892,7 +892,7 @@ fn android_apps() {
     let build = |more: &[&str]| {
         let mut args = vec!["build", "--for", "android", path, "-o", &out, "--key", &key];
         args.extend(more);
-        perigee(&args, "")
+        perigree(&args, "")
     };
     let (code, text, errors) = build(&["--name", "Test é", "--id", "com.example.test_1", "--version", "1.2.3"]);
     assert_eq!(code, 0, "{errors}");
@@ -915,7 +915,7 @@ fn android_apps() {
         names.iter().filter(|n| text.contains(*n)).count()
     };
     assert!(names.len() > 5 && leaked(&first) == 0, "a name got into a sealed app");
-    assert!(perigee(&["decompile", &out], "").2.contains("sealed build"));
+    assert!(perigree(&["decompile", &out], "").2.contains("sealed build"));
     // The same key gives the same app, down to the last byte.
     let (_, text, _) = build(&["--name", "Test é", "--id", "com.example.test_1", "--version", "1.2.3"]);
     assert!(!text.contains("made a signing key"));
@@ -936,8 +936,8 @@ fn android_apps() {
         let (code, _, errors) = build(more);
         assert!(code == 2 && errors.contains(want), "{more:?} {errors}");
     }
-    std::fs::write(&key, "perigee android key 1\n12").unwrap();
-    assert!(build(&[]).2.contains("isn't a Perigee signing key"));
+    std::fs::write(&key, "perigree android key 1\n12").unwrap();
+    assert!(build(&[]).2.contains("isn't a Perigree signing key"));
     for f in [path, &key, &out] {
         std::fs::remove_file(f).unwrap();
     }
@@ -992,7 +992,7 @@ fn building_for_other_systems() {
         let out = format!("{path}.{system}.exe");
         let mut made = vec![];
         for _ in 0..2 {
-            assert_eq!(perigee(&["build", path, "-o", &out, "--for", system], "").0, 0);
+            assert_eq!(perigree(&["build", path, "-o", &out, "--for", system], "").0, 0);
             made.push(std::fs::read(&out).unwrap());
         }
         assert!(made[0] == made[1] && made[0].starts_with(first));
@@ -1000,10 +1000,10 @@ fn building_for_other_systems() {
     }
     // Windows programs always end in .exe.
     let named = format!("{path}.v2");
-    assert_eq!(perigee(&["build", path, "-o", &named, "--for", "windows"], "").0, 0);
+    assert_eq!(perigree(&["build", path, "-o", &named, "--for", "windows"], "").0, 0);
     settle(|| std::fs::remove_file(format!("{named}.exe")));
-    assert_eq!(perigee(&["build", path, "--for", "mars"], "").0, 2);
-    assert_eq!(perigee(&["run", path, "--for", "linux"], "").0, 2);
+    assert_eq!(perigree(&["build", path, "--for", "mars"], "").0, 2);
+    assert_eq!(perigree(&["run", path, "--for", "linux"], "").0, 2);
     std::fs::remove_file(p).unwrap();
 }
 
@@ -1120,6 +1120,7 @@ fn web() {
                 let key = head.lines().find_map(|l| l.strip_prefix("X-Key: ")).unwrap_or("no key");
                 let (code, answer) = match first.as_str() {
                     "GET /bytes" => ("200 OK", vec![0, 255, 254, 10]),
+                    "GET /empty" => ("200 OK", vec![]),
                     "GET /none" => ("404 Not Found", b"nothing here".to_vec()),
                     _ => ("200 OK", [format!("{first}, {key}, ").as_bytes(), &asked[at..size]].concat()),
                 };
@@ -1158,6 +1159,7 @@ mission {
   link web.answered -> desk.answered
   link web.failed -> desk.failed
   screen.show(web.read(\"SITE/now\"))
+  screen.show([web.read(\"SITE/empty\")])
   screen.show(web.read(\"SITE/none\") else \"none\")
   web.get(\"a\", \"SITE/first?x=1\")
   web.save(\"b\", \"SITE/bytes\", \"b\")
@@ -1173,7 +1175,7 @@ mission {
     assert_eq!((code, errors.as_str()), (0, ""));
     assert_eq!(
         out,
-        "GET /now, no key, \nnone\na GET /first?x=1, no key, \nb \nc failed: the site answered 404\n\
+        "GET /now, no key, \n[\"\"]\nnone\na GET /first?x=1, no key, \nb \nc failed: the site answered 404\n\
          d failed: what came back isn't text; use web.save for files\ne failed: the site answered 404: nothing here\n\
          f failed: an address starts with https:// or http://\ng PUT /up, a \"secret\"\\, é \"line\"\nnext\t.\n\
          GET /after, no key,  true false false\n"
@@ -1186,13 +1188,66 @@ mission {
 #[test]
 fn radar_example() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/release_radar.peri");
-    assert_eq!(perigee(&["format", "--check", path], "").0, 0);
-    assert_eq!(perigee(&["check", path], "").0, 0);
+    assert_eq!(perigree(&["format", "--check", path], "").0, 0);
+    assert_eq!(perigree(&["check", path], "").0, 0);
     let p = temp("");
     let (out, key) = (format!("{}.apk", p.display()), format!("{}.key", p.display()));
-    let (code, _, errors) = perigee(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
+    let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
     assert_eq!(code, 0, "{errors}");
     for f in [p.to_str().unwrap(), &out, &key] {
+        std::fs::remove_file(f).unwrap();
+    }
+}
+
+#[test]
+fn moments() {
+    let source = "dock screen, clock
+body Bell {
+  on rang(name: text) {
+    screen.show(name)
+    if name == \"first\" {
+      clock.forget(\"never\")
+      clock.ring(\"last\", 0.2)
+    }
+  }
+}
+mission {
+  bell = launch Bell
+  link clock.rang -> bell.rang
+  clock.ring(\"never\", 0.4)
+  clock.ring(\"second\", 9.0)
+  clock.ring(\"second\", 0.1)
+  clock.ring(\"first\", 0.0)
+}
+";
+    let (code, out, errors) = with_files(source, &|_| {});
+    assert_eq!((code, out.as_str(), errors.as_str()), (0, "first\nsecond\nlast\n", ""));
+    fails("dock clock\nmission { clock.ring(1, 2.0) }", "text");
+}
+
+/// Apps get our small classes only if they need them.
+#[test]
+fn apps_that_go_on() {
+    let p = temp("");
+    let path = p.to_str().unwrap();
+    let (out, key) = (format!("{path}.apk"), format!("{path}.key"));
+    let has = |steps: &str, words: &[&str]| -> Vec<bool> {
+        std::fs::write(path, format!("dock canvas, music, phone\nmission {{\n{steps}\n}}\n")).unwrap();
+        let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
+        assert_eq!(code, 0, "{errors}");
+        let app = std::fs::read(&out).unwrap();
+        let wide = |t: &str| t.bytes().flat_map(|b| [b, 0]).collect::<Vec<u8>>();
+        let holds = |b: &[u8]| app.windows(b.len()).any(|w| w == b);
+        // The app's description has its words in two bytes a letter.
+        words.iter().map(|t| if t.contains('.') { holds(t.as_bytes()) } else { holds(&wide(t)) }).collect()
+    };
+    let words = ["classes.dex", "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE_DATA_SYNC"];
+    assert_eq!(has("phone.buzz(1.0)", &words), [false; 4]);
+    assert_eq!(has("music.background(true)", &words), [true, true, true, false]);
+    assert_eq!(has("phone.notify(\"a\", \"b\", \"c\")", &words), [true, false, true, false]);
+    assert_eq!(has("phone.pick(\"a\", \"*/*\")", &words), [true, false, false, false]);
+    assert_eq!(has("phone.work(\"a\")", &words), [true, false, true, true]);
+    for f in [path, &out, &key] {
         std::fs::remove_file(f).unwrap();
     }
 }

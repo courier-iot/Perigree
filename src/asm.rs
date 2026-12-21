@@ -1221,10 +1221,10 @@ impl Asm {
         self.a64(0xD63F0000 | T1 << 5); // blr x16
     }
 
-    /// Let Android call one of our functions, which takes up to 4 values. This
+    /// Let Android call one of our functions, which takes up to 8 values. This
     /// saves what Android's code expects to keep, and lends 256 KB of stack.
     pub fn android_entry(&mut self, count: usize, function: Label) {
-        assert!(!self.x64() && count <= 4);
+        assert!(!self.x64() && count <= 8);
         const SP: u32 = 31;
         const PAIRS: [u32; 5] = [19, 21, 23, 25, 27];
         self.a64(0xA9800000 | (-12i32 as u32 & 0x7F) << 15 | 30 << 10 | SP << 5 | 29);

@@ -18,12 +18,12 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            built: perigee
-            name: perigee-linux-x64
+            built: perigree
+            name: perigree-linux-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            built: perigee.exe
-            name: perigee-windows-x64.exe
+            built: perigree.exe
+            name: perigree-windows-x64.exe
     runs-on: ${{ matrix.os }}
     env:
       # Build everything into the program, so it runs without extra files.
@@ -46,19 +46,19 @@ jobs:
             echo "::error::QEMU, which runs the ARM tests, could not be installed"
             exit 1
           fi
-          PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64 \
+          PERIGREE_FOR=linux-arm PERIGREE_RUNNER=qemu-aarch64 \
             cargo +stable test --release --locked --target ${{ matrix.target }}
       - run: cargo +stable build --release --locked --target ${{ matrix.target }}
       - name: Check an Android app with Android's own tool
         if: matrix.os == 'ubuntu-latest'
         run: |
-          target/${{ matrix.target }}/release/perigee build --for android examples/probe.peri \
+          target/${{ matrix.target }}/release/perigree build --for android examples/probe.peri \
             -o probe.apk --key "$RUNNER_TEMP/test.key"
-          target/${{ matrix.target }}/release/perigee build --for android examples/star_catch.peri \
+          target/${{ matrix.target }}/release/perigree build --for android examples/star_catch.peri \
             -o game.apk --key "$RUNNER_TEMP/test.key"
-          target/${{ matrix.target }}/release/perigee build --for android examples/star_player.peri \
+          target/${{ matrix.target }}/release/perigree build --for android examples/star_player.peri \
             --with src -o player.apk --key "$RUNNER_TEMP/test.key"
-          target/${{ matrix.target }}/release/perigee build --for android examples/release_radar.peri \
+          target/${{ matrix.target }}/release/perigree build --for android examples/release_radar.peri \
             -o radar.apk --key "$RUNNER_TEMP/test.key"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
           if [ -x "$tools/apksigner" ]; then

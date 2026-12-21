@@ -1,5 +1,6 @@
 // A music player for phones: your songs, a spinning disc and a bar to move
-// through the song. Build it with: perigee build --for android
+// through the song. The music goes on while you do something else, with buttons in
+// the notifications, on the locked screen and on headphones. Build it with: perigree build --for android
 dock canvas, dice, music, phone
 
 shape Song {
@@ -53,6 +54,7 @@ body Player {
   on begin_song(n: whole) {
     if n >= 0 and n < length(songs) {
       set current = n
+      music.background(true)
       music.play(songs[n].id)
     }
   }
@@ -73,9 +75,24 @@ body Player {
     send self.step(1)
   }
 
+  on next() {
+    send self.step(1)
+  }
+
+  on previous() {
+    // Early in a song, go to the one before; later, start this one again.
+    if music.position() > 4.0 {
+      music.seek(0.0)
+    } else {
+      send self.step(-1)
+    }
+  }
+
   on back() {
     if open {
       set open = false
+    } else if music.playing() {
+      phone.hide()
     } else {
       phone.close()
     }
@@ -386,6 +403,8 @@ mission {
   link canvas.released -> player.released
   link music.allowed -> player.answer
   link music.finished -> player.finished
+  link music.next -> player.next
+  link music.previous -> player.previous
   link phone.back -> player.back
   send player.begin()
 }

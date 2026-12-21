@@ -1,0 +1,754 @@
+// What an Android app does beyond its own screen: music that goes on, buttons on
+// headphones and the locked screen, notifications, reminders and picking files.
+//
+// Android tells apps about these through classes, which dex.rs makes. They call
+// ui_tell, on Android's thread, and that sends the program a message of kind 18:
+// 0 headphones pulled out, 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 move to
+// a place, 7 another app wants to make sounds, 20 a file was picked and 21 a
+// place to save one.
+//
+// More numbers for ui_get and ui_set:
+//   188 finds our own classes, 189 what others see of our music, 190 hears the
+//   buttons, 191 keeps the processor awake, 192 why we go on out of sight:
+//   1 for music, 2 for other work, 193 music is waiting for another app,
+//   195 title and 196 artist to show, 197 a notification waiting for permission
+//   and 198 its number, 199 path for a picked file, 221 our small picture,
+//   223 what is being asked: 20 or 21, 226 the music changed, 227 what the other
+//   work is, 228 Android knows that we go on, 229 kinds of notifications made,
+//   230 permission to notify was asked for
+
+fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
+  a = ui_low(what)
+  b = value
+  if a >= 20 {
+    set b = 0
+    if thing != 0 and value == -1 {
+      // Hold on to it, because the program looks at it later.
+      set b = raw_call(raw_load(raw_load(env) + 168), env, thing)
+    }
+  }
+  if ui_get(62) != 0 {
+    ui_message(18, a, b)
+  }
+}
+
+fn bg_class(name: whole) -> whole {
+  jv_put(0, jv_text(name))
+  return jv_call(36, ui_get(188), raw_addr("loadClass"), raw_addr("(Ljava/lang/String;)Ljava/lang/Class;"))
+}
+
+// Tell our classes where to find the program.
+fn bg_ready() {
+  if ui_get(188) != 0 {
+    return
+  }
+  jv_begin()
+  ui_set(188, jv_keep(jv_call(36, ui_get(84), raw_addr("getClassLoader"), raw_addr("()Ljava/lang/ClassLoader;"))))
+  main = bg_class(raw_addr("app.perigree.Main"))
+  if main != 0 {
+    jv_put(0, jv_name(raw_addr("tell"), 1024))
+    jv_put(1, jv_name(raw_addr("(IJLjava/lang/Object;)V"), 2048))
+    jv_put(2, entry_ui_tell())
+    if ui_low(jv_do(215, main, ui_get(85), 1, 0)) == 0 {
+      jv_do(155, main, jv_do(144, main, jv_name(raw_addr("ready"), 1024), jv_name(raw_addr("Z"), 2048), 0), 1, 0)
+    }
+  }
+  jv_well()
+  jv_end()
+}
+
+// Make one of our own.
+fn bg_new(name: whole) -> whole {
+  class = bg_class(name)
+  if class == 0 {
+    return 0
+  }
+  method = jv_checked(jv_do(33, class, jv_name(raw_addr("<init>"), 1024), jv_name(raw_addr("()V"), 2048), 0))
+  return jv_checked(jv_do(30, class, method, ui_get(85), 0))
+}
+
+// A wish that one of our classes gets.
+fn bg_wish(name: whole) -> whole {
+  class = bg_class(name)
+  jv_put(0, ui_get(84))
+  jv_put(1, class)
+  return jv_new(raw_addr("android/content/Intent"), raw_addr("(Landroid/content/Context;Ljava/lang/Class;)V"))
+}
+
+fn bg_with(wish: whole, note: whole, number: whole) {
+  if note != 0 {
+    name = jv_text(raw_addr("n"))
+    jv_put(0, name)
+    jv_put(1, note)
+    jv_call(36, wish, raw_addr("putExtra"), raw_addr("(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;"))
+  }
+  name = jv_text(raw_addr("do"))
+  jv_put(0, name)
+  jv_put(1, number)
+  jv_call(36, wish, raw_addr("putExtra"), raw_addr("(Ljava/lang/String;I)Landroid/content/Intent;"))
+}
+
+// The same wish, for others to carry out later: an app of ours to open, or
+// something for a class.
+fn bg_later(kind: whole, number: whole, wish: whole) -> whole {
+  jv_put(0, ui_get(84))
+  jv_put(1, number)
+  jv_put(2, wish)
+  jv_put(3, 201326592)
+  return jv_static(116, jv_class(raw_addr("android/app/PendingIntent")), kind, raw_addr("(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"))
+}
+
+// ---- notifications ----
+
+// A small planet for the row at the top of the screen, where only the shape counts.
+fn nt_picture() -> whole {
+  if ui_get(221) != 0 {
+    return ui_get(221)
+  }
+  dots = rt_alloc(20736)
+  for y in 0 to 71 {
+    for x in 0 to 71 {
+      across = to_real(x) - 35.5
+      down = to_real(y) - 35.5
+      // The ring is tilted.
+      along = across * 0.9 - down * 0.42
+      beside = across * 0.42 + down * 0.9
+      far = sqrt(along * along + beside * beside * 14.0)
+      away = sqrt(across * across + down * down)
+      planet = max(0.0, min(1.0, 19.5 - away))
+      gap = max(0.0, min(1.0, (far - 25.0) / 2.0)) * max(0.0, min(1.0, (38.5 - far) / 2.0))
+      if far <= 25.0 or far >= 38.5 or beside < 0.0 and away < 22.0 {
+        set gap = 0.0
+      } else {
+        set planet = 0.0
+      }
+      raw_set_four(dots + (y * 72 + x) * 4, raw_trunc(max(planet, gap) * 255.0) * 16777216 + 16777215)
+    }
+  }
+  numbers = jv_checked(jv_do(179, 5184, 0, 0, 0))
+  jv_do(211, numbers, 0, 5184, dots)
+  rt_free(dots, 20736)
+  class = jv_class(raw_addr("android/graphics/Bitmap$Config"))
+  field = jv_checked(jv_do(144, class, jv_name(raw_addr("ARGB_8888"), 1024), jv_name(raw_addr("Landroid/graphics/Bitmap$Config;"), 2048), 0))
+  way = jv_do(145, class, field, 0, 0)
+  jv_put(0, numbers)
+  jv_put(1, 72)
+  jv_put(2, 72)
+  jv_put(3, way)
+  image = jv_static(116, jv_class(raw_addr("android/graphics/Bitmap")), raw_addr("createBitmap"), raw_addr("([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"))
+  jv_put(0, image)
+  icon = jv_static(116, jv_class(raw_addr("android/graphics/drawable/Icon")), raw_addr("createWithBitmap"), raw_addr("(Landroid/graphics/Bitmap;)Landroid/graphics/drawable/Icon;"))
+  ui_set(221, jv_keep(icon))
+  return ui_get(221)
+}
+
+// Begin a notification. 'loud' is 1 for news and 0 for what just goes on.
+fn nt_begin(title: whole, words: whole, loud: whole) -> whole {
+  heading = jv_text(title)
+  what = jv_text(words)
+  maker = 0
+  if ui_get(115) >= 26 {
+    channel = jv_text(raw_addr("going"))
+    if loud == 1 {
+      set channel = jv_text(raw_addr("news"))
+    }
+    if raw_and(raw_shr(ui_get(229), loud), 1) == 0 {
+      ui_set(229, ui_get(229) + 1 + loud)
+      name = jv_text(raw_addr("Running"))
+      if loud == 1 {
+        set name = jv_text(raw_addr("News"))
+      }
+      jv_put(0, channel)
+      jv_put(1, name)
+      jv_put(2, 2 + loud)
+      made = jv_new(raw_addr("android/app/NotificationChannel"), raw_addr("(Ljava/lang/String;Ljava/lang/CharSequence;I)V"))
+      manager = jv_service(raw_addr("notification"))
+      jv_put(0, made)
+      jv_call(63, manager, raw_addr("createNotificationChannel"), raw_addr("(Landroid/app/NotificationChannel;)V"))
+    }
+    jv_put(0, ui_get(84))
+    jv_put(1, channel)
+    set maker = jv_new(raw_addr("android/app/Notification$Builder"), raw_addr("(Landroid/content/Context;Ljava/lang/String;)V"))
+  } else {
+    jv_put(0, ui_get(84))
+    set maker = jv_new(raw_addr("android/app/Notification$Builder"), raw_addr("(Landroid/content/Context;)V"))
+  }
+  jv_put(0, heading)
+  nt_set(maker, raw_addr("setContentTitle"), raw_addr("(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;"))
+  jv_put(0, what)
+  nt_set(maker, raw_addr("setContentText"), raw_addr("(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;"))
+  picture = nt_picture()
+  jv_put(0, picture)
+  nt_set(maker, raw_addr("setSmallIcon"), raw_addr("(Landroid/graphics/drawable/Icon;)Landroid/app/Notification$Builder;"))
+  // Tapping it opens the app.
+  apps = jv_call(36, ui_get(84), raw_addr("getPackageManager"), raw_addr("()Landroid/content/pm/PackageManager;"))
+  us = jv_call(36, ui_get(84), raw_addr("getPackageName"), raw_addr("()Ljava/lang/String;"))
+  jv_put(0, us)
+  wish = jv_call(36, apps, raw_addr("getLaunchIntentForPackage"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+  later = bg_later(raw_addr("getActivity"), 0, wish)
+  jv_put(0, later)
+  nt_set(maker, raw_addr("setContentIntent"), raw_addr("(Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;"))
+  jv_put(0, loud)
+  nt_set(maker, raw_addr("setAutoCancel"), raw_addr("(Z)Landroid/app/Notification$Builder;"))
+  jv_put(0, 1 - loud)
+  nt_set(maker, raw_addr("setOngoing"), raw_addr("(Z)Landroid/app/Notification$Builder;"))
+  jv_put(0, loud)
+  nt_set(maker, raw_addr("setShowWhen"), raw_addr("(Z)Landroid/app/Notification$Builder;"))
+  return maker
+}
+
+fn nt_set(maker: whole, name: whole, takes: whole) {
+  same = jv_call(36, maker, name, takes)
+  if same != 0 {
+    jv_do(23, same, 0, 0, 0)
+  }
+}
+
+fn nt_done(maker: whole) -> whole {
+  return jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/app/Notification;"))
+}
+
+fn nt_show(number: whole, note: whole) {
+  manager = jv_service(raw_addr("notification"))
+  jv_put(0, number)
+  jv_put(1, note)
+  jv_call(63, manager, raw_addr("notify"), raw_addr("(ILandroid/app/Notification;)V"))
+}
+
+// Notifications are known by number, so make one from the name.
+fn nt_number(name: whole) -> whole {
+  sum = 5381
+  for i in 0 to raw_load(name + 8) - 1 {
+    set sum = raw_and(sum * 33 + raw_byte(name + 16 + i), 1073741823)
+  }
+  return sum + 100
+}
+
+// Since Android 13, people decide whether an app may notify them. Ask the first
+// time it is needed. Says whether it may now.
+fn nt_allowed() -> truth {
+  if ui_get(115) < 33 {
+    return true
+  }
+  wanted = jv_text(raw_addr("android.permission.POST_NOTIFICATIONS"))
+  jv_put(0, wanted)
+  if jv_call(51, ui_get(84), raw_addr("checkSelfPermission"), raw_addr("(Ljava/lang/String;)I")) == 0 {
+    return true
+  }
+  if ui_get(230) == 0 {
+    ui_set(230, 1)
+    asked = jv_do(172, 1, jv_class(raw_addr("java/lang/String")), wanted, 0)
+    jv_put(0, asked)
+    jv_put(1, 2)
+    jv_call(63, ui_get(84), raw_addr("requestPermissions"), raw_addr("([Ljava/lang/String;I)V"))
+  }
+  return false
+}
+
+fn ph_notify(name: whole, title: whole, words: whole) {
+  bg_ready()
+  jv_begin()
+  note = nt_done(nt_begin(title, words, 1))
+  if nt_allowed() {
+    nt_show(nt_number(name), note)
+  } else {
+    // Show it once we may.
+    if ui_get(197) != 0 {
+      jv_do(22, ui_get(197), 0, 0, 0)
+    }
+    ui_set(197, jv_keep(note))
+    ui_set(198, nt_number(name))
+  }
+  jv_end()
+}
+
+// Someone may have answered a question.
+fn bg_answered() {
+  if ui_get(197) != 0 {
+    jv_begin()
+    if nt_allowed() {
+      nt_show(ui_get(198), ui_get(197))
+    }
+    jv_do(22, ui_get(197), 0, 0, 0)
+    ui_set(197, 0)
+    jv_end()
+  }
+}
+
+fn ph_remind(name: whole, time: whole, title: whole, words: whole) {
+  bg_ready()
+  jv_begin()
+  nt_allowed()
+  maker = nt_begin(title, words, 1)
+  jv_put(0, time)
+  nt_set(maker, raw_addr("setWhen"), raw_addr("(J)Landroid/app/Notification$Builder;"))
+  note = nt_done(maker)
+  number = nt_number(name)
+  wish = bg_wish(raw_addr("app.perigree.Bell"))
+  bg_with(wish, note, number)
+  later = bg_later(raw_addr("getBroadcast"), number, wish)
+  bells = jv_service(raw_addr("alarm"))
+  jv_put(0, 0)
+  jv_put(1, time)
+  jv_put(2, later)
+  jv_call(63, bells, raw_addr("setAndAllowWhileIdle"), raw_addr("(IJLandroid/app/PendingIntent;)V"))
+  jv_end()
+}
+
+// Take back a notification or reminder.
+fn ph_forget(name: whole) {
+  bg_ready()
+  jv_begin()
+  number = nt_number(name)
+  later = bg_later(raw_addr("getBroadcast"), number, bg_wish(raw_addr("app.perigree.Bell")))
+  bells = jv_service(raw_addr("alarm"))
+  jv_put(0, later)
+  jv_call(63, bells, raw_addr("cancel"), raw_addr("(Landroid/app/PendingIntent;)V"))
+  manager = jv_service(raw_addr("notification"))
+  jv_put(0, number)
+  jv_call(63, manager, raw_addr("cancel"), raw_addr("(I)V"))
+  jv_end()
+}
+
+// ---- going on out of sight ----
+
+// Keep the processor going, or let it rest.
+fn bg_awake(yes: truth) {
+  if ui_get(191) == 0 {
+    if not yes {
+      return
+    }
+    power = jv_service(raw_addr("power"))
+    name = jv_text(raw_addr("perigree:work"))
+    jv_put(0, 1)
+    jv_put(1, name)
+    ui_set(191, jv_keep(jv_call(36, power, raw_addr("newWakeLock"), raw_addr("(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;"))))
+    jv_put(0, 0)
+    jv_call(63, ui_get(191), raw_addr("setReferenceCounted"), raw_addr("(Z)V"))
+  }
+  if yes {
+    jv_call(63, ui_get(191), raw_addr("acquire"), raw_addr("()V"))
+  } else {
+    jv_call(63, ui_get(191), raw_addr("release"), raw_addr("()V"))
+  }
+}
+
+// Tell Android that we go on, with a notification that says why.
+fn bg_go_on(note: whole) {
+  if ui_get(228) != 0 {
+    nt_show(1, note)
+    return
+  }
+  wish = bg_wish(raw_addr("app.perigree.Keeper"))
+  bg_with(wish, note, 0)
+  jv_put(0, wish)
+  name = raw_addr("startForegroundService")
+  if ui_get(115) < 26 {
+    set name = raw_addr("startService")
+  }
+  if jv_call(36, ui_get(84), name, raw_addr("(Landroid/content/Intent;)Landroid/content/ComponentName;")) != 0 {
+    ui_set(228, 1)
+  }
+}
+
+// Something started or stopped being a reason to go on.
+fn bg_reasons() {
+  why = ui_get(192)
+  if raw_and(why, 1) != 0 {
+    ui_set(226, 1)
+    mu_tell()
+  } else if why == 2 {
+    jv_begin()
+    bg_awake(true)
+    bg_go_on(nt_done(nt_begin(raw_title(), ui_get(227), 0)))
+    jv_end()
+  } else {
+    jv_begin()
+    bg_awake(false)
+    if ui_get(228) != 0 {
+      ui_set(228, 0)
+      wish = bg_wish(raw_addr("app.perigree.Keeper"))
+      jv_put(0, wish)
+      jv_call(39, ui_get(84), raw_addr("stopService"), raw_addr("(Landroid/content/Intent;)Z"))
+    }
+    jv_end()
+  }
+}
+
+fn ph_work(words: whole) {
+  bg_ready()
+  jv_begin()
+  nt_allowed()
+  jv_end()
+  bg_hold(227, words)
+  ui_set(192, raw_and(ui_get(192), 1) + 2)
+  bg_reasons()
+}
+
+fn ph_rest() {
+  if ui_get(192) >= 2 {
+    ui_set(192, ui_get(192) - 2)
+    bg_reasons()
+  }
+}
+
+// Remember a text instead of the one that was there.
+fn bg_hold(place: whole, t: whole) {
+  rt_keep(t)
+  old = ui_get(place)
+  if old != 0 {
+    raw_store(old, raw_load(old) - 1)
+    if raw_load(old) == 0 {
+      rt_text_free(old)
+    }
+  }
+  ui_set(place, t)
+}
+
+// ---- music that others can see ----
+
+fn mu_background(yes: truth) {
+  if yes == (raw_and(ui_get(192), 1) != 0) {
+    return
+  }
+  bg_ready()
+  jv_begin()
+  if yes {
+    ui_set(192, ui_get(192) + 1)
+    if ui_get(190) == 0 {
+      ui_set(190, jv_keep(bg_new(raw_addr("app.perigree.Buttons"))))
+      ear = bg_new(raw_addr("app.perigree.Bell"))
+      name = jv_text(raw_addr("android.media.AUDIO_BECOMING_NOISY"))
+      jv_put(0, name)
+      only = jv_new(raw_addr("android/content/IntentFilter"), raw_addr("(Ljava/lang/String;)V"))
+      jv_put(0, ear)
+      jv_put(1, only)
+      jv_call(36, ui_get(84), raw_addr("registerReceiver"), raw_addr("(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"))
+    }
+    name = jv_text(raw_addr("music"))
+    jv_put(0, ui_get(84))
+    jv_put(1, name)
+    ui_set(189, jv_keep(jv_new(raw_addr("android/media/session/MediaSession"), raw_addr("(Landroid/content/Context;Ljava/lang/String;)V"))))
+    // The buttons are heard on Android's own thread.
+    loop = jv_static(116, jv_class(raw_addr("android/os/Looper")), raw_addr("getMainLooper"), raw_addr("()Landroid/os/Looper;"))
+    jv_put(0, loop)
+    way = jv_new(raw_addr("android/os/Handler"), raw_addr("(Landroid/os/Looper;)V"))
+    jv_put(0, ui_get(190))
+    jv_put(1, way)
+    jv_call(63, ui_get(189), raw_addr("setCallback"), raw_addr("(Landroid/media/session/MediaSession$Callback;Landroid/os/Handler;)V"))
+    jv_put(0, 3)
+    jv_call(63, ui_get(189), raw_addr("setFlags"), raw_addr("(I)V"))
+    jv_put(0, 1)
+    jv_call(63, ui_get(189), raw_addr("setActive"), raw_addr("(Z)V"))
+    nt_allowed()
+    if ui_get(107) == 1 {
+      // From now on, hear when another app wants to make sounds.
+      mu_focus()
+    }
+  } else {
+    ui_set(192, ui_get(192) - 1)
+    jv_call(63, ui_get(189), raw_addr("release"), raw_addr("()V"))
+    jv_do(22, ui_get(189), 0, 0, 0)
+    ui_set(189, 0)
+  }
+  jv_end()
+  bg_reasons()
+}
+
+// What to call the music that is on.
+fn mu_label(title: whole, artist: whole) {
+  bg_hold(195, title)
+  bg_hold(196, artist)
+  ui_set(226, 1)
+  mu_tell()
+}
+
+// Show others what is on, and whether it plays. Slot 111 has the last song.
+fn mu_tell() {
+  if raw_and(ui_get(192), 1) == 0 or ui_get(189) == 0 or ui_get(195) == 0 {
+    return
+  }
+  jv_begin()
+  playing = ui_get(107) == 1
+  place = jv_call(51, ui_get(106), raw_addr("getCurrentPosition"), raw_addr("()I"))
+  maker = jv_new(raw_addr("android/media/session/PlaybackState$Builder"), raw_addr("()V"))
+  can = 775
+  if cv_linked(16) {
+    set can = can + 32
+  }
+  if cv_linked(17) {
+    set can = can + 16
+  }
+  jv_put(0, can)
+  nt_set(maker, raw_addr("setActions"), raw_addr("(J)Landroid/media/session/PlaybackState$Builder;"))
+  jv_put(0, 2)
+  if playing {
+    jv_put(0, 3)
+  }
+  jv_put(1, max(0, place))
+  jv_put(2, 1065353216)
+  nt_set(maker, raw_addr("setState"), raw_addr("(IJF)Landroid/media/session/PlaybackState$Builder;"))
+  state = jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/media/session/PlaybackState;"))
+  jv_put(0, state)
+  jv_call(63, ui_get(189), raw_addr("setPlaybackState"), raw_addr("(Landroid/media/session/PlaybackState;)V"))
+  if ui_get(226) != 0 {
+    ui_set(226, 0)
+    mu_tell_more()
+  }
+  bg_awake(playing or ui_get(192) >= 2)
+  // Only begin with this once there is music; after that, keep it up to date.
+  if playing or ui_get(228) != 0 {
+    bg_go_on(mu_note(playing, can))
+  }
+  jv_end()
+}
+
+// The title, the length and the picture.
+fn mu_tell_more() {
+  maker = jv_new(raw_addr("android/media/MediaMetadata$Builder"), raw_addr("()V"))
+  mu_tell_one(maker, raw_addr("android.media.metadata.TITLE"), ui_get(195))
+  mu_tell_one(maker, raw_addr("android.media.metadata.ARTIST"), ui_get(196))
+  length = jv_call(51, ui_get(106), raw_addr("getDuration"), raw_addr("()I"))
+  if length > 0 {
+    key = jv_text(raw_addr("android.media.metadata.DURATION"))
+    jv_put(0, key)
+    jv_put(1, length)
+    nt_set(maker, raw_addr("putLong"), raw_addr("(Ljava/lang/String;J)Landroid/media/MediaMetadata$Builder;"))
+  }
+  if ui_get(194) >= 0 {
+    image = mu_art(ui_get(194))
+    if image != 0 {
+      key = jv_text(raw_addr("android.media.metadata.ALBUM_ART"))
+      jv_put(0, key)
+      jv_put(1, image)
+      nt_set(maker, raw_addr("putBitmap"), raw_addr("(Ljava/lang/String;Landroid/graphics/Bitmap;)Landroid/media/MediaMetadata$Builder;"))
+    }
+  }
+  about = jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/media/MediaMetadata;"))
+  jv_put(0, about)
+  jv_call(63, ui_get(189), raw_addr("setMetadata"), raw_addr("(Landroid/media/MediaMetadata;)V"))
+}
+
+fn mu_tell_one(maker: whole, name: whole, words: whole) {
+  key = jv_text(name)
+  value = jv_text(words)
+  jv_put(0, key)
+  jv_put(1, value)
+  nt_set(maker, raw_addr("putString"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Landroid/media/MediaMetadata$Builder;"))
+}
+
+// The picture of a song in Android's own form.
+fn mu_art(song: whole) -> whole {
+  data = mu_art_bytes(song)
+  if data == 0 {
+    return 0
+  }
+  size = ui_low(jv_do(171, data, 0, 0, 0))
+  options = jv_new(raw_addr("android/graphics/BitmapFactory$Options"), raw_addr("()V"))
+  class = jv_class(raw_addr("android/graphics/BitmapFactory$Options"))
+  part = 1
+  if size > 200000 {
+    // Large ones would only be made small again.
+    set part = 2
+  }
+  jv_do(109, options, pc_field(class, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
+  return pc_unpack(jv_class(raw_addr("android/graphics/BitmapFactory")), data, size, options)
+}
+
+fn mu_note(playing: truth, can: whole) -> whole {
+  maker = nt_begin(ui_get(195), ui_get(196), 0)
+  count = 0
+  if raw_and(can, 16) != 0 {
+    mu_action(maker, 4, 17301541, raw_addr("Previous"))
+    set count = count + 1
+  }
+  if playing {
+    mu_action(maker, 2, 17301539, raw_addr("Pause"))
+  } else {
+    mu_action(maker, 1, 17301540, raw_addr("Play"))
+  }
+  set count = count + 1
+  if raw_and(can, 32) != 0 {
+    mu_action(maker, 3, 17301538, raw_addr("Next"))
+    set count = count + 1
+  }
+  style = jv_new(raw_addr("android/app/Notification$MediaStyle"), raw_addr("()V"))
+  token = jv_call(36, ui_get(189), raw_addr("getSessionToken"), raw_addr("()Landroid/media/session/MediaSession$Token;"))
+  jv_put(0, token)
+  nt_set(style, raw_addr("setMediaSession"), raw_addr("(Landroid/media/session/MediaSession$Token;)Landroid/app/Notification$MediaStyle;"))
+  few = jv_do(179, count, 0, 0, 0)
+  for i in 0 to count - 1 {
+    raw_set_four(ui_get(85) + 3072 + i * 4, i)
+  }
+  jv_do(211, few, 0, count, ui_get(85) + 3072)
+  jv_put(0, few)
+  nt_set(style, raw_addr("setShowActionsInCompactView"), raw_addr("([I)Landroid/app/Notification$MediaStyle;"))
+  jv_put(0, style)
+  nt_set(maker, raw_addr("setStyle"), raw_addr("(Landroid/app/Notification$Style;)Landroid/app/Notification$Builder;"))
+  jv_put(0, 1)
+  nt_set(maker, raw_addr("setVisibility"), raw_addr("(I)Landroid/app/Notification$Builder;"))
+  return nt_done(maker)
+}
+
+fn mu_action(maker: whole, number: whole, picture: whole, name: whole) {
+  wish = bg_wish(raw_addr("app.perigree.Keeper"))
+  bg_with(wish, 0, number)
+  later = bg_later(raw_addr("getService"), number, wish)
+  words = jv_text(name)
+  jv_put(0, picture)
+  jv_put(1, words)
+  jv_put(2, later)
+  one = jv_new(raw_addr("android/app/Notification$Action$Builder"), raw_addr("(ILjava/lang/CharSequence;Landroid/app/PendingIntent;)V"))
+  action = jv_call(36, one, raw_addr("build"), raw_addr("()Landroid/app/Notification$Action;"))
+  jv_put(0, action)
+  nt_set(maker, raw_addr("addAction"), raw_addr("(Landroid/app/Notification$Action;)Landroid/app/Notification$Builder;"))
+}
+
+// ---- messages ----
+
+fn bg_told(what: whole, value: whole) {
+  if what == 0 or what == 2 or what == 5 {
+    ui_set(193, 0)
+    mu_pause()
+  } else if what == 1 {
+    mu_resume()
+  } else if what == 3 {
+    cv_emit16(ui_get(216))
+  } else if what == 4 {
+    cv_emit17(ui_get(217))
+  } else if what == 6 {
+    mu_seek(to_real(value) / 1000.0)
+  } else if what == 7 {
+    if value == 1 {
+      // The other app is done.
+      if ui_get(193) != 0 {
+        mu_resume()
+      }
+      ui_set(193, 0)
+    } else if value == -1 or value == -2 {
+      waiting = value == -2 and ui_get(107) == 1
+      mu_pause()
+      if waiting {
+        ui_set(193, 1)
+      }
+    }
+  } else if what == 20 or what == 21 {
+    pk_answer(what, value)
+  }
+}
+
+// ---- picking files ----
+
+fn pk_ask(what: whole, action: whole, kind: whole, name: whole) {
+  bg_ready()
+  jv_begin()
+  wanted = jv_text(action)
+  jv_put(0, wanted)
+  wish = jv_new(raw_addr("android/content/Intent"), raw_addr("(Ljava/lang/String;)V"))
+  group = jv_text(raw_addr("android.intent.category.OPENABLE"))
+  jv_put(0, group)
+  jv_call(36, wish, raw_addr("addCategory"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+  type = jv_text(kind)
+  jv_put(0, type)
+  jv_call(36, wish, raw_addr("setType"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+  if name != 0 {
+    key = jv_text(raw_addr("android.intent.extra.TITLE"))
+    value = jv_text(name)
+    jv_put(0, key)
+    jv_put(1, value)
+    jv_call(36, wish, raw_addr("putExtra"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"))
+  }
+  jv_put(0, wish)
+  jv_put(1, what)
+  method = jv_find(ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
+  jv_do(63, ui_get(84), method, ui_get(85), 0)
+  well = jv_well()
+  jv_end()
+  if not well {
+    // This phone has no app for that.
+    pk_answer(what, 0)
+  }
+}
+
+fn pk_begin(what: whole, path: whole) -> truth {
+  if ui_get(223) != 0 {
+    return false
+  }
+  ui_set(223, what)
+  bg_hold(199, path)
+  return true
+}
+
+fn ph_pick(path: whole, kind: whole) {
+  if pk_begin(20, path) {
+    pk_ask(20, raw_addr("android.intent.action.OPEN_DOCUMENT"), kind, 0)
+  }
+}
+
+fn ph_export(path: whole, name: whole) {
+  if pk_begin(21, path) {
+    pk_ask(21, raw_addr("android.intent.action.CREATE_DOCUMENT"), raw_addr("application/octet-stream"), name)
+  }
+}
+
+// 'thing' has the address of what was picked, or is 0.
+fn pk_answer(what: whole, thing: whole) {
+  if ui_get(223) == 0 {
+    return
+  }
+  ui_set(223, 0)
+  done = false
+  name = rt_text(0, 0)
+  if thing != 0 {
+    jv_begin()
+    place = jv_call(36, thing, raw_addr("getData"), raw_addr("()Landroid/net/Uri;"))
+    jv_do(22, thing, 0, 0, 0)
+    library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
+    if place != 0 {
+      set name = pk_name(library, place)
+      how = jv_text(raw_addr("r"))
+      if what == 21 {
+        set how = jv_text(raw_addr("wt"))
+      }
+      jv_put(0, place)
+      jv_put(1, how)
+      opened = jv_call(36, library, raw_addr("openFileDescriptor"), raw_addr("(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;"))
+      if opened != 0 {
+        theirs = jv_call(51, opened, raw_addr("detachFd"), raw_addr("()I"))
+        if what == 20 {
+          part = wb_part(ui_get(199))
+          ours = os_open(part, 1)
+          set done = pk_copy(theirs, ours)
+          if done {
+            set done = os_move(part, ui_get(199)) >= 0
+          }
+          rt_text_free(part)
+        } else {
+          set done = pk_copy(os_open(ui_get(199), 0), theirs)
+        }
+      }
+    }
+    jv_end()
+  }
+  pk_said(what, done, name)
+}
+
+fn pk_name(library: whole, place: whole) -> whole {
+  wanted = jv_do(172, 1, jv_class(raw_addr("java/lang/String")), 0, 0)
+  jv_do(174, wanted, 0, jv_text(raw_addr("_display_name")), 0)
+  jv_put(0, place)
+  jv_put(1, wanted)
+  jv_put(2, 0)
+  jv_put(3, 0)
+  jv_put(4, 0)
+  rows = jv_call(36, library, raw_addr("query"), raw_addr("(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;"))
+  name = 0
+  if rows != 0 {
+    if jv_call(39, rows, raw_addr("moveToNext"), raw_addr("()Z")) != 0 {
+      jv_put(0, 0)
+      set name = jv_call(36, rows, raw_addr("getString"), raw_addr("(I)Ljava/lang/String;"))
+    }
+    jv_call(63, rows, raw_addr("close"), raw_addr("()V"))
+  }
+  return jv_read(name)
+}

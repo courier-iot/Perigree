@@ -1,6 +1,6 @@
-# Perigee language reference, v0.11.0
+# Perigree language reference, v0.11.0
 
-Perigee is a statically typed language. A program is a set of bodies (objects with private
+Perigree is a statically typed language. A program is a set of bodies (objects with private
 data) that communicate by signals (messages). This file describes the whole language.
 Source files end in `.peri`.
 
@@ -236,12 +236,33 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of` |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.ring(name, seconds)` and `clock.forget(name)`, see below |
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
 | `web` | see The web |
+
+`clock.ring(name, seconds)` sends the signal `clock.rang(name: text)` after that time, once. A new one
+with the same name replaces the old one, and `clock.forget(name)` cancels it. The program keeps
+running until all have rung. To repeat something, ring again each time:
+
+```
+dock screen, clock
+
+body Beacon {
+  on rang(name: text) {
+    screen.show("beep")
+    clock.ring(name, 1.0)
+  }
+}
+
+mission {
+  beacon = launch Beacon
+  link clock.rang -> beacon.rang
+  clock.ring("beep", 1.0)
+}
+```
 
 | Files action | What it does |
 |---|---|
@@ -345,7 +366,7 @@ when something moves by itself, because it keeps the phone busy.
 ## Sound, music and the phone
 
 `music` only works in Android apps for now. On a computer, `sound`, `phone.open()` and
-`phone.close()` work, and the other actions of `phone` do nothing. Loudness goes from 0.0 to 1.0. Names are of
+`phone.close()`, `notify`, `pick` and `export` work, and the other actions of `phone` do nothing. Loudness goes from 0.0 to 1.0. Names are of
 files from the folder given to `--with`; using one that isn't there stops the program.
 
 | Action | What it does |
@@ -366,10 +387,19 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.position()`, `music.length()` | in seconds, as `real` |
 | `music.playing()` | `truth` |
 | `music.volume(loudness)`, `music.repeat(truth)` | also for what is played later |
+| `music.background(truth)` | music goes on out of sight, with buttons for it; see below |
+| `music.label(title, artist)` | what others show as playing; songs set this by themselves |
 | `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
 | `phone.stay_awake(truth)` | keeps the screen on while the app is open |
 | `phone.open(address)` | shows a page in the browser; also works on computers |
+| `phone.hide()` | goes out of sight without closing, like the home button |
 | `phone.close()` | closes the app |
+| `phone.notify(name, title, text)` | shows a notification; another with the same name replaces it |
+| `phone.remind(name, time, title, text)` | the same at a later `time`, in milliseconds since 1970, even if the app is closed by then |
+| `phone.forget(name)` | takes back a notification or reminder |
+| `phone.work(text)`, `phone.rest()` | keeps the app working out of sight, until `rest`; the text says why |
+| `phone.pick(path, kind)` | lets someone choose a file, and copies it to `path` |
+| `phone.export(path, name)` | lets someone choose where to save a copy of the file at `path` |
 
 Tones last at most 5 seconds. The first use of a sound can take a moment.
 
@@ -380,10 +410,26 @@ Programs that also use the canvas can link these signals:
 | `music.allowed(yes: truth)` | after `music.ask()` |
 | `music.finished()` | the music ended, or could not be played |
 | `phone.hidden()`, `phone.shown()` | the app or window went out of sight, or came back |
+| `music.next()`, `music.previous()` | someone wants another song, with a button outside the app |
+| `phone.picked(path: text, name: text)` | after `phone.pick`: where the copy is and what the file was called; both empty if nothing was picked |
+| `phone.exported(done: truth)` | after `phone.export` |
 | `phone.back()` | the back button, which closes an app without this link, or Escape |
 
-No frames are sent while the app is out of sight. Music plays on, but Android may stop the
-program itself after a while, so the next song may not start until the app is back.
+No frames are sent while the app is out of sight. Android stops apps that nobody sees after a
+while, unless they say why they go on:
+
+- **Music:** after `music.background(true)`, the song is in the notifications and on the locked
+  screen, with buttons. Playing, pausing and moving through the song work by themselves, also from
+  headphones. For the other buttons, link `music.next` and `music.previous`. Music pauses for calls
+  and when headphones are pulled out.
+- **Other work**, such as a long upload: use `phone.work("Uploading photos")` and `phone.rest()`.
+
+Notifications need permission since Android 13. The app asks the first time. Reminders are lost
+when the phone restarts, and can come some minutes late.
+
+`kind` in `phone.pick` limits what is shown on phones, as in `"image/*"`, `"application/zip"` or `"*/*"`.
+On Linux, choosing files uses `zenity` or `kdialog`, and notifications `notify-send`; most desktops
+have them.
 
 ## The web
 
@@ -493,10 +539,10 @@ in return stop skip true false and or not mod list of self orbit`
 
 ## Commands
 
-`perigee run`, `build`, `check`, `format` and `core` each take a file. `perigee spec` prints
+`perigree run`, `build`, `check`, `format` and `core` each take a file. `perigree spec` prints
 this reference.
 
-`perigee build file.peri` makes a program for the kind of computer you are using. To choose
+`perigree build file.peri` makes a program for the kind of computer you are using. To choose
 another, add one of these. Any of them can build for the others.
 
 | Option | Makes a program for |
@@ -506,7 +552,7 @@ another, add one of these. Any of them can build for the others.
 | `--for windows` | 64-bit Windows on Intel or AMD chips |
 | `--for android` | an app (APK) for 64-bit phones and tablets with Android 7 or later |
 
-The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigee run` and needs nothing else installed. The
+The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigree run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
 
 ### Programs with a window
@@ -528,7 +574,7 @@ The `files` dock works in the app's private folder.
 | `--version 1.2.3` | its version; phones refuse an older one as an update | `1.0.0` |
 | `--icon picture.png` | its picture: a square PNG, 48 to 1024 dots wide; phones may cut off the edges | a planet |
 | `--with folder` | pictures and sounds to pack in, also from folders inside it | nothing |
-| `--key my.key` | the file with your signing key | `.perigee/android.key` in your home folder |
+| `--key my.key` | the file with your signing key | `.perigree/android.key` in your home folder |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed
 with the same key as the app it replaces.
@@ -539,17 +585,17 @@ Builds are sealed unless you ask for an open one:
 
 | Build | Command | Source inside | Problem messages show |
 |---|---|---|---|
-| sealed | `perigee build file.peri` | no | line and column numbers |
-| open | `perigee build --open file.peri` | all of it, comments included | the file name and source line |
+| sealed | `perigree build file.peri` | no | line and column numbers |
+| open | `perigree build --open file.peri` | all of it, comments included | the file name and source line |
 
-`perigee decompile program` prints the source of an open build in the standard style. Add
+`perigree decompile program` prints the source of an open build in the standard style. Add
 `-o name.peri` to save it instead; it never replaces an existing file.
 
-`perigee check --json file.peri` prints problems as data:
+`perigree check --json file.peri` prints problems as data:
 
 ```
 {
-  "perigee": "0.11.0",
+  "perigree": "0.11.0",
   "file": "file.peri",
   "ok": false,
   "problems": [

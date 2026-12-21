@@ -1,0 +1,161 @@
+// Things that happen after a while: clock.ring. Also what picking a file has in
+// common on all systems.
+//
+// Slot 225 has 256 places: when, in nanoseconds, and the name. Slot 222 says how
+// many are taken.
+
+fn tm_ring(name: whole, seconds: real) {
+  if ui_get(225) == 0 {
+    ui_set(225, os_map(4096))
+  }
+  // A second one with the same name takes the place of the first.
+  tm_stop(name)
+  p = ui_get(225)
+  while raw_load(p + 8) != 0 {
+    set p = p + 16
+    if p == ui_get(225) + 4096 {
+      return
+    }
+  }
+  rt_keep(name)
+  raw_store(p, cv_nanoseconds() + raw_trunc(max(0.0, min(1000000000.0, seconds)) * 1000000000.0))
+  raw_store(p + 8, name)
+  ui_set(222, ui_get(222) + 1)
+}
+
+fn tm_stop(name: whole) {
+  if ui_get(222) > 0 {
+    for i in 0 to 255 {
+      p = ui_get(225) + i * 16
+      t = raw_load(p + 8)
+      if t != 0 {
+        if rt_text_same(t, name) {
+          tm_free(p)
+          raw_store(t, raw_load(t) - 1)
+          if raw_load(t) == 0 {
+            rt_text_free(t)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn tm_free(p: whole) {
+  raw_store(p + 8, 0)
+  ui_set(222, ui_get(222) - 1)
+}
+
+// Pass on what is due, the oldest first. Says whether there was anything.
+fn tm_look() -> truth {
+  found = false
+  while tm_left() == 0 {
+    first = tm_first()
+    name = raw_load(first + 8)
+    tm_free(first)
+    cv_emit20(name, ui_get(220))
+    set found = true
+  }
+  return found
+}
+
+fn tm_first() -> whole {
+  first = 0
+  for i in 0 to 255 {
+    p = ui_get(225) + i * 16
+    if raw_load(p + 8) != 0 {
+      if first == 0 {
+        set first = p
+      } else if raw_load(p) < raw_load(first) {
+        set first = p
+      }
+    }
+  }
+  return first
+}
+
+// How many milliseconds until the next one, or -1 if there is none.
+fn tm_left() -> whole {
+  if ui_get(222) == 0 {
+    return -1
+  }
+  left = raw_load(tm_first()) - cv_nanoseconds()
+  if left <= 0 {
+    return 0
+  }
+  return left / 1000000 + 1
+}
+
+// How long we may wait for a message, in milliseconds, or -1 for as long as it takes.
+fn tm_patience() -> whole {
+  left = tm_left()
+  if mu_watched() or wb_running() or pk_waiting() {
+    if left < 0 or left > 50 {
+      return 50
+    }
+  }
+  return left
+}
+
+// See to everything that isn't a message. Says whether something happened.
+fn tm_busy() -> truth {
+  found = tm_look()
+  if mu_check() {
+    set found = true
+  }
+  if wb_look() {
+    set found = true
+  }
+  if pk_look() {
+    set found = true
+  }
+  return found
+}
+
+// Copy all of one file to another, and close both.
+fn pk_copy(from: whole, into: whole) -> truth {
+  well = from >= 0 and into >= 0
+  room = os_map(1048576)
+  got = 1
+  while well and got > 0 {
+    set got = os_get(from, room, 1048576)
+    if got < 0 {
+      set well = false
+    }
+    done = 0
+    while well and done < got {
+      n = os_put(into, room + done, got - done)
+      if n <= 0 {
+        set well = false
+      }
+      set done = done + max(0, n)
+    }
+  }
+  os_unmap(room, 1048576)
+  if from >= 0 {
+    os_close(from)
+  }
+  if into >= 0 {
+    os_close(into)
+  }
+  return well
+}
+
+// Tell the program how picking or saving went. It takes over the name.
+fn pk_said(what: whole, done: truth, name: whole) {
+  if what == 21 {
+    yes = 0
+    if done {
+      set yes = 1
+    }
+    rt_text_free(name)
+    cv_emit19(yes, ui_get(219))
+  } else if done {
+    path = ui_get(199)
+    rt_keep(path)
+    cv_emit18(path, name, ui_get(218))
+  } else {
+    rt_text_free(name)
+    cv_emit18(rt_text(0, 0), rt_text(0, 0), ui_get(218))
+  }
+}

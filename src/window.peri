@@ -209,9 +209,107 @@ fn ph_buzz(seconds: real) { }
 
 fn ph_stay_awake(yes: truth) { }
 
+fn ph_hide() { }
+
 fn ph_close() {
   wn_close()
 }
+
+fn ph_remind(name: whole, time: whole, title: whole, words: whole) { }
+
+fn ph_forget(name: whole) { }
+
+fn ph_work(words: whole) { }
+
+fn ph_rest() { }
+
+// Choosing a file happens in a window of the system's. os_choose(saving, name)
+// opens one, and os_chosen() gives 0 while it is open, then a text with the
+// path, which is empty if nothing was chosen.
+//
+// Slot 188 says what is being chosen: 20 or 21, 199 the program's own path.
+
+fn ph_pick(path: whole, kind: whole) {
+  if ui_get(188) == 0 {
+    ui_set(188, 20)
+    pk_hold(path)
+    os_choose(false, path)
+  }
+}
+
+fn ph_export(path: whole, name: whole) {
+  if ui_get(188) == 0 {
+    ui_set(188, 21)
+    pk_hold(path)
+    os_choose(true, name)
+  }
+}
+
+fn pk_hold(path: whole) {
+  rt_keep(path)
+  old = ui_get(199)
+  if old != 0 {
+    raw_store(old, raw_load(old) - 1)
+    if raw_load(old) == 0 {
+      rt_text_free(old)
+    }
+  }
+  ui_set(199, path)
+}
+
+fn pk_waiting() -> truth {
+  return ui_get(188) != 0
+}
+
+fn pk_look() -> truth {
+  if ui_get(188) == 0 {
+    return false
+  }
+  theirs = os_chosen()
+  if theirs == 0 {
+    return false
+  }
+  what = ui_get(188)
+  ui_set(188, 0)
+  done = false
+  name = rt_text(0, 0)
+  if raw_load(theirs + 8) > 0 {
+    if what == 20 {
+      part = wb_part(ui_get(199))
+      from = os_open(theirs, 0)
+      if from >= 0 {
+        set done = pk_copy(from, os_open(part, 1))
+      }
+      if done {
+        set done = os_move(part, ui_get(199)) >= 0
+      }
+      rt_text_free(part)
+      // Only its name, without the folders.
+      start = raw_load(theirs + 8)
+      while start > 0 and raw_byte(theirs + 15 + start) != 47 and raw_byte(theirs + 15 + start) != 92 {
+        set start = start - 1
+      }
+      set name = rt_text(theirs + 16 + start, raw_load(theirs + 8) - start)
+    } else {
+      from = os_open(ui_get(199), 0)
+      if from >= 0 {
+        set done = pk_copy(from, os_open(theirs, 1))
+      }
+    }
+  }
+  rt_text_free(theirs)
+  pk_said(what, done, name)
+  return true
+}
+
+// These never happen on a computer.
+fn bg_told(what: whole, value: whole) { }
+
+fn bg_answered() { }
+
+fn mu_background(yes: truth) { }
+
+fn mu_label(title: whole, artist: whole) { }
 
 fn mu_watched() -> truth {
   return false

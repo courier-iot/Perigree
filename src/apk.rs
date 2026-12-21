@@ -29,6 +29,12 @@ pub enum Need {
     Music,
     Buzz,
     Web,
+    /// Music that goes on out of sight.
+    MusicGoesOn,
+    WorkGoesOn,
+    Notify,
+    /// The classes from dex.rs.
+    Classes,
 }
 
 pub const PLAIN_ICON: &[u8] = include_bytes!("icon.png");
@@ -55,6 +61,9 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
     let mut zip = Zip::default();
     zip.add("AndroidManifest.xml", &manifest(app), 4);
     zip.add(LIBRARY, library, 16384);
+    if app.needs.contains(&Need::Classes) {
+        zip.add("classes.dex", &crate::dex::file(), 4);
+    }
     zip.add("res/icon.xml", &round_icon(), 4);
     zip.add("res/icon.png", app.icon, 4);
     zip.add("resources.arsc", &resources(), 4);
@@ -170,6 +179,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("name", 0x01010003),
     ("hasCode", 0x0101000C),
     ("exported", 0x01010010),
+    ("launchMode", 0x0101001D),
     ("configChanges", 0x0101001F),
     ("value", 0x01010024),
     ("drawable", 0x01010199),
@@ -178,8 +188,10 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("versionName", 0x0101021C),
     ("targetSdkVersion", 0x01010270),
     ("maxSdkVersion", 0x01010271),
+    ("stopWithTask", 0x0101036A),
     ("extractNativeLibs", 0x010104EA),
     ("usesCleartextTraffic", 0x010104EC),
+    ("foregroundServiceType", 0x01010599),
 ];
 
 struct Xml {
@@ -297,12 +309,28 @@ fn manifest(app: &App) -> Vec<u8> {
     if app.needs.contains(&Need::Web) {
         permission("INTERNET", None);
     }
+    let has = |n: Need| app.needs.contains(&n);
+    let goes_on = has(Need::MusicGoesOn) || has(Need::WorkGoesOn);
+    if goes_on {
+        permission("FOREGROUND_SERVICE", None);
+        permission("WAKE_LOCK", None);
+    }
+    if has(Need::MusicGoesOn) {
+        permission("FOREGROUND_SERVICE_MEDIA_PLAYBACK", None);
+    }
+    if has(Need::WorkGoesOn) {
+        permission("FOREGROUND_SERVICE_DATA_SYNC", None);
+    }
+    if goes_on || has(Need::Notify) {
+        permission("POST_NOTIFICATIONS", None);
+    }
+    let classes = has(Need::Classes);
     x.open(
         "application",
         &[
             ("label", Is::Text(app.name)),
             ("icon", Is::Built(ICON)),
-            ("hasCode", Is::Truth(false)),
+            ("hasCode", Is::Truth(classes)),
             ("extractNativeLibs", Is::Truth(true)),
             // Programs may also talk to things at home, which rarely have certificates.
             ("usesCleartextTraffic", Is::Truth(app.needs.contains(&Need::Web))),
@@ -313,8 +341,10 @@ fn manifest(app: &App) -> Vec<u8> {
         &[
             ("theme", Is::Built(0x01030129)), // Theme.DeviceDefault.NoActionBar
             ("label", Is::Text(app.name)),
-            ("name", Is::Text("android.app.NativeActivity")),
+            ("name", Is::Text(if classes { "app.perigree.Main" } else { "android.app.NativeActivity" })),
             ("exported", Is::Truth(true)),
+            // There is only ever one, also when a notification opens it.
+            ("launchMode", Is::Number(2)),
             // Turning the phone and the like only redraws the app, never restarts it.
             ("configChanges", Is::Bits(0x5000FFFF)),
         ],
@@ -326,9 +356,28 @@ fn manifest(app: &App) -> Vec<u8> {
     x.close("action");
     x.open("category", &[("name", Is::Text("android.intent.category.LAUNCHER"))]);
     x.close("category");
-    for tag in ["intent-filter", "activity", "application", "manifest"] {
-        x.close(tag);
+    x.close("intent-filter");
+    x.close("activity");
+    if goes_on {
+        let kinds = 2 * has(Need::MusicGoesOn) as u32 + has(Need::WorkGoesOn) as u32;
+        x.open(
+            "service",
+            &[
+                ("name", Is::Text("app.perigree.Keeper")),
+                ("exported", Is::Truth(false)),
+                // Swiping the app away ends it.
+                ("stopWithTask", Is::Truth(true)),
+                ("foregroundServiceType", Is::Bits(kinds)),
+            ],
+        );
+        x.close("service");
     }
+    if has(Need::Notify) {
+        x.open("receiver", &[("name", Is::Text("app.perigree.Bell")), ("exported", Is::Truth(false))]);
+        x.close("receiver");
+    }
+    x.close("application");
+    x.close("manifest");
     x.finish()
 }
 
@@ -430,7 +479,7 @@ pub struct Key {
     pub new: bool,
 }
 
-const KEY_START: &str = "perigee android key 1\n";
+const KEY_START: &str = "perigree android key 1\n";
 
 impl Key {
     /// Read the key from its file, or make one if there is no file yet.
@@ -439,7 +488,7 @@ impl Key {
         match std::fs::read_to_string(path) {
             Ok(s) => Key::read(&s)
                 .map(|key| Key { key, new: false })
-                .ok_or(format!("{show} isn't a Perigee signing key, or it is damaged")),
+                .ok_or(format!("{show} isn't a Perigree signing key, or it is damaged")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let key = Key::fresh()?;
                 Key::save(path, &key).map_err(|e| format!("I can't write the signing key {show}: {e}"))?;
@@ -450,7 +499,7 @@ impl Key {
     }
 
     fn read(s: &str) -> Option<SigningKey> {
-        let hex = s.replace("\r\n", "\n").strip_prefix(KEY_START)?.trim().to_string();
+        let hex = s.replace("\r\n", "\n").replacen("perigee", "perigree", 1).strip_prefix(KEY_START)?.trim().to_string();
         if hex.len() != 64 || !hex.is_ascii() {
             return None;
         }
@@ -498,7 +547,7 @@ impl Key {
     /// A certificate that this key signs for itself, which is what Android expects.
     fn certificate(&self) -> Vec<u8> {
         let method = der(0x30, &[&[6, 8, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 4, 3, 2]]);
-        let label = der(0x30, &[&[6, 3, 0x55, 4, 3], &der(12, &[b"Perigee app"])]);
+        let label = der(0x30, &[&[6, 3, 0x55, 4, 3], &der(12, &[b"Perigree app"])]);
         let who = der(0x30, &[&der(0x31, &[&label])]);
         let when = der(0x30, &[&der(0x17, &[b"200101000000Z"]), &der(0x18, &[b"21200101000000Z"])]);
         let facts = der(

@@ -268,3 +268,83 @@ fn os_local() -> whole {
   }
   return now + ui_get(184) * 60000
 }
+
+// Show a notification, through the desktop.
+fn ph_notify(name: whole, title: whole, words: whole) {
+  size = raw_load(title + 8) + raw_load(words + 8) + 8192
+  room = os_map(size)
+  if os_find_program(raw_addr("notify-send"), room) {
+    os_join_text(room + 1024, raw_addr("--"))
+    raw_store(room + 2048, room)
+    raw_store(room + 2056, room + 1024)
+    raw_store(room + 2064, room + 4096)
+    raw_store(room + 2072, os_join_text(room + 4096, title) + 1)
+    os_join_text(raw_load(room + 2072), words)
+    child = os_start(room, room + 2048, -1, -1)
+    raw_syscall(sys_wait4(), child, 0, 0, 0, 0, 0)
+  }
+  os_unmap(room, size)
+}
+
+// Let someone choose a file, with one of the programs that desktops have for it.
+// Slot 189 is where its answer comes from, 190 its number, 191 and 192 the
+// answer so far and how much there is.
+fn os_choose(saving: truth, name: whole) {
+  size = raw_load(name + 8) + 8192
+  room = os_map(size)
+  if ui_get(191) == 0 {
+    ui_set(191, os_map(65536))
+  }
+  ui_set(192, 0)
+  ui_set(189, -1)
+  values = room + 2048
+  raw_store(values, room)
+  if os_find_program(raw_addr("zenity"), room) {
+    raw_store(values + 8, room + 1024)
+    os_join_text(room + 1024, raw_addr("--file-selection"))
+    if saving {
+      raw_store(values + 16, room + 1056)
+      os_join_text(room + 1056, raw_addr("--save"))
+      raw_store(values + 24, room + 4096)
+      os_join_text(os_join_text(room + 4096, raw_addr("--filename=")), name)
+      raw_store(values + 32, room + 1088)
+      os_join_text(room + 1088, raw_addr("--confirm-overwrite"))
+    }
+  } else if os_find_program(raw_addr("kdialog"), room) {
+    raw_store(values + 8, room + 1024)
+    os_join_text(room + 1024, raw_addr("--getopenfilename"))
+    if saving {
+      os_join_text(room + 1024, raw_addr("--getsavefilename"))
+      raw_store(values + 16, room + 4096)
+      os_join_text(room + 4096, name)
+    }
+  } else {
+    os_unmap(room, size)
+    return
+  }
+  os_pipe(room + 1200)
+  ui_set(190, os_start(room, values, -1, raw_load(room + 1208)))
+  os_close(raw_load(room + 1208))
+  ui_set(189, raw_load(room + 1200))
+  os_unmap(room, size)
+}
+
+fn os_chosen() -> whole {
+  if ui_get(189) >= 0 {
+    if not os_ready(ui_get(189), 0) {
+      return 0
+    }
+    got = os_get(ui_get(189), ui_get(191) + ui_get(192), 65536 - ui_get(192))
+    if got > 0 {
+      ui_set(192, ui_get(192) + got)
+      return 0
+    }
+    os_close(ui_get(189))
+    raw_syscall(sys_wait4(), ui_get(190), 0, 0, 0, 0, 0)
+  }
+  count = ui_get(192)
+  if count > 0 and raw_byte(ui_get(191) + count - 1) == 10 {
+    set count = count - 1
+  }
+  return rt_text(ui_get(191), count)
+}

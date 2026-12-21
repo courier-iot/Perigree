@@ -253,6 +253,14 @@ fn ph_stay_awake(yes: truth) {
   }
 }
 
+// Go out of sight without closing, as the home button does.
+fn ph_hide() {
+  jv_begin()
+  jv_put(0, 1)
+  jv_call(39, ui_get(84), raw_addr("moveTaskToBack"), raw_addr("(Z)Z"))
+  jv_end()
+}
+
 fn ph_close() {
   ndk_ANativeActivity_finish(ui_get(83))
 }
@@ -599,14 +607,29 @@ fn mu_begin() {
 
 // Ask other apps to be quiet, then play.
 fn mu_go() {
-  sounds = jv_service(raw_addr("audio"))
-  jv_put(0, 0)
-  jv_put(1, 3)
-  jv_put(2, 1)
-  jv_call(51, sounds, raw_addr("requestAudioFocus"), raw_addr("(Landroid/media/AudioManager$OnAudioFocusChangeListener;II)I"))
+  mu_focus()
   mu_player(raw_addr("start"), raw_addr("()V"))
   // A song that can't be played counts as finished straight away.
   ui_set(107, 1)
+  ui_set(193, 0)
+}
+
+fn mu_focus() {
+  sounds = jv_service(raw_addr("audio"))
+  jv_put(0, 0)
+  if raw_and(ui_get(192), 1) != 0 {
+    // Hear about it when another app wants to make sounds.
+    jv_put(0, ui_get(190))
+  }
+  jv_put(1, 3)
+  jv_put(2, 1)
+  jv_call(51, sounds, raw_addr("requestAudioFocus"), raw_addr("(Landroid/media/AudioManager$OnAudioFocusChangeListener;II)I"))
+}
+
+// Something else is on now. Others should see its name.
+fn mu_changed(song: whole, title: whole, artist: whole) {
+  ui_set(194, song)
+  mu_label(title, artist)
 }
 
 fn mu_play(song: whole) {
@@ -618,6 +641,11 @@ fn mu_play(song: whole) {
   mu_player(raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
   mu_begin()
   jv_end()
+  title = mu_title(song)
+  artist = mu_artist(song)
+  mu_changed(song, title, artist)
+  raw_store(title, raw_load(title) - 1)
+  raw_store(artist, raw_load(artist) - 1)
 }
 
 fn mu_play_file(name: whole) -> whole {
@@ -638,6 +666,7 @@ fn mu_play_file(name: whole) -> whole {
   jv_call(63, file, raw_addr("close"), raw_addr("()V"))
   mu_begin()
   jv_end()
+  mu_changed(-1, name, raw_addr(""))
   return 0
 }
 
@@ -647,6 +676,7 @@ fn mu_pause() {
     mu_player(raw_addr("pause"), raw_addr("()V"))
     jv_end()
     ui_set(107, 2)
+    mu_tell()
   }
 }
 
@@ -655,6 +685,7 @@ fn mu_resume() {
     jv_begin()
     mu_go()
     jv_end()
+    mu_tell()
   }
 }
 
@@ -664,6 +695,7 @@ fn mu_seek(seconds: real) {
     jv_put(0, raw_trunc(max(0.0, min(2000000.0, seconds)) * 1000.0))
     mu_player(raw_addr("seekTo"), raw_addr("(I)V"))
     jv_end()
+    mu_tell()
   }
 }
 
@@ -725,7 +757,7 @@ fn mu_repeat(yes: truth) {
 
 // Whether someone wants to know when the music ends.
 fn mu_watched() -> truth {
-  return ui_get(107) == 1 and cv_linked(5)
+  return ui_get(107) == 1 and (cv_linked(5) or raw_and(ui_get(192), 1) != 0)
 }
 
 // See whether it has ended, five times a second. Says so if it has.
@@ -742,6 +774,10 @@ fn mu_check() -> truth {
     return false
   }
   ui_set(107, 3)
+  if not cv_linked(5) {
+    // The program doesn't choose another song now, so show that it's over.
+    mu_tell()
+  }
   cv_emit5(ui_get(205))
   return true
 }
@@ -806,17 +842,11 @@ fn mu_cover(song: whole) -> whole {
   ui_set(112, ui_get(112) + 1)
   pc_drop(raw_load(place + 16))
   jv_begin()
-  where = mu_address(song)
-  reader = jv_new(raw_addr("android/media/MediaMetadataRetriever"), raw_addr("()V"))
-  jv_put(0, ui_get(84))
-  jv_put(1, where)
-  jv_call(63, reader, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
-  data = jv_call(36, reader, raw_addr("getEmbeddedPicture"), raw_addr("()[B"))
+  data = mu_art_bytes(song)
   picture = 0
   if data != 0 {
     set picture = pc_decode(data, 512)
   }
-  jv_call(63, reader, raw_addr("release"), raw_addr("()V"))
   jv_end()
   number = 0
   if picture != 0 {
@@ -826,6 +856,18 @@ fn mu_cover(song: whole) -> whole {
   raw_store(place + 8, song)
   raw_store(place + 16, picture)
   return number
+}
+
+// The picture that is packed into a song, or 0.
+fn mu_art_bytes(song: whole) -> whole {
+  where = mu_address(song)
+  reader = jv_new(raw_addr("android/media/MediaMetadataRetriever"), raw_addr("()V"))
+  jv_put(0, ui_get(84))
+  jv_put(1, where)
+  jv_call(63, reader, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
+  data = jv_call(36, reader, raw_addr("getEmbeddedPicture"), raw_addr("()[B"))
+  jv_call(63, reader, raw_addr("release"), raw_addr("()V"))
+  return data
 }
 
 fn pc_field(class: whole, name: whole, kind: whole) -> whole {
@@ -1030,4 +1072,13 @@ fn ui_show_picture() {
     ui_set(63, 0)
     ui_message(6, ui_get(90), 0)
   }
+}
+
+// Picking files is answered by a message here, so there's nothing to look for.
+fn pk_waiting() -> truth {
+  return false
+}
+
+fn pk_look() -> truth {
+  return false
 }

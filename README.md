@@ -1,6 +1,6 @@
-# Perigee
+# Perigree
 
-Perigee is a statically typed, general-purpose programming language. Programs are made
+Perigree is a statically typed, general-purpose programming language. Programs are made
 of independent objects, called bodies, that share no data and communicate only by sending
 messages, called signals.
 
@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.12.0)**
+**What it does now (v0.13.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -27,7 +27,8 @@ mission {
 - Uses the web, on phones and computers, while the program goes on
 - Draws shapes, glows, letters and pictures, on a phone or in a window on Linux and Windows,
   and follows fingers, the mouse, keys and typing. The same file works on all of them
-- Makes sounds everywhere, and on phones also plays your music
+- Makes sounds everywhere, and on phones also plays your music, in the background too
+- Shows notifications and reminders, and lets people pick and save files
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
@@ -38,14 +39,13 @@ mission {
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
 - Run on ESP32 or the web
 - Play music, or JPEG pictures and sounds other than WAV, on Linux or Windows
-- Go on to the next song while an app is out of sight for long, or show media buttons
 - Show letters like Japanese or emoji on the canvas
-- Show notifications, work in the background, or let people pick a file
+- Start itself regularly to check for something while the app is closed
 - Encrypt things, take photos, or talk directly to another phone
 
 **The space terms**
 
-| Perigee | Meaning |
+| Perigree | Meaning |
 |---|---|
 | `mission` | where the program starts, like `main` |
 | `body` | an object with private data that runs code when a signal arrives |
@@ -60,18 +60,18 @@ mission {
 ## Use it
 
 ```
-perigee run examples/probe.peri      run a program
-perigee build <file>                 make a program that runs by itself
-perigee build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
-perigee build --for android <file>   make an app to install on a phone
-perigee build --open <file>          the same, with the source packed inside
-perigee decompile <program>          get the source back from an open build
-perigee check <file>                 look for mistakes without running
-perigee run --with pictures <file>   pack in a folder of pictures and sounds
-perigee format <file>                tidy a file in place
-perigee core <file>                  show the program's Core
-perigee check --json <file>          get problems as JSON
-perigee spec                         print the language reference, to paste into an AI chat
+perigree run examples/probe.peri      run a program
+perigree build <file>                 make a program that runs by itself
+perigree build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
+perigree build --for android <file>   make an app to install on a phone
+perigree build --open <file>          the same, with the source packed inside
+perigree decompile <program>          get the source back from an open build
+perigree check <file>                 look for mistakes without running
+perigree run --with pictures <file>   pack in a folder of pictures and sounds
+perigree format <file>                tidy a file in place
+perigree core <file>                  show the program's Core
+perigree check --json <file>          get problems as JSON
+perigree spec                         print the language reference, to paste into an AI chat
 ```
 
 The full language is in [SPEC.md](SPEC.md).
@@ -101,12 +101,16 @@ source → `lexer.rs` → `parser.rs` → `load.rs`, which adds the other files 
 `runtime.peri` is the support code inside every compiled program: memory, text, number
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
 which system they run on, and `arm.peri` adds what ARM chips lack. All are written in
-Perigee and compiled by our own compiler. So are `android.peri` and `canvas.peri`, which draw
+Perigree and compiled by our own compiler. So are `android.peri` and `canvas.peri`, which draw
 everything, and `services.peri`, which reaches Android's sound and music.
 
-`library.peri` holds functions like `sort` and `read_json`, written in ordinary Perigee. Programs
+`library.peri` holds functions like `sort` and `read_json`, written in ordinary Perigree. Programs
 get only the ones they use. `web.peri` keeps track of requests, `curl.peri` and `process.peri` make them on
 computers and `fetch.peri` on Android.
+
+`background.peri` holds what apps do out of sight. Android only allows that through a few classes of
+the app's own, so `dex.rs` writes those, instruction by instruction and without Java. Apps that don't need them
+don't get them.
 
 A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
 Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,
@@ -114,25 +118,25 @@ so programs need no libraries at all. `png.peri` reads pictures.
 
 On 64-bit Linux and Windows, the tests run programs both ways and require identical results.
 
-To test programs for another system, name it in `PERIGEE_FOR` and set `PERIGEE_RUNNER` to
+To test programs for another system, name it in `PERIGREE_FOR` and set `PERIGREE_RUNNER` to
 something that can run them:
 
 ```
-PERIGEE_FOR=linux-arm PERIGEE_RUNNER=qemu-aarch64 cargo test
-PERIGEE_FOR=windows PERIGEE_RUNNER=wine cargo test
+PERIGREE_FOR=linux-arm PERIGREE_RUNNER=qemu-aarch64 cargo test
+PERIGREE_FOR=windows PERIGREE_RUNNER=wine cargo test
 ```
 
 GitHub Actions runs the ARM tests this way, and checks an app with Android's own signing tool.
 To see an app run on a PC, in a pretend Android that takes pictures, use `tests/phone/run.sh`.
-Releases hold Perigee itself for x86-64 Linux and
-Windows; to use Perigee on an ARM computer, build it there with the steps above.
+Releases hold Perigree itself for x86-64 Linux and
+Windows; to use Perigree on an ARM computer, build it there with the steps above.
 
 Windows may warn about programs you build, because they are new and not signed.
 
 ### Open and sealed builds
 
 `pack.rs` adds the source to an open build, comments included, in a compact form with a
-checksum. `perigee decompile` unpacks it. Anyone who has the program can do that too.
+checksum. `perigree decompile` unpacks it. Anyone who has the program can do that too.
 
 Builds are sealed by default. A sealed build contains no source, comments, file name, or
 names of variables, functions and signals. It does still contain:
@@ -146,10 +150,10 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **v0.13.0** music and other work in the background, media buttons, notifications and picking files
-- **v0.14.0** encryption, photos, and phones that talk to each other
-- **Then** rebuild complete apps in Perigee, starting with a music player
-- **Later** ESP32, a compiler written in Perigee, and an operating system
+- **Next** an IDE for Android, written in Perigree, that builds and installs apps on the phone itself
+- **Also** encryption, photos, and phones that talk to each other
+- **Then** rebuild complete apps in Perigree, starting with a music player
+- **Later** ESP32, a compiler written in Perigree, and an operating system
 
 ## Made with
 

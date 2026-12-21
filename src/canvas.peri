@@ -14,14 +14,14 @@
 //   bright a glow is at each distance, 87 the last picture that was shown,
 //   90 number of the picture to show, 93 the program wants the back button,
 //   94 out of sight, 173 to 176 the part that is drawn on: left, top, right and
-//   bottom, 200 to 215 links of all signals
+//   bottom, 200 to 220 links of all signals
 //
 // Messages are three numbers: the kind, and two more. 1 touched, 2 moved and
 // 3 released, with a place; 5 the size; 6 it's showing; 7 the app is out of
 // sight, 8 back in sight, 9 back from a question, 10 the back button, 11 please
 // show the picture again, 12 a key went down and 13 came up, with its name,
 // 14 the wheel turned, with how far, 16 a letter was typed, 17 backspace (1) or
-// enter (2) on a phone.
+// enter (2) on a phone, 18 something from background.peri.
 
 fn ui_get(n: whole) -> whole {
   return raw_load(raw_global(16640) + n * 8)
@@ -58,13 +58,9 @@ fn cv_message() -> whole {
   p = ui_get(75)
   got = false
   while not got {
-    if mu_watched() or wb_running() {
-      set got = os_next(p, 50)
-      if not got and (mu_check() or wb_look()) {
-        return 0
-      }
-    } else {
-      set got = os_next(p, -1)
+    set got = os_next(p, tm_patience())
+    if not got and tm_busy() {
+      return 0
     }
   }
   kind = raw_load(p)
@@ -102,6 +98,9 @@ fn cv_message() -> whole {
       }
       cv_emit6(answer, ui_get(206))
     }
+    bg_answered()
+  } else if kind == 18 {
+    bg_told(raw_load(p + 8), raw_load(p + 16))
   } else if kind == 10 {
     cv_emit9(ui_get(209))
   } else if kind == 11 {
@@ -180,7 +179,7 @@ fn cv_present() {
 }
 
 fn cv_any_linked() -> truth {
-  for n in 0 to 15 {
+  for n in 0 to 20 {
     if cv_linked(n) {
       return true
     }
@@ -193,8 +192,7 @@ fn cv_any_linked() -> truth {
 fn cv_run() {
   while true {
     rt_deliver()
-    mu_check()
-    wb_look()
+    tm_busy()
     ui_set(93, 0)
     if cv_linked(9) {
       ui_set(93, 1)

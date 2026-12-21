@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs a Perigee Android app on a PC, in a pretend Android, and takes pictures.
+# Runs a Perigree Android app on a PC, in a pretend Android, and takes pictures.
 # Needs unzip, qemu-user and gcc-aarch64-linux-gnu.
 #
 #   tests/phone/run.sh game.apk wait=300 type=5 "type=|" shot=/tmp/picture.ppm
@@ -8,6 +8,8 @@
 # < erases), turn, hide, showagain, shot=<full path of a picture to save>.
 # back presses the back button, away leaves the app and return comes back, and
 # question is how Android asks about the music. Pictures must be PPM files here.
+# button=<number> is a button on headphones or a notification: 1 play, 2 pause,
+# 3 next, 4 previous. picked=20,<file> answers a question for a file; picked=20 says no.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

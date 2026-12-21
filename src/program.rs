@@ -19,10 +19,11 @@ fn dll_of(function: &str) -> &'static str {
     match function {
         "GetDeviceCaps" | "GetStockObject" | "SetDIBitsToDevice" => "GDI32.dll",
         "AdjustWindowRectEx" | "CreateWindowExW" | "DispatchMessageW" | "GetClientRect" | "GetDC" | "IsIconic"
-        | "IsWindow" | "LoadCursorW" | "MsgWaitForMultipleObjects" | "PeekMessageW" | "RegisterClassExW"
+        | "IsWindow" | "LoadCursorW" | "LoadIconW" | "MsgWaitForMultipleObjects" | "PeekMessageW" | "RegisterClassExW"
         | "ReleaseCapture" | "ReleaseDC" | "SetCapture" | "SetProcessDPIAware" | "SetWindowPos"
         | "TranslateMessage" => "USER32.dll",
-        "ShellExecuteW" => "SHELL32.dll",
+        "ShellExecuteW" | "Shell_NotifyIconW" => "SHELL32.dll",
+        "GetOpenFileNameW" | "GetSaveFileNameW" => "COMDLG32.dll",
         f if f.starts_with("waveOut") || f.starts_with("time") => "WINMM.dll",
         _ => KERNEL,
     }
@@ -85,7 +86,7 @@ impl Asm {
         // The imports: a list of DLLs, then two copies of a table of names, with
         // a gap after each DLL's. Windows replaces the second copy with the
         // functions' addresses.
-        let dlls: Vec<&str> = [KERNEL, "USER32.dll", "GDI32.dll", "WINMM.dll", "SHELL32.dll"]
+        let dlls: Vec<&str> = [KERNEL, "USER32.dll", "GDI32.dll", "WINMM.dll", "SHELL32.dll", "COMDLG32.dll"]
             .into_iter()
             .filter(|d| self.imports.iter().any(|i| dll_of(i) == *d))
             .collect();

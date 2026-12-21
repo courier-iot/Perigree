@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.13.0
+
+**Added**
+- `music.background`: music goes on out of sight, with buttons in the notifications, on the locked screen and on headphones
+- `music.next`, `music.previous` and `music.label`; music pauses for calls and when headphones are pulled out
+- `phone.notify`, `phone.remind` and `phone.forget`
+- `phone.work` and `phone.rest`, to finish other work out of sight, and `phone.hide`
+- `phone.pick` and `phone.export`, to choose files on phones and computers
+- `clock.ring`, `clock.forget` and the signal `clock.rang`
+
+**Removed**
+- Nothing
+
+**Changed**
+- The language is now spelled Perigree, and so is its command. Keys and open builds from before still work
+- An app without an `--id` gets one that starts with `app.perigree`, so phones see it as a new app
+- Empty answers from the web are now really empty on Windows
+- Star Player keeps playing in the background
+- Opening an app from a notification never starts it twice
+
 ## v0.12.0
 
 **Added**
@@ -37,7 +57,7 @@
 - The rule that text couldn't be used inside `{ }` in text
 
 **Changed**
-- `perigee run` also runs programs that draw or make sounds
+- `perigree run` also runs programs that draw or make sounds
 - Star Catch can be played with the arrow keys
 - Pictures drawn at their own size are exact
 - `has` and `keys` are now built in, so functions can't have those names
@@ -89,7 +109,7 @@
 ## v0.8.0
 
 **Added**
-- `perigee build --for android`: makes a signed app (APK) with no other tools
+- `perigree build --for android`: makes a signed app (APK) with no other tools
 - The app's screen: scrolling text, its own keyboard, and support for turning the phone
 - `--name`, `--id`, `--version` and `--key` for apps
 - `tests/phone`: runs an app in a pretend Android and takes pictures
@@ -99,12 +119,12 @@
 
 **Changed**
 - `decompile` also works on open apps
-- Perigee now uses three open-source Rust libraries, only for signing apps
+- Perigree now uses three open-source Rust libraries, only for signing apps
 
 ## v0.7.0
 
 **Added**
-- `perigee build --for linux-arm`: programs for 64-bit ARM Linux, such as a Raspberry Pi
+- `perigree build --for linux-arm`: programs for 64-bit ARM Linux, such as a Raspberry Pi
 - GitHub Actions runs every test on ARM programs too
 
 **Removed**
@@ -117,7 +137,7 @@
 ## v0.6.0
 
 **Added**
-- `perigee build` makes Windows programs
+- `perigree build` makes Windows programs
 - `--for linux` and `--for windows`, to build for either system from either one
 - Tests that run compiled programs on Windows
 
@@ -125,7 +145,7 @@
 - Nothing
 
 **Changed**
-- On Windows, `perigee build` now makes a Windows program unless you add `--for linux`
+- On Windows, `perigree build` now makes a Windows program unless you add `--for linux`
 - Everything that depends on the system is now in `linux.peri` and `windows.peri`
 
 ## v0.5.0
@@ -144,8 +164,8 @@
 ## v0.4.0
 
 **Added**
-- `perigee build --open`: packs the source into the program, comments included
-- `perigee decompile`: gets the source back from an open build
+- `perigree build --open`: packs the source into the program, comments included
+- `perigree decompile`: gets the source back from an open build
 - Tests that sealed builds contain no source, comments or private names
 
 **Removed**
@@ -157,8 +177,8 @@
 ## v0.3.0
 
 **Added**
-- `perigee build`: compiles the whole language to machine code for 64-bit Linux
-- `runtime.peri`: the support code for compiled programs, written in Perigee
+- `perigree build`: compiles the whole language to machine code for 64-bit Linux
+- `runtime.peri`: the support code for compiled programs, written in Perigree
 - Tests that run programs both interpreted and compiled, and compare the results
 
 **Removed**
@@ -174,7 +194,7 @@
 **Added**
 - `orbit { }`: frees the variables and bodies made inside it when it ends
 - `--json`: problems as data for editors and AI tools
-- `perigee spec`: prints the language reference
+- `perigree spec`: prints the language reference
 - `examples/survey.peri`
 
 **Removed**

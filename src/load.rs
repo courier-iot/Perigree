@@ -73,9 +73,9 @@ fn add_library(items: &mut Vec<Item>) -> Res<()> {
         made = json_functions(items, writes, reads);
         wanted.extend(["read_json", "json_quote", "lib_json_to_whole", "lib_json", "Json"].map(String::from));
     }
-    let mut library = parse_file(LIBRARY, remember("Perigee's library", LIBRARY)).expect("the library is valid");
+    let mut library = parse_file(LIBRARY, remember("Perigree's library", LIBRARY)).expect("the library is valid");
     if !made.is_empty() {
-        let extra = parse_file(&made, remember("Perigee's JSON support", &made)).expect("made well");
+        let extra = parse_file(&made, remember("Perigree's JSON support", &made)).expect("made well");
         for i in &extra {
             wanted.extend(names_of(i));
             wanted.extend(own_name(i).map(String::from));
@@ -106,7 +106,7 @@ fn add_library(items: &mut Vec<Item>) -> Res<()> {
                 let pos = items.iter().find(|i| own_name(i) == Some(&name)).map(|i| i.pos).unwrap_or_default();
                 return err_hint(
                     pos,
-                    format!("Perigee has a '{name}' of its own, which this program uses too"),
+                    format!("Perigree has a '{name}' of its own, which this program uses too"),
                     "give yours another name",
                 );
             }
