@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move and packed"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64 and packed"),
     ("dice", "roll"),
     (
         "canvas",
@@ -22,7 +22,7 @@ const DOCKS: &[(&str, &str)] = &[
         "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume, repeat, background and label",
     ),
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install and close"),
-    ("web", "get, ask, save and read"),
+    ("web", "get, ask, save, upload and read"),
     ("tools", "run and end"),
 ];
 
@@ -115,6 +115,9 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("wb_get", "web", "get", &[Text, Text], Nothing),
         // The fourth is really a table of text to text.
         ("wb_ask", "web", "ask", &[Text, Text, Text, Nothing, Text], Nothing),
+        // The third is a table, as for web.ask.
+        ("wb_upload", "web", "upload", &[Text, Text, Nothing, Text], Nothing),
+        ("fl_base64", "files", "read_base64", &[Text], Text),
         ("wb_save", "web", "save", &[Text, Text, Text], Nothing),
         ("wb_read", "web", "read", &[Text], Text),
     ]

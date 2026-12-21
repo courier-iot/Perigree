@@ -276,6 +276,7 @@ mission {
 | `files.list(path)` | gives the names in a folder, sorted, as `list of text` |
 | `files.make_folder(path)` | makes a folder |
 | `files.packed(name)` | gives the text in a file from the folder given to `--with` |
+| `files.read_base64(path)` | gives any file as a text of letters and digits, as many websites want it |
 | `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
 
 Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
@@ -448,9 +449,10 @@ have them.
 | `web.get(name, address)` | asks for a page or data |
 | `web.ask(name, method, address, headers, content)` | the same, with a method like `"POST"`, a `table of text to text` and a text to send |
 | `web.save(name, address, path)` | puts what comes back into a file |
+| `web.upload(name, address, headers, path)` | sends a file, with the method `"POST"` |
 | `web.read(address)` | waits for the answer and gives it as `text`; can fail |
 
-The first three return at once. The answer comes later, as one of these signals, with the
+All but the last return at once. The answer comes later, as one of these signals, with the
 name you gave. The program keeps running until every answer is there.
 
 | Signal | When |
@@ -610,6 +612,7 @@ The `files` dock works in the app's private folder.
 | `--version 1.2.3` | its version; phones refuse an older one as an update | `1.0.0` |
 | `--icon picture.png` | its picture: a square PNG, 48 to 1024 dots wide; phones may cut off the edges | a planet |
 | `--with folder` | pictures and sounds to pack in, also from folders inside it | nothing |
+| `--backup` | lets the phone copy what the app saves to its Google backup | not copied |
 | `--tools folder` | programs for 64-bit ARM Linux that it can run | nothing |
 | `--key my.key` | the file with your signing key | `.perigree/android.key` in your home folder |
 

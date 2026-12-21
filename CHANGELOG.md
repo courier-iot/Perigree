@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.15.0
+
+**Added**
+- `web.upload`, which sends any file
+- `files.read_base64`, for websites that want files as text
+- `--backup`, for apps whose data may go into the phone's Google backup
+
+**Removed**
+- Nothing
+
+**Changed**
+- What an app saves stays on the phone, unless it is built with `--backup`
+
 ## v0.14.0
 
 **Added**

@@ -38,6 +38,7 @@ Usage: perigree <command> <file.peri>
                           --version <1.2.3> its version
                           --key <file>      the key to sign it with
                           --icon <file>     its picture: a square PNG
+                          --backup          let the phone back up what it saves, to Google
                           --tools <folder>  programs for ARM Linux that it can run
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
@@ -69,6 +70,7 @@ fn main() -> ExitCode {
 struct How<'a> {
     json: bool,
     open: bool,
+    backup: bool,
     system: System,
     out: Option<&'a str>,
     /// For apps: name, id, version, key file, icon, folder to pack in and
@@ -78,8 +80,8 @@ struct How<'a> {
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), out: None, system: System::here(), app: [None; 7] };
-    let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open"].contains(a)).collect();
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 7] };
+    let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
             Some(&"linux") => System::Linux,
@@ -393,6 +395,9 @@ fn make_app(
         println!("  if it is signed with the same key as before.");
     }
     println!("app {id}, version {}.{}.{}", version.0, version.1, version.2);
+    if how.backup {
+        needs.push(apk::Need::Backup);
+    }
     let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files, tools: &tools };
     Ok(apk::make(&app, library, &key))
 }

@@ -217,6 +217,67 @@ fn wb_save(name: whole, address: whole, path: whole) {
   wb_begin(name, raw_addr("GET"), address, 0, 0, path)
 }
 
+// Send a file. Slot 242 has its path while the request begins, for systems that
+// read the file themselves.
+fn wb_upload(name: whole, address: whole, headers: whole, path: whole) {
+  file = os_open(path, 0)
+  if file < 0 {
+    rt_keep(name)
+    cv_emit15(name, tl_kept(raw_addr("the file can't be read")), ui_get(215))
+    return
+  }
+  os_close(file)
+  ui_set(242, path)
+  content = os_web_file(path)
+  wb_begin(name, raw_addr("POST"), address, headers, content, 0)
+  ui_set(242, 0)
+  if content != 0 {
+    rt_text_free(content)
+  }
+}
+
+// Any file as text, in the way that websites and e-mail use: four letters for
+// every three bytes.
+fn fl_base64(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    rt_say(raw_addr("the file can't be read"))
+    return 0
+  }
+  from = ui_get(185)
+  signs = raw_addr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") + 16
+  room = os_map(size / 3 * 4 + 16)
+  q = room
+  i = 0
+  while i < size {
+    a = raw_byte(from + i)
+    b = 0
+    c = 0
+    if i + 1 < size {
+      set b = raw_byte(from + i + 1)
+    }
+    if i + 2 < size {
+      set c = raw_byte(from + i + 2)
+    }
+    raw_set_byte(q, raw_byte(signs + a / 4))
+    raw_set_byte(q + 1, raw_byte(signs + a mod 4 * 16 + b / 16))
+    raw_set_byte(q + 2, raw_byte(signs + b mod 16 * 4 + c / 64))
+    raw_set_byte(q + 3, raw_byte(signs + c mod 64))
+    if i + 1 >= size {
+      raw_set_byte(q + 2, 61)
+    }
+    if i + 2 >= size {
+      raw_set_byte(q + 3, 61)
+    }
+    set q = q + 4
+    set i = i + 3
+  }
+  t = rt_text(room, q - room)
+  os_unmap(room, size / 3 * 4 + 16)
+  os_unmap(from, ui_get(186))
+  return t
+}
+
 // Ask and wait.
 fn wb_read(address: whole) -> whole {
   r = wb_begin(address, raw_addr("GET"), address, 0, 0, 0)

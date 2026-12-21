@@ -50,6 +50,17 @@ fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: w
   ndk_pthread_create(raw_global(205), 0, entry_wk_main(), r)
 }
 
+// The whole file, in the form of a text, though it can have any bytes in it.
+fn os_web_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return 0
+  }
+  content = rt_text(ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  return content
+}
+
 // Copy a text and a zero byte. Gives where the next one can go.
 fn jv_join(p: whole, t: whole) -> whole {
   raw_copy(p, t + 16, raw_load(t + 8))

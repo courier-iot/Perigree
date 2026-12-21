@@ -36,6 +36,8 @@ pub enum Need {
     WorkGoesOn,
     Notify,
     Install,
+    /// What it saves goes into the phone's backup.
+    Backup,
     /// The classes from dex.rs.
     Classes,
 }
@@ -195,6 +197,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("versionName", 0x0101021C),
     ("targetSdkVersion", 0x01010270),
     ("maxSdkVersion", 0x01010271),
+    ("allowBackup", 0x01010280),
     ("stopWithTask", 0x0101036A),
     ("extractNativeLibs", 0x010104EA),
     ("usesCleartextTraffic", 0x010104EC),
@@ -341,6 +344,8 @@ fn manifest(app: &App) -> Vec<u8> {
             ("label", Is::Text(app.name)),
             ("icon", Is::Built(ICON)),
             ("hasCode", Is::Truth(classes)),
+            // Otherwise, phones copy what an app saves to Google.
+            ("allowBackup", Is::Truth(app.needs.contains(&Need::Backup))),
             ("extractNativeLibs", Is::Truth(true)),
             // Programs may also talk to things at home, which rarely have certificates.
             ("usesCleartextTraffic", Is::Truth(app.needs.contains(&Need::Web))),

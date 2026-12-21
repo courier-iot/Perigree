@@ -1608,7 +1608,7 @@ set i = i + 2
                 Dock::ScreenWrite => self.print(&args[0], false),
                 Dock::ClockNow => self.call("os_now", 0),
                 Dock::ClockLocal => self.call("os_local", 0),
-                Dock::Phone(f @ ("wb_read" | "fl_packed"), _) => {
+                Dock::Phone(f @ ("wb_read" | "fl_packed" | "fl_base64"), _) => {
                     self.call_looking(f, args);
                     let place = self.place(*pos);
                     let at = self.text(&place);
@@ -1956,7 +1956,7 @@ set i = i + 2
                     self.call("rt_say", 1);
                 }
             }
-            Ex::Dock(Dock::Phone(f @ ("wb_read" | "fl_packed"), _), args, _) => {
+            Ex::Dock(Dock::Phone(f @ ("wb_read" | "fl_packed" | "fl_base64"), _), args, _) => {
                 self.call_looking(f, args);
                 self.jump_failed(bad);
                 self.a.jump(end);

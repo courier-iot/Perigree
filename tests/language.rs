@@ -1131,6 +1131,7 @@ fn web() {
                 let key = head.lines().find_map(|l| l.strip_prefix("X-Key: ")).unwrap_or("no key");
                 let (code, answer) = match first.as_str() {
                     "GET /bytes" => ("200 OK", vec![0, 255, 254, 10]),
+                    "POST /bytes" => ("200 OK", format!("{key} {:?}", &asked[at..size]).into_bytes()),
                     "GET /empty" => ("200 OK", vec![]),
                     "GET /none" => ("404 Not Found", b"nothing here".to_vec()),
                     _ => ("200 OK", [format!("{first}, {key}, ").as_bytes(), &asked[at..size]].concat()),
@@ -1161,6 +1162,14 @@ body Desk {
       web.get(\"after\", \"SITE/after\")
     } else if length(answers) == 8 {
       screen.show(\"{answers[\"after\"]} {files.exists(\"b\")} {files.exists(\"c\")} {files.exists(\"b.part\")}\")
+      screen.show(files.read_base64(\"b\"))
+      files.save(\"d\", \"ab\")
+      screen.show(files.read_base64(\"d\") else \"no\")
+      screen.show(files.read_base64(\"gone\") else \"gone\")
+      web.upload(\"no\", \"SITE/bytes\", table of text to text, \"gone\")
+      web.upload(\"up\", \"SITE/bytes\", [\"X-Key\" to \"k\"], \"b\")
+    } else if length(answers) == 10 {
+      screen.show(\"{answers[\"no\"]}; {answers[\"up\"]}\")
       set answers[\"end\"] = \"\"
     }
   }
@@ -1189,10 +1198,11 @@ mission {
         "GET /now, no key, \n[\"\"]\nnone\na GET /first?x=1, no key, \nb \nc failed: the site answered 404\n\
          d failed: what came back isn't text; use web.save for files\ne failed: the site answered 404: nothing here\n\
          f failed: an address starts with https:// or http://\ng PUT /up, a \"secret\"\\, é \"line\"\nnext\t.\n\
-         GET /after, no key,  true false false\n"
+         GET /after, no key,  true false false\n\
+         AP/+Cg==\nYWI=\ngone\nfailed: the file can't be read; k [0, 255, 254, 10]\n"
     );
     fails("mission { web.get(\"a\", \"b\") }", "hasn't asked for the web dock");
-    fails("dock web\nmission { web.look() }", "it has: get, ask, save and read");
+    fails("dock web\nmission { web.look() }", "it has: get, ask, save, upload and read");
     fails("dock web\nbody B { on a(x: text) { } }\nmission {\nb = launch B\nlink web.answered -> b.a\n}", "'web.answered' sends (text, text)");
 }
 
