@@ -1,0 +1,1548 @@
+// Reading QR codes from a picture. Only how light each dot is matters.
+//
+// First every dot becomes dark or light, compared with what is around it. Three
+// corners of a code have a square in a square, which looks like 1:1:3:1:1 from
+// every side, so those are easy to find. They show how the code lies, also if it is
+// tilted; a small fourth square helps with that. Then we look at the middle of
+// each part of the code, undo the pattern that was laid over it, repair damage with
+// the extra numbers that codes have for that, and read the text.
+//
+// Our notes, at a place of 32768 bytes, in 8-byte steps: 0 the dark dots (one byte
+// each, 1 is dark), 1 width, 2 height, 3 how many corners were found, 4 parts from
+// one side to the other, 5 to 12 how to get from a part to a dot, 13 the code's
+// parts (one byte each), 14 what the first two parts say, 15 the text or 0.
+// From 256 on the corners, 32 bytes each: x and y in the middle, the size of a
+// part, and how often it was seen. From 2560: numbers for repairing (512 each).
+// From 4096: what the code holds.
+
+// Look in up to three ways: 1 as it is, 2 smoothed because there may be specks, and
+// 4 light on dark. 'ways' is the sum of those to try.
+fn qr_read(gray: whole, wide: whole, high: whole, ways: whole) -> whole {
+  if wide < 21 or high < 21 or wide * high > 100000000 {
+    return 0
+  }
+  z = os_map(32768)
+  dark = os_map(wide * high)
+  raw_store(z, dark)
+  raw_store(z + 8, wide)
+  raw_store(z + 16, high)
+  qr_powers(z)
+  for way in 0 to 2 {
+    if raw_load(z + 120) == 0 and raw_and(ways, raw_shl(1, way)) != 0 {
+      if way == 1 {
+        smooth = os_map(wide * high)
+        qr_smooth(gray, smooth, wide, high)
+        qr_dark(z, smooth)
+        os_unmap(smooth, wide * high)
+      } else {
+        qr_dark(z, gray)
+      }
+      if way == 2 {
+        for i in 0 to wide * high - 1 {
+          raw_set_byte(dark + i, 1 - raw_byte(dark + i))
+        }
+      }
+      raw_store(z + 24, 0)
+      qr_corners(z)
+      qr_best(z)
+      qr_try_all(z)
+    }
+  }
+  t = raw_load(z + 120)
+  os_unmap(dark, wide * high)
+  os_unmap(z, 32768)
+  return t
+}
+
+// Each dot becomes the average of the nine around it.
+fn qr_smooth(gray: whole, into: whole, wide: whole, high: whole) {
+  raw_copy(into, gray, wide * high)
+  for y in 1 to high - 2 {
+    p = gray + y * wide
+    q = into + y * wide
+    // Sums of three from top to bottom, for the column before, here and after.
+    b = raw_byte(p - wide) + raw_byte(p) + raw_byte(p + wide)
+    c = raw_byte(p - wide + 1) + raw_byte(p + 1) + raw_byte(p + wide + 1)
+    for x in 1 to wide - 2 {
+      a = b
+      set b = c
+      set c = raw_byte(p + x + 1 - wide) + raw_byte(p + x + 1) + raw_byte(p + x + 1 + wide)
+      raw_set_byte(q + x, (a + b + c) / 9)
+    }
+  }
+}
+
+// Bring the corners that were seen most often to the front, and forget those that
+// were seen far less.
+fn qr_best(z: whole) {
+  count = raw_load(z + 24)
+  for i in 0 to min(count, 16) - 1 {
+    top = i
+    for j in i + 1 to count - 1 {
+      if raw_load(z + 280 + j * 32) > raw_load(z + 280 + top * 32) {
+        set top = j
+      }
+    }
+    for k in 0 to 3 {
+      keep = raw_load(z + 256 + i * 32 + k * 8)
+      raw_store(z + 256 + i * 32 + k * 8, raw_load(z + 256 + top * 32 + k * 8))
+      raw_store(z + 256 + top * 32 + k * 8, keep)
+    }
+  }
+  set count = min(count, 16)
+  while count > 3 and raw_load(z + 280 + (count - 1) * 32) * 6 < raw_load(z + 280) {
+    set count = count - 1
+  }
+  raw_store(z + 24, count)
+}
+
+// ---- dark and light ----
+
+// Compare each dot with the average of the 40 dots around it, in blocks of 8.
+fn qr_dark(z: whole, gray: whole) {
+  wide = raw_load(z + 8)
+  high = raw_load(z + 16)
+  across = (wide + 7) / 8
+  down = (high + 7) / 8
+  room = across * down * 8
+  levels = os_map(room)
+  for by in 0 to down - 1 {
+    for bx in 0 to across - 1 {
+      sum = 0
+      low = 255
+      top = 0
+      count = 0
+      for y in by * 8 to min(high, by * 8 + 8) - 1 {
+        p = gray + y * wide + bx * 8
+        until = gray + y * wide + min(wide, bx * 8 + 8)
+        while p < until {
+          n = raw_byte(p)
+          set sum = sum + n
+          set low = min(low, n)
+          set top = max(top, n)
+          set count = count + 1
+          set p = p + 1
+        }
+      }
+      level = sum / count
+      if top - low <= 24 {
+        // All the same here: probably light, unless the blocks before say otherwise.
+        set level = low / 2
+        if bx > 0 and by > 0 {
+          q = levels + (by * across + bx) * 8
+          before = (raw_load(q - 8) * 2 + raw_load(q - across * 8) + raw_load(q - across * 8 - 8)) / 4
+          if low < before {
+            set level = before
+          }
+        }
+      }
+      raw_store(levels + (by * across + bx) * 8, level)
+    }
+  }
+  dark = raw_load(z)
+  for by in 0 to down - 1 {
+    for bx in 0 to across - 1 {
+      cx = max(2, min(across - 3, bx))
+      cy = max(2, min(down - 3, by))
+      sum = 0
+      count = 0
+      for y in max(0, cy - 2) to min(down - 1, cy + 2) {
+        for x in max(0, cx - 2) to min(across - 1, cx + 2) {
+          set sum = sum + raw_load(levels + (y * across + x) * 8)
+          set count = count + 1
+        }
+      }
+      level = sum / max(1, count)
+      for y in by * 8 to min(high, by * 8 + 8) - 1 {
+        p = y * wide + bx * 8
+        until = y * wide + min(wide, bx * 8 + 8)
+        while p < until {
+          n = 0
+          if raw_byte(gray + p) <= level {
+            set n = 1
+          }
+          raw_set_byte(dark + p, n)
+          set p = p + 1
+        }
+      }
+    }
+  }
+  os_unmap(levels, room)
+}
+
+fn qr_at(z: whole, x: whole, y: whole) -> whole {
+  if x < 0 or y < 0 or x >= raw_load(z + 8) or y >= raw_load(z + 16) {
+    return 0
+  }
+  return raw_byte(raw_load(z) + y * raw_load(z + 8) + x)
+}
+
+// ---- corners ----
+
+// Whether five runs look like 1:1:3:1:1.
+fn qr_like(a: whole, b: whole, c: whole, d: whole, e: whole) -> truth {
+  all = a + b + c + d + e
+  if all < 7 or a == 0 or b == 0 or c == 0 or d == 0 or e == 0 {
+    return false
+  }
+  // Everything times 14, so that a part is twice 'all'.
+  one = all * 2
+  most = all
+  return abs(a * 14 - one) < most and abs(b * 14 - one) < most and abs(c * 14 - one * 3) < most * 3 and abs(d * 14 - one) < most and abs(e * 14 - one) < most
+}
+
+// Look at all rows, or enough of them.
+fn qr_corners(z: whole) {
+  wide = raw_load(z + 8)
+  high = raw_load(z + 16)
+  dark = raw_load(z)
+  // A code should take up a fair part of the picture.
+  jump = max(1, min(4, high / 400))
+  y = 0
+  while y < high {
+    p = dark + y * wide
+    end = p + wide
+    a = 0
+    b = 0
+    c = 0
+    d = 0
+    e = 0
+    color = 0
+    start = p
+    while p <= end {
+      now = 1 - color
+      if p < end {
+        set now = raw_byte(p)
+      }
+      if now != color {
+        set a = b
+        set b = c
+        set c = d
+        set d = e
+        set e = p - start
+        set start = p
+        if color == 1 {
+          if qr_like(a, b, c, d, e) {
+            qr_corner(z, p - dark - y * wide - e - d - c / 2, y, a + b + c + d + e)
+          }
+        }
+        set color = now
+      }
+      set p = p + 1
+    }
+    set y = y + jump
+  }
+}
+
+// Follow a line from the middle of a corner in both directions. Gives how far the
+// true middle is from here, times two, or -1000000. The width goes to global 206.
+fn qr_cross(z: whole, x: whole, y: whole, dx: whole, dy: whole, most: whole) -> whole {
+  n0 = 0
+  while n0 <= most and qr_at(z, x - n0 * dx, y - n0 * dy) == 1 {
+    set n0 = n0 + 1
+  }
+  n1 = n0
+  while n1 - n0 <= most and qr_is_light(z, x - n1 * dx, y - n1 * dy) {
+    set n1 = n1 + 1
+  }
+  n2 = n1
+  while n2 - n1 <= most and qr_at(z, x - n2 * dx, y - n2 * dy) == 1 {
+    set n2 = n2 + 1
+  }
+  m0 = 0
+  while m0 <= most and qr_at(z, x + m0 * dx, y + m0 * dy) == 1 {
+    set m0 = m0 + 1
+  }
+  m1 = m0
+  while m1 - m0 <= most and qr_is_light(z, x + m1 * dx, y + m1 * dy) {
+    set m1 = m1 + 1
+  }
+  m2 = m1
+  while m2 - m1 <= most and qr_at(z, x + m2 * dx, y + m2 * dy) == 1 {
+    set m2 = m2 + 1
+  }
+  if n0 == 0 or not qr_like(n2 - n1, n1 - n0, n0 + m0 - 1, m1 - m0, m2 - m1) {
+    return -1000000
+  }
+  raw_store(raw_global(206), n2 + m2 - 1)
+  return m0 - n0
+}
+
+fn qr_is_light(z: whole, x: whole, y: whole) -> truth {
+  if x < 0 or y < 0 or x >= raw_load(z + 8) or y >= raw_load(z + 16) {
+    return false
+  }
+  return raw_byte(raw_load(z) + y * raw_load(z + 8) + x) == 0
+}
+
+// This may be a corner. Check it from other sides, and keep it if so.
+fn qr_corner(z: whole, x: whole, y: whole, size: whole) {
+  up = qr_cross(z, x, y, 0, 1, size)
+  if up == -1000000 {
+    return
+  }
+  tall = raw_load(raw_global(206))
+  set y = y + up / 2
+  side = qr_cross(z, x, y, 1, 0, size)
+  if side == -1000000 {
+    return
+  }
+  broad = raw_load(raw_global(206))
+  if tall * 5 < broad * 2 or broad * 5 < tall * 2 {
+    return
+  }
+  if qr_cross(z, x, y, 1, 1, size * 2) == -1000000 and qr_cross(z, x, y, 1, -1, size * 2) == -1000000 {
+    return
+  }
+  middle_x = to_real(x) + to_real(side) / 2.0 + 0.5
+  middle_y = to_real(y) + to_real(up mod 2) / 2.0 + 0.5
+  part = to_real(tall + broad) / 14.0
+  count = raw_load(z + 24)
+  for i in 0 to count - 1 {
+    q = z + 256 + i * 32
+    seen = to_real(raw_load(q + 24))
+    old_x = raw_real(raw_load(q))
+    old_y = raw_real(raw_load(q + 8))
+    old = raw_real(raw_load(q + 16))
+    if abs(old_x - middle_x) < old * 2.0 and abs(old_y - middle_y) < old * 2.0 and abs(old - part) < max(1.0, old * 0.5) {
+      raw_store(q, raw_bits((old_x * seen + middle_x) / (seen + 1.0)))
+      raw_store(q + 8, raw_bits((old_y * seen + middle_y) / (seen + 1.0)))
+      raw_store(q + 16, raw_bits((old * seen + part) / (seen + 1.0)))
+      raw_store(q + 24, raw_load(q + 24) + 1)
+      return
+    }
+  }
+  if count < 64 {
+    q = z + 256 + count * 32
+    raw_store(q, raw_bits(middle_x))
+    raw_store(q + 8, raw_bits(middle_y))
+    raw_store(q + 16, raw_bits(part))
+    raw_store(q + 24, 1)
+    raw_store(z + 24, count + 1)
+  }
+}
+
+fn qr_x(z: whole, i: whole) -> real {
+  return raw_real(raw_load(z + 256 + i * 32))
+}
+
+fn qr_y(z: whole, i: whole) -> real {
+  return raw_real(raw_load(z + 264 + i * 32))
+}
+
+fn qr_size(z: whole, i: whole) -> real {
+  return raw_real(raw_load(z + 272 + i * 32))
+}
+
+fn qr_away(z: whole, i: whole, j: whole) -> real {
+  dx = qr_x(z, i) - qr_x(z, j)
+  dy = qr_y(z, i) - qr_y(z, j)
+  return sqrt(dx * dx + dy * dy)
+}
+
+// Try three corners at a time, those that fit together best first.
+fn qr_try_all(z: whole) {
+  count = raw_load(z + 24)
+  last = -1.0
+  for turn in 1 to 8 {
+    best = 1000000.0
+    a = -1
+    b = -1
+    c = -1
+    for i in 0 to count - 1 {
+      for j in 0 to count - 1 {
+        for k in j + 1 to count - 1 {
+          if i != j and i != k {
+            // i is the one between the other two.
+            wrong = qr_wrong(z, i, j, k)
+            if wrong > last and wrong < best {
+              set best = wrong
+              set a = i
+              set b = j
+              set c = k
+            }
+          }
+        }
+      }
+    }
+    if a < 0 or best > 1.5 {
+      return
+    }
+    set last = best
+    // Which one is on the right? Seen from the front, the turn goes clockwise.
+    cross = (qr_x(z, b) - qr_x(z, a)) * (qr_y(z, c) - qr_y(z, a)) - (qr_y(z, b) - qr_y(z, a)) * (qr_x(z, c) - qr_x(z, a))
+    if cross < 0.0 {
+      keep = b
+      set b = c
+      set c = keep
+    }
+    qr_try(z, a, b, c)
+    if raw_load(z + 120) == 0 {
+      // It may be seen in a mirror.
+      qr_try(z, a, c, b)
+    }
+    if raw_load(z + 120) != 0 {
+      return
+    }
+  }
+}
+
+// How badly three corners fit: the sides should be the same and square, and the
+// corners themselves equally large.
+fn qr_wrong(z: whole, i: whole, j: whole, k: whole) -> real {
+  one = qr_away(z, i, j)
+  two = qr_away(z, i, k)
+  far = qr_away(z, j, k)
+  part = (qr_size(z, i) + qr_size(z, j) + qr_size(z, k)) / 3.0
+  if far < 1.0 or one < part * 10.0 or two < part * 10.0 or one > part * 200.0 or two > part * 200.0 {
+    return 1000000.0
+  }
+  sides = abs(one - two) / max(one, two)
+  square = abs(far * far - one * one - two * two) / (far * far)
+  sizes = (abs(qr_size(z, i) - part) + abs(qr_size(z, j) - part) + abs(qr_size(z, k) - part)) / part
+  return sides + square + sizes * 0.5
+}
+
+// ---- the code itself ----
+
+// The corners at the top left, top right and bottom left.
+fn qr_try(z: whole, a: whole, b: whole, c: whole) {
+  // How wide a part is, measured along the sides.
+  part = (qr_along(z, a, b) + qr_along(z, b, a) + qr_along(z, a, c) + qr_along(z, c, a)) / 4.0
+  if part < 1.0 {
+    return
+  }
+  guess = (qr_away(z, a, b) + qr_away(z, a, c)) / 2.0 / part + 7.0
+  near_ = (raw_trunc(guess + 0.5) - 17 + 2) / 4 * 4 + 17
+  for step in 0 to 4 {
+    // 0, then 4 more, 4 less, 8 more and 8 less.
+    more = (step + 1) / 2 * 4
+    if step mod 2 == 0 {
+      set more = -more
+    }
+    size = near_ + more
+    if size >= 21 and size <= 177 {
+      raw_store(z + 32, size)
+      many = 0
+      if size > 21 {
+        set many = qr_fourths(z, a, b, c, size, part)
+      }
+      for how in 0 to many {
+        if raw_load(z + 120) == 0 {
+          // As if it weren't tilted comes last.
+          if qr_lay(z, a, b, c, size, how, many) {
+            if qr_sample(z, size) {
+              qr_decode(z, size)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// The width of a part of corner i, on the way to corner j: from the middle until
+// the outside of the square is 3.5 parts.
+fn qr_along(z: whole, i: whole, j: whole) -> real {
+  far = qr_away(z, i, j)
+  dx = (qr_x(z, j) - qr_x(z, i)) / far
+  dy = (qr_y(z, j) - qr_y(z, i)) / far
+  return (qr_until(z, qr_x(z, i), qr_y(z, i), dx, dy) + qr_until(z, qr_x(z, i), qr_y(z, i), -dx, -dy)) / 7.0
+}
+
+// How far it goes dark, light, dark from here, in half steps.
+fn qr_until(z: whole, x: real, y: real, dx: real, dy: real) -> real {
+  color = 1
+  changes = 0
+  n = 0
+  while n < 4000 {
+    px = raw_trunc(x + dx * to_real(n) * 0.5)
+    py = raw_trunc(y + dy * to_real(n) * 0.5)
+    if px < 0 or py < 0 or px >= raw_load(z + 8) or py >= raw_load(z + 16) {
+      return to_real(n) * 0.5
+    }
+    now = qr_at(z, px, py)
+    if now != color {
+      set color = now
+      set changes = changes + 1
+      if changes == 3 {
+        return to_real(n) * 0.5
+      }
+    }
+    set n = n + 1
+  }
+  return 0.0
+}
+
+// Work out how the code lies in the picture. With the fourth square that is exact,
+// otherwise as if it weren't tilted.
+fn qr_lay(z: whole, a: whole, b: whole, c: whole, size: whole, how: whole, many: whole) -> truth {
+  far = to_real(size) - 3.5
+  x3 = qr_x(z, b) + qr_x(z, c) - qr_x(z, a)
+  y3 = qr_y(z, b) + qr_y(z, c) - qr_y(z, a)
+  spot = far
+  if how < many {
+    // It is 3 parts further in than the corners are.
+    set spot = far - 3.0
+    set x3 = raw_real(raw_load(z + 26624 + how * 24))
+    set y3 = raw_real(raw_load(z + 26632 + how * 24))
+  }
+  // From the four places in the code to a square, and from there to the picture.
+  return qr_map(z, far, spot, qr_x(z, a), qr_y(z, a), qr_x(z, b), qr_y(z, b), x3, y3, qr_x(z, c), qr_y(z, c))
+}
+
+// Solve for the eight numbers that bring (3.5, 3.5), (far, 3.5), (spot, spot) and
+// (3.5, far) to their places, by taking away one unknown after another.
+fn qr_map(z: whole, far: real, spot: real, x0: real, y0: real, x1: real, y1: real, x2: real, y2: real, x3: real, y3: real) -> truth {
+  m = z + 28672
+  qr_line(m, 0, 3.5, 3.5, x0, y0)
+  qr_line(m, 2, far, 3.5, x1, y1)
+  qr_line(m, 4, spot, spot, x2, y2)
+  qr_line(m, 6, 3.5, far, x3, y3)
+  for i in 0 to 7 {
+    top = i
+    for j in i + 1 to 7 {
+      if abs(raw_real(raw_load(m + j * 72 + i * 8))) > abs(raw_real(raw_load(m + top * 72 + i * 8))) {
+        set top = j
+      }
+    }
+    lead = raw_real(raw_load(m + top * 72 + i * 8))
+    if abs(lead) < 0.000000001 {
+      return false
+    }
+    for k in 0 to 8 {
+      keep = raw_load(m + i * 72 + k * 8)
+      raw_store(m + i * 72 + k * 8, raw_bits(raw_real(raw_load(m + top * 72 + k * 8)) / lead))
+      if top != i {
+        raw_store(m + top * 72 + k * 8, keep)
+      }
+    }
+    for j in 0 to 7 {
+      if j != i {
+        times = raw_real(raw_load(m + j * 72 + i * 8))
+        for k in i to 8 {
+          n = raw_real(raw_load(m + j * 72 + k * 8)) - times * raw_real(raw_load(m + i * 72 + k * 8))
+          raw_store(m + j * 72 + k * 8, raw_bits(n))
+        }
+      }
+    }
+  }
+  for i in 0 to 7 {
+    raw_store(z + 40 + i * 8, raw_load(m + i * 72 + 64))
+  }
+  return true
+}
+
+fn qr_line(m: whole, row: whole, u: real, v: real, x: real, y: real) {
+  p = m + row * 72
+  for i in 0 to 17 {
+    raw_store(p + i * 8, 0)
+  }
+  raw_store(p, raw_bits(u))
+  raw_store(p + 8, raw_bits(v))
+  raw_store(p + 16, raw_bits(1.0))
+  raw_store(p + 48, raw_bits(-u * x))
+  raw_store(p + 56, raw_bits(-v * x))
+  raw_store(p + 64, raw_bits(x))
+  raw_store(p + 96, raw_bits(u))
+  raw_store(p + 104, raw_bits(v))
+  raw_store(p + 112, raw_bits(1.0))
+  raw_store(p + 120, raw_bits(-u * y))
+  raw_store(p + 128, raw_bits(-v * y))
+  raw_store(p + 136, raw_bits(y))
+}
+
+// Look for the small square: a dark part with light around it. The likeliest ones
+// come first, at 26624: x, y and how badly they fit. Gives how many there are.
+fn qr_fourths(z: whole, a: whole, b: whole, c: whole, size: whole, part: real) -> whole {
+  share = 1.0 - 3.0 / to_real(size - 7)
+  x = qr_x(z, a) + (qr_x(z, b) + qr_x(z, c) - qr_x(z, a) * 2.0) * share
+  y = qr_y(z, a) + (qr_y(z, b) + qr_y(z, c) - qr_y(z, a) * 2.0) * share
+  count = 0
+  // The more parts there are, the further off it can be when the code is tilted.
+  reach = raw_trunc(part * max(6.0, to_real(size) / 6.0)) + 2
+  most = raw_trunc(part * 2.0) + 2
+  cx = raw_trunc(x)
+  cy = raw_trunc(y)
+  for py in cy - reach to cy + reach {
+    px = cx - reach
+    while px <= cx + reach {
+      if qr_at(z, px, py) == 1 and qr_is_light(z, px - 1, py) {
+        // A dark run begins here. How long is it?
+        n = 1
+        while n <= most and qr_at(z, px + n, py) == 1 {
+          set n = n + 1
+        }
+        if abs(to_real(n) - part) < part * 0.6 + 1.0 {
+          off = qr_ring(z, px + n / 2, py, part)
+          if off < 100000.0 {
+            mx = to_real(px) + to_real(n) / 2.0
+            my = raw_real(raw_load(z + 248))
+            dx = mx - x
+            dy = my - y
+            set count = qr_keep(z, count, mx, my, sqrt(dx * dx + dy * dy) / part + off * 3.0, part)
+          }
+        }
+        set px = px + n
+      } else {
+        set px = px + 1
+      }
+    }
+  }
+  return count
+}
+
+// Put a small square in the list, unless it is there already or fits worse than
+// the ten that are.
+fn qr_keep(z: whole, count: whole, x: real, y: real, off: real, part: real) -> whole {
+  list_ = z + 26624
+  size = count
+  for i in 0 to count - 1 {
+    p = list_ + i * 24
+    if size == count and abs(raw_real(raw_load(p)) - x) < part and abs(raw_real(raw_load(p + 8)) - y) < part {
+      if raw_real(raw_load(p + 16)) <= off {
+        return count
+      }
+      // The same one, seen better: take the old one out.
+      raw_copy(p, list_ + (count - 1) * 24, 24)
+      set size = count - 1
+    }
+  }
+  at = size
+  for i in 0 to size - 1 {
+    if at == size and raw_real(raw_load(list_ + i * 24 + 16)) > off {
+      set at = i
+    }
+  }
+  if at >= 10 {
+    return size
+  }
+  set size = min(10, size + 1)
+  // Make room, from the end.
+  i = size - 1
+  while i > at {
+    raw_copy(list_ + i * 24, list_ + (i - 1) * 24, 24)
+    set i = i - 1
+  }
+  raw_store(list_ + at * 24, raw_bits(x))
+  raw_store(list_ + at * 24 + 8, raw_bits(y))
+  raw_store(list_ + at * 24 + 16, raw_bits(off))
+  return size
+}
+
+// How badly the runs around a dark part fit: light and dark should each go on for
+// one part, in four directions. Step 31 gets the middle from top to bottom.
+fn qr_ring(z: whole, x: whole, y: whole, part: real) -> real {
+  most = raw_trunc(part * 2.0) + 2
+  off = 0.0
+  up = 0
+  down = 0
+  for way in 0 to 3 {
+    dx = 0
+    dy = 0
+    if way == 0 {
+      set dy = -1
+    } else if way == 1 {
+      set dy = 1
+    } else if way == 2 {
+      set dx = -1
+    } else {
+      set dx = 1
+    }
+    n = 0
+    while n <= most and qr_at(z, x + n * dx, y + n * dy) == 1 {
+      set n = n + 1
+    }
+    if way == 0 {
+      set up = n
+    } else if way == 1 {
+      set down = n
+    }
+    start = n
+    while n - start <= most and qr_is_light(z, x + n * dx, y + n * dy) {
+      set n = n + 1
+    }
+    light = to_real(n - start)
+    if abs(light - part) > part * 0.7 + 1.0 or qr_at(z, x + n * dx, y + n * dy) == 0 {
+      return 1000000.0
+    }
+    set off = off + abs(light - part) / part
+  }
+  if abs(to_real(up + down - 1) - part) > part * 0.7 + 1.0 {
+    return 1000000.0
+  }
+  raw_store(z + 248, raw_bits(to_real(y) + 0.5 + to_real(down - up) / 2.0))
+  return off
+}
+
+// Look at the middle of every part.
+fn qr_sample(z: whole, size: whole) -> truth {
+  a = raw_real(raw_load(z + 40))
+  b = raw_real(raw_load(z + 48))
+  c = raw_real(raw_load(z + 56))
+  d = raw_real(raw_load(z + 64))
+  e = raw_real(raw_load(z + 72))
+  f = raw_real(raw_load(z + 80))
+  g = raw_real(raw_load(z + 88))
+  h = raw_real(raw_load(z + 96))
+  wide = to_real(raw_load(z + 8))
+  high = to_real(raw_load(z + 16))
+  parts = rt_alloc(31400)
+  raw_store(z + 104, parts)
+  fine = true
+  for row in 0 to size - 1 {
+    v = to_real(row) + 0.5
+    for col in 0 to size - 1 {
+      u = to_real(col) + 0.5
+      under = g * u + h * v + 1.0
+      if abs(under) < 0.000001 {
+        set under = 0.000001
+      }
+      x = (a * u + b * v + c) / under
+      y = (d * u + e * v + f) / under
+      n = 0
+      if x >= 0.0 and y >= 0.0 and x < wide and y < high {
+        set n = qr_at(z, raw_trunc(x), raw_trunc(y))
+      } else {
+        set fine = false
+      }
+      raw_set_byte(parts + row * size + col, n)
+    }
+  }
+  // Between the corners, dark and light take turns. If they mostly don't, this
+  // isn't how the code lies.
+  good = 0
+  for i in 8 to size - 9 {
+    if raw_byte(parts + 6 * size + i) != i mod 2 {
+      set good = good + 1
+    }
+    if raw_byte(parts + i * size + 6) != i mod 2 {
+      set good = good + 1
+    }
+  }
+  if good * 100 < (size - 16) * 2 * 72 {
+    set fine = false
+  }
+  if not fine {
+    rt_free(parts, 31400)
+  }
+  return fine
+}
+
+// ---- repairing ----
+
+// Numbers in this kind of sum go around after 255. Powers of 2 are at 2560, and
+// which power a number is at 3072.
+fn qr_powers(z: whole) {
+  n = 1
+  for i in 0 to 254 {
+    raw_set_byte(z + 2560 + i, n)
+    raw_set_byte(z + 2815 + i, n)
+    raw_set_byte(z + 3072 + n, i)
+    set n = n * 2
+    if n > 255 {
+      set n = raw_xor(n, 285)
+    }
+  }
+}
+
+fn qr_times(z: whole, a: whole, b: whole) -> whole {
+  if a == 0 or b == 0 {
+    return 0
+  }
+  return raw_byte(z + 2560 + raw_byte(z + 3072 + a) + raw_byte(z + 3072 + b))
+}
+
+fn qr_power(z: whole, n: whole) -> whole {
+  return raw_byte(z + 2560 + n mod 255)
+}
+
+// One part of what 255 divided by a number would be.
+fn qr_under(z: whole, a: whole) -> whole {
+  return raw_byte(z + 2560 + 255 - raw_byte(z + 3072 + a))
+}
+
+// Repair 'count' bytes at p, of which the last 'extra' are for that. Says whether
+// they are right now. This is the way of Berlekamp, Massey, Chien and Forney.
+fn qr_repair(z: whole, p: whole, count: whole, extra: whole) -> truth {
+  s = z + 24576
+  for i in 0 to 511 {
+    raw_store(s + i * 8, 0)
+  }
+  clean = true
+  for i in 0 to extra - 1 {
+    sum = 0
+    x = qr_power(z, i)
+    for j in 0 to count - 1 {
+      set sum = raw_xor(qr_times(z, sum, x), raw_byte(p + j))
+    }
+    raw_set_byte(s + i, sum)
+    if sum != 0 {
+      set clean = false
+    }
+  }
+  if clean {
+    return true
+  }
+  // Where the mistakes are, as the zeros of a formula: now at 256, before at 512.
+  now = s + 256
+  before = s + 512
+  spare = s + 768
+  raw_set_byte(now, 1)
+  raw_set_byte(before, 1)
+  found = 0
+  shift = 1
+  scale = 1
+  for n in 0 to extra - 1 {
+    off = raw_byte(s + n)
+    for i in 1 to found {
+      set off = raw_xor(off, qr_times(z, raw_byte(now + i), raw_byte(s + n - i)))
+    }
+    if off == 0 {
+      set shift = shift + 1
+    } else {
+      raw_copy(spare, now, 128)
+      by = qr_times(z, off, qr_under(z, scale))
+      for i in 0 to 127 - shift {
+        raw_set_byte(now + i + shift, raw_xor(raw_byte(now + i + shift), qr_times(z, by, raw_byte(before + i))))
+      }
+      if found * 2 <= n {
+        set found = n + 1 - found
+        raw_copy(before, spare, 128)
+        set scale = off
+        set shift = 1
+      } else {
+        set shift = shift + 1
+      }
+    }
+  }
+  if found * 2 > extra {
+    return false
+  }
+  // How large they are.
+  values = s + 1024
+  for i in 0 to extra - 1 {
+    sum = 0
+    for j in 0 to min(i, found) {
+      set sum = raw_xor(sum, qr_times(z, raw_byte(now + j), raw_byte(s + i - j)))
+    }
+    raw_set_byte(values + i, sum)
+  }
+  fixed = 0
+  for j in 0 to count - 1 {
+    // Is this byte one of them?
+    back = (255 - (count - 1 - j)) mod 255
+    sum = 0
+    for i in 0 to found {
+      set sum = raw_xor(sum, qr_times(z, raw_byte(now + i), qr_power(z, back * i)))
+    }
+    if sum == 0 {
+      top = 0
+      for i in 0 to extra - 1 {
+        set top = raw_xor(top, qr_times(z, raw_byte(values + i), qr_power(z, back * i)))
+      }
+      slope = 0
+      i = 1
+      while i <= found {
+        set slope = raw_xor(slope, qr_times(z, raw_byte(now + i), qr_power(z, back * (i - 1))))
+        set i = i + 2
+      }
+      if slope == 0 {
+        return false
+      }
+      size = qr_times(z, qr_times(z, top, qr_under(z, slope)), qr_power(z, count - 1 - j))
+      raw_set_byte(p + j, raw_xor(raw_byte(p + j), size))
+      set fixed = fixed + 1
+    }
+  }
+  return fixed == found
+}
+
+// ---- what it says ----
+
+// For the four levels L, M, Q and H and 40 sizes each: how many bytes of a block are
+// for repairing, and how many blocks there are. A letter is a number, from ( on.
+fn qr_extra(level: whole, version: whole) -> whole {
+  t = raw_addr("/27<B:<@F:<@BF>@DFDDDDFFBDFFFFFFFFFFFFFF28B:@8:>>BF>>@@DDBBBBDDDDDDDDDDDDDDDDDDD5>:B:@:><@DB@<F@DDBFDFFFFDFFFFFFFFFFFFFF9D>8>DBB@D@D>@@FDDBDF@FFFFFFFFFFFFFFFFFF")
+  return raw_byte(t + 15 + level * 40 + version) - 40
+}
+
+fn qr_blocks(level: whole, version: whole) -> whole {
+  t = raw_addr(")))))****,,,,,..../0011244456789:;;<=>@A)))**,,,---01122356899:<=?ABDEGIKMNPSUWY))**,,..000248498:=<??ACEJJKNPSUX[]`cfil))*,,,-.003388:8;=AAAJFHKMPRUX[^adgjnruy")
+  return raw_byte(t + 15 + level * 40 + version) - 40
+}
+
+// How many bits a code of this size holds, with everything in it.
+fn qr_bits_in(version: whole) -> whole {
+  all = (16 * version + 128) * version + 64
+  if version >= 2 {
+    count = version / 7 + 2
+    set all = all - (25 * count - 10) * count + 55
+    if version >= 7 {
+      set all = all - 36
+    }
+  }
+  return all
+}
+
+// Whether a part has a fixed meaning, and so holds no text.
+fn qr_fixed(size: whole, row: whole, col: whole) -> truth {
+  if row < 9 and (col < 9 or col >= size - 8) or col < 9 and row >= size - 8 {
+    return true
+  }
+  if row == 6 or col == 6 {
+    return true
+  }
+  version = (size - 17) / 4
+  if version >= 7 {
+    if row < 6 and col >= size - 11 or col < 6 and row >= size - 11 {
+      return true
+    }
+  }
+  if version < 2 {
+    return false
+  }
+  // The small squares are in rows and columns with even steps between them.
+  y = qr_near_square(size, version, row)
+  x = qr_near_square(size, version, col)
+  if y < 0 or x < 0 {
+    return false
+  }
+  // Where the corners are, there are none.
+  last = size - 7
+  return not (y == 6 and x == 6 or y == 6 and x == last or y == last and x == 6)
+}
+
+// The middle of the small square whose five rows this one belongs to, or -1.
+fn qr_near_square(size: whole, version: whole, row: whole) -> whole {
+  if row >= 4 and row <= 8 {
+    return 6
+  }
+  count = version / 7 + 2
+  step = 26
+  if version != 32 {
+    set step = (version * 4 + count * 2 + 1) / (count * 2 - 2) * 2
+  }
+  for i in 0 to count - 2 {
+    middle = size - 7 - i * step
+    if abs(row - middle) <= 2 {
+      return middle
+    }
+  }
+  return -1
+}
+
+// The 15 bits about level and pattern, from one of the two places that have them.
+// They have repairs of their own: the nearest of the 32 that exist counts.
+fn qr_about(p: whole, size: whole, place: whole) -> whole {
+  bits = 0
+  for i in 0 to 14 {
+    row = 8
+    col = 8
+    if place == 0 {
+      if i < 6 {
+        set col = i
+      } else if i == 6 {
+        set col = 7
+      } else if i == 8 {
+        set row = 7
+      } else if i > 8 {
+        set row = 14 - i
+      }
+    } else if i < 7 {
+      set row = size - 1 - i
+    } else {
+      set col = size - 15 + i
+    }
+    set bits = bits * 2 + raw_byte(p + row * size + col)
+  }
+  best = 16
+  answer = -1
+  for n in 0 to 31 {
+    rest = n
+    for i in 1 to 10 {
+      set rest = raw_xor(rest * 2, rest / 512 * 1335)
+    }
+    gap = raw_xor(raw_xor(n * 1024 + rest, 21522), bits)
+    off = 0
+    while gap > 0 {
+      set off = off + raw_and(gap, 1)
+      set gap = gap / 2
+    }
+    if off < best {
+      set best = off
+      set answer = n
+    }
+  }
+  if best > 3 {
+    return -1
+  }
+  return answer
+}
+
+// Whether the pattern turns this part around.
+fn qr_turned(pattern: whole, i: whole, j: whole) -> truth {
+  if pattern == 0 {
+    return (i + j) mod 2 == 0
+  }
+  if pattern == 1 {
+    return i mod 2 == 0
+  }
+  if pattern == 2 {
+    return j mod 3 == 0
+  }
+  if pattern == 3 {
+    return (i + j) mod 3 == 0
+  }
+  if pattern == 4 {
+    return (i / 2 + j / 3) mod 2 == 0
+  }
+  if pattern == 5 {
+    return i * j mod 2 + i * j mod 3 == 0
+  }
+  if pattern == 6 {
+    return (i * j mod 2 + i * j mod 3) mod 2 == 0
+  }
+  return ((i + j) mod 2 + i * j mod 3) mod 2 == 0
+}
+
+fn qr_decode(z: whole, size: whole) {
+  p = raw_load(z + 104)
+  for place in 0 to 1 {
+    if raw_load(z + 120) == 0 {
+      about = qr_about(p, size, place)
+      if about >= 0 {
+        qr_unpack(z, p, size, about)
+      }
+    }
+  }
+  rt_free(p, 31400)
+}
+
+fn qr_unpack(z: whole, p: whole, size: whole, about: whole) {
+  version = (size - 17) / 4
+  // The levels are numbered in an odd order: M, L, H, Q.
+  level = raw_xor(about / 8, 1)
+  pattern = about mod 8
+  total = qr_bits_in(version) / 8
+  // The bytes go up and down in columns of two, from the bottom right.
+  bytes = z + 4096
+  n = 0
+  held = 0
+  got = 0
+  right = size - 1
+  up = true
+  while right > 0 {
+    if right == 6 {
+      set right = 5
+    }
+    for i in 0 to size - 1 {
+      row = i
+      if up {
+        set row = size - 1 - i
+      }
+      for side in 0 to 1 {
+        col = right - side
+        if not qr_fixed(size, row, col) {
+          bit = raw_byte(p + row * size + col)
+          if qr_turned(pattern, row, col) {
+            set bit = 1 - bit
+          }
+          set held = held * 2 + bit
+          set got = got + 1
+          if got == 8 {
+            if n < total {
+              raw_set_byte(bytes + n, held)
+            }
+            set n = n + 1
+            set got = 0
+            set held = 0
+          }
+        }
+      }
+    }
+    set up = not up
+    set right = right - 2
+  }
+  // They take turns: one byte of each block, and then the next of each.
+  blocks = qr_blocks(level, version)
+  extra = qr_extra(level, version)
+  short = total / blocks
+  shorts = blocks - total mod blocks
+  data = z + 8192
+  one = z + 12288
+  filled = 0
+  for b in 0 to blocks - 1 {
+    length = short - extra
+    if b >= shorts {
+      set length = length + 1
+    }
+    for i in 0 to length - 1 {
+      at = i * blocks + b
+      if i == short - extra {
+        set at = i * blocks + b - shorts
+      }
+      raw_set_byte(one + i, raw_byte(bytes + at))
+    }
+    for i in 0 to extra - 1 {
+      raw_set_byte(one + length + i, raw_byte(bytes + total - extra * blocks + i * blocks + b))
+    }
+    if not qr_repair(z, one, length + extra, extra) {
+      return
+    }
+    raw_copy(data + filled, one, length)
+    set filled = filled + length
+  }
+  raw_store(z + 120, qr_words(data, filled, version))
+}
+
+// Some bits from the data, and move on. Global 206 says where we are, 207 the end.
+fn qr_next(data: whole, count: whole) -> whole {
+  at = raw_load(raw_global(206))
+  raw_store(raw_global(206), at + count)
+  n = 0
+  for i in at to at + count - 1 {
+    bit = 0
+    if i < raw_load(raw_global(207)) {
+      set bit = raw_and(raw_shr(raw_byte(data + i / 8), 7 - i mod 8), 1)
+    }
+    set n = n * 2 + bit
+  }
+  return n
+}
+
+fn qr_words(data: whole, count: whole, version: whole) -> whole {
+  signs = raw_addr("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:") + 16
+  raw_store(raw_global(206), 0)
+  raw_store(raw_global(207), count * 8)
+  room = rt_alloc(count * 4 + 16)
+  size = 0
+  // Longer codes need more bits to say how long something is.
+  large = 0
+  if version >= 27 {
+    set large = 2
+  } else if version >= 10 {
+    set large = 1
+  }
+  going = true
+  while going and raw_load(raw_global(206)) + 4 <= count * 8 {
+    kind = qr_next(data, 4)
+    if kind == 0 {
+      set going = false
+    } else if kind == 1 {
+      left = qr_next(data, 10 + large * 2)
+      while left > 0 and size < count * 4 - 3 {
+        many = min(3, left)
+        n = qr_next(data, many * 3 + 1)
+        digits = many
+        while digits > 0 {
+          set digits = digits - 1
+          raw_set_byte(room + size + digits, 48 + n mod 10)
+          set n = n / 10
+        }
+        set size = size + many
+        set left = left - many
+      }
+    } else if kind == 2 {
+      left = qr_next(data, 9 + large * 2)
+      while left > 0 and size < count * 4 - 3 {
+        if left > 1 {
+          n = qr_next(data, 11)
+          raw_set_byte(room + size, raw_byte(signs + n / 45 mod 45))
+          raw_set_byte(room + size + 1, raw_byte(signs + n mod 45))
+          set size = size + 2
+          set left = left - 2
+        } else {
+          raw_set_byte(room + size, raw_byte(signs + qr_next(data, 6) mod 45))
+          set size = size + 1
+          set left = 0
+        }
+      }
+    } else if kind == 4 {
+      bits = 16
+      if large == 0 {
+        set bits = 8
+      }
+      left = min(count, qr_next(data, bits))
+      while left > 0 and size < count * 4 - 3 {
+        raw_set_byte(room + size, qr_next(data, 8))
+        set size = size + 1
+        set left = left - 1
+      }
+    } else if kind == 7 {
+      // Which kind of letters. They are nearly always the usual ones.
+      n = qr_next(data, 8)
+      if n >= 192 {
+        qr_next(data, 16)
+      } else if n >= 128 {
+        qr_next(data, 8)
+      }
+    } else if kind == 5 or kind == 9 {
+      if kind == 9 {
+        qr_next(data, 8)
+      }
+    } else if kind == 3 {
+      qr_next(data, 16)
+    } else {
+      // Japanese letters in a way of their own, or nonsense.
+      rt_free(room, count * 4 + 16)
+      return 0
+    }
+  }
+  t = 0
+  if size > 0 {
+    if rt_is_text(room, room + size) {
+      set t = rt_text(room, size)
+    } else {
+      // Older codes have one byte for each letter.
+      mark = raw_load(raw_global(3))
+      for i in 0 to size - 1 {
+        n = raw_byte(room + i)
+        if n < 128 {
+          rt_put_byte(n)
+        } else {
+          rt_put_byte(192 + n / 64)
+          rt_put_byte(128 + n mod 64)
+        }
+      }
+      set t = rt_take(mark)
+    }
+  }
+  rt_free(room, count * 4 + 16)
+  return t
+}
+
+// ---- pictures ----
+
+// The code in a picture that was unpacked, or 0.
+fn qr_in_picture(picture: whole) -> whole {
+  dots = raw_load(picture + 8)
+  wide = raw_load(picture + 16)
+  high = raw_load(picture + 24)
+  gray = os_map(wide * high)
+  for i in 0 to wide * high - 1 {
+    n = raw_four(dots + i * 4)
+    solid = raw_shr(n, 24)
+    level = (raw_and(n, 255) * 77 + raw_and(raw_shr(n, 8), 255) * 150 + raw_and(raw_shr(n, 16), 255) * 29) / 256
+    // What can be seen through counts as white.
+    raw_set_byte(gray + i, (level * solid + 255 * (255 - solid)) / 255)
+  }
+  t = qr_read(gray, wide, high, 7)
+  os_unmap(gray, wide * high)
+  return t
+}
+
+fn cd_read(path: whole) -> whole {
+  picture = pc_unpack_file(path)
+  if picture < 0 {
+    rt_say(raw_addr("the picture can't be read"))
+    return 0
+  }
+  t = qr_in_picture(picture)
+  pc_drop(picture)
+  if t == 0 {
+    rt_say(raw_addr("there is no code in it"))
+  }
+  return t
+}
+
+// ---- making codes ----
+
+// The rows of a code for this text, with # for dark and a space for light. It
+// can still be read with a sixth of it damaged (level M).
+fn qr_rows(t: whole) -> whole {
+  count = raw_load(t + 8)
+  version = 1
+  while version <= 40 and qr_room(version) < count {
+    set version = version + 1
+  }
+  if version > 40 {
+    rt_say(raw_addr("that is too long for a code; the most is 2331 bytes"))
+    return 0
+  }
+  z = os_map(65536)
+  qr_powers(z)
+  size = version * 4 + 17
+  total = qr_bits_in(version) / 8
+  blocks = qr_blocks(1, version)
+  extra = qr_extra(1, version)
+  held = total - extra * blocks
+  // What it says: 4 for bytes, how many, and the bytes. Then it is filled up.
+  data = z + 8192
+  bits = 8
+  if version >= 10 {
+    set bits = 16
+  }
+  raw_store(raw_global(206), 0)
+  qr_add(data, 4, 4)
+  qr_add(data, count, bits)
+  for i in 0 to count - 1 {
+    qr_add(data, raw_byte(t + 16 + i), 8)
+  }
+  n = (raw_load(raw_global(206)) + min(4, held * 8 - raw_load(raw_global(206))) + 7) / 8
+  fill = 236
+  while n < held {
+    raw_set_byte(data + n, fill)
+    set fill = 253 - fill
+    set n = n + 1
+  }
+  // Cut it into blocks, work out the bytes for repairing, and let them take turns.
+  mixed = z + 4096
+  short = held / blocks
+  shorts = blocks - held mod blocks
+  from = 0
+  for b in 0 to blocks - 1 {
+    length = short
+    if b >= shorts {
+      set length = length + 1
+    }
+    qr_extras(z, data + from, length, extra)
+    for i in 0 to length - 1 {
+      at = i * blocks + b
+      if i == short {
+        set at = i * blocks + b - shorts
+      }
+      raw_set_byte(mixed + at, raw_byte(data + from + i))
+    }
+    for i in 0 to extra - 1 {
+      raw_set_byte(mixed + held + i * blocks + b, raw_byte(z + 12288 + i))
+    }
+    set from = from + length
+  }
+  p = z + 16384
+  qr_draw(p, size, version, mixed, total)
+  out = qr_finish(p, size)
+  os_unmap(z, 65536)
+  return out
+}
+
+fn qr_room(version: whole) -> whole {
+  bits = 12
+  if version >= 10 {
+    set bits = 20
+  }
+  return ((qr_bits_in(version) / 8 - qr_extra(1, version) * qr_blocks(1, version)) * 8 - bits) / 8
+}
+
+fn qr_add(data: whole, n: whole, bits: whole) {
+  at = raw_load(raw_global(206))
+  for i in 0 to bits - 1 {
+    if raw_and(raw_shr(n, bits - 1 - i), 1) == 1 {
+      p = data + (at + i) / 8
+      raw_set_byte(p, raw_byte(p) + raw_shr(128, (at + i) mod 8))
+    }
+  }
+  raw_store(raw_global(206), at + bits)
+}
+
+// The bytes for repairing these go to 12288: what is left after dividing.
+fn qr_extras(z: whole, p: whole, count: whole, extra: whole) {
+  by = z + 13312
+  rest = z + 12288
+  for i in 0 to 255 {
+    raw_set_byte(by + i, 0)
+    raw_set_byte(rest + i, 0)
+  }
+  raw_set_byte(by + extra - 1, 1)
+  for i in 0 to extra - 1 {
+    for j in 0 to extra - 1 {
+      n = qr_times(z, raw_byte(by + j), qr_power(z, i))
+      if j + 1 < extra {
+        set n = raw_xor(n, raw_byte(by + j + 1))
+      }
+      raw_set_byte(by + j, n)
+    }
+  }
+  for i in 0 to count - 1 {
+    lead = raw_xor(raw_byte(p + i), raw_byte(rest))
+    for j in 0 to extra - 1 {
+      n = qr_times(z, raw_byte(by + j), lead)
+      if j + 1 < extra {
+        set n = raw_xor(n, raw_byte(rest + j + 1))
+      }
+      raw_set_byte(rest + j, n)
+    }
+  }
+}
+
+// Everything but the pattern on top and the bits about it.
+fn qr_draw(p: whole, size: whole, version: whole, mixed: whole, total: whole) {
+  for row in 0 to size - 1 {
+    for col in 0 to size - 1 {
+      n = 0
+      if qr_fixed(size, row, col) {
+        // Corners, the lines between them, and small squares.
+        cy = min(row, size - 1 - row)
+        cx = min(col, size - 1 - col)
+        if cy < 8 and cx < 8 and not (row >= size - 8 and col >= size - 8) {
+          far = max(abs(cy - 3), abs(cx - 3))
+          if far != 2 and far != 4 {
+            set n = 1
+          }
+        } else {
+          y = -1
+          x = -1
+          if version >= 2 {
+            set y = qr_near_square(size, version, row)
+            set x = qr_near_square(size, version, col)
+          }
+          if y >= 0 and x >= 0 {
+            if max(abs(row - y), abs(col - x)) != 1 {
+              set n = 1
+            }
+          } else if row == 6 or col == 6 {
+            set n = 1 - (row + col) mod 2
+          }
+        }
+      }
+      raw_set_byte(p + row * size + col, n)
+    }
+  }
+  raw_set_byte(p + (size - 8) * size + 8, 1)
+  if version >= 7 {
+    // Large ones say how large they are.
+    rest = version
+    for i in 1 to 12 {
+      set rest = raw_xor(rest * 2, rest / 2048 * 7973)
+    }
+    bits = version * 4096 + rest
+    for i in 0 to 17 {
+      bit = raw_and(raw_shr(bits, i), 1)
+      raw_set_byte(p + i / 3 * size + size - 11 + i mod 3, bit)
+      raw_set_byte(p + (size - 11 + i mod 3) * size + i / 3, bit)
+    }
+  }
+  n = 0
+  right = size - 1
+  up = true
+  while right > 0 {
+    if right == 6 {
+      set right = 5
+    }
+    for i in 0 to size - 1 {
+      row = i
+      if up {
+        set row = size - 1 - i
+      }
+      for side in 0 to 1 {
+        if not qr_fixed(size, row, right - side) {
+          if n < total * 8 {
+            raw_set_byte(p + row * size + right - side, raw_and(raw_shr(raw_byte(mixed + n / 8), 7 - n mod 8), 1))
+          }
+          set n = n + 1
+        }
+      }
+    }
+    set up = not up
+    set right = right - 2
+  }
+}
+
+// Try all eight patterns, and keep the one that is easiest to read.
+fn qr_finish(p: whole, size: whole) -> whole {
+  best = 1000000000
+  chosen = 0
+  for pattern in 0 to 7 {
+    qr_cover(p, size, pattern)
+    off = qr_ugly(p, size)
+    if off < best {
+      set best = off
+      set chosen = pattern
+    }
+    // Doing it twice takes it off again.
+    qr_cover(p, size, pattern)
+  }
+  qr_cover(p, size, chosen)
+  out = rt_list(size)
+  for row in 0 to size - 1 {
+    line = rt_text(p + row * size, size)
+    for col in 0 to size - 1 {
+      sign = 32
+      if raw_byte(line + 16 + col) == 1 {
+        set sign = 35
+      }
+      raw_set_byte(line + 16 + col, sign)
+    }
+    raw_store(out + 24 + row * 8, line)
+  }
+  return out
+}
+
+fn qr_cover(p: whole, size: whole, pattern: whole) {
+  for row in 0 to size - 1 {
+    for col in 0 to size - 1 {
+      if qr_turned(pattern, row, col) and not qr_fixed(size, row, col) {
+        raw_set_byte(p + row * size + col, 1 - raw_byte(p + row * size + col))
+      }
+    }
+  }
+  // Level M is 0 there, so only the pattern counts.
+  rest = pattern
+  for i in 1 to 10 {
+    set rest = raw_xor(rest * 2, rest / 512 * 1335)
+  }
+  bits = raw_xor(pattern * 1024 + rest, 21522)
+  for i in 0 to 14 {
+    bit = raw_and(raw_shr(bits, 14 - i), 1)
+    row = 8
+    col = 8
+    if i < 6 {
+      set col = i
+    } else if i == 6 {
+      set col = 7
+    } else if i == 8 {
+      set row = 7
+    } else if i > 8 {
+      set row = 14 - i
+    }
+    raw_set_byte(p + row * size + col, bit)
+    if i < 7 {
+      raw_set_byte(p + (size - 1 - i) * size + 8, bit)
+    } else {
+      raw_set_byte(p + 8 * size + size - 15 + i, bit)
+    }
+  }
+}
+
+// Long runs, blocks, what looks like a corner, and too much of one kind are bad.
+fn qr_ugly(p: whole, size: whole) -> whole {
+  off = 0
+  dark = 0
+  for way in 0 to 1 {
+    for i in 0 to size - 1 {
+      run = 0
+      last = -1
+      seen = 0
+      for j in 0 to size - 1 {
+        n = 0
+        if way == 0 {
+          set n = raw_byte(p + i * size + j)
+          set dark = dark + n
+          if i > 0 and j > 0 {
+            if n == raw_byte(p + (i - 1) * size + j) and n == raw_byte(p + i * size + j - 1) and n == raw_byte(p + (i - 1) * size + j - 1) {
+              set off = off + 3
+            }
+          }
+        } else {
+          set n = raw_byte(p + j * size + i)
+        }
+        if n == last {
+          set run = run + 1
+          if run == 5 {
+            set off = off + 3
+          } else if run > 5 {
+            set off = off + 1
+          }
+        } else {
+          set run = 1
+          set last = n
+        }
+        set seen = raw_and(seen * 2 + n, 2047)
+        if j >= 10 and (seen == 1488 or seen == 93) {
+          set off = off + 40
+        }
+      }
+    }
+  }
+  return off + abs(dark * 20 - size * size * 10) / (size * size) * 10
+}

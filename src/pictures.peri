@@ -30,6 +30,10 @@ fn pc_high(number: whole) -> whole {
 }
 
 fn pc_find(number: whole) -> whole {
+  if number == 3000000 {
+    // What the camera sees.
+    return ui_get(380)
+  }
   if number >= 2000000 {
     // A photo: photos.peri keeps those.
     place = ui_get(348) + number mod 128 * 24

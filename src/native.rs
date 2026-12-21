@@ -159,10 +159,10 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
-        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri")],
+        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri"), include_str!("camera.peri"), include_str!("fx.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("qr.peri")]);
     }
     if rich {
         os.push(if system == System::Windows { include_str!("winsock.peri") } else { include_str!("net.peri") });

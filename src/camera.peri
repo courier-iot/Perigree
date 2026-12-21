@@ -1,0 +1,434 @@
+// The camera dock. Android hands over what the camera sees on its own thread, as
+// light first and colors after that. cm_frame copies it; the program does the rest.
+//
+// Slots: 380 the picture for the canvas, 381 the camera, 382 room for what it sees
+// and 383 how much, 384 there is something new in it, 385 and 386 its width and
+// height, 387 how it is turned, 388 the program wants it: 1 back or 2 front, 389 we
+// asked for permission, 390 when we last looked for a code, 391 the last code and
+// 392 when, 393 where a photo goes, 394 what gets the pictures, 395 a place for
+// Android to draw, 396 which way to look for codes, 397 the picture is wanted.
+
+fn cm_ask() {
+  pm_ask(raw_addr("android.permission.CAMERA"), 389)
+}
+
+fn cm_allowed() -> truth {
+  return pm_has(raw_addr("android.permission.CAMERA"))
+}
+
+fn cm_open(front: truth) -> truth {
+  cm_close()
+  if not cm_allowed() {
+    return false
+  }
+  bg_ready()
+  jv_begin()
+  well = cm_begin(front)
+  jv_end()
+  if well {
+    ui_set(388, 1)
+    if front {
+      ui_set(388, 2)
+    }
+  } else {
+    cm_close()
+  }
+  return well
+}
+
+fn cm_call(name: whole, takes: whole) {
+  jv_call(63, ui_get(381), name, takes)
+}
+
+fn cm_begin(front: truth) -> truth {
+  class = jv_class(raw_addr("android/hardware/Camera"))
+  about_name = raw_addr("android/hardware/Camera$CameraInfo")
+  about = jv_new(about_name, raw_addr("()V"))
+  count = jv_static(131, class, raw_addr("getNumberOfCameras"), raw_addr("()I"))
+  wanted = 0
+  if front {
+    set wanted = 1
+  }
+  chosen = -1
+  turned = 90
+  about_class = jv_class(about_name)
+  facing = pc_field(about_class, raw_addr("facing"), raw_addr("I"))
+  turn = pc_field(about_class, raw_addr("orientation"), raw_addr("I"))
+  for i in 0 to count - 1 {
+    if chosen < 0 {
+      jv_put(0, i)
+      jv_put(1, about)
+      jv_static(143, class, raw_addr("getCameraInfo"), raw_addr("(ILandroid/hardware/Camera$CameraInfo;)V"))
+      if ui_low(jv_do(100, about, facing, 0, 0)) == wanted {
+        set chosen = i
+        set turned = ui_low(jv_do(100, about, turn, 0, 0))
+      }
+    }
+  }
+  if chosen < 0 {
+    return false
+  }
+  jv_put(0, chosen)
+  camera = jv_static(116, class, raw_addr("open"), raw_addr("(I)Landroid/hardware/Camera;"))
+  if camera == 0 {
+    return false
+  }
+  ui_set(381, jv_keep(camera))
+  ui_set(387, turned)
+  // Large enough for small codes, or else what every phone has.
+  if not cm_choose(1280, 720, turned, true) {
+    if not cm_choose(1280, 720, turned, false) {
+      cm_choose(640, 480, turned, false)
+    }
+  }
+  settings = jv_call(36, ui_get(381), raw_addr("getParameters"), raw_addr("()Landroid/hardware/Camera$Parameters;"))
+  size = jv_call(36, settings, raw_addr("getPreviewSize"), raw_addr("()Landroid/hardware/Camera$Size;"))
+  if size == 0 {
+    return false
+  }
+  size_class = jv_class(raw_addr("android/hardware/Camera$Size"))
+  wide = ui_low(jv_do(100, size, pc_field(size_class, raw_addr("width"), raw_addr("I")), 0, 0))
+  high = ui_low(jv_do(100, size, pc_field(size_class, raw_addr("height"), raw_addr("I")), 0, 0))
+  if wide < 16 or high < 16 or wide > 8192 or high > 8192 {
+    return false
+  }
+  if ui_get(383) < wide * high * 2 {
+    // Never given back, because Android's thread may be writing to it.
+    ui_set(382, os_map(wide * high * 2))
+    ui_set(383, wide * high * 2)
+  }
+  ui_set(385, wide)
+  ui_set(386, high)
+  if ui_get(394) == 0 {
+    ui_set(394, jv_keep(bg_new(raw_addr("app.perigree.Eye"))))
+    jv_put(0, 10)
+    ui_set(395, jv_keep(jv_new(raw_addr("android/graphics/SurfaceTexture"), raw_addr("(I)V"))))
+  }
+  // It only runs if it can draw somewhere, though nobody looks at that.
+  jv_put(0, ui_get(395))
+  cm_call(raw_addr("setPreviewTexture"), raw_addr("(Landroid/graphics/SurfaceTexture;)V"))
+  return cm_go()
+}
+
+fn cm_go() -> truth {
+  jv_put(0, ui_get(394))
+  cm_call(raw_addr("setPreviewCallback"), raw_addr("(Landroid/hardware/Camera$PreviewCallback;)V"))
+  method = jv_find(ui_get(381), raw_addr("startPreview"), raw_addr("()V"))
+  jv_do(63, ui_get(381), method, ui_get(85), 0)
+  return jv_well()
+}
+
+// Ask for a size, sharp pictures and large photos. Says whether the camera agreed.
+fn cm_choose(wide: whole, high: whole, turned: whole, sharp: truth) -> truth {
+  settings = jv_call(36, ui_get(381), raw_addr("getParameters"), raw_addr("()Landroid/hardware/Camera$Parameters;"))
+  if settings == 0 {
+    return false
+  }
+  jv_put(0, wide)
+  jv_put(1, high)
+  jv_call(63, settings, raw_addr("setPreviewSize"), raw_addr("(II)V"))
+  jv_put(0, turned)
+  jv_call(63, settings, raw_addr("setRotation"), raw_addr("(I)V"))
+  if sharp {
+    way = jv_text(raw_addr("continuous-picture"))
+    jv_put(0, way)
+    jv_call(63, settings, raw_addr("setFocusMode"), raw_addr("(Ljava/lang/String;)V"))
+  }
+  sizes = jv_call(36, settings, raw_addr("getSupportedPictureSizes"), raw_addr("()Ljava/util/List;"))
+  count = min(100, jv_call(51, sizes, raw_addr("size"), raw_addr("()I")))
+  class = jv_class(raw_addr("android/hardware/Camera$Size"))
+  field_wide = pc_field(class, raw_addr("width"), raw_addr("I"))
+  field_high = pc_field(class, raw_addr("height"), raw_addr("I"))
+  best = 0
+  best_wide = 0
+  best_high = 0
+  for i in 0 to count - 1 {
+    jv_put(0, i)
+    one = jv_call(36, sizes, raw_addr("get"), raw_addr("(I)Ljava/lang/Object;"))
+    if one != 0 {
+      w = ui_low(jv_do(100, one, field_wide, 0, 0))
+      h = ui_low(jv_do(100, one, field_high, 0, 0))
+      if w * h > best and w * h <= 26000000 {
+        set best = w * h
+        set best_wide = w
+        set best_high = h
+      }
+      jv_do(23, one, 0, 0, 0)
+    }
+  }
+  if best > 0 {
+    jv_put(0, best_wide)
+    jv_put(1, best_high)
+    jv_call(63, settings, raw_addr("setPictureSize"), raw_addr("(II)V"))
+  }
+  return cm_set(settings)
+}
+
+fn cm_set(settings: whole) -> truth {
+  jv_put(0, settings)
+  method = jv_find(ui_get(381), raw_addr("setParameters"), raw_addr("(Landroid/hardware/Camera$Parameters;)V"))
+  jv_do(63, ui_get(381), method, ui_get(85), 0)
+  return jv_well()
+}
+
+fn cm_close() {
+  ui_set(388, 0)
+  cm_stop()
+}
+
+fn cm_stop() {
+  if ui_get(381) != 0 {
+    jv_begin()
+    jv_put(0, 0)
+    cm_call(raw_addr("setPreviewCallback"), raw_addr("(Landroid/hardware/Camera$PreviewCallback;)V"))
+    cm_call(raw_addr("stopPreview"), raw_addr("()V"))
+    cm_call(raw_addr("release"), raw_addr("()V"))
+    jv_do(22, ui_get(381), 0, 0, 0)
+    jv_end()
+    ui_set(381, 0)
+    if ui_get(393) != 0 {
+      nr_let_go(ui_get(393))
+      ui_set(393, 0)
+      cv_emit36(0, ui_get(236))
+    }
+  }
+}
+
+// Others may want the camera while nobody sees this app.
+fn cm_away(yes: truth) {
+  wanted = ui_get(388)
+  if wanted == 0 {
+    return
+  }
+  if yes {
+    cm_stop()
+  } else if ui_get(381) == 0 {
+    cm_open(wanted == 2)
+    ui_set(388, wanted)
+  }
+}
+
+fn cm_light(yes: truth) {
+  if ui_get(381) == 0 {
+    return
+  }
+  jv_begin()
+  settings = jv_call(36, ui_get(381), raw_addr("getParameters"), raw_addr("()Landroid/hardware/Camera$Parameters;"))
+  way = jv_text(raw_addr("off"))
+  if yes {
+    set way = jv_text(raw_addr("torch"))
+  }
+  jv_put(0, way)
+  jv_call(63, settings, raw_addr("setFlashMode"), raw_addr("(Ljava/lang/String;)V"))
+  cm_set(settings)
+  jv_end()
+}
+
+// ---- what it sees ----
+
+// On Android's thread: take over what is new, if the last one was dealt with.
+fn cm_frame(env: whole, bytes: whole) {
+  if ui_get(384) != 0 or ui_get(382) == 0 or bytes == 0 {
+    return
+  }
+  size = ui_get(385) * ui_get(386) * 3 / 2
+  calls = raw_load(env)
+  if raw_and(raw_call(raw_load(calls + 1368), env, bytes), 4294967295) < size {
+    return
+  }
+  raw_call(raw_load(calls + 1600), env, bytes, 0, size, ui_get(382))
+  ui_set(384, 1)
+  ui_message(18, 27, 0)
+}
+
+fn cm_told() {
+  if ui_get(381) != 0 {
+    if ui_get(397) != 0 {
+      ui_set(397, 0)
+      cm_show()
+      ui_set(68, 1)
+    }
+    now = cv_nanoseconds()
+    if now - ui_get(390) > 100000000 {
+      if cv_linked(35) {
+        way = ui_get(396)
+        ui_set(396, (way + 1) mod 4)
+        // Mostly as it is, sometimes smoothed or light on dark.
+        look = 1
+        if way == 1 {
+          set look = 2
+        } else if way == 3 {
+          set look = 4
+        }
+        t = qr_read(ui_get(382), ui_get(385), ui_get(386), look)
+        set now = cv_nanoseconds()
+        ui_set(390, now)
+        if t != 0 {
+          cm_said(t, now)
+        }
+      }
+    }
+  }
+  ui_set(384, 0)
+}
+
+// Say it once, and again only if it went away for two seconds.
+fn cm_said(t: whole, now: whole) {
+  again = true
+  if ui_get(391) != 0 {
+    if rt_text_same(ui_get(391), t) and now - ui_get(392) < 2000000000 {
+      set again = false
+    }
+  }
+  ui_set(392, now)
+  if not again {
+    rt_text_free(t)
+    return
+  }
+  nr_let_go(ui_get(391))
+  ui_set(391, t)
+  rt_keep(t)
+  cv_emit35(t, ui_get(235))
+}
+
+// The picture for the canvas. It has half as many dots in each direction, and is
+// upright when the phone is.
+fn cm_picture() -> whole {
+  ui_set(397, 1)
+  if ui_get(381) == 0 or ui_get(380) == 0 {
+    return 0
+  }
+  return 3000000
+}
+
+fn cm_show() {
+  wide = ui_get(385)
+  high = ui_get(386)
+  turned = ui_get(387)
+  sideways = turned == 90 or turned == 270
+  across = wide / 2
+  down = high / 2
+  if sideways {
+    set across = high / 2
+    set down = wide / 2
+  }
+  picture = ui_get(380)
+  if picture != 0 {
+    if raw_load(picture + 16) != across or raw_load(picture + 24) != down {
+      pc_drop(picture)
+      set picture = 0
+    }
+  }
+  if picture == 0 {
+    set picture = rt_alloc(400)
+    raw_store(picture, 1)
+    raw_store(picture + 8, rt_alloc(across * down * 4))
+    raw_store(picture + 16, across)
+    raw_store(picture + 24, down)
+    ui_set(380, picture)
+  }
+  q = raw_load(picture + 8)
+  light = ui_get(382)
+  colors = light + wide * high
+  // Where the first dot comes from, and where to go for the next one and row.
+  start_x = 0
+  start_y = 0
+  next_x = 2
+  next_y = 0
+  row_x = 0
+  row_y = 2
+  if turned == 90 {
+    set start_y = high - 2
+    set next_x = 0
+    set next_y = -2
+    set row_x = 2
+    set row_y = 0
+  } else if turned == 180 {
+    set start_x = wide - 2
+    set start_y = high - 2
+    set next_x = -2
+    set row_y = -2
+  } else if turned == 270 {
+    set start_x = wide - 2
+    set next_x = 0
+    set next_y = 2
+    set row_x = -2
+    set row_y = 0
+  }
+  if ui_get(388) == 2 {
+    // People expect to see themselves as in a mirror.
+    set start_x = start_x + next_x * (across - 1)
+    set start_y = start_y + next_y * (across - 1)
+    set next_x = -next_x
+    set next_y = -next_y
+  }
+  for y in 0 to down - 1 {
+    sx = start_x + row_x * y
+    sy = start_y + row_y * y
+    for x in 0 to across - 1 {
+      n = raw_byte(light + sy * wide + sx) * 256
+      c = colors + sy / 2 * wide + sx
+      v = raw_byte(c) - 128
+      u = raw_byte(c + 1) - 128
+      red = max(0, min(65535, n + v * 359)) / 256
+      green = max(0, min(65535, n - u * 88 - v * 183)) / 256
+      blue = max(0, min(65535, n + u * 454)) / 256
+      raw_set_four(q, 4278190080 + blue * 65536 + green * 256 + red)
+      set q = q + 4
+      set sx = sx + next_x
+      set sy = sy + next_y
+    }
+  }
+}
+
+// ---- photos ----
+
+fn cm_snap(path: whole) {
+  if ui_get(381) == 0 or ui_get(393) != 0 {
+    cv_emit36(0, ui_get(236))
+    return
+  }
+  rt_keep(path)
+  ui_set(393, path)
+  jv_begin()
+  jv_put(0, 0)
+  jv_put(1, 0)
+  jv_put(2, ui_get(394))
+  method = jv_find(ui_get(381), raw_addr("takePicture"), raw_addr("(Landroid/hardware/Camera$ShutterCallback;Landroid/hardware/Camera$PictureCallback;Landroid/hardware/Camera$PictureCallback;)V"))
+  jv_do(63, ui_get(381), method, ui_get(85), 0)
+  well = jv_well()
+  jv_end()
+  if not well {
+    nr_let_go(path)
+    ui_set(393, 0)
+    cv_emit36(0, ui_get(236))
+  }
+}
+
+fn cm_snapped(bytes: whole) {
+  path = ui_get(393)
+  done = 0
+  if bytes != 0 {
+    jv_begin()
+    size = ui_low(jv_do(171, bytes, 0, 0, 0))
+    if path != 0 and size > 0 {
+      p = os_map(size)
+      jv_do(200, bytes, 0, size, p)
+      if jv_well() and zp_save(path, p, size) {
+        set done = 1
+      }
+      os_unmap(p, size)
+    }
+    jv_do(22, bytes, 0, 0, 0)
+    if ui_get(381) != 0 {
+      // It stops looking after a photo.
+      cm_go()
+    }
+    jv_end()
+  }
+  if path != 0 {
+    nr_let_go(path)
+    ui_set(393, 0)
+    cv_emit36(done, ui_get(236))
+  }
+}

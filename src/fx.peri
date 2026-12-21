@@ -1,0 +1,352 @@
+// The fx dock, and radio. Android has effects that belong to a number, the
+// session; every player we make gets the same one, so they all sound alike.
+//
+// Slots: 356 the session, 357 equalizer, 358 bass, 359 wide, 360 louder, 366 room
+// (0 not made yet, 1 this phone can't), 361 seconds to fade (a real), 362 the player
+// that fades out and 363 since when, 364 how loud plus 1 and 365 which side (reals),
+// 367 a radio is on, 368 its address, 369 when to ask for its title, 370 that
+// question, 371 the last title, 372 and 373 speed and pitch minus 1 (reals), 374 hears
+// about the radio.
+
+fn fx_session() -> whole {
+  if ui_get(356) == 0 {
+    number = jv_call(51, jv_service(raw_addr("audio")), raw_addr("generateAudioSessionId"), raw_addr("()I"))
+    ui_set(356, max(0, number))
+  }
+  return ui_get(356)
+}
+
+// One of the effects, made when it is first needed. Gives 0 if it can't be had.
+fn fx_get(slot: whole, name: whole) -> whole {
+  if ui_get(slot) == 0 {
+    made = 0
+    if slot == 360 {
+      jv_put(0, fx_session())
+      set made = jv_new(name, raw_addr("(I)V"))
+    } else {
+      number = fx_session()
+      jv_put(0, 0)
+      jv_put(1, number)
+      set made = jv_new(name, raw_addr("(II)V"))
+    }
+    if made == 0 {
+      ui_set(slot, 1)
+    } else {
+      ui_set(slot, jv_keep(made))
+    }
+  }
+  if ui_get(slot) == 1 {
+    return 0
+  }
+  return ui_get(slot)
+}
+
+fn fx_switch(effect: whole, yes: truth) {
+  jv_put(0, 0)
+  if yes {
+    jv_put(0, 1)
+  }
+  jv_call(51, effect, raw_addr("setEnabled"), raw_addr("(Z)I"))
+}
+
+fn fx_equalizer() -> whole {
+  return fx_get(357, raw_addr("android/media/audiofx/Equalizer"))
+}
+
+fn fx_count() -> whole {
+  return max(0, jv_call(48, fx_equalizer(), raw_addr("getNumberOfBands"), raw_addr("()S")))
+}
+
+// The middle of each band, in vibrations per second.
+fn fx_bands() -> whole {
+  jv_begin()
+  count = min(64, fx_count())
+  out = rt_list(count)
+  for i in 0 to count - 1 {
+    jv_put(0, i)
+    raw_store(out + 24 + i * 8, max(0, jv_call(51, ui_get(357), raw_addr("getCenterFreq"), raw_addr("(S)I"))) / 1000)
+  }
+  jv_end()
+  return out
+}
+
+fn fx_band(n: whole, decibels: real) {
+  jv_begin()
+  effect = fx_equalizer()
+  if effect != 0 and n >= 0 and n < fx_count() {
+    level = raw_trunc(max(-15.0, min(15.0, decibels)) * 100.0)
+    // Some phones allow less.
+    range = jv_call(36, effect, raw_addr("getBandLevelRange"), raw_addr("()[S"))
+    if range != 0 {
+      p = ui_get(85) + 512
+      jv_do(202, range, 0, 2, p)
+      if jv_well() {
+        low = raw_byte(p) + raw_byte(p + 1) * 256
+        if low >= 32768 {
+          set low = low - 65536
+        }
+        set level = max(low, min(raw_byte(p + 2) + raw_byte(p + 3) * 256, level))
+      }
+    }
+    jv_put(0, n)
+    jv_put(1, level)
+    jv_call(63, effect, raw_addr("setBandLevel"), raw_addr("(SS)V"))
+    fx_switch(effect, true)
+  }
+  jv_end()
+}
+
+fn fx_strength(slot: whole, name: whole, amount: real) {
+  jv_begin()
+  effect = fx_get(slot, name)
+  if effect != 0 {
+    strength = raw_trunc(max(0.0, min(1.0, amount)) * 1000.0)
+    jv_put(0, strength)
+    jv_call(63, effect, raw_addr("setStrength"), raw_addr("(S)V"))
+    fx_switch(effect, strength > 0)
+  }
+  jv_end()
+}
+
+fn fx_bass(amount: real) {
+  fx_strength(358, raw_addr("android/media/audiofx/BassBoost"), amount)
+}
+
+fn fx_wide(amount: real) {
+  fx_strength(359, raw_addr("android/media/audiofx/Virtualizer"), amount)
+}
+
+fn fx_louder(decibels: real) {
+  jv_begin()
+  effect = fx_get(360, raw_addr("android/media/audiofx/LoudnessEnhancer"))
+  if effect != 0 {
+    gain = raw_trunc(max(0.0, min(15.0, decibels)) * 100.0)
+    jv_put(0, gain)
+    jv_call(63, effect, raw_addr("setTargetGain"), raw_addr("(I)V"))
+    fx_switch(effect, gain > 0)
+  }
+  jv_end()
+}
+
+// 0 none, 1 and 2 small and medium room, 3 large room, 4 and 5 halls, 6 plate.
+fn fx_room(n: whole) {
+  jv_begin()
+  effect = fx_get(366, raw_addr("android/media/audiofx/PresetReverb"))
+  if effect != 0 and n >= 0 and n <= 6 {
+    jv_put(0, n)
+    jv_call(63, effect, raw_addr("setPreset"), raw_addr("(S)V"))
+    fx_switch(effect, n > 0)
+  }
+  jv_end()
+}
+
+fn fx_speed(times: real) {
+  ui_set(372, raw_bits(max(0.25, min(4.0, times)) - 1.0))
+  fx_pace_now()
+}
+
+fn fx_pitch(times: real) {
+  ui_set(373, raw_bits(max(0.25, min(4.0, times)) - 1.0))
+  fx_pace_now()
+}
+
+fn fx_pace_now() {
+  if ui_get(107) == 1 and ui_get(367) == 0 {
+    jv_begin()
+    ui_set(375, 1)
+    // If the song just ended, this would start it again.
+    if jv_call(39, ui_get(106), raw_addr("isPlaying"), raw_addr("()Z")) != 0 {
+      fx_pace()
+    }
+    jv_end()
+  }
+}
+
+// Setting the speed also starts a player, so this only happens while it plays.
+fn fx_pace() {
+  if ui_get(375) != 0 and ui_get(367) == 0 or ui_get(372) != 0 or ui_get(373) != 0 {
+    if ui_get(367) == 0 {
+      about = jv_new(raw_addr("android/media/PlaybackParams"), raw_addr("()V"))
+      jv_put(0, jv_part_of(raw_real(ui_get(372)) + 1.0))
+      jv_call(36, about, raw_addr("setSpeed"), raw_addr("(F)Landroid/media/PlaybackParams;"))
+      jv_put(0, jv_part_of(raw_real(ui_get(373)) + 1.0))
+      jv_call(36, about, raw_addr("setPitch"), raw_addr("(F)Landroid/media/PlaybackParams;"))
+      jv_put(0, about)
+      mu_player(raw_addr("setPlaybackParams"), raw_addr("(Landroid/media/PlaybackParams;)V"))
+    }
+  }
+}
+
+// -1.0 is only left and 1.0 only right.
+fn fx_balance(lean: real) {
+  ui_set(365, raw_bits(max(-1.0, min(1.0, lean))))
+  mu_level_now()
+}
+
+fn fx_fade(seconds: real) {
+  ui_set(361, raw_bits(max(0.0, min(30.0, seconds))))
+}
+
+fn fx_off() {
+  jv_begin()
+  for i in 0 to 4 {
+    slot = 357 + i
+    if i == 4 {
+      set slot = 366
+    }
+    if ui_get(slot) > 1 {
+      fx_switch(ui_get(slot), false)
+    }
+  }
+  jv_end()
+  ui_set(361, 0)
+  fx_balance(0.0)
+  if ui_get(372) != 0 or ui_get(373) != 0 {
+    ui_set(372, 0)
+    ui_set(373, 0)
+    fx_pace_now()
+  }
+}
+
+// ---- radio ----
+
+// Play what comes from an address for as long as it goes on. Getting it takes a
+// while, so Android tells us later how that went.
+fn mu_radio(address: whole) {
+  rt_keep(address)
+  old = ui_get(368)
+  ui_set(368, address)
+  bg_ready()
+  jv_begin()
+  mu_let_go()
+  // Always a new player, so that nothing from the last one can be mistaken for it.
+  if ui_get(106) != 0 {
+    mu_release(ui_get(106))
+    ui_set(106, 0)
+  }
+  mu_fresh()
+  ui_set(367, 1)
+  ui_set(369, 0)
+  if ui_get(374) == 0 {
+    ui_set(374, jv_keep(bg_new(raw_addr("app.perigree.Ear"))))
+  }
+  jv_put(0, ui_get(374))
+  mu_player(raw_addr("setOnPreparedListener"), raw_addr("(Landroid/media/MediaPlayer$OnPreparedListener;)V"))
+  jv_put(0, ui_get(374))
+  mu_player(raw_addr("setOnErrorListener"), raw_addr("(Landroid/media/MediaPlayer$OnErrorListener;)V"))
+  jv_put(0, jv_text(address))
+  method = jv_find(ui_get(106), raw_addr("setDataSource"), raw_addr("(Ljava/lang/String;)V"))
+  jv_do(63, ui_get(106), method, ui_get(85), 0)
+  well = jv_well()
+  if well {
+    set method = jv_find(ui_get(106), raw_addr("prepareAsync"), raw_addr("()V"))
+    jv_do(63, ui_get(106), method, ui_get(85), 0)
+    set well = jv_well()
+  }
+  jv_end()
+  nr_let_go(old)
+  nr_let_go(ui_get(371))
+  ui_set(371, 0)
+  ui_set(107, 4)
+  if not well {
+    ui_set(107, 3)
+    mu_no_radio()
+  }
+}
+
+fn mu_no_radio() {
+  cv_emit30(0, tl_kept(raw_addr("this station can't be played right now")), ui_get(230))
+}
+
+// Android says how it went, for the player 'who'.
+fn mu_tuned(well: truth, who: whole) {
+  if who == 0 {
+    return
+  }
+  same = ui_get(367) != 0 and ui_get(106) != 0
+  if same {
+    set same = raw_and(jv_do(24, who, ui_get(106), 0, 0), 255) != 0
+  }
+  jv_do(22, who, 0, 0, 0)
+  if not same {
+    return
+  }
+  if well and ui_get(107) == 4 {
+    jv_begin()
+    mu_start_level()
+    mu_go()
+    jv_end()
+    mu_changed(-1, ui_get(368), raw_addr(""))
+    cv_emit30(1, rt_text(0, 0), ui_get(230))
+  } else if not well and ui_get(107) != 3 {
+    ui_set(107, 3)
+    mu_tell()
+    mu_no_radio()
+  }
+}
+
+// Now and then, ask the station what is on. fetch.peri takes the title out.
+fn mu_heard() -> truth {
+  if ui_get(367) == 0 and ui_get(370) == 0 {
+    return false
+  }
+  r = ui_get(370)
+  if r != 0 {
+    if not os_web_look(r) {
+      return false
+    }
+    came = raw_load(r + 24)
+    size = raw_load(r + 32)
+    title = 0
+    if size > 0 and raw_load(r + 160) == 2 and ui_get(367) != 0 {
+      if rt_is_text(came, came + size) {
+        set title = rt_text(came, size)
+      } else {
+        // Many stations use one byte for each letter.
+        mark = raw_load(raw_global(3))
+        for i in 0 to size - 1 {
+          n = raw_byte(came + i)
+          if n < 128 {
+            rt_put_byte(n)
+          } else {
+            rt_put_byte(192 + n / 64)
+            rt_put_byte(128 + n mod 64)
+          }
+        }
+        set title = rt_take(mark)
+      }
+    }
+    if raw_load(r + 40) > 0 {
+      os_unmap(came, raw_load(r + 40))
+    }
+    nr_let_go(raw_load(r + 48))
+    os_unmap(r, 4096)
+    ui_set(370, 0)
+    if title == 0 {
+      return false
+    }
+    if ui_get(371) != 0 {
+      if rt_text_same(ui_get(371), title) {
+        rt_text_free(title)
+        return false
+      }
+    }
+    nr_let_go(ui_get(371))
+    ui_set(371, title)
+    rt_keep(title)
+    cv_emit31(title, ui_get(231))
+    return true
+  }
+  now = cv_nanoseconds()
+  if ui_get(107) == 1 and now > ui_get(369) {
+    if cv_linked(31) {
+      ui_set(369, now + 20000000000)
+      set r = os_map(4096)
+      raw_store(r, 1)
+      raw_store(r + 160, 1)
+      ui_set(370, r)
+      os_web_start(r, raw_addr("GET"), ui_get(368), 0, 0, 0)
+    }
+  }
+  return false
+}

@@ -94,6 +94,12 @@ fn tm_patience() -> whole {
       set left = 50
     }
   }
+  soon = mu_fading()
+  if soon >= 0 {
+    if left < 0 or left > soon {
+      set left = soon
+    }
+  }
   if nr_open() {
     if left < 0 or left > 15 {
       return 15
@@ -112,6 +118,10 @@ fn tm_busy() -> truth {
     set found = true
   }
   if tl_look() {
+    set found = true
+  }
+  mu_fade()
+  if mu_heard() {
     set found = true
   }
   if nr_look() {

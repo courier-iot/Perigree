@@ -14,6 +14,8 @@
 # worddone, erase=<count> and key=<Android's number>; room=<y> is where it begins.
 # plug=<number> is a key on a real keyboard, and news=<status> is about installing.
 # looked=77 says that a preview couldn't be shown, and looked=0 that it was.
+# radio=1 says that a station is ready and radio=0 that it isn't, sees=<PGM file> is
+# what the camera sees, snapped is a photo, and watched closes a video.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
 # this is the app's other process, which shows previews.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.

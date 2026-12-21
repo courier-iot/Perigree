@@ -76,6 +76,14 @@ fn jv_result(kind: whole, value: whole) -> whole {
   if kind == 39 {
     return raw_and(value, 255)
   }
+  if kind == 48 {
+    // Two bytes, which can be below zero.
+    small = raw_and(value, 65535)
+    if small >= 32768 {
+      return small - 65536
+    }
+    return small
+  }
   if kind == 51 or kind == 131 {
     low = ui_low(value)
     if low >= 2147483648 {
@@ -215,6 +223,14 @@ fn jv_put_letter(code: whole) {
 }
 
 // A real from 0 to 1 in four bytes.
+// A real for Java in 4 bytes, for numbers from 0.25 to 4.
+fn jv_part_of(n: real) -> whole {
+  if n >= 2.0 {
+    return jv_part(n / 4.0) + 16777216
+  }
+  return jv_part(n / 2.0) + 8388608
+}
+
 fn jv_part(n: real) -> whole {
   part = max(0.0, min(1.0, n))
   if not part > 0.0001 {
@@ -590,33 +606,104 @@ fn mu_player(name: whole, takes: whole) {
   jv_call(63, ui_get(106), name, takes)
 }
 
-// Get the player ready for something else.
+// Get the player ready for something else. With fx.fade, the old one goes on for
+// a moment with a player of its own.
 fn mu_fresh() {
-  if ui_get(106) == 0 {
-    ui_set(106, jv_keep(jv_new(raw_addr("android/media/MediaPlayer"), raw_addr("()V"))))
-    if ui_get(108) == 0 {
-      ui_set(108, 1065353216)
+  if ui_get(106) != 0 {
+    if raw_real(ui_get(361)) > 0.0 and ui_get(107) == 1 and ui_get(367) == 0 {
+      mu_let_go()
+      ui_set(362, ui_get(106))
+      ui_set(106, 0)
+    } else if ui_get(367) != 0 {
+      // Something from a radio may still come in, so begin with a new one.
+      mu_release(ui_get(106))
+      ui_set(106, 0)
     }
   }
+  ui_set(367, 0)
+  if ui_get(106) == 0 {
+    ui_set(106, jv_keep(jv_new(raw_addr("android/media/MediaPlayer"), raw_addr("()V"))))
+  }
   mu_player(raw_addr("reset"), raw_addr("()V"))
+  jv_put(0, fx_session())
+  mu_player(raw_addr("setAudioSessionId"), raw_addr("(I)V"))
   jv_put(0, 3)
   mu_player(raw_addr("setAudioStreamType"), raw_addr("(I)V"))
 }
 
+fn mu_release(player: whole) {
+  jv_call(63, player, raw_addr("release"), raw_addr("()V"))
+  jv_do(22, player, 0, 0, 0)
+}
+
+// Stop what is fading out.
+fn mu_let_go() {
+  if ui_get(362) != 0 {
+    mu_release(ui_get(362))
+    ui_set(362, 0)
+  }
+  ui_set(363, 0)
+}
+
+// How loud a player is: what the program chose, for each side, and how far the
+// change to another song is.
+fn mu_level(player: whole, share: real) {
+  loud = 1.0
+  if ui_get(364) != 0 {
+    set loud = raw_real(ui_get(364)) - 1.0
+  }
+  lean = raw_real(ui_get(365))
+  jv_put(0, jv_part(loud * share * min(1.0, 1.0 - lean)))
+  jv_put(1, jv_part(loud * share * min(1.0, 1.0 + lean)))
+  jv_call(63, player, raw_addr("setVolume"), raw_addr("(FF)V"))
+}
+
 fn mu_begin() {
   mu_player(raw_addr("prepare"), raw_addr("()V"))
-  jv_put(0, max(0, ui_get(108)))
-  jv_put(1, max(0, ui_get(108)))
-  mu_player(raw_addr("setVolume"), raw_addr("(FF)V"))
+  mu_start_level()
   jv_put(0, ui_get(116))
   mu_player(raw_addr("setLooping"), raw_addr("(Z)V"))
   mu_go()
+}
+
+fn mu_start_level() {
+  if ui_get(362) != 0 {
+    ui_set(363, cv_nanoseconds())
+    mu_level(ui_get(106), 0.0)
+  } else {
+    mu_level(ui_get(106), 1.0)
+  }
+}
+
+// Go on with the change to another song. Says how long until the next step, or -1.
+fn mu_fading() -> whole {
+  if ui_get(363) == 0 {
+    return -1
+  }
+  return 30
+}
+
+fn mu_fade() {
+  if ui_get(363) == 0 {
+    return
+  }
+  share = to_real(cv_nanoseconds() - ui_get(363)) / 1000000000.0 / max(0.01, raw_real(ui_get(361)))
+  jv_begin()
+  if share >= 1.0 {
+    mu_let_go()
+    mu_level(ui_get(106), 1.0)
+  } else {
+    mu_level(ui_get(106), share)
+    mu_level(ui_get(362), 1.0 - share)
+  }
+  jv_end()
 }
 
 // Ask other apps to be quiet, then play.
 fn mu_go() {
   mu_focus()
   mu_player(raw_addr("start"), raw_addr("()V"))
+  fx_pace()
   // A song that can't be played counts as finished straight away.
   ui_set(107, 1)
   ui_set(193, 0)
@@ -679,8 +766,18 @@ fn mu_play_file(name: whole) -> whole {
 }
 
 fn mu_pause() {
-  if ui_get(107) == 1 {
+  if ui_get(107) == 4 {
+    // A radio that isn't on yet.
     jv_begin()
+    mu_player(raw_addr("reset"), raw_addr("()V"))
+    jv_end()
+    ui_set(107, 3)
+  } else if ui_get(107) == 1 {
+    jv_begin()
+    if ui_get(362) != 0 {
+      mu_let_go()
+      mu_level(ui_get(106), 1.0)
+    }
     mu_player(raw_addr("pause"), raw_addr("()V"))
     jv_end()
     ui_set(107, 2)
@@ -689,7 +786,10 @@ fn mu_pause() {
 }
 
 fn mu_resume() {
-  if ui_get(107) >= 2 {
+  if ui_get(367) != 0 and ui_get(107) != 1 and ui_get(107) != 4 {
+    // A radio has gone on in the meantime, so tune in again.
+    mu_radio(ui_get(368))
+  } else if ui_get(107) == 2 or ui_get(107) == 3 {
     jv_begin()
     mu_go()
     jv_end()
@@ -698,7 +798,7 @@ fn mu_resume() {
 }
 
 fn mu_seek(seconds: real) {
-  if ui_get(107) != 0 {
+  if ui_get(107) != 0 and ui_get(367) == 0 {
     jv_begin()
     jv_put(0, raw_trunc(max(0.0, min(2000000.0, seconds)) * 1000.0))
     mu_player(raw_addr("seekTo"), raw_addr("(I)V"))
@@ -708,7 +808,7 @@ fn mu_seek(seconds: real) {
 }
 
 fn mu_time(name: whole) -> real {
-  if ui_get(107) == 0 {
+  if ui_get(107) == 0 or ui_get(367) != 0 {
     return 0.0
   }
   jv_begin()
@@ -736,16 +836,15 @@ fn mu_playing() -> truth {
 }
 
 fn mu_volume(amount: real) {
-  ui_set(108, jv_part(amount))
-  if ui_get(108) == 0 {
-    // 0 stands for not chosen yet.
-    ui_set(108, -1)
-  }
-  if ui_get(107) != 0 {
+  // One more than it is, because 0 stands for not chosen yet.
+  ui_set(364, raw_bits(1.0 + max(0.0, min(1.0, amount))))
+  mu_level_now()
+}
+
+fn mu_level_now() {
+  if ui_get(107) != 0 and ui_get(363) == 0 and ui_get(106) != 0 {
     jv_begin()
-    jv_put(0, max(0, ui_get(108)))
-    jv_put(1, max(0, ui_get(108)))
-    mu_player(raw_addr("setVolume"), raw_addr("(FF)V"))
+    mu_level(ui_get(106), 1.0)
     jv_end()
   }
 }
@@ -755,7 +854,7 @@ fn mu_repeat(yes: truth) {
   if yes {
     ui_set(116, 1)
   }
-  if ui_get(107) != 0 {
+  if ui_get(107) != 0 and ui_get(367) == 0 {
     jv_begin()
     jv_put(0, ui_get(116))
     mu_player(raw_addr("setLooping"), raw_addr("(Z)V"))
@@ -832,6 +931,20 @@ fn pc_unpack_bytes(p: whole, size: whole) -> whole {
     set picture = pc_decode(data, 2048)
   }
   jv_end()
+  return picture
+}
+
+// Unpack a picture from a file, without keeping it.
+fn pc_unpack_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return size
+  }
+  picture = pc_unpack_bytes(ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  if picture == 0 {
+    return -1002
+  }
   return picture
 }
 

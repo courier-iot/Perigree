@@ -394,6 +394,17 @@ fn cv_load(name: whole) -> whole {
   return pc_add(name, picture)
 }
 
+// Unpack a picture from a file, without keeping it.
+fn pc_unpack_file(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return size
+  }
+  picture = pn_decode(ui_get(185), size)
+  os_unmap(ui_get(185), ui_get(186))
+  return picture
+}
+
 // A picture that the program saved or that someone chose.
 fn cv_open_file(path: whole) -> whole {
   size = pc_file(path)
@@ -532,7 +543,7 @@ fn sd_play(name: whole, volume: real) -> whole {
 // Computers always hear what goes to everyone.
 fn os_net_listen_all(yes: truth) { }
 
-// Only phones have a photo library.
+// Only phones have a photo library. main.rs refuses what isn't here.
 fn ps_ask() {
   cv_emit24(0, ui_get(224))
 }
@@ -564,3 +575,20 @@ fn ps_small(photo: whole) -> whole {
 fn ps_large(photo: whole) -> whole {
   return 0
 }
+
+// These only work on phones.
+fn mu_radio(address: whole) { }
+
+fn mu_fading() -> whole {
+  return -1
+}
+
+fn mu_fade() { }
+
+fn mu_heard() -> truth {
+  return false
+}
+
+fn pm_answered() { }
+
+fn cm_away(yes: truth) { }

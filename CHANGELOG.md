@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.18.0
+
+**Added**
+- `music.radio`: plays stations from the web, and says what is on
+- `dock fx`: equalizer, bass, width, loudness, echo, speed, pitch, balance and fading between songs
+- `dock videos`: the videos on a phone, shown on the whole screen, also from the web
+- `dock camera`: what the camera sees, photos, the light, and QR codes
+- `dock codes`: reads and makes QR codes on every system
+- Examples: a radio and a code scanner
+
+**Removed**
+- Nothing
+
+**Changed**
+- Songs play without `fx` as before; programs that have something called `fx`, `videos`, `camera` or `codes`
+  keep working, unless they use that dock
+
 ## v0.17.0
 
 **Added**

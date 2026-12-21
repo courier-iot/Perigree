@@ -222,6 +222,16 @@ fn wk_ask(r: whole) {
   wk_put(r, 0, wk_text(r, agent))
   wk_put(r, 1, wk_text(r, agent + 16))
   wk_call(r, 63, line, way, raw_addr("setRequestProperty"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)V"))
+  if raw_load(r + 160) == 1 {
+    // Radio stations put titles in between, for those who ask for it.
+    raw_copy(agent, raw_addr("Icy-MetaData") + 16, 13)
+    raw_set_byte(agent + 12, 0)
+    raw_copy(agent + 16, raw_addr("1") + 16, 1)
+    raw_set_byte(agent + 17, 0)
+    wk_put(r, 0, wk_text(r, agent))
+    wk_put(r, 1, wk_text(r, agent + 16))
+    wk_call(r, 63, line, way, raw_addr("setRequestProperty"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)V"))
+  }
   p = raw_load(r + 88)
   for i in 1 to raw_load(r + 96) {
     value = wk_after(p)
@@ -264,7 +274,11 @@ fn wk_ask(r: whole) {
     set from = raw_addr("getErrorStream")
   }
   stream = wk_call(r, 36, line, way, from, raw_addr("()Ljava/io/InputStream;"))
-  if stream != 0 and raw_load(r + 152) == 0 {
+  if raw_load(r + 160) == 1 {
+    if stream != 0 and raw_load(r + 152) == 0 {
+      wk_title(r, line, stream)
+    }
+  } else if stream != 0 and raw_load(r + 152) == 0 {
     wk_take(r, stream, code)
   }
   wk_call(r, 63, line, way, raw_addr("disconnect"), raw_addr("()V"))
@@ -319,4 +333,81 @@ fn wk_take(r: whole, stream: whole, code: whole) {
     os_close(file)
   }
   os_unmap(spare, 65536)
+}
+
+// Find the title that a radio station is playing. It comes after every so many
+// bytes of music: how long it is, divided by 16, and then StreamTitle='...';
+fn wk_title(r: whole, line: whole, stream: whole) {
+  name = raw_load(r + 64) + 3072
+  raw_copy(name, raw_addr("icy-metaint") + 16, 11)
+  raw_set_byte(name + 11, 0)
+  wk_put(r, 0, wk_text(r, name))
+  t = wk_call(r, 36, line, raw_addr("java/net/URLConnection"), raw_addr("getHeaderField"), raw_addr("(Ljava/lang/String;)Ljava/lang/String;"))
+  if t == 0 {
+    return
+  }
+  gap = 0
+  p = raw_load(r + 64) + 4096
+  count = min(9, raw_and(wk_do(r, 164, t, 0, 0, 0), 4294967295))
+  wk_do(r, 220, t, 0, count, p)
+  for i in 0 to count - 1 {
+    digit = raw_byte(p + i * 2) - 48
+    if digit < 0 or digit > 9 {
+      return
+    }
+    set gap = gap * 10 + digit
+  }
+  if gap < 1 or gap > 10000000 {
+    return
+  }
+  data = wk_do(r, 176, 65536, 0, 0, 0)
+  if wk_wrong(r) {
+    return
+  }
+  method = wk_do(r, 33, wk_class(r, raw_addr("java/io/InputStream")), wk_name(r, raw_addr("read"), 1024), wk_name(r, raw_addr("([B)I"), 2048), 0)
+  spare = os_map(131072)
+  held = 0
+  passed = 0
+  got = 1
+  size = -1
+  while got > 0 and (size < 0 or held < size + 1) {
+    wk_put(r, 0, data)
+    set got = raw_and(wk_do(r, 51, stream, method, raw_load(r + 64), 0), 4294967295)
+    if wk_wrong(r) or got > 65536 {
+      set got = 0
+    }
+    if got > 0 {
+      skip_ = max(0, min(got, gap - passed))
+      set passed = passed + skip_
+      if got > skip_ {
+        more = min(got - skip_, 65536 - held)
+        wk_do(r, 200, data, skip_, more, spare + held)
+        set held = held + more
+        set size = raw_byte(spare) * 16
+        if more == 0 {
+          set got = 0
+        }
+      }
+    }
+  }
+  start = -1
+  if size > 0 and held >= size + 1 {
+    for i in 1 to size - 13 {
+      if start < 0 and rt_same_bytes(spare + i, raw_addr("StreamTitle='") + 16, 13) {
+        set start = i + 13
+      }
+    }
+  }
+  if start >= 0 {
+    end = start
+    while end < size and not (raw_byte(spare + end) == 39 and (raw_byte(spare + end + 1) == 59 or raw_byte(spare + end + 1) == 0)) {
+      set end = end + 1
+    }
+    if end > start {
+      raw_copy(wb_room(r, end - start), spare + start, end - start)
+      raw_store(r + 32, end - start)
+      raw_store(r + 160, 2)
+    }
+  }
+  os_unmap(spare, 131072)
 }

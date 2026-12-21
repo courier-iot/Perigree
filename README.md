@@ -31,7 +31,8 @@ mission {
 - Runs on phones itself: Stellar Forge IDE makes apps with it, without a computer
 - Shows notifications and reminders, and lets people pick and save files
 - Connects phones and computers on the same Wi-Fi, without a server, and locks texts and files with a password
-- Shows the photos on a phone
+- Shows the photos and videos on a phone, takes photos, and makes and reads QR codes
+- Plays radio stations, with an equalizer, echo, fading and other effects
 - Formats all code in one standard style
 - Frees memory in groups, called orbits, without a garbage collector
 - Reports all mistakes at once, in plain English or as JSON for editors and AI tools
@@ -41,10 +42,9 @@ mission {
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
 - Run on ESP32 or the web
-- Play music, or JPEG pictures and sounds other than WAV, on Linux or Windows
+- Play music and videos, use the camera, or open JPEG pictures and sounds other than WAV, on Linux or Windows
 - Show letters like Japanese or emoji on the canvas
 - Start itself regularly to check for something while the app is closed
-- Take photos, play videos or scan codes with the camera
 
 **The space terms**
 
@@ -78,7 +78,7 @@ perigree actions                      list every action and signal, for editors
 perigree spec                         print the language reference, to paste into an AI chat
 ```
 
-The full language is in [SPEC.md](SPEC.md).
+The full language is in [SPEC.md](SPEC.md). Where all of this is going is in [MISSION.md](MISSION.md).
 
 ## Build it
 
@@ -120,7 +120,8 @@ don't get them.
 other programs, also ones that arrived later. `zip.peri` makes and opens zips.
 
 `vault.peri` has the encryption, `near.peri` connects devices with `net.peri` or `winsock.peri` below it, and
-`photos.peri` reaches the photos on a phone.
+`photos.peri` reaches the photos and videos on a phone. `camera.peri` runs its camera, `fx.peri` has the sound
+effects and radio, and `qr.peri` reads and makes QR codes, without any help from Android.
 
 A window on a computer uses `window.peri`, with `x11.peri` for Linux and `user32.peri` for
 Windows. On Linux it talks to the X server and to PulseAudio or PipeWire through their sockets,

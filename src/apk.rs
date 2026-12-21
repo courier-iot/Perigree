@@ -34,6 +34,11 @@ pub enum Need {
     /// Hears what goes to everyone on the Wi-Fi.
     Near,
     Photos,
+    Videos,
+    Camera,
+    Fx,
+    /// Shows videos.
+    Theater,
     /// Music that goes on out of sight.
     MusicGoesOn,
     WorkGoesOn,
@@ -195,6 +200,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("exported", 0x01010010),
     ("process", 0x01010011),
     ("launchMode", 0x0101001D),
+    ("screenOrientation", 0x0101001E),
     ("configChanges", 0x0101001F),
     ("value", 0x01010024),
     ("drawable", 0x01010199),
@@ -204,6 +210,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("targetSdkVersion", 0x01010270),
     ("maxSdkVersion", 0x01010271),
     ("allowBackup", 0x01010280),
+    ("required", 0x0101028E),
     ("stopWithTask", 0x0101036A),
     ("extractNativeLibs", 0x010104EA),
     ("usesCleartextTraffic", 0x010104EC),
@@ -321,7 +328,16 @@ fn manifest(app: &App) -> Vec<u8> {
     if app.needs.contains(&Need::Photos) {
         permission("READ_MEDIA_IMAGES", None);
     }
-    if app.needs.contains(&Need::Music) || app.needs.contains(&Need::Photos) {
+    if app.needs.contains(&Need::Videos) {
+        permission("READ_MEDIA_VIDEO", None);
+    }
+    if app.needs.contains(&Need::Camera) {
+        permission("CAMERA", None);
+    }
+    if app.needs.contains(&Need::Fx) {
+        permission("MODIFY_AUDIO_SETTINGS", None);
+    }
+    if [Need::Music, Need::Photos, Need::Videos].iter().any(|n| app.needs.contains(n)) {
         permission("READ_EXTERNAL_STORAGE", Some(32));
     }
     // What an app shows on top of itself may want to talk to others too.
@@ -351,6 +367,13 @@ fn manifest(app: &App) -> Vec<u8> {
     }
     if has(Need::Install) {
         permission("REQUEST_INSTALL_PACKAGES", None);
+    }
+    if has(Need::Camera) {
+        // Phones without one may still have the app.
+        for name in ["android.hardware.camera", "android.hardware.camera.autofocus"] {
+            x.open("uses-feature", &[("name", Is::Text(name)), ("required", Is::Truth(false))]);
+            x.close("uses-feature");
+        }
     }
     let classes = has(Need::Classes);
     x.open(
@@ -403,6 +426,20 @@ fn manifest(app: &App) -> Vec<u8> {
         );
         x.open("meta-data", &[("name", Is::Text("android.app.lib_name")), ("value", Is::Text("main"))]);
         x.close("meta-data");
+        x.close("activity");
+    }
+    if has(Need::Theater) {
+        x.open(
+            "activity",
+            &[
+                ("theme", Is::Built(0x0103000A)), // Theme.Black.NoTitleBar.Fullscreen
+                ("label", Is::Text(app.name)),
+                ("name", Is::Text("app.perigree.Theater")),
+                ("exported", Is::Truth(false)),
+                ("screenOrientation", Is::Number(4)), // as the phone is held
+                ("configChanges", Is::Bits(0x5000FFFF)),
+            ],
+        );
         x.close("activity");
     }
     if goes_on {

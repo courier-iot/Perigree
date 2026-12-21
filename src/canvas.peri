@@ -86,23 +86,18 @@ fn cv_handle(p: whole) -> whole {
   } else if kind == 7 {
     if ui_get(94) == 0 {
       ui_set(94, 1)
+      cm_away(true)
       cv_emit7(ui_get(207))
     }
   } else if kind == 8 {
     if ui_get(94) != 0 {
       ui_set(94, 0)
       ui_set(68, 1)
+      cm_away(false)
       cv_emit8(ui_get(208))
     }
   } else if kind == 9 {
-    if ui_get(349) != 0 {
-      ui_set(349, 0)
-      seen = 0
-      if ps_allowed() {
-        set seen = 1
-      }
-      cv_emit24(seen, ui_get(224))
-    }
+    pm_answered()
     if ui_get(91) != 0 {
       ui_set(91, 0)
       answer = 0
@@ -192,7 +187,7 @@ fn cv_present() {
 }
 
 fn cv_any_linked() -> truth {
-  for n in 0 to 29 {
+  for n in 0 to 36 {
     if cv_linked(n) {
       return true
     }

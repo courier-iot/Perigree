@@ -758,7 +758,7 @@ fn canvas_programs() {
     fails(&format!("dock screen\n{body}link screen.show -> b.t\n}}"), "the screen dock doesn't send");
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
-    for name in ["star_catch", "star_player"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -1312,14 +1312,14 @@ fn previews() {
     let out = format!("{path}.so");
     let build = |steps: &str, fence: &str| {
         std::fs::write(path, format!("dock canvas, music, phone, sound\nmission {{\n{steps}\n}}\n")).unwrap();
-        std::fs::write(path, std::fs::read_to_string(path).unwrap().replace("music, ", if steps.contains("music") { "music, " } else { "" })).unwrap();
+        std::fs::write(path, std::fs::read_to_string(path).unwrap().replace("music, ", &["music", "camera", "fx", "videos"].iter().filter(|d| steps.contains(*d)).map(|d| format!("{d}, ")).collect::<String>())).unwrap();
         perigree(&["build", "--for", "android", "--preview", fence, path, "-o", &out], "")
     };
     let (code, _, errors) = build("phone.buzz(1.0)", "try/this one");
     assert_eq!((code, errors.as_str()), (0, ""));
     let made = std::fs::read(&out).unwrap();
     assert!(made.starts_with(b"\x7fELF") && made.windows(12).any(|w| w == b"try/this one"));
-    for (steps, what) in [("music.pause()", "the music dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install")] {
+    for (steps, what) in [("music.pause()", "the music dock"), ("camera.close()", "the camera dock"), ("fx.off()", "the fx dock"), ("videos.ask()", "the videos dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install")] {
         let (code, _, errors) = build(steps, "try");
         assert!(code == 4 && errors.contains(&format!("uses {what}, which a preview can't do")), "{code} {errors}");
     }
@@ -1328,6 +1328,60 @@ fn previews() {
         assert!(code == 2 && errors.contains("can't be the folder of a preview"), "{fence}: {code} {errors}");
     }
     for f in [path, &out] {
+        std::fs::remove_file(f).unwrap();
+    }
+}
+
+/// Codes for scanning. The picture was made by another program.
+#[test]
+fn codes() {
+    let source = r##"dock screen, codes, files
+mission {
+  rows = codes.rows("HI")
+  screen.show(length(rows))
+  for row in rows { screen.show("{row}|") }
+  screen.show(length(codes.rows(files.read("long.txt"))))
+  screen.show(codes.rows(files.read("longer.txt")) else ["too long"])
+  screen.show(codes.read("code.png"))
+  screen.show(codes.read("plain.png") else "none")
+  screen.show(codes.read("long.txt") else "no picture")
+}
+"##;
+    let want = format!("21\n{}177\n[\"too long\"]\nhttps://stellar.example/disc?id=42 é\nnone\nno picture\n", include_str!("code.txt"));
+    let (code, out, errors) = with_files(source, &|folder| {
+        std::fs::write(folder.join("code.png"), include_bytes!("code.png")).unwrap();
+        std::fs::write(folder.join("plain.png"), include_bytes!("../src/icon.png")).unwrap();
+        std::fs::write(folder.join("long.txt"), "x".repeat(2331)).unwrap();
+        std::fs::write(folder.join("longer.txt"), "x".repeat(2332)).unwrap();
+    });
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, want);
+}
+
+/// What needs a phone, and what an app may do because of it.
+#[test]
+fn camera_and_radio() {
+    let p = temp("");
+    let path = p.to_str().unwrap();
+    let (out, key) = (format!("{path}.apk"), format!("{path}.key"));
+    let has = |dock: &str, steps: &str| {
+        std::fs::write(path, format!("dock canvas, {dock}\nmission {{\n{steps}\n}}\n")).unwrap();
+        assert!(perigree(&["run", path], "").2.contains("only works in Android apps"));
+        let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
+        assert_eq!(code, 0, "{errors}");
+        let app = std::fs::read(&out).unwrap();
+        ["permission.CAMERA", "permission.READ_MEDIA_VIDEO", "permission.INTERNET", "app.perigree.Theater"].map(|t| {
+            let wide: Vec<u8> = t.bytes().flat_map(|c| [c, 0]).collect();
+            // The list for Android has them in this form, the program itself doesn't.
+            app.windows(wide.len()).any(|w| w == wide)
+        })
+    };
+    assert_eq!(has("camera", "camera.ask()"), [true, false, false, false]);
+    assert_eq!(has("videos", "videos.watch(1)"), [false, true, false, true]);
+    assert_eq!(has("videos", "videos.open(\"https://a.b/c.mp4\")"), [false, true, true, true]);
+    assert_eq!(has("music, fx", "music.radio(\"https://a.b\")\nfx.fade(2.0)"), [false, false, true, false]);
+    assert_eq!(has("music", "music.pause()"), [false; 4]);
+    for f in [path, &out, &key] {
         std::fs::remove_file(f).unwrap();
     }
 }

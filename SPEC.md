@@ -242,6 +242,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `files` | see below |
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
+| `fx`, `photos`, `videos`, `camera`, `codes` | see the parts with those names; `codes` is with the camera |
 | `web` | see The web |
 | `tools` | see Running other programs |
 
@@ -397,7 +398,8 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.seconds(song)` | how long it is, as `real` |
 | `music.cover(song)` | its picture for the canvas, or 0; only the last 16 are kept |
 | `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on |
-| `music.pause()`, `music.resume()` | `resume` starts over if it had ended |
+| `music.radio(address)` | plays an MP3 or AAC stream from the web; the answer comes as `music.tuned` |
+| `music.pause()`, `music.resume()` | `resume` starts over if it had ended; a radio goes on with what is live by then |
 | `music.seek(seconds)` | moves to that place |
 | `music.position()`, `music.length()` | in seconds, as `real` |
 | `music.playing()` | `truth` |
@@ -428,6 +430,8 @@ Programs that also use the canvas can link these signals:
 |---|---|
 | `music.allowed(yes: truth)` | after `music.ask()` |
 | `music.finished()` | the music ended, or could not be played |
+| `music.tuned(worked: truth, problem: text)` | a radio station plays now, or can't be played |
+| `music.on_air(title: text)` | a station plays something else now; most of them say what, some don't |
 | `phone.hidden()`, `phone.shown()` | the app or window went out of sight, or came back |
 | `music.next()`, `music.previous()` | someone wants another song, with a button outside the app |
 | `phone.picked(path: text, name: text)` | after `phone.pick`: where the copy is and what the file was called; both empty if nothing was picked |
@@ -452,6 +456,29 @@ when the phone restarts, and can come some minutes late.
 On Linux, choosing files uses `zenity` or `kdialog`, and notifications `notify-send`; most desktops
 have them.
 
+Playlists (`.m3u`, `.pls`) aren't stations: get them with the web dock and give `music.radio` an address
+from inside. `examples/deep_radio.peri` is a whole radio.
+
+## Sound effects
+
+`dock fx` changes how the `music` dock sounds. It only works in Android apps. What you set stays for
+all songs after it. Phones without one of these effects leave it out.
+
+| Fx action | What it does |
+|---|---|
+| `fx.bands()` | the middle of each band of the equalizer, in vibrations per second, as `list of whole`; often 5, or empty |
+| `fx.band(n, decibels)` | makes a band louder or softer, usually up to 15.0 or -15.0; the first is 0 |
+| `fx.bass(amount)`, `fx.wide(amount)` | more bass, or a wider sound for headphones, from 0.0 to 1.0 |
+| `fx.louder(decibels)` | louder than normal, from 0.0 to 15.0; too much sounds harsh |
+| `fx.room(n)` | an echo: 0 none, 1 to 3 rooms, 4 and 5 halls, 6 a metal plate |
+| `fx.speed(times)`, `fx.pitch(times)` | faster or higher, from 0.25 to 4.0; not for radios |
+| `fx.balance(lean)` | from -1.0, only left, to 1.0, only right |
+| `fx.fade(seconds)` | when a song starts while another plays, one fades into the other; 0.0 for not |
+| `fx.off()` | takes back all of these |
+
+To fade at the end of a song, start the next one when `music.length() - music.position()` gets
+smaller than the time to fade.
+
 ## Photos
 
 `dock photos` shows the photos on a phone. It only works in Android apps.
@@ -469,6 +496,57 @@ have them.
 The signal `photos.allowed(yes: truth)` needs the canvas dock too. On newer phones people can also
 allow only some of their photos; then those are all there are. To let someone choose a single picture
 without any permission, use `phone.pick` and `canvas.open`. `examples/photo_wall.peri` is a whole app.
+
+## Videos
+
+`dock videos` finds the videos on a phone and shows videos. It only works in Android apps.
+
+| Videos action | What it does |
+|---|---|
+| `videos.ask()` | asks to see the videos; the answer comes as `videos.allowed` |
+| `videos.allowed()` | whether that is allowed, as `truth` |
+| `videos.all()` | every video, the newest first, as `list of whole`; empty if not allowed |
+| `videos.name(video)`, `album`, `time` | as for photos |
+| `videos.seconds(video)` | how long it is, as `real` |
+| `videos.small(video)` | a picture from it for the canvas, or 0; kept together with the small photos |
+| `videos.watch(video)` | shows it on the whole screen, with the usual buttons |
+| `videos.open(path or address)` | the same for a file the app has, or an `https://` address of a video |
+
+Both of these pause the music. `videos.allowed(yes: truth)` and `videos.closed()` are signals, and need the
+canvas dock too. A video closes when it ends or with the back button. `videos.open` needs no permission.
+
+## The camera and QR codes
+
+`dock camera` shows what the camera sees, reads QR codes in it and takes photos. It only works in Android apps.
+
+| Camera action | What it does |
+|---|---|
+| `camera.ask()` | asks to use the camera; the answer comes as `camera.allowed` |
+| `camera.allowed()` | whether that is allowed, as `truth` |
+| `camera.open(front)` | starts the one at the back, or with `true` the one at the front; gives whether that worked |
+| `camera.picture()` | what it sees, for `canvas.picture`; 0 until there is something |
+| `camera.snap(path)` | takes a photo in full size and saves it as a JPEG file |
+| `camera.light(truth)` | turns the light next to it on or off, if there is one |
+| `camera.close()` | stops it; do that when you don't need it, because it uses a lot of power |
+
+| Signal | When |
+|---|---|
+| `camera.allowed(yes: truth)` | after `camera.ask()` |
+| `camera.saw(text: text)` | there is a QR code; again only if it was gone for 2 seconds |
+| `camera.snapped(worked: truth)` | the photo is saved, or didn't work |
+
+Ask for `camera.picture()` each time you draw, in a receiver of `canvas.frame`. While the app is out of
+sight, the camera stops, and it starts again by itself. The picture is upright while the phone is.
+
+`dock codes` works on every system, and needs no camera:
+
+| Codes action | What it does |
+|---|---|
+| `codes.read(path)` | the text of a QR code in a PNG or, on phones, JPEG picture; a problem if there is none |
+| `codes.rows(text)` | makes a QR code: a list of rows, with `#` for each dark part and a space for each light one |
+
+A code can hold up to 2331 bytes. Leave an edge of four light parts around it, or cameras won't find it.
+Anyone can make a code, so show people an address before you open it. `examples/scanner.peri` does all of this.
 
 ## Nearby devices
 
@@ -718,7 +796,8 @@ perigree build --for android --preview try/game game.peri -o game.so
 
 The preview runs in a process of its own, so if it stops, the app goes on. Its `files` dock only reaches
 the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
-permissions, and can use the web and the clipboard. A preview can't use the `music`, `photos` and `tools` docks,
+permissions, and can use the web and the clipboard. A preview can't use the `music`, `fx`, `photos`,
+`videos`, `camera` and `tools` docks,
 `sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install` and `phone.preview`; building one
 that does gives the exit code 4.
 

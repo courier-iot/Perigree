@@ -1,0 +1,110 @@
+// Radio from space, with sound effects. The stations are SomaFM's; you can put any
+// address of an MP3 or AAC stream there. Only for phones.
+dock canvas, music, fx
+
+shape Station {
+  name: text
+  address: text
+}
+
+body Radio {
+  stations = [
+    Station {
+      name = "Deep Space One",
+      address = "https://ice1.somafm.com/deepspaceone-128-mp3",
+    },
+    Station {
+      name = "Space Station",
+      address = "https://ice1.somafm.com/spacestation-128-mp3",
+    },
+    Station {
+      name = "Drone Zone",
+      address = "https://ice1.somafm.com/dronezone-128-mp3",
+    },
+  ]
+  chosen = -1
+  title = "Tap a station"
+  bass = 0.0
+  room = 0
+
+  on tuned(worked: truth, problem: text) {
+    set title = problem
+    if worked {
+      set title = "On air"
+      music.label("On air", stations[chosen].name)
+    }
+    send self.draw()
+  }
+
+  on on_air(what: text) {
+    set title = what
+    music.label(what, stations[chosen].name)
+    send self.draw()
+  }
+
+  on touched(x: real, y: real) {
+    n = to_whole((y - 110.0) / 60.0)
+    if y >= 110.0 and n < length(stations) {
+      if n == chosen and music.playing() {
+        music.pause()
+        set title = "Paused"
+      } else {
+        set chosen = n
+        set title = "Tuning in"
+        music.background(true)
+        music.radio(stations[n].address)
+      }
+    } else if n == length(stations) {
+      set bass = bass + 0.25
+      if bass > 1.0 {
+        set bass = 0.0
+      }
+      fx.bass(bass)
+    } else if n == length(stations) + 1 {
+      set room = (room + 1) mod 7
+      fx.room(room)
+    }
+    send self.draw()
+  }
+
+  on sized(width: real, height: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    white = canvas.color(230, 236, 255)
+    blue = canvas.color(90, 200, 255)
+    canvas.clear(canvas.color(6, 8, 20))
+    canvas.write("Deep Radio", 16.0, 20.0, 26.0, white)
+    canvas.write(title, 16.0, 62.0, 15.0, blue)
+    y = 110.0
+    for i in 0 to length(stations) - 1 {
+      color = white
+      if i == chosen {
+        set color = blue
+      }
+      canvas.write(stations[i].name, 16.0, y + 16.0, 20.0, color)
+      set y = y + 60.0
+    }
+    canvas.write("Bass {round(bass * 100.0)}%", 16.0, y + 16.0, 20.0, white)
+    names = [
+      "none",
+      "small room",
+      "medium room",
+      "large room",
+      "medium hall",
+      "large hall",
+      "plate",
+    ]
+    canvas.write("Echo: {names[room]}", 16.0, y + 76.0, 20.0, white)
+  }
+}
+
+mission {
+  radio = launch Radio
+  link music.tuned -> radio.tuned
+  link music.on_air -> radio.on_air
+  link canvas.touched -> radio.touched
+  link canvas.sized -> radio.sized
+  send radio.draw()
+}

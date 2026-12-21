@@ -19,11 +19,15 @@ const DOCKS: &[(&str, &str)] = &[
     ("sound", "play, tone, slide and noise"),
     (
         "music",
-        "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, pause, resume, seek, position, length, playing, volume, repeat, background and label",
+        "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, radio, pause, resume, seek, position, length, playing, volume, repeat, background and label",
     ),
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install, preview and close"),
     ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
+    ("codes", "rows and read"),
+    ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade and off"),
+    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch and open"),
+    ("camera", "ask, allowed, open, close, picture, snap and light"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash and hash_file"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
     ("near", "code, host, address, search, join, say, tell and leave"),
@@ -85,6 +89,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_cover", "music", "cover", &[Whole], Whole),
         ("mu_play", "music", "play", &[Whole], Nothing),
         ("mu_play_file", "music", "play_file", &[Text], Nothing),
+        ("mu_radio", "music", "radio", &[Text], Nothing),
         ("mu_pause", "music", "pause", &[], Nothing),
         ("mu_resume", "music", "resume", &[], Nothing),
         ("mu_seek", "music", "seek", &[Real], Nothing),
@@ -124,6 +129,8 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // The third is a table, as for web.ask.
         ("wb_upload", "web", "upload", &[Text, Text, Nothing, Text], Nothing),
         ("fl_base64", "files", "read_base64", &[Text], Text),
+        ("cd_read", "codes", "read", &[Text], Text),
+        ("qr_rows", "codes", "rows", &[Text], Nothing), // really a list of text
         ("fl_save_base64", "files", "save_base64", &[Text, Text], Whole),
         ("vl_lock", "vault", "lock", &[Text, Text], Text),
         ("vl_unlock", "vault", "unlock", &[Text, Text], Text),
@@ -140,6 +147,34 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ps_time", "photos", "time", &[Whole], Whole),
         ("ps_small", "photos", "small", &[Whole], Whole),
         ("ps_large", "photos", "large", &[Whole], Whole),
+        ("fx_bands", "fx", "bands", &[], Whole), // really a list of whole
+        ("fx_band", "fx", "band", &[Whole, Real], Nothing),
+        ("fx_bass", "fx", "bass", &[Real], Nothing),
+        ("fx_wide", "fx", "wide", &[Real], Nothing),
+        ("fx_louder", "fx", "louder", &[Real], Nothing),
+        ("fx_room", "fx", "room", &[Whole], Nothing),
+        ("fx_speed", "fx", "speed", &[Real], Nothing),
+        ("fx_pitch", "fx", "pitch", &[Real], Nothing),
+        ("fx_balance", "fx", "balance", &[Real], Nothing),
+        ("fx_fade", "fx", "fade", &[Real], Nothing),
+        ("fx_off", "fx", "off", &[], Nothing),
+        ("vd_ask", "videos", "ask", &[], Nothing),
+        ("vd_allowed", "videos", "allowed", &[], Truth),
+        ("vd_all", "videos", "all", &[], Whole), // really a list of whole
+        ("vd_name", "videos", "name", &[Whole], Text),
+        ("vd_album", "videos", "album", &[Whole], Text),
+        ("vd_time", "videos", "time", &[Whole], Whole),
+        ("vd_seconds", "videos", "seconds", &[Whole], Real),
+        ("vd_small", "videos", "small", &[Whole], Whole),
+        ("vd_watch", "videos", "watch", &[Whole], Nothing),
+        ("vd_open", "videos", "open", &[Text], Nothing),
+        ("cm_ask", "camera", "ask", &[], Nothing),
+        ("cm_allowed", "camera", "allowed", &[], Truth),
+        ("cm_open", "camera", "open", &[Truth], Truth),
+        ("cm_close", "camera", "close", &[], Nothing),
+        ("cm_picture", "camera", "picture", &[], Whole),
+        ("cm_snap", "camera", "snap", &[Text], Nothing),
+        ("cm_light", "camera", "light", &[Truth], Nothing),
         ("nr_code", "near", "code", &[], Text),
         ("nr_host", "near", "host", &[Text, Text], Nothing),
         ("nr_address", "near", "address", &[], Text),
@@ -160,13 +195,14 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
 /// What one of those functions gives.
 pub fn phone_result(function: &str) -> Type {
     match function {
-        "mu_songs" | "ps_all" => Type::List(Box::new(Type::Whole)),
+        "qr_rows" => Type::List(Box::new(Type::Text)),
+        "mu_songs" | "ps_all" | "vd_all" | "fx_bands" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
     }
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_open_file", "sd_play", "mu_play_file"];
@@ -204,6 +240,13 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("near", "left", &[Type::Text]),
     ("near", "heard", &[Type::Text, Type::Text]),
     ("near", "failed", &[Type::Text]),
+    ("music", "tuned", &[Type::Truth, Type::Text]),
+    ("music", "on_air", &[Type::Text]),
+    ("videos", "allowed", &[Type::Truth]),
+    ("videos", "closed", &[]),
+    ("camera", "allowed", &[Type::Truth]),
+    ("camera", "saw", &[Type::Text]),
+    ("camera", "snapped", &[Type::Truth]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -786,7 +829,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "photos", "near"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "photos", "near", "fx", "videos", "camera"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();

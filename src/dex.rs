@@ -11,6 +11,15 @@ use std::collections::BTreeSet;
 
 const MAIN: &str = "Lapp/perigree/Main;";
 const LOOK: &str = "Lapp/perigree/Look;";
+const EAR: &str = "Lapp/perigree/Ear;";
+const EYE: &str = "Lapp/perigree/Eye;";
+const THEATER: &str = "Lapp/perigree/Theater;";
+const PLAYER: &str = "Landroid/media/MediaPlayer;";
+const SCREEN: &str = "Landroid/app/Activity;";
+const VIDEO: &str = "Landroid/widget/VideoView;";
+const BAR: &str = "Landroid/widget/MediaController;";
+const DONE: &str = "Landroid/media/MediaPlayer$OnCompletionListener;";
+const LENS: &str = "Landroid/hardware/Camera;";
 const KEEPER: &str = "Lapp/perigree/Keeper;";
 const BUTTONS: &str = "Lapp/perigree/Buttons;";
 const BELL: &str = "Lapp/perigree/Bell;";
@@ -66,6 +75,7 @@ enum Op {
 use Op::*;
 
 const VIRTUAL: u8 = 0x6E;
+const SUPER: u8 = 0x6F;
 const DIRECT: u8 = 0x70;
 const STATIC: u8 = 0x71;
 
@@ -143,6 +153,70 @@ fn classes() -> Vec<Class> {
         },
         // The same for a preview of another app.
         Class { name: LOOK, parent: MAIN, also: &[], methods: vec![begin(LOOK, MAIN)] },
+        // Hears when a radio is ready, or can't be played.
+        Class {
+            name: EAR,
+            parent: OBJECT,
+            also: &["Landroid/media/MediaPlayer$OnPreparedListener;", "Landroid/media/MediaPlayer$OnErrorListener;"],
+            methods: vec![
+                begin(EAR, OBJECT),
+                on((EAR, "onPrepared", &[PLAYER], "V"), 5, vec![Large(0, 24), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
+                on(
+                    (EAR, "onError", &[PLAYER, "I", "I"], "Z"),
+                    7,
+                    vec![Large(0, 25), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Small(0, 1), ReturnNumber(0)],
+                ),
+            ],
+        },
+        // Gets what the camera sees, and photos.
+        Class {
+            name: EYE,
+            parent: OBJECT,
+            also: &["Landroid/hardware/Camera$PreviewCallback;", "Landroid/hardware/Camera$PictureCallback;"],
+            methods: vec![
+                begin(EYE, OBJECT),
+                on((EYE, "onPreviewFrame", &["[B", LENS], "V"), 6, vec![Large(0, 27), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
+                on((EYE, "onPictureTaken", &["[B", LENS], "V"), 6, vec![Large(0, 28), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
+            ],
+        },
+        // Shows a video on the whole screen, with the buttons that Android has for that.
+        Class {
+            name: THEATER,
+            parent: SCREEN,
+            also: &[DONE],
+            methods: vec![
+                begin(THEATER, SCREEN),
+                on(
+                    (THEATER, "onCreate", &["Landroid/os/Bundle;"], "V"),
+                    7,
+                    vec![
+                        Call(SUPER, (SCREEN, "onCreate", &["Landroid/os/Bundle;"], "V"), &[5, 6]),
+                        New(0, VIDEO),
+                        Call(DIRECT, (VIDEO, "<init>", &[CONTEXT], "V"), &[0, 5]),
+                        // As large as fits, in the middle.
+                        New(1, "Landroid/widget/FrameLayout$LayoutParams;"),
+                        Small(2, -1),
+                        Large(3, 17),
+                        Call(DIRECT, ("Landroid/widget/FrameLayout$LayoutParams;", "<init>", &["I", "I", "I"], "V"), &[1, 2, 2, 3]),
+                        Call(VIRTUAL, (THEATER, "setContentView", &[VIEW, "Landroid/view/ViewGroup$LayoutParams;"], "V"), &[5, 0, 1]),
+                        New(1, BAR),
+                        Call(DIRECT, (BAR, "<init>", &[CONTEXT], "V"), &[1, 5]),
+                        Call(VIRTUAL, (VIDEO, "setMediaController", &[BAR], "V"), &[0, 1]),
+                        Call(VIRTUAL, (VIDEO, "setOnCompletionListener", &[DONE], "V"), &[0, 5]),
+                        Small(1, 1),
+                        Call(VIRTUAL, (VIDEO, "setKeepScreenOn", &["Z"], "V"), &[0, 1]),
+                        Call(VIRTUAL, (THEATER, "getIntent", &[], INTENT), &[5]),
+                        ResultThing(1),
+                        Call(VIRTUAL, (INTENT, "getData", &[], "Landroid/net/Uri;"), &[1]),
+                        ResultThing(1),
+                        Call(VIRTUAL, (VIDEO, "setVideoURI", &["Landroid/net/Uri;"], "V"), &[0, 1]),
+                        Call(VIRTUAL, (VIDEO, "start", &[], "V"), &[0]),
+                        Return,
+                    ],
+                ),
+                on((THEATER, "onCompletion", &[PLAYER], "V"), 2, vec![Call(VIRTUAL, (THEATER, "finish", &[], "V"), &[0]), Return]),
+            ],
+        },
         // Tells Android that the app is busy, even when out of sight. It shows the
         // notification that must go with that, and hears when a button there is used.
         Class {
@@ -318,7 +392,7 @@ fn classes() -> Vec<Class> {
 
 /// How a method's values are summed up in one text: J and D are long.
 fn shorty(m: &Method) -> String {
-    let one = |t: &str| if t.starts_with('L') { 'L' } else { t.chars().next().unwrap() };
+    let one = |t: &str| if t.starts_with(['L', '[']) { 'L' } else { t.chars().next().unwrap() };
     std::iter::once(m.3).chain(m.2.iter().copied()).map(one).collect()
 }
 
@@ -563,7 +637,7 @@ pub fn file() -> Vec<u8> {
     for (gives, takes) in &l.kinds {
         let short: String = std::iter::once(gives)
             .chain(takes)
-            .map(|t| if l.types[*t].starts_with('L') { 'L' } else { l.types[*t].chars().next().unwrap() })
+            .map(|t| if l.types[*t].starts_with(['L', '[']) { 'L' } else { l.types[*t].chars().next().unwrap() })
             .collect();
         four(&mut out, l.text(&short));
         four(&mut out, *gives);
@@ -639,7 +713,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 8);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 11);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();

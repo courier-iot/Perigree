@@ -6,7 +6,8 @@
 // 0 headphones pulled out, 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 move to
 // a place, 7 another app wants to make sounds, 10 to 14 typing, 22 news about
 // installing, 20 a file was picked and 21 a place to save one, and 23 a preview
-// was closed: 77 if it never came.
+// was closed: 77 if it never came. 24 a radio is ready and 25 it isn't, 26 a video
+// was closed, 27 the camera has a picture and 28 a photo.
 //
 // More numbers for ui_get and ui_set:
 //   188 finds our own classes, 189 what others see of our music, 190 hears the
@@ -23,6 +24,10 @@ fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
   b = value
   if a >= 10 and a <= 14 {
     kb_told(env, a, value, thing)
+    return
+  }
+  if a == 27 {
+    cm_frame(env, thing)
     return
   }
   if a >= 20 and a != 23 {
@@ -641,6 +646,17 @@ fn bg_told(what: whole, value: whole) {
     in_told(value)
   } else if what == 20 or what == 21 {
     pk_answer(what, value)
+  } else if what == 24 or what == 25 {
+    mu_tuned(what == 24, value)
+  } else if what == 26 {
+    if value != 0 {
+      jv_do(22, value, 0, 0, 0)
+    }
+    cv_emit33(ui_get(233))
+  } else if what == 27 {
+    cm_told()
+  } else if what == 28 {
+    cm_snapped(value)
   } else if what == 23 {
     well = 1
     if value == 77 {

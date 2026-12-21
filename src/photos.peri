@@ -1,44 +1,93 @@
 // The photos on a phone, and hearing what goes to everyone on the Wi-Fi.
 //
 // Slot 351 has what we know about each photo, 352 how many there are, and 353
-// where the last question was. Each takes four numbers: its own, name, album and
-// time. Slot 348 has 124 places for small pictures and 4 for large ones: number,
+// where the last question was. Each takes five numbers: its own, name, album, time
+// and milliseconds. 376 to 378 are the same for videos. Slot 348 has 124 places for small pictures and 4 for large ones: number,
 // photo and picture. 354 and 355 count how many of each were made.
 
-fn ps_permission() -> whole {
-  if ui_get(115) >= 33 {
-    return jv_text(raw_addr("android.permission.READ_MEDIA_IMAGES"))
-  }
-  return jv_text(raw_addr("android.permission.READ_EXTERNAL_STORAGE"))
-}
-
-fn ps_allowed() -> truth {
+// Whether the phone's owner allows something.
+fn pm_has(name: whole) -> truth {
   jv_begin()
-  jv_put(0, ps_permission())
+  jv_put(0, jv_text(name))
   answer = jv_call(51, ui_get(84), raw_addr("checkSelfPermission"), raw_addr("(Ljava/lang/String;)I"))
   jv_end()
   return answer == 0
 }
 
-fn ps_ask() {
-  if ps_allowed() {
-    cv_emit24(1, ui_get(224))
+// Ask for it. The slot remembers that until there is an answer.
+fn pm_ask(name: whole, slot: whole) {
+  if pm_has(name) {
+    ui_set(slot, 1)
+    pm_answered()
     return
   }
   jv_begin()
-  wanted = ps_permission()
+  wanted = jv_text(name)
   asked = jv_do(172, 1, jv_class(raw_addr("java/lang/String")), wanted, 0)
-  ui_set(349, 1)
+  ui_set(slot, 1)
   jv_put(0, asked)
   jv_put(1, 1)
   jv_call(63, ui_get(84), raw_addr("requestPermissions"), raw_addr("([Ljava/lang/String;I)V"))
   jv_end()
 }
 
+fn pm_yes(yes: truth) -> whole {
+  if yes {
+    return 1
+  }
+  return 0
+}
+
+fn pm_answered() {
+  if ui_get(349) != 0 {
+    ui_set(349, 0)
+    cv_emit24(pm_yes(ps_allowed()), ui_get(224))
+  }
+  if ui_get(379) != 0 {
+    ui_set(379, 0)
+    cv_emit32(pm_yes(vd_allowed()), ui_get(232))
+  }
+  if ui_get(389) != 0 {
+    ui_set(389, 0)
+    cv_emit34(pm_yes(cm_allowed()), ui_get(234))
+  }
+}
+
+// Photos are kind 0 and videos kind 1.
+fn ps_permission(kind: whole) -> whole {
+  if ui_get(115) < 33 {
+    return raw_addr("android.permission.READ_EXTERNAL_STORAGE")
+  }
+  if kind == 1 {
+    return raw_addr("android.permission.READ_MEDIA_VIDEO")
+  }
+  return raw_addr("android.permission.READ_MEDIA_IMAGES")
+}
+
+fn ps_allowed() -> truth {
+  return pm_has(ps_permission(0))
+}
+
+fn ps_ask() {
+  pm_ask(ps_permission(0), 349)
+}
+
+fn vd_allowed() -> truth {
+  return pm_has(ps_permission(1))
+}
+
+fn vd_ask() {
+  pm_ask(ps_permission(1), 379)
+}
+
 // Where Android keeps a photo.
-fn ps_address(photo: whole) -> whole {
+fn ps_address(kind: whole, photo: whole) -> whole {
   mark = raw_load(raw_global(3))
-  rt_put(raw_addr("content://media/external/images/media"))
+  if kind == 1 {
+    rt_put(raw_addr("content://media/external/video/media"))
+  } else {
+    rt_put(raw_addr("content://media/external/images/media"))
+  }
   if photo >= 0 {
     rt_put_byte(47)
     rt_put_whole(photo)
@@ -49,27 +98,38 @@ fn ps_address(photo: whole) -> whole {
 
 // Look up all photos, the newest first.
 fn ps_all() -> whole {
-  for i in 0 to ui_get(352) - 1 {
+  return ps_list(0, 351)
+}
+
+fn vd_all() -> whole {
+  return ps_list(1, 376)
+}
+
+fn ps_list(kind: whole, slot: whole) -> whole {
+  for i in 0 to ui_get(slot + 1) - 1 {
     for n in 1 to 2 {
-      nr_let_go(raw_load(ui_get(351) + i * 32 + n * 8))
+      nr_let_go(raw_load(ui_get(slot) + i * 40 + n * 8))
     }
   }
-  if ui_get(352) > 0 {
-    rt_free(ui_get(351), ui_get(352) * 32)
+  if ui_get(slot + 1) > 0 {
+    rt_free(ui_get(slot), ui_get(slot + 1) * 40)
   }
-  ui_set(352, 0)
-  ui_set(353, 0)
-  if not ps_allowed() {
+  ui_set(slot + 1, 0)
+  ui_set(slot + 2, 0)
+  if not pm_has(ps_permission(kind)) {
     return rt_list(0)
   }
   jv_begin()
-  wanted = jv_do(172, 5, jv_class(raw_addr("java/lang/String")), 0, 0)
+  wanted = jv_do(172, 5 + kind, jv_class(raw_addr("java/lang/String")), 0, 0)
   jv_do(174, wanted, 0, jv_text(raw_addr("_id")), 0)
   jv_do(174, wanted, 1, jv_text(raw_addr("_display_name")), 0)
   jv_do(174, wanted, 2, jv_text(raw_addr("bucket_display_name")), 0)
   jv_do(174, wanted, 3, jv_text(raw_addr("datetaken")), 0)
   jv_do(174, wanted, 4, jv_text(raw_addr("date_added")), 0)
-  where = ps_address(-1)
+  if kind == 1 {
+    jv_do(174, wanted, 5, jv_text(raw_addr("duration")), 0)
+  }
+  where = ps_address(kind, -1)
   order = jv_text(raw_addr("CASE WHEN datetaken > 0 THEN datetaken ELSE date_added * 1000 END DESC"))
   library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
   jv_put(0, where)
@@ -92,14 +152,14 @@ fn ps_all() -> whole {
   count = max(0, jv_call(51, rows, raw_addr("getCount"), raw_addr("()I")))
   photos = 0
   if count > 0 {
-    set photos = rt_alloc(count * 32)
+    set photos = rt_alloc(count * 40)
   }
   next = jv_find(rows, raw_addr("moveToNext"), raw_addr("()Z"))
   get_number = jv_find(rows, raw_addr("getLong"), raw_addr("(I)J"))
   get_text = jv_find(rows, raw_addr("getString"), raw_addr("(I)Ljava/lang/String;"))
   done = 0
   while done < count and jv_use(39, rows, next) != 0 {
-    p = photos + done * 32
+    p = photos + done * 40
     jv_put(0, 0)
     raw_store(p, jv_use(54, rows, get_number))
     for n in 1 to 2 {
@@ -117,43 +177,49 @@ fn ps_all() -> whole {
       set time = jv_use(54, rows, get_number) * 1000
     }
     raw_store(p + 24, time)
+    raw_store(p + 32, 0)
+    if kind == 1 {
+      jv_put(0, 5)
+      raw_store(p + 32, jv_use(54, rows, get_number))
+    }
     set done = done + 1
   }
   jv_call(63, rows, raw_addr("close"), raw_addr("()V"))
   jv_end()
   // The list can get shorter while it is read.
   while done < count {
-    p = photos + done * 32
+    p = photos + done * 40
     raw_store(p, -1)
     raw_store(p + 8, rt_text(0, 0))
     raw_store(p + 16, rt_text(0, 0))
     raw_store(p + 24, 0)
+    raw_store(p + 32, 0)
     set done = done + 1
   }
-  ui_set(351, photos)
-  ui_set(352, count)
+  ui_set(slot, photos)
+  ui_set(slot + 1, count)
   out = rt_list(count)
   for i in 0 to count - 1 {
-    raw_store(out + 24 + i * 8, raw_load(photos + i * 32))
+    raw_store(out + 24 + i * 8, raw_load(photos + i * 40))
   }
   return out
 }
 
 // What we know about a photo, or 0. Programs mostly ask in order.
-fn ps_find(photo: whole) -> whole {
-  count = ui_get(352)
+fn ps_find(slot: whole, photo: whole) -> whole {
+  count = ui_get(slot + 1)
   for i in 0 to count - 1 {
-    n = (ui_get(353) + i) mod count
-    if raw_load(ui_get(351) + n * 32) == photo {
-      ui_set(353, n)
-      return ui_get(351) + n * 32
+    n = (ui_get(slot + 2) + i) mod count
+    if raw_load(ui_get(slot) + n * 40) == photo {
+      ui_set(slot + 2, n)
+      return ui_get(slot) + n * 40
     }
   }
   return 0
 }
 
-fn ps_about(photo: whole, n: whole) -> whole {
-  p = ps_find(photo)
+fn ps_about(slot: whole, photo: whole, n: whole) -> whole {
+  p = ps_find(slot, photo)
   if p == 0 {
     return rt_text(0, 0)
   }
@@ -162,32 +228,56 @@ fn ps_about(photo: whole, n: whole) -> whole {
   return t
 }
 
-fn ps_name(photo: whole) -> whole {
-  return ps_about(photo, 1)
-}
-
-fn ps_album(photo: whole) -> whole {
-  return ps_about(photo, 2)
-}
-
-fn ps_time(photo: whole) -> whole {
-  p = ps_find(photo)
+fn ps_number(slot: whole, photo: whole, n: whole) -> whole {
+  p = ps_find(slot, photo)
   if p == 0 {
     return 0
   }
-  return raw_load(p + 24)
+  return raw_load(p + n * 8)
+}
+
+fn ps_name(photo: whole) -> whole {
+  return ps_about(351, photo, 1)
+}
+
+fn ps_album(photo: whole) -> whole {
+  return ps_about(351, photo, 2)
+}
+
+fn ps_time(photo: whole) -> whole {
+  return ps_number(351, photo, 3)
+}
+
+fn vd_name(video: whole) -> whole {
+  return ps_about(376, video, 1)
+}
+
+fn vd_album(video: whole) -> whole {
+  return ps_about(376, video, 2)
+}
+
+fn vd_time(video: whole) -> whole {
+  return ps_number(376, video, 3)
+}
+
+fn vd_seconds(video: whole) -> real {
+  return to_real(ps_number(376, video, 4)) / 1000.0
+}
+
+fn vd_small(video: whole) -> whole {
+  return ps_picture(1, video, 0, 124, 354, 256)
 }
 
 fn ps_small(photo: whole) -> whole {
-  return ps_picture(photo, 0, 124, 354, 256)
+  return ps_picture(0, photo, 0, 124, 354, 256)
 }
 
 fn ps_large(photo: whole) -> whole {
-  return ps_picture(photo, 124, 4, 355, 2048)
+  return ps_picture(0, photo, 124, 4, 355, 2048)
 }
 
 // A picture for the canvas, from one of 'many' places that take turns.
-fn ps_picture(photo: whole, from: whole, many: whole, counter: whole, most: whole) -> whole {
+fn ps_picture(kind: whole, photo: whole, from: whole, many: whole, counter: whole, most: whole) -> whole {
   if ui_get(348) == 0 {
     room = os_map(4096)
     ui_set(348, room)
@@ -207,7 +297,7 @@ fn ps_picture(photo: whole, from: whole, many: whole, counter: whole, most: whol
   place = ui_get(348) + n * 24
   pc_drop(raw_load(place + 16))
   jv_begin()
-  picture = ps_get(photo, most)
+  picture = ps_get(kind, photo, most)
   jv_end()
   number = 0
   if picture != 0 {
@@ -220,8 +310,8 @@ fn ps_picture(photo: whole, from: whole, many: whole, counter: whole, most: whol
   return number
 }
 
-fn ps_get(photo: whole, most: whole) -> whole {
-  where = ps_address(photo)
+fn ps_get(kind: whole, photo: whole, most: whole) -> whole {
+  where = ps_address(kind, photo)
   library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
   if ui_get(115) >= 29 {
     // Android keeps small ones ready, the right way up.
@@ -232,6 +322,9 @@ fn ps_get(photo: whole, most: whole) -> whole {
     jv_put(1, size)
     jv_put(2, 0)
     return pc_from(jv_call(36, library, raw_addr("loadThumbnail"), raw_addr("(Landroid/net/Uri;Landroid/util/Size;Landroid/os/CancellationSignal;)Landroid/graphics/Bitmap;")))
+  }
+  if kind == 1 {
+    return vd_old_small(where)
   }
   how = jv_text(raw_addr("r"))
   jv_put(0, where)
@@ -253,6 +346,57 @@ fn ps_get(photo: whole, most: whole) -> whole {
   }
   os_unmap(ui_get(185), ui_get(186))
   return picture
+}
+
+// On older phones, take a picture from the video itself.
+fn vd_old_small(where: whole) -> whole {
+  reader = jv_new(raw_addr("android/media/MediaMetadataRetriever"), raw_addr("()V"))
+  jv_put(0, ui_get(84))
+  jv_put(1, where)
+  jv_call(63, reader, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
+  picture = pc_from(jv_call(36, reader, raw_addr("getFrameAtTime"), raw_addr("()Landroid/graphics/Bitmap;")))
+  jv_call(63, reader, raw_addr("release"), raw_addr("()V"))
+  return picture
+}
+
+// ---- showing videos ----
+
+fn vd_show(place: whole) {
+  wish = bg_wish(raw_addr("app.perigree.Theater"))
+  jv_put(0, place)
+  jv_call(36, wish, raw_addr("setData"), raw_addr("(Landroid/net/Uri;)Landroid/content/Intent;"))
+  jv_put(0, wish)
+  jv_put(1, 26)
+  jv_call(63, ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
+}
+
+fn vd_watch(video: whole) {
+  bg_ready()
+  mu_pause()
+  jv_begin()
+  vd_show(ps_address(1, video))
+  jv_end()
+}
+
+// A file that the program has, or an address on the web.
+fn vd_open(path: whole) {
+  bg_ready()
+  mu_pause()
+  jv_begin()
+  place = 0
+  if rt_starts(path, raw_addr("https://")) or rt_starts(path, raw_addr("http://")) {
+    jv_put(0, jv_text(path))
+    set place = jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+  } else {
+    folder = jv_call(36, ui_get(84), raw_addr("getFilesDir"), raw_addr("()Ljava/io/File;"))
+    jv_put(0, folder)
+    jv_put(1, jv_text(path))
+    file = jv_new(raw_addr("java/io/File"), raw_addr("(Ljava/io/File;Ljava/lang/String;)V"))
+    jv_put(0, file)
+    set place = jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("fromFile"), raw_addr("(Ljava/io/File;)Landroid/net/Uri;"))
+  }
+  vd_show(place)
+  jv_end()
 }
 
 // ---- hearing everyone on the Wi-Fi ----

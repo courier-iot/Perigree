@@ -217,7 +217,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     }
     let program = check::check(&items)?;
     let app = how.system == System::Android;
-    let only_phones = ["music", "photos"].into_iter().find(|d| program.phone.contains(d));
+    let only_phones = ["music", "photos", "fx", "videos", "camera"].into_iter().find(|d| program.phone.contains(d));
     if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
         eprintln!("Problem: {file} uses the {dock} dock, which only works in Android apps for now");
         eprintln!("\nTry: perigree build --for android {file}");
@@ -286,7 +286,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What a program uses that needs an app of its own, if this is for a preview.
 fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
     how.app[7]?;
-    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("photos", "the photos dock")];
+    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock")];
     let actions = [
         ("ph_notify", "phone.notify"),
         ("ph_remind", "phone.remind"),
@@ -393,22 +393,25 @@ fn make_app(
     if program.phone.contains(&"phone") {
         needs.push(apk::Need::Buzz);
     }
-    if program.phone.contains(&"web") || program.phone.contains(&"near") {
+    if program.phone.contains(&"web") || program.phone.contains(&"near") || ["mu_radio", "vd_open"].iter().any(|n| program.uses.contains(n)) {
         needs.push(apk::Need::Web);
     }
     if program.phone.contains(&"near") {
         needs.push(apk::Need::Near);
     }
-    if program.phone.contains(&"photos") {
-        needs.push(apk::Need::Photos);
+    for (dock, need) in [("photos", apk::Need::Photos), ("videos", apk::Need::Videos), ("camera", apk::Need::Camera), ("fx", apk::Need::Fx)] {
+        if program.phone.contains(&dock) {
+            needs.push(need);
+        }
     }
     let uses = |names: &[&str]| names.iter().any(|n| program.uses.contains(n));
     for (names, need) in [
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
         (&["ph_install"], apk::Need::Install),
+        (&["vd_watch", "vd_open"], apk::Need::Theater),
         (&["ph_preview"], apk::Need::Look),
     ] {
         if uses(names) {

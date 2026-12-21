@@ -1,0 +1,123 @@
+// Point the camera at a QR code to read it. Tap the text to open or copy it, or the
+// picture to take a photo. What you copied can be shown as a code too. Only for phones.
+dock canvas, camera, codes, phone
+
+body Scanner {
+  found = ""
+  rows = [] of text
+  news = "Point at a QR code"
+  lit = false
+  running = false
+
+  on begin() {
+    camera.ask()
+  }
+
+  on allowed(yes: truth) {
+    if yes {
+      set running = camera.open(false)
+    }
+    if not running {
+      set news = "There is no camera, or it isn't allowed"
+    }
+  }
+
+  on saw(what: text) {
+    set found = what
+    set news = "Tap here to open or copy it"
+    phone.buzz(0.05)
+  }
+
+  on snapped(worked: truth) {
+    set news = "The photo didn't work"
+    if worked {
+      set news = "Saved as photo.jpg inside the app"
+    }
+  }
+
+  on touched(x: real, y: real) {
+    low = canvas.height() - 150.0
+    if length(rows) > 0 {
+      set rows = [] of text
+    } else if y < low {
+      if running {
+        camera.snap("photo.jpg")
+      }
+    } else if y > canvas.height() - 60.0 {
+      if x < canvas.width() / 2.0 {
+        set lit = not lit
+        camera.light(lit)
+      } else {
+        send self.make(phone.paste())
+      }
+    } else if starts(found, "https://") {
+      phone.open(found)
+    } else if found != "" {
+      phone.copy(found)
+      set news = "Copied"
+    }
+  }
+
+  on make(what: text) {
+    if what == "" {
+      set news = "Copy a text first"
+    } else {
+      set rows = codes.rows(what) else [] of text
+      if length(rows) == 0 {
+        set news = "That is too long for a code"
+      }
+    }
+  }
+
+  on draw(seconds: real) {
+    white = canvas.color(230, 236, 255)
+    blue = canvas.color(90, 200, 255)
+    canvas.clear(canvas.color(6, 8, 20))
+    wide = canvas.width()
+    low = canvas.height() - 150.0
+    if length(rows) > 0 {
+      show_code(rows)
+    } else {
+      show_camera(wide, low)
+    }
+    canvas.box(0.0, low, wide, 150.0, canvas.color(14, 17, 38))
+    canvas.write(found, 16.0, low + 16.0, 17.0, white)
+    canvas.write(news, 16.0, low + 50.0, 14.0, blue)
+    canvas.write("Light", 16.0, low + 108.0, 17.0, white)
+    canvas.write("Make a code", wide / 2.0, low + 108.0, 17.0, white)
+  }
+}
+
+fn show_camera(wide: real, high: real) {
+  picture = camera.picture()
+  if picture != 0 {
+    across = to_real(canvas.picture_width(picture))
+    down = to_real(canvas.picture_height(picture))
+    size = min(wide / across, high / down)
+    canvas.picture(picture, (wide - across * size) / 2.0, (high - down * size) / 2.0, across * size, down * size)
+  }
+}
+
+// Codes need a light edge, four parts wide.
+fn show_code(rows: list of text) {
+  side = canvas.width() - 32.0
+  one = side / to_real(length(rows) + 8)
+  canvas.box(16.0, 60.0, side, side, canvas.color(255, 255, 255))
+  for y in 0 to length(rows) - 1 {
+    for x in 0 to length(rows) - 1 {
+      if part(rows[y], x, 1) == "#" {
+        canvas.box(16.0 + to_real(x + 4) * one, 60.0 + to_real(y + 4) * one, one + 0.3, one + 0.3, canvas.color(0, 0, 0))
+      }
+    }
+  }
+}
+
+mission {
+  scanner = launch Scanner
+  link camera.allowed -> scanner.allowed
+  link camera.saw -> scanner.saw
+  link camera.snapped -> scanner.snapped
+  link canvas.touched -> scanner.touched
+  link canvas.frame -> scanner.draw
+  send scanner.begin()
+}
