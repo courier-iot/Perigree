@@ -189,7 +189,7 @@ fn cv_present() {
 }
 
 fn cv_any_linked() -> truth {
-  for n in 0 to 41 {
+  for n in 0 to 45 {
     if cv_linked(n) {
       return true
     }
@@ -200,6 +200,7 @@ fn cv_any_linked() -> truth {
 // Keep the program going for as long as something listens to the canvas, the
 // music or the phone.
 fn cv_run() {
+  ot_first()
   while true {
     rt_deliver()
     // A busy program should still feel a finger.

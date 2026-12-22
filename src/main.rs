@@ -9,13 +9,14 @@ mod dex;
 mod error;
 mod format;
 mod inline;
+mod keyfile;
 mod lexer;
 mod load;
 mod native;
 mod pack;
 mod parser;
-mod run;
 mod program;
+mod run;
 
 use error::Error;
 use native::System;
@@ -79,12 +80,12 @@ struct How<'a> {
     out: Option<&'a str>,
     /// For apps: name, id, version, key file, icon, folder to pack in and
     /// folder with tools, and the folder that a preview stays in.
-    app: [Option<&'a str>; 8],
+    app: [Option<&'a str>; 12],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 8] };
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 12] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -103,7 +104,7 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview", "--alias", "--answers", "--knows", "--widget"].into_iter().enumerate() {
         // 'perigree --version' alone still shows Perigree's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         // The name and packed files also mean something for a window.
@@ -286,12 +287,14 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What a program uses that needs an app of its own, if this is for a preview.
 fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
     how.app[7]?;
-    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("portal", "the portal dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock")];
+    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("portal", "the portal dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock"), ("widget", "the widget dock")];
     let actions = [
         ("ph_notify", "phone.notify"),
         ("ph_remind", "phone.remind"),
         ("ph_work", "phone.work"),
         ("ph_install", "phone.install"),
+        ("phone.asked", "phone.asked"),
+        ("ph_old_settings", "phone.old_settings"),
         ("ph_preview", "phone.preview"),
         ("sd_play", "sound.play"),
     ];
@@ -349,7 +352,7 @@ fn make_app(
     how: &How,
 ) -> Result<Vec<u8>, String> {
     let stem = name_of(file);
-    let [name, id, version, key, icon, _, tools_in, _] = how.app;
+    let [name, id, version, key, icon, _, tools_in, _, alias, answers, knows, widget] = how.app;
     let mut tools = vec![];
     if let Some(folder) = tools_in {
         gather(Path::new(folder), "", &mut tools)?;
@@ -409,7 +412,7 @@ fn make_app(
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_buttons", "wg_show", "wg_width", "wg_height", "phone.asked", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
         (&["ph_install"], apk::Need::Install),
         (&["vd_watch", "vd_open"], apk::Need::Theater),
         (&["ph_preview"], apk::Need::Look),
@@ -418,6 +421,32 @@ fn make_app(
             needs.push(need);
         }
     }
+    if uses(&["mu_buttons"]) {
+        needs.push(apk::Need::Buttons);
+    }
+    if program.phone.contains(&"widget") {
+        needs.push(apk::Need::Widget);
+        needs.push(apk::Need::Classes);
+    }
+    let list = |t: Option<&'_ str>| -> Vec<String> { t.map_or(vec![], |t| t.split(',').map(|p| p.trim().to_string()).collect()) };
+    let (answers, knows) = (list(answers), list(knows));
+    let whole = |name: &str| name.contains('.') && name.split('.').all(part) && name.len() < 200;
+    if let Some(bad) = answers.iter().find(|a| !["share", "play"].contains(&a.as_str()) && !whole(a)) {
+        return Err(format!("--answers can't have '{bad}'; use share, play, or whole names like com.example.game.START"));
+    }
+    if let Some(bad) = knows.iter().find(|a| !whole(a)) {
+        return Err(format!("--knows can't have '{bad}'; use ids of apps, like com.example.game"));
+    }
+    if answers.is_empty() == uses(&["phone.asked"]) {
+        return Err("--answers and the signal phone.asked need each other: one says what others may ask, the other hears it".into());
+    }
+    let size: Vec<u32> = widget.unwrap_or("4x1").split('x').filter_map(|n| n.parse().ok()).collect();
+    let widget = match size[..] {
+        [a, b] if (1..=6).contains(&a) && (1..=6).contains(&b) => (a, b),
+        _ => return Err("--widget is how many places it takes on the home screen, like 4x2, each up to 6".into()),
+    };
+    let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
+    let knows: Vec<&str> = knows.iter().map(String::as_str).collect();
     let key_path = match key {
         Some(k) => PathBuf::from(k),
         None => {
@@ -434,7 +463,11 @@ fn make_app(
             }
         }
     };
-    let key = apk::Key::at(&key_path)?;
+    let password = std::env::var("PERIGREE_KEY_PASSWORD").ok();
+    // A file may have one of its own, which is rare.
+    let store = std::env::var("PERIGREE_STORE_PASSWORD").ok().or(password.clone());
+    let opener = apk::Opener { alias, passwords: password.or(store.clone()).map(|p| (store.unwrap(), p)) };
+    let key = apk::Key::at(&key_path, &opener)?;
     if key.new {
         println!("made a signing key: {}", key_path.display());
         println!("  Keep a copy, and keep it private. Phones only accept an update to an app");
@@ -444,7 +477,7 @@ fn make_app(
     if how.backup {
         needs.push(apk::Need::Backup);
     }
-    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files, tools: &tools };
+    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files, tools: &tools, answers: &answers, knows: &knows, widget };
     Ok(apk::make(&app, library, &key))
 }
 

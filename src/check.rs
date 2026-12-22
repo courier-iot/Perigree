@@ -19,9 +19,10 @@ const DOCKS: &[(&str, &str)] = &[
     ("sound", "play, tone, slide and noise"),
     (
         "music",
-        "ask, allowed, songs, title, artist, album, seconds, cover, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background and label",
+        "ask, allowed, songs, title, artist, album, seconds, cover, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
     ),
-    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install, preview and close"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, install, preview and close"),
+    ("widget", "show, width and height"),
     ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
     ("portal", "open, say, finish, close, running, internet, folder, limit, mend, wall, offer and reach"),
@@ -159,6 +160,15 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("pt_wall", "portal", "wall", &[], Text),
         ("pt_offer", "portal", "offer", &[Text], Nothing),
         ("pt_reach", "portal", "reach", &[Text, Text], Nothing),
+        ("ph_share", "phone", "share", &[Text], Nothing),
+        ("ph_has", "phone", "has", &[Text], Truth),
+        // Words and numbers: tables of text to text, and of text to whole.
+        ("ph_tell", "phone", "tell", &[Text, Text, Nothing, Nothing], Truth),
+        ("ph_old_settings", "phone", "old_settings", &[Text], Nothing), // really a table
+        ("mu_buttons", "music", "buttons", &[Nothing], Nothing),
+        ("wg_show", "widget", "show", &[Whole, Whole, Whole], Nothing),
+        ("wg_width", "widget", "width", &[], Real),
+        ("wg_height", "widget", "height", &[], Real),
         ("ph_hide", "phone", "hide", &[], Nothing),
         ("ph_close", "phone", "close", &[], Nothing),
         ("ph_open", "phone", "open", &[Text], Nothing),
@@ -232,9 +242,21 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
     ]
 };
 
+/// A table with texts to look things up by.
+fn words(to: Type) -> Type {
+    Type::Table(Box::new(Type::Text), Box::new(to))
+}
+
+/// What a signal of a dock carries, where 'Nothing' stands for a table of texts.
+pub fn carries(signal: usize) -> Vec<Type> {
+    let what = DOCK_SIGNALS[signal].2;
+    what.iter().map(|t| if *t == Type::Nothing { words(Type::Text) } else { t.clone() }).collect()
+}
+
 /// What one of those functions gives.
 pub fn phone_result(function: &str) -> Type {
     match function {
+        "ph_old_settings" => words(Type::Text),
         "qr_rows" => Type::List(Box::new(Type::Text)),
         "mu_songs" | "ps_all" | "vd_all" | "fx_bands" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
@@ -292,6 +314,10 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("portal", "mended", &[Type::Text, Type::Whole]),
     ("portal", "ended", &[Type::Text, Type::Whole, Type::Text]),
     ("music", "removed", &[Type::Truth]),
+    ("phone", "asked", &[Type::Text, Type::Nothing]),
+    ("music", "pressed", &[Type::Text]),
+    ("widget", "changed", &[]),
+    ("widget", "touched", &[Type::Whole, Type::Whole]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -886,7 +912,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1296,7 +1322,10 @@ impl Checker {
         let (y, id) = self.body_value(ctx, target)?;
         let h = self.handler(id, name, to)?;
         let takes = &self.bodies[id].handlers[h].1;
-        let sends = DOCK_SIGNALS[sig].2;
+        let sends = &carries(sig);
+        if (dock, signal) == ("phone", "asked") {
+            self.uses.borrow_mut().insert("phone.asked");
+        }
         if takes != sends {
             let show = |ts: &[Type]| ts.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ");
             return err(
@@ -1771,13 +1800,15 @@ impl Checker {
             _ if PHONE.iter().any(|p| p.1 == dock && p.2 == name) => {
                 let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
                 let mut takes = takes.to_vec();
-                for t in takes.iter_mut().filter(|t| **t == Type::Nothing) {
-                    *t = if dock == "tools" || dock == "portal" {
+                for (n, t) in takes.iter_mut().enumerate().filter(|(_, t)| **t == Type::Nothing) {
+                    *t = if *function == "ph_tell" && n == 3 {
+                        words(Type::Whole)
+                    } else if ["tools", "portal", "music"].contains(&dock) {
                         Type::List(Box::new(Type::Text))
                     } else if dock == "canvas" {
                         Type::List(Box::new(Type::Whole))
                     } else {
-                        Type::Table(Box::new(Type::Text), Box::new(Type::Text))
+                        words(Type::Text)
                     };
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;

@@ -242,6 +242,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `files` | see below |
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
+| `widget` | see Other apps and the home screen |
 | `fx`, `photos`, `videos`, `camera`, `codes` | see the parts with those names; `codes` is with the camera |
 | `web` | see The web |
 | `tools` | see Running other programs |
@@ -472,6 +473,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.volume(loudness)`, `music.repeat(truth)` | also for what is played later |
 | `music.background(truth)` | music goes on out of sight, with buttons for it; see below |
 | `music.label(title, artist)` | what others show as playing; songs set this by themselves |
+| `music.buttons(names)` | up to two more buttons where others see the music; see below |
 | `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
 | `phone.stay_awake(truth)` | keeps the screen on while the app is open |
 | `phone.open(address)` | shows a page in the browser; also works on computers |
@@ -481,6 +483,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `phone.remind(name, time, title, text)` | the same at a later `time`, in milliseconds since 1970, even if the app is closed by then |
 | `phone.keyboard(truth)` | shows or hides the phone's own keyboard |
 | `phone.copy(text)`, `phone.paste()` | puts a text on the clipboard, or gives the one there |
+| `phone.share(words)` | lets someone send a text to another app; computers put it on the clipboard |
 | `phone.install(path)` | asks whether to install an app; the answer comes as `phone.installed` |
 | `phone.preview(path)` | shows a program built with `--preview` on top of this app; see Previews |
 | `phone.forget(name)` | takes back a notification or reminder |
@@ -501,6 +504,7 @@ Programs that also use the canvas can link these signals:
 | `music.on_air(title: text)` | a station plays something else now; most of them say what, some don't |
 | `phone.hidden()`, `phone.shown()` | the app or window went out of sight, or came back |
 | `music.next()`, `music.previous()` | someone wants another song, with a button outside the app |
+| `music.pressed(name: text)` | someone used one of the buttons from `music.buttons` |
 | `phone.picked(path: text, name: text)` | after `phone.pick`: where the copy is and what the file was called; both empty if nothing was picked |
 | `phone.exported(done: truth)` | after `phone.export` |
 | `phone.installed(done: truth, problem: text)` | after `phone.install` |
@@ -513,7 +517,9 @@ while, unless they say why they go on:
 - **Music:** after `music.background(true)`, the song is in the notifications and on the locked
   screen, with buttons. Playing, pausing and moving through the song work by themselves, also from
   headphones. For the other buttons, link `music.next` and `music.previous`. Music pauses for calls
-  and when headphones are pulled out.
+  and when headphones are pulled out. `music.buttons(["heart", "shuffle on"])` adds buttons of your own, and
+  `music.pressed` says which was used; then set them again as they should look now. There are `"heart"`,
+  `"heart on"`, `"shuffle"`, `"shuffle on"`, `"repeat"`, `"repeat on"` and `"repeat one"`; other names show nothing.
 - **Other work**, such as a long upload: use `phone.work("Uploading photos")` and `phone.rest()`.
 
 Notifications need permission since Android 13. The app asks the first time. Reminders are lost
@@ -531,6 +537,60 @@ On computers, Perigree takes songs apart by itself: MP3, M4A with AAC, FLAC, WAV
 (HE-AAC), the highest tones are missing. Opus made for speech or at low bitrates (below about 64 kbps) uses a voice
 mode (SILK) that isn't there yet: those moments are silent. `music.background` and `music.label` do nothing there, and `music.ask` always says yes. If there
 is no sound card, songs still run and end as if there were.
+
+## Other apps and the home screen
+
+All of this is for phones. On computers, these actions do nothing and give `false`, 0 or an empty table.
+
+### What others ask
+
+Other apps can share something with yours, or ask it to do something. Say which with `--answers` when you build:
+
+| `--answers` | When |
+|---|---|
+| `share` | someone shares a text or link and picks your app |
+| `play` | an assistant is asked to play something |
+| `com.example.game.START` | another app asks for exactly this; use names that begin with your app's id |
+
+For several, put commas between them. Each comes as the signal `phone.asked(what: text, about: table of text to text)`.
+`what` is what stands in the table above, and `about` has what came along. The names there are in small letters and
+without what is before the last dot: a shared text is `about["text"]`, and what to play is `about["query"]`.
+
+If your app was closed, this opens it. **Any app can ask anything**, so check what comes, and don't do anything
+important without asking the person.
+
+### Asking others
+
+| Phone action | What it does |
+|---|---|
+| `phone.has(app)` | whether the app with this id is on the phone, as `truth` |
+| `phone.tell(app, what, words, numbers)` | tells an app something without opening it, as `truth`: is it there? It must listen for `what`. `words` is a `table of text to text` and `numbers` a `table of text to whole` |
+
+Android only lets an app see others that it names when it is built: `--knows com.example.other`, with commas for several.
+
+### The widget
+
+A program with `dock widget` can be put on the home screen. The widget is a picture, usually a layer:
+
+| Widget action | What it does |
+|---|---|
+| `widget.width()`, `widget.height()` | how large it is there, as `real`, or 0 if nobody put it there |
+| `widget.show(picture, columns, rows)` | shows a picture, and splits it into that many parts to touch, up to 12 by 8 |
+
+The signal `widget.changed()` says that it was put there or has another size, and
+`widget.touched(column: whole, row: whole)` that a part was touched, counted from 0. `--widget 4x2` is how many places it
+takes at first; without it, that is 4x1. People can always change that. The corners are made round.
+
+Show it again only when something changed. If the app isn't running, the widget keeps its last picture, and touching
+it opens the app, which then gets `widget.touched`. A program that has nothing to show then can use `phone.hide()`.
+All widgets of an app show the same. `examples/beacon_board.peri` has a widget and takes what others share.
+
+### Settings from before
+
+When you rebuild a Java or Kotlin app in Perigree with the same id and key, it finds its old files with the `files` dock.
+`phone.old_settings(name)` gives what the old app kept with `getSharedPreferences(name)`, as a `table of text to text`.
+Truths are `"true"` or `"false"`, and sets have one item per line. Copy what you need, because the old settings stay as
+they were.
 
 ## Sound effects
 
@@ -945,9 +1005,29 @@ The `files` dock works in the app's private folder.
 | `--tools folder` | programs for 64-bit ARM Linux that it can run | nothing |
 | `--preview folder` | makes a file for `phone.preview` instead of an app; see Previews | an app |
 | `--key my.key` | the file with your signing key | `.perigree/android.key` in your home folder |
+| `--alias name` | which key, if the file has several | the only one |
+| `--answers share,play` | what other apps may ask; see What others ask | nothing |
+| `--knows com.example.other` | other apps that it deals with | none |
+| `--widget 4x2` | how large its widget is at first | `4x1` |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed
 with the same key as the app it replaces.
+
+Keys that were made for other tools work too: `.jks`, `.keystore` and `.p12` files from Java's `keytool`, Android
+Studio or a phone, with an RSA or P-256 key, also as base64 text. So a rebuilt app can replace one made with
+Java or Kotlin, if it has the same `--id` and a higher `--version`. Put the password in the environment, where others
+can't see it, as `PERIGREE_KEY_PASSWORD`. If the file itself has another one, add `PERIGREE_STORE_PASSWORD`. In a
+GitHub workflow, with the secrets that Android projects often have:
+
+```yaml
+- env:
+    KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+    PERIGREE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    PERIGREE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+  run: |
+    printf %s "$KEYSTORE_BASE64" > "$RUNNER_TEMP/release.jks"
+    ./perigree build --for android app.peri --key "$RUNNER_TEMP/release.jks" --alias "${{ secrets.KEY_ALIAS }}"
+```
 
 ### Previews
 
@@ -961,8 +1041,8 @@ perigree build --for android --preview try/game game.peri -o game.so
 The preview runs in a process of its own, so if it stops, the app goes on. Its `files` dock only reaches
 the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
 permissions, and can use the web and the clipboard. A preview can't use the `music`, `fx`, `photos`,
-`videos`, `camera`, `tools` and `portal` docks,
-`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install` and `phone.preview`; building one
+`videos`, `camera`, `widget`, `tools` and `portal` docks,
+`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install`, `phone.asked`, `phone.old_settings` and `phone.preview`; building one
 that does gives the exit code 4.
 
 ### Open and sealed builds

@@ -1,0 +1,85 @@
+// Share a text or a link with this app from any other, and it appears on the widget on
+// your home screen. Touch the left half of the widget to make it brighter, and the right
+// half to change its color. Build it like this:
+//   perigree build beacon_board.peri --for android --answers share --widget 4x2
+dock canvas, phone, widget, files
+
+body Board {
+  words = "Share something with me"
+  color = 0
+  glow = 0.5
+  face = 0
+
+  on begin() {
+    set words = files.read("words.txt") else words
+    send self.paint()
+  }
+
+  on asked(what: text, about: table of text to text) {
+    // Anyone can send anything, so don't trust it.
+    if what == "share" and has(about, "text") {
+      set words = part(about["text"], 0, min(200, length(about["text"])))
+      files.save("words.txt", words) else problem {
+        set words = problem
+      }
+      send self.paint()
+    }
+  }
+
+  on touched(column: whole, row: whole) {
+    if column == 0 {
+      set glow = 1.5 - glow
+    } else {
+      set color = (color + 1) mod 3
+    }
+    send self.paint()
+  }
+
+  on paint() {
+    show(0, canvas.width(), canvas.height(), words, color, glow)
+    if widget.width() > 0.0 {
+      if face > 0 {
+        canvas.forget(face)
+      }
+      set face = canvas.layer(widget.width(), widget.height())
+      show(face, widget.width(), widget.height(), words, color, glow)
+      widget.show(face, 2, 1)
+    }
+  }
+
+  on sized(width: real, height: real) {
+    send self.paint()
+  }
+}
+
+fn show(where: whole, w: real, h: real, words: text, color: whole, glow: real) {
+  lights = [canvas.color(255, 60, 170), canvas.color(0, 210, 255), canvas.color(255, 190, 60)]
+  canvas.draw_on(where)
+  canvas.clear(canvas.linear(0.0, 0.0, w, h, [canvas.color(12, 8, 40), canvas.color(48, 18, 92)]))
+  light = canvas.see_through(lights[color], glow)
+  canvas.clear(canvas.radial(w, 0.0, w * 0.8, [light, canvas.see_through(light, 0.0)]))
+  size = 18.0
+  y = 20.0
+  line = ""
+  for word in split(words, " ") {
+    longer = trim("{line} {word}")
+    if canvas.text_width(longer, size) > w - 40.0 and line != "" {
+      canvas.write(line, 20.0, y, size, canvas.color(255, 255, 255))
+      set y = y + size * 1.5
+      set line = word
+    } else {
+      set line = longer
+    }
+  }
+  canvas.write(line, 20.0, y, size, canvas.color(255, 255, 255))
+  canvas.draw_on(0)
+}
+
+mission {
+  board = launch Board
+  link phone.asked -> board.asked
+  link widget.changed -> board.paint
+  link widget.touched -> board.touched
+  link canvas.sized -> board.sized
+  send board.begin()
+}

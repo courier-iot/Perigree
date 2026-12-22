@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.24.0
+
+**Added**
+- Apps can be signed with keys made by `keytool`, Android Studio or a phone (`.jks`, `.keystore`, `.p12`), with `--alias`
+  and the password in `PERIGREE_KEY_PASSWORD`
+- `phone.old_settings`, so that a rebuilt app keeps the settings of its older self
+- `phone.asked` with `--answers`: texts and links shared from other apps, "play this" from assistants, and requests of
+  your own apps
+- `phone.has`, `phone.tell` and `phone.share`, with `--knows`, to deal with other apps
+- `dock widget`: a picture on the home screen with parts to touch, with `--widget` for its size
+- `music.buttons` and `music.pressed`: heart, shuffle and repeat in the notification and on the locked screen
+- `examples/beacon_board.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- A missing `.jks`, `.keystore`, `.p12` or `.pfx` file is a problem now, instead of making a new key with that name
+
 ## v0.23.0
 
 **Added**

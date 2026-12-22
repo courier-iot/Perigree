@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 struct cb{int fd;int(*f)(int,int,void*);void*d;}; extern struct cb cbs[]; extern int ncb,qn,W,H,STRIDE,DENS,painted;
-typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); void*java_env(); void java_types(int,const char*); void java_news(int); void java_looked(int); void java_radio(int); void java_sees(const char*); void java_snapped(); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
+typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); void*java_env(); void java_types(int,const char*); void java_news(int); void java_looked(int); void java_asks(int,const char*); void java_radio(int); void java_sees(const char*); void java_snapped(); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
 typedef struct{void*cb[16];}calls;
 typedef struct{calls*c;void*vm,*env,*clazz;const char*in,*ex;int32_t sdk;void*inst,*assets;const char*obb;}act;
 static calls c; static act a; static int32_t rect[4];
@@ -42,6 +42,9 @@ int main(int n,char**v){
   if(!strncmp(s,"plug=",5)){int k=atoi(s+5);q[qn++]=(ev){0,0,0,k};CHECKED(qf(0,1,0));q[qn++]=(ev){1,0,0,k};CHECKED(qf(0,1,0));run(60);continue;}
   if(!strncmp(s,"news=",5)){CHECKED(java_news(atoi(s+5)));run(100);continue;}
   if(!strncmp(s,"deleted=",8)){CHECKED(java_tell(29,atoi(s+8)?-1:0,0));run(100);continue;}
+  if(!strncmp(s,"asks=",5)){CHECKED(java_asks(30,s+5));run(100);continue;}
+  if(!strncmp(s,"widget=",7)){char t[99]="android.appwidget.action.APPWIDGET_UPDATE";if(atoi(s+7))sprintf(t,"app.perigree.PART|do=%d",atoi(s+7));CHECKED(java_asks(32,t));run(100);continue;}
+  if(!strncmp(s,"press=",6)){CHECKED(java_asks(31,s+6));run(100);continue;}
   if(!strncmp(s,"looked=",7)){CHECKED(java_looked(atoi(s+7)));run(100);continue;}
   if(!strncmp(s,"radio=",6)){CHECKED(java_radio(atoi(s+6)));run(100);continue;}
   if(!strncmp(s,"sees=",5)){CHECKED(java_sees(s+5));run(150);continue;}

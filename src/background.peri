@@ -7,7 +7,9 @@
 // a place, 7 another app wants to make sounds, 10 to 14 typing, 22 news about
 // installing, 20 a file was picked and 21 a place to save one, and 23 a preview
 // was closed: 77 if it never came. 24 a radio is ready and 25 it isn't, 26 a video
-// was closed, 27 the camera has a picture and 28 a photo.
+// was closed, 27 the camera has a picture and 28 a photo, 29 a song may
+// be deleted, 30 another app wants something, 31 one of the program's own buttons
+// for music, and 40 to 46 the same in a notification, 32 news from the widget.
 //
 // More numbers for ui_get and ui_set:
 //   188 finds our own classes, 189 what others see of our music, 190 hears the
@@ -135,21 +137,29 @@ fn nt_picture() -> whole {
       raw_set_four(dots + (y * 72 + x) * 4, raw_trunc(max(planet, gap) * 255.0) * 16777216 + 16777215)
     }
   }
-  numbers = jv_checked(jv_do(179, 5184, 0, 0, 0))
-  jv_do(211, numbers, 0, 5184, dots)
+  image = jv_image(dots, 72, 72)
   rt_free(dots, 20736)
-  class = jv_class(raw_addr("android/graphics/Bitmap$Config"))
-  field = jv_checked(jv_do(144, class, jv_name(raw_addr("ARGB_8888"), 1024), jv_name(raw_addr("Landroid/graphics/Bitmap$Config;"), 2048), 0))
-  way = jv_do(145, class, field, 0, 0)
-  jv_put(0, numbers)
-  jv_put(1, 72)
-  jv_put(2, 72)
-  jv_put(3, way)
-  image = jv_static(116, jv_class(raw_addr("android/graphics/Bitmap")), raw_addr("createBitmap"), raw_addr("([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"))
   jv_put(0, image)
   icon = jv_static(116, jv_class(raw_addr("android/graphics/drawable/Icon")), raw_addr("createWithBitmap"), raw_addr("(Landroid/graphics/Bitmap;)Landroid/graphics/drawable/Icon;"))
   ui_set(337, jv_keep(icon))
   return ui_get(337)
+}
+
+// A picture for Android, from dots with blue first.
+fn jv_image(dots: whole, wide: whole, high: whole) -> whole {
+  numbers = jv_checked(jv_do(179, wide * high, 0, 0, 0))
+  if numbers == 0 {
+    return 0
+  }
+  jv_do(211, numbers, 0, wide * high, dots)
+  class = jv_class(raw_addr("android/graphics/Bitmap$Config"))
+  field = jv_checked(jv_do(144, class, jv_name(raw_addr("ARGB_8888"), 1024), jv_name(raw_addr("Landroid/graphics/Bitmap$Config;"), 2048), 0))
+  way = jv_do(145, class, field, 0, 0)
+  jv_put(0, numbers)
+  jv_put(1, wide)
+  jv_put(2, high)
+  jv_put(3, way)
+  return jv_static(116, jv_class(raw_addr("android/graphics/Bitmap")), raw_addr("createBitmap"), raw_addr("([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"))
 }
 
 // Begin a notification. 'loud' is 1 for news and 0 for what just goes on.
@@ -498,6 +508,7 @@ fn mu_tell() {
   jv_put(1, max(0, place))
   jv_put(2, 1065353216)
   nt_set(maker, raw_addr("setState"), raw_addr("(IJF)Landroid/media/session/PlaybackState$Builder;"))
+  ot_more_state(maker)
   state = jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/media/session/PlaybackState;"))
   jv_put(0, state)
   jv_call(63, ui_get(189), raw_addr("setPlaybackState"), raw_addr("(Landroid/media/session/PlaybackState;)V"))
@@ -582,6 +593,7 @@ fn mu_note(playing: truth, can: whole) -> whole {
     mu_action(maker, 3, 17301538, raw_addr("Next"))
     set count = count + 1
   }
+  ot_more_note(maker)
   style = jv_new(raw_addr("android/app/Notification$MediaStyle"), raw_addr("()V"))
   token = jv_call(36, ui_get(189), raw_addr("getSessionToken"), raw_addr("()Landroid/media/session/MediaSession$Token;"))
   jv_put(0, token)
@@ -655,6 +667,10 @@ fn bg_told(what: whole, value: whole) {
     cv_emit33(ui_get(233))
   } else if what == 29 {
     cv_emit41(pm_yes(value == -1), ui_get(241))
+  } else if what >= 30 and what <= 32 {
+    ot_told(what, value)
+  } else if what >= 40 {
+    ot_pressed(what - 40)
   } else if what == 27 {
     cm_told()
   } else if what == 28 {

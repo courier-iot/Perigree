@@ -60,12 +60,17 @@ jobs:
             --with src -o player.apk --key "$RUNNER_TEMP/test.key"
           target/${{ matrix.target }}/release/perigree build --for android examples/release_radar.peri \
             -o radar.apk --key "$RUNNER_TEMP/test.key"
+          target/${{ matrix.target }}/release/perigree build --for android examples/beacon_board.peri \
+            --answers share --widget 4x2 -o board.apk --key "$RUNNER_TEMP/test.key"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
           if [ -x "$tools/apksigner" ]; then
             "$tools/apksigner" verify --verbose probe.apk
             "$tools/apksigner" verify --verbose game.apk
             "$tools/apksigner" verify --verbose player.apk
             "$tools/apksigner" verify --verbose radar.apk
+            "$tools/apksigner" verify --verbose board.apk
+            "$tools/aapt" dump badging board.apk
+            "$tools/aapt2" dump resources board.apk
             "$tools/aapt" dump badging radar.apk
             "$tools/aapt" dump badging player.apk
             "$tools/aapt" dump badging game.apk

@@ -1,14 +1,21 @@
 [package]
 name = "perigree"
-version = "0.23.0"
+version = "0.24.0"
 edition = "2021"
 license = "MIT"
 description = "A statically typed programming language based on independent objects that communicate by messages"
 
 [dependencies]
-# Only for signing Android apps: cryptography is best left to well-tested code.
+# Only for signing Android apps, also with key files of other tools: cryptography is best left to well-tested code.
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+des = "0.8"
 getrandom = "0.2"
+hmac = "0.12"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+rc2 = "0.8"
+rsa = { version = "0.9", default-features = false }
+sha1 = { version = "0.10", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 
 [profile.release]

@@ -15,6 +15,9 @@
 # plug=<number> is a key on a real keyboard, and news=<status> is about installing.
 # looked=77 says that a preview couldn't be shown, and looked=0 that it was.
 # deleted=1 allows deleting a song and deleted=0 doesn't.
+# "asks=<action>|name=value|name=value" is another app that wants something, and with
+# the same in ASKED it opened the app. widget=0 says that the widget changed and
+# widget=<number> touches a part of it; press=<name> is a button for music.
 # radio=1 says that a station is ready and radio=0 that it isn't, sees=<PGM file> is
 # what the camera sees, snapped is a photo, and watched closes a video.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>

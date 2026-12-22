@@ -1,0 +1,613 @@
+// Dealing with other apps on the phone: what they ask of this app, telling them
+// something, the widget on the home screen, more buttons for music, and the
+// settings that an app had before it was rebuilt in Perigree. Only programs
+// that use any of that have this file.
+//
+// More numbers for ui_get and ui_set:
+//   428 the names of more buttons for music, 430 we looked at what opened the app
+
+// ---- what others ask ----
+
+// Android may have opened the app with a wish.
+fn ot_first() {
+  if ui_get(430) != 0 {
+    return
+  }
+  ui_set(430, 1)
+  bg_ready()
+  jv_begin()
+  wish = jv_call(36, ui_get(84), raw_addr("getIntent"), raw_addr("()Landroid/content/Intent;"))
+  // Not again when someone comes back to the app through the list of apps.
+  if wish != 0 {
+    if raw_and(raw_shr(jv_call(51, wish, raw_addr("getFlags"), raw_addr("()I")) + 4294967296, 20), 1) == 0 {
+      ot_wish(wish)
+    }
+  }
+  jv_end()
+}
+
+fn ot_told(what: whole, thing: whole) {
+  if thing == 0 {
+    return
+  }
+  jv_begin()
+  if what == 31 {
+    name = jv_read(thing)
+    cv_emit43(name, ui_get(243))
+  } else {
+    ot_wish(thing)
+  }
+  jv_do(22, thing, 0, 0, 0)
+  jv_end()
+}
+
+fn ot_wish(wish: whole) {
+  action = jv_read(jv_call(36, wish, raw_addr("getAction"), raw_addr("()Ljava/lang/String;")))
+  if rt_text_same(action, raw_addr("app.perigree.PART")) {
+    jv_put(0, jv_text(raw_addr("do")))
+    jv_put(1, 0)
+    part = jv_call(51, wish, raw_addr("getIntExtra"), raw_addr("(Ljava/lang/String;I)I")) - 1
+    if part >= 0 {
+      cv_emit45(part mod 100, part / 100, ui_get(245))
+    }
+  } else if rt_starts(action, raw_addr("android.appwidget.")) {
+    cv_emit44(ui_get(244))
+  } else if raw_load(action + 8) > 0 and not rt_text_same(action, raw_addr("android.intent.action.MAIN")) and cv_linked(42) {
+    about = ot_about(wish)
+    if rt_text_same(action, raw_addr("android.intent.action.SEND")) {
+      rt_text_free(action)
+      set action = ot_text(raw_addr("share"))
+    } else if rt_text_same(action, raw_addr("android.media.action.MEDIA_PLAY_FROM_SEARCH")) {
+      rt_text_free(action)
+      set action = ot_text(raw_addr("play"))
+    }
+    cv_emit42(action, about, ui_get(242))
+    return
+  }
+  rt_text_free(action)
+}
+
+fn ot_text(t: whole) -> whole {
+  return rt_text(t + 16, raw_load(t + 8))
+}
+
+// Everything that came with a wish, as a table of texts.
+fn ot_about(wish: whole) -> whole {
+  about = rt_table()
+  all = jv_call(36, wish, raw_addr("getExtras"), raw_addr("()Landroid/os/Bundle;"))
+  names = 0
+  if all != 0 {
+    set names = jv_call(36, all, raw_addr("keySet"), raw_addr("()Ljava/util/Set;"))
+  }
+  if names != 0 {
+    set names = jv_call(36, names, raw_addr("toArray"), raw_addr("()[Ljava/lang/Object;"))
+  }
+  if names == 0 {
+    return about
+  }
+  for i in 0 to min(40, ui_low(jv_do(171, names, 0, 0, 0))) - 1 {
+    name = jv_checked(jv_do(173, names, i, 0, 0))
+    jv_put(0, name)
+    thing = jv_call(36, all, raw_addr("get"), raw_addr("(Ljava/lang/String;)Ljava/lang/Object;"))
+    if thing != 0 {
+      words = jv_call(36, thing, raw_addr("toString"), raw_addr("()Ljava/lang/String;"))
+      key = jv_read(name)
+      // Only what is behind the last dot, as small letters.
+      from = 0
+      size = raw_load(key + 8)
+      for k in 0 to size - 1 {
+        if raw_byte(key + 16 + k) == 46 {
+          set from = k + 1
+        }
+      }
+      short = rt_text(key + 16 + from, size - from)
+      for k in 0 to size - from - 1 {
+        byte = raw_byte(short + 16 + k)
+        if byte >= 65 and byte <= 90 {
+          raw_set_byte(short + 16 + k, byte + 32)
+        }
+      }
+      rt_text_free(key)
+      ot_put(about, short, jv_read_some(words, 100000))
+    }
+  }
+  return about
+}
+
+// Takes over both.
+fn ot_put(table: whole, key: whole, value: whole) {
+  n = rt_find_text(table, key)
+  if n >= 0 {
+    rt_text_free(key)
+    rt_text_free(value)
+    return
+  }
+  rt_push(table + 16, key)
+  rt_push(table + 24, value)
+  raw_store(table + 8, raw_load(table + 8) + 1)
+  rt_index_free(table)
+}
+
+// ---- telling others ----
+
+fn ph_has(app: whole) -> truth {
+  jv_begin()
+  library = jv_call(36, ui_get(84), raw_addr("getPackageManager"), raw_addr("()Landroid/content/pm/PackageManager;"))
+  jv_put(0, jv_text(app))
+  jv_put(1, 0)
+  found = jv_call(36, library, raw_addr("getPackageInfo"), raw_addr("(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;"))
+  jv_end()
+  return found != 0
+}
+
+fn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {
+  if not ph_has(app) {
+    return false
+  }
+  jv_begin()
+  jv_put(0, jv_text(action))
+  wish = jv_new(raw_addr("android/content/Intent"), raw_addr("(Ljava/lang/String;)V"))
+  jv_put(0, jv_text(app))
+  jv_call(36, wish, raw_addr("setPackage"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+  for i in 0 to raw_load(words + 8) - 1 {
+    ot_with(wish, raw_load(raw_load(words + 16) + 24 + i * 8), jv_text(raw_load(raw_load(words + 24) + 24 + i * 8)), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"))
+  }
+  for i in 0 to raw_load(numbers + 8) - 1 {
+    ot_with(wish, raw_load(raw_load(numbers + 16) + 24 + i * 8), raw_load(raw_load(numbers + 24) + 24 + i * 8), raw_addr("(Ljava/lang/String;J)Landroid/content/Intent;"))
+  }
+  jv_put(0, wish)
+  method = jv_find(ui_get(84), raw_addr("sendBroadcast"), raw_addr("(Landroid/content/Intent;)V"))
+  jv_do(63, ui_get(84), method, ui_get(85), 0)
+  well = jv_well()
+  jv_end()
+  return well
+}
+
+fn ot_with(wish: whole, name: whole, value: whole, takes: whole) {
+  key = jv_text(name)
+  jv_put(0, key)
+  jv_put(1, value)
+  same = jv_call(36, wish, raw_addr("putExtra"), takes)
+  if same != 0 {
+    jv_do(23, same, 0, 0, 0)
+  }
+  jv_do(23, key, 0, 0, 0)
+}
+
+fn ph_share(words: whole) {
+  jv_begin()
+  jv_put(0, jv_text(raw_addr("android.intent.action.SEND")))
+  wish = jv_new(raw_addr("android/content/Intent"), raw_addr("(Ljava/lang/String;)V"))
+  jv_put(0, jv_text(raw_addr("text/plain")))
+  jv_call(36, wish, raw_addr("setType"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+  ot_with(wish, raw_addr("android.intent.extra.TEXT"), jv_text(words), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"))
+  // Android lets people choose the app.
+  jv_put(0, wish)
+  jv_put(1, 0)
+  choose = jv_static(116, jv_class(raw_addr("android/content/Intent")), raw_addr("createChooser"), raw_addr("(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;"))
+  jv_put(0, choose)
+  jv_call(63, ui_get(84), raw_addr("startActivity"), raw_addr("(Landroid/content/Intent;)V"))
+  jv_end()
+}
+
+// ---- settings from before ----
+
+// Android keeps the settings of Java and Kotlin apps in small files, like
+//   <map><string name="a">words</string><int name="b" value="5" /></map>
+fn ph_old_settings(name: whole) -> whole {
+  table = rt_table()
+  if not pm_plain(name) {
+    return table
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("../shared_prefs/"))
+  rt_put(name)
+  rt_put(raw_addr(".xml"))
+  rt_put_byte(0)
+  path = rt_take(mark)
+  room = os_map(16777216)
+  size = os_slurp(path + 16, room, 16777200)
+  rt_text_free(path)
+  end = room + size
+  p = room
+  // The set that we are in, and what it has so far.
+  key = 0
+  value = 0
+  while p < end {
+    if raw_byte(p) != 60 {
+      set p = p + 1
+    } else {
+      tag = p + 1
+      quote = 0
+      while p < end and (quote != 0 or raw_byte(p) != 62) {
+        byte = raw_byte(p)
+        if quote == byte {
+          set quote = 0
+        } else if quote == 0 and (byte == 34 or byte == 39) {
+          set quote = byte
+        }
+        set p = p + 1
+      }
+      // What stands between this and the next tag.
+      start = p + 1
+      set p = start
+      while p < end and raw_byte(p) != 60 {
+        set p = p + 1
+      }
+      closed = raw_byte(start - 2) == 47
+      if ot_tag(tag, raw_addr("set")) {
+        set key = ot_part(tag, start, raw_addr(" name="))
+        set value = rt_text(0, 0)
+        if closed {
+          ot_put(table, key, value)
+          set key = 0
+        }
+      } else if ot_tag(tag, raw_addr("/set")) and key != 0 {
+        ot_put(table, key, value)
+        set key = 0
+      } else if ot_tag(tag, raw_addr("string")) {
+        words = ot_plain(start, p)
+        if closed {
+          rt_text_free(words)
+          set words = rt_text(0, 0)
+        }
+        if key != 0 {
+          // One of several, each on a line of its own.
+          set mark = raw_load(raw_global(3))
+          rt_put(value)
+          if raw_load(value + 8) > 0 {
+            rt_put_byte(10)
+          }
+          rt_put(words)
+          rt_text_free(value)
+          rt_text_free(words)
+          set value = rt_take(mark)
+        } else {
+          ot_put(table, ot_part(tag, start, raw_addr(" name=")), words)
+        }
+      } else if ot_tag(tag, raw_addr("int")) or ot_tag(tag, raw_addr("long")) or ot_tag(tag, raw_addr("float")) or ot_tag(tag, raw_addr("boolean")) {
+        ot_put(table, ot_part(tag, start, raw_addr(" name=")), ot_part(tag, start, raw_addr(" value=")))
+      }
+    }
+  }
+  if key != 0 {
+    ot_put(table, key, value)
+  }
+  os_unmap(room, 16777216)
+  return table
+}
+
+fn ot_tag(p: whole, name: whole) -> truth {
+  size = raw_load(name + 8)
+  if not rt_same_bytes(p, name + 16, size) {
+    return false
+  }
+  after = raw_byte(p + size)
+  return after == 32 or after == 62 or after == 47
+}
+
+// What stands in quotes after this.
+fn ot_part(p: whole, end: whole, name: whole) -> whole {
+  size = raw_load(name + 8)
+  at = p
+  while at + size < end {
+    if rt_same_bytes(at, name + 16, size) {
+      quote = raw_byte(at + size)
+      from = at + size + 1
+      till = from
+      while till < end and raw_byte(till) != quote {
+        set till = till + 1
+      }
+      return ot_plain(from, till)
+    }
+    set at = at + 1
+  }
+  return rt_text(0, 0)
+}
+
+// Letters that mean something in such files are written like &amp; or &#10;
+fn ot_plain(from: whole, end: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  p = from
+  while p < end {
+    byte = raw_byte(p)
+    set p = p + 1
+    if byte == 38 {
+      if rt_same_bytes(p, raw_addr("amp;") + 16, 4) {
+        rt_put_byte(38)
+      } else if rt_same_bytes(p, raw_addr("lt;") + 16, 3) {
+        rt_put_byte(60)
+      } else if rt_same_bytes(p, raw_addr("gt;") + 16, 3) {
+        rt_put_byte(62)
+      } else if rt_same_bytes(p, raw_addr("quot;") + 16, 5) {
+        rt_put_byte(34)
+      } else if rt_same_bytes(p, raw_addr("apos;") + 16, 5) {
+        rt_put_byte(39)
+      } else if raw_byte(p) == 35 {
+        n = 0
+        set p = p + 1
+        while p < end and raw_byte(p) >= 48 and raw_byte(p) <= 57 {
+          set n = min(1114112, n * 10 + raw_byte(p) - 48)
+          set p = p + 1
+        }
+        if n > 0 and n < 1114112 and not (n >= 55296 and n < 57344) {
+          jv_put_letter(n)
+        }
+      }
+      while p < end and raw_byte(p) != 59 {
+        set p = p + 1
+      }
+      set p = p + 1
+    } else {
+      rt_put_byte(byte)
+    }
+  }
+  return rt_take(mark)
+}
+
+// ---- the widget ----
+
+fn wg_manager() -> whole {
+  jv_put(0, ui_get(84))
+  return jv_static(116, jv_class(raw_addr("android/appwidget/AppWidgetManager")), raw_addr("getInstance"), raw_addr("(Landroid/content/Context;)Landroid/appwidget/AppWidgetManager;"))
+}
+
+fn wg_ours() -> whole {
+  class = bg_class(raw_addr("app.perigree.Face"))
+  jv_put(0, ui_get(84))
+  jv_put(1, class)
+  return jv_new(raw_addr("android/content/ComponentName"), raw_addr("(Landroid/content/Context;Ljava/lang/Class;)V"))
+}
+
+// How large the first widget is, one way or the other. 0 if there is none.
+fn wg_size(name: whole) -> real {
+  bg_ready()
+  jv_begin()
+  manager = wg_manager()
+  jv_put(0, wg_ours())
+  all = jv_call(36, manager, raw_addr("getAppWidgetIds"), raw_addr("(Landroid/content/ComponentName;)[I"))
+  size = 0
+  if all != 0 {
+    if ui_low(jv_do(171, all, 0, 0, 0)) > 0 {
+      jv_do(203, all, 0, 1, ui_get(85) + 3072)
+      jv_well()
+      jv_put(0, raw_four(ui_get(85) + 3072))
+      about = jv_call(36, manager, raw_addr("getAppWidgetOptions"), raw_addr("(I)Landroid/os/Bundle;"))
+      jv_put(0, jv_text(name))
+      set size = jv_call(51, about, raw_addr("getInt"), raw_addr("(Ljava/lang/String;)I"))
+      if size <= 0 {
+        // A home screen that doesn't say.
+        set size = 160
+      }
+    }
+  }
+  jv_end()
+  return to_real(max(0, min(1000, size)))
+}
+
+fn wg_width() -> real {
+  return wg_size(raw_addr("appWidgetMinWidth"))
+}
+
+fn wg_height() -> real {
+  return wg_size(raw_addr("appWidgetMaxHeight"))
+}
+
+fn wg_views(layout: whole) -> whole {
+  jv_put(0, jv_call(36, ui_get(84), raw_addr("getPackageName"), raw_addr("()Ljava/lang/String;")))
+  jv_put(1, layout)
+  return jv_new(raw_addr("android/widget/RemoteViews"), raw_addr("(Ljava/lang/String;I)V"))
+}
+
+fn wg_show(number: whole, columns: whole, rows: whole) {
+  picture = pc_find(number)
+  if picture == 0 {
+    return
+  }
+  if raw_load(picture) != 1 {
+    return
+  }
+  bg_ready()
+  jv_begin()
+  views = wg_views(2130903040)
+  image = wg_image(picture)
+  jv_put(0, 16908294)
+  jv_put(1, image)
+  jv_call(63, views, raw_addr("setImageViewBitmap"), raw_addr("(ILandroid/graphics/Bitmap;)V"))
+  wg_save(image)
+  across = max(1, min(12, columns))
+  for row in 0 to max(1, min(8, rows)) - 1 {
+    // Things lent by Java are given back after each row.
+    jv_do(19, 64, 0, 0, 0)
+    line = wg_views(2130903041)
+    for column in 0 to across - 1 {
+      cell = wg_views(2130903042)
+      wish = bg_wish(raw_addr("app.perigree.Face"))
+      jv_put(0, jv_text(raw_addr("app.perigree.PART")))
+      jv_call(36, wish, raw_addr("setAction"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+      part = row * 100 + column + 1
+      bg_with(wish, 0, part)
+      later = bg_later(raw_addr("getBroadcast"), 5000 + part, wish)
+      jv_put(0, 16908290)
+      jv_put(1, later)
+      jv_call(63, cell, raw_addr("setOnClickPendingIntent"), raw_addr("(ILandroid/app/PendingIntent;)V"))
+      jv_put(0, 16908290)
+      jv_put(1, cell)
+      jv_call(63, line, raw_addr("addView"), raw_addr("(ILandroid/widget/RemoteViews;)V"))
+    }
+    jv_put(0, 16908290)
+    jv_put(1, line)
+    jv_call(63, views, raw_addr("addView"), raw_addr("(ILandroid/widget/RemoteViews;)V"))
+    jv_do(20, 0, 0, 0, 0)
+  }
+  manager = wg_manager()
+  ours = wg_ours()
+  jv_put(0, ours)
+  jv_put(1, views)
+  jv_call(63, manager, raw_addr("updateAppWidget"), raw_addr("(Landroid/content/ComponentName;Landroid/widget/RemoteViews;)V"))
+  jv_end()
+}
+
+// The picture for Android, with round corners.
+fn wg_image(picture: whole) -> whole {
+  wide = raw_load(picture + 16)
+  high = raw_load(picture + 24)
+  dots = raw_load(picture + 8)
+  room = rt_alloc(wide * high * 4)
+  round = min(20.0 * cv_scale(), to_real(min(wide, high)) / 2.0)
+  for y in 0 to high - 1 {
+    down = max(0.0, round - min(to_real(y) + 0.5, to_real(high - y) - 0.5))
+    for x in 0 to wide - 1 {
+      at = (y * wide + x) * 4
+      dot = raw_four(dots + at)
+      // Red and blue change places.
+      set dot = raw_and(dot, 4278255360) + raw_and(dot, 255) * 65536 + raw_and(raw_shr(dot, 16), 255)
+      if down > 0.0 {
+        aside = round - min(to_real(x) + 0.5, to_real(wide - x) - 0.5)
+        if aside > 0.0 {
+          solid = max(0.0, min(1.0, round - sqrt(aside * aside + down * down) + 0.5))
+          set dot = raw_and(dot, 16777215) + raw_trunc(to_real(raw_shr(dot, 24)) * solid) * 16777216
+        }
+      }
+      raw_set_four(room + at, dot)
+    }
+  }
+  image = jv_image(room, wide, high)
+  rt_free(room, wide * high * 4)
+  return image
+}
+
+// Keep it for when the phone has been off, and nobody can ask the app.
+fn wg_save(image: whole) {
+  folder = jv_call(36, ui_get(84), raw_addr("getNoBackupFilesDir"), raw_addr("()Ljava/io/File;"))
+  jv_put(0, folder)
+  jv_put(1, jv_text(raw_addr("widget.png")))
+  file = jv_new(raw_addr("java/io/File"), raw_addr("(Ljava/io/File;Ljava/lang/String;)V"))
+  jv_put(0, file)
+  out = jv_new(raw_addr("java/io/FileOutputStream"), raw_addr("(Ljava/io/File;)V"))
+  if out == 0 or image == 0 {
+    return
+  }
+  class = jv_class(raw_addr("android/graphics/Bitmap$CompressFormat"))
+  field = jv_checked(jv_do(144, class, jv_name(raw_addr("PNG"), 1024), jv_name(raw_addr("Landroid/graphics/Bitmap$CompressFormat;"), 2048), 0))
+  jv_put(0, jv_do(145, class, field, 0, 0))
+  jv_put(1, 100)
+  jv_put(2, out)
+  jv_call(39, image, raw_addr("compress"), raw_addr("(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z"))
+  jv_call(63, out, raw_addr("close"), raw_addr("()V"))
+}
+
+// ---- more buttons for music ----
+
+fn ot_button(name: whole) -> whole {
+  for i in 0 to 6 {
+    if rt_text_same(name, ot_names(i)) {
+      return i
+    }
+  }
+  return -1
+}
+
+fn ot_names(n: whole) -> whole {
+  if n == 0 {
+    return raw_addr("heart")
+  }
+  if n == 1 {
+    return raw_addr("heart on")
+  }
+  if n == 2 {
+    return raw_addr("shuffle")
+  }
+  if n == 3 {
+    return raw_addr("shuffle on")
+  }
+  if n == 4 {
+    return raw_addr("repeat")
+  }
+  if n == 5 {
+    return raw_addr("repeat on")
+  }
+  return raw_addr("repeat one")
+}
+
+// What people who can't see the button hear.
+fn ot_words(n: whole) -> whole {
+  if n == 0 {
+    return raw_addr("Add to favorites")
+  }
+  if n == 1 {
+    return raw_addr("Remove from favorites")
+  }
+  if n == 2 {
+    return raw_addr("Shuffle is off")
+  }
+  if n == 3 {
+    return raw_addr("Shuffle is on")
+  }
+  if n == 4 {
+    return raw_addr("Repeat is off")
+  }
+  if n == 5 {
+    return raw_addr("Repeat is on")
+  }
+  return raw_addr("Repeat one song")
+}
+
+fn mu_buttons(names: whole) {
+  rt_keep(names)
+  old = ui_get(428)
+  ui_set(428, names)
+  if old != 0 {
+    ot_drop(old)
+  }
+  mu_tell()
+}
+
+fn ot_drop(names: whole) {
+  raw_store(names, raw_load(names) - 1)
+  if raw_load(names) == 0 {
+    for i in 0 to raw_load(names + 8) - 1 {
+      name = raw_load(names + 24 + i * 8)
+      raw_store(name, raw_load(name) - 1)
+      if raw_load(name) == 0 {
+        rt_text_free(name)
+      }
+    }
+    rt_list_free(names)
+  }
+}
+
+fn ot_count() -> whole {
+  if ui_get(428) == 0 {
+    return 0
+  }
+  return min(2, raw_load(ui_get(428) + 8))
+}
+
+// Since Android 13, the phone makes the buttons from this.
+fn ot_more_state(maker: whole) {
+  for i in 0 to ot_count() - 1 {
+    n = ot_button(raw_load(ui_get(428) + 24 + i * 8))
+    if n >= 0 {
+      jv_put(0, jv_text(ot_names(n)))
+      jv_put(1, jv_text(ot_words(n)))
+      jv_put(2, 2130837504 + n)
+      nt_set(maker, raw_addr("addCustomAction"), raw_addr("(Ljava/lang/String;Ljava/lang/String;I)Landroid/media/session/PlaybackState$Builder;"))
+    }
+  }
+}
+
+fn ot_more_note(maker: whole) {
+  for i in 0 to ot_count() - 1 {
+    n = ot_button(raw_load(ui_get(428) + 24 + i * 8))
+    if n >= 0 {
+      mu_action(maker, 40 + n, 2130837504 + n, ot_words(n))
+    }
+  }
+}
+
+fn ot_pressed(n: whole) {
+  if n >= 0 and n <= 6 {
+    cv_emit43(ot_text(ot_names(n)), ui_get(243))
+  }
+}

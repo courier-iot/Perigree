@@ -23,6 +23,7 @@ const LENS: &str = "Landroid/hardware/Camera;";
 const KEEPER: &str = "Lapp/perigree/Keeper;";
 const BUTTONS: &str = "Lapp/perigree/Buttons;";
 const BELL: &str = "Lapp/perigree/Bell;";
+const FACE: &str = "Lapp/perigree/Face;";
 const ANSWER: &str = "Lapp/perigree/Answer;";
 const TYPIST: &str = "Lapp/perigree/Typist;";
 const WIRE: &str = "Lapp/perigree/Wire;";
@@ -58,6 +59,8 @@ enum Op {
     Long(u8, i16),
     Widen(u8, u8),
     Text(u8, &'static str),
+    /// A class itself, as a thing.
+    Kind(u8, &'static str),
     /// Make sure that a thing is of this class.
     Cast(u8, &'static str),
     /// Go on that many units further if the register is zero.
@@ -113,6 +116,13 @@ fn classes() -> Vec<Class> {
     const CONTEXT: &str = "Landroid/content/Context;";
     const VIEW: &str = "Landroid/view/View;";
     const BASE: &str = "Landroid/view/inputmethod/BaseInputConnection;";
+    const CLASS: &str = "Ljava/lang/Class;";
+    const VIEWS: &str = "Landroid/widget/RemoteViews;";
+    const FILE: &str = "Ljava/io/File;";
+    const BITMAP: &str = "Landroid/graphics/Bitmap;";
+    const LATER: &str = "Landroid/app/PendingIntent;";
+    const WIDGETS: &str = "Landroid/appwidget/AppWidgetManager;";
+    const NAME: &str = "Landroid/content/ComponentName;";
     const EDITOR: &str = "Landroid/view/inputmethod/EditorInfo;";
     // Letters that were typed, and how many to take away before the cursor.
     let typed = |name: &'static str, n: u32| {
@@ -149,6 +159,8 @@ fn classes() -> Vec<Class> {
                     8,
                     vec![Widen(1, 6), Call(STATIC, SAY, &[5, 1, 2, 7]), Return],
                 ),
+                // Another app wants something while this one is open.
+                on((MAIN, "onNewIntent", &[INTENT], "V"), 5, vec![Large(0, 30), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
             ],
         },
         // The same for a preview of another app.
@@ -269,6 +281,11 @@ fn classes() -> Vec<Class> {
                 button("onSkipToPrevious", 4),
                 button("onStop", 5),
                 on(
+                    (BUTTONS, "onCustomAction", &[STRING, "Landroid/os/Bundle;"], "V"),
+                    6,
+                    vec![Large(0, 31), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Return],
+                ),
+                on(
                     (BUTTONS, "onSeekTo", &["J"], "V"),
                     5,
                     vec![Small(0, 6), Small(1, 0), Call(STATIC, SAY, &[0, 3, 4, 1]), Return],
@@ -311,6 +328,71 @@ fn classes() -> Vec<Class> {
                         Long(1, 0),
                         Small(3, 0),
                         Call(STATIC, SAY, &[0, 1, 2, 3]),
+                        Return,
+                    ],
+                ),
+            ],
+        },
+        // The widget on the home screen. It passes on what happens there. If the app isn't
+        // running, a touch opens it, and otherwise the last picture is shown again.
+        Class {
+            name: FACE,
+            parent: RECEIVER,
+            also: &[],
+            methods: vec![
+                begin(FACE, RECEIVER),
+                on(
+                    (FACE, "onReceive", &[CONTEXT, INTENT], "V"),
+                    11,
+                    vec![
+                        Ready(0),
+                        IfZero(0, 11),
+                        Large(0, 32),
+                        Long(1, -1),
+                        Call(STATIC, SAY, &[0, 1, 2, 10]),
+                        Return,
+                        Kind(7, MAIN),
+                        Text(0, "do"),
+                        Small(1, 0),
+                        Call(VIRTUAL, NUMBER, &[10, 0, 1]),
+                        Result(0),
+                        IfZero(0, 15),
+                        Call(VIRTUAL, (INTENT, "setClass", &[CONTEXT, CLASS], INTENT), &[10, 9, 7]),
+                        Large(0, 0x10000000),
+                        Call(VIRTUAL, (INTENT, "setFlags", &["I"], INTENT), &[10, 0]),
+                        Call(VIRTUAL, (CONTEXT, "startActivity", &[INTENT], "V"), &[9, 10]),
+                        Return,
+                        // Show the picture from before.
+                        New(0, VIEWS),
+                        Call(VIRTUAL, (CONTEXT, "getPackageName", &[], STRING), &[9]),
+                        ResultThing(1),
+                        Large(2, crate::apk::WIDGET),
+                        Call(DIRECT, (VIEWS, "<init>", &[STRING, "I"], "V"), &[0, 1, 2]),
+                        New(1, FILE),
+                        Call(VIRTUAL, (CONTEXT, "getNoBackupFilesDir", &[], FILE), &[9]),
+                        ResultThing(2),
+                        Text(3, "widget.png"),
+                        Call(DIRECT, (FILE, "<init>", &[FILE, STRING], "V"), &[1, 2, 3]),
+                        Call(VIRTUAL, (FILE, "getPath", &[], STRING), &[1]),
+                        ResultThing(1),
+                        Call(STATIC, ("Landroid/graphics/BitmapFactory;", "decodeFile", &[STRING], BITMAP), &[1]),
+                        ResultThing(1),
+                        Large(2, 0x01020006),
+                        IfZero(1, 5),
+                        Call(VIRTUAL, (VIEWS, "setImageViewBitmap", &["I", BITMAP], "V"), &[0, 2, 1]),
+                        New(1, INTENT),
+                        Call(DIRECT, (INTENT, "<init>", &[CONTEXT, CLASS], "V"), &[1, 9, 7]),
+                        Small(3, 0),
+                        Large(4, 0x0C000000),
+                        Call(STATIC, (LATER, "getActivity", &[CONTEXT, "I", INTENT, "I"], LATER), &[9, 3, 1, 4]),
+                        ResultThing(1),
+                        Call(VIRTUAL, (VIEWS, "setOnClickPendingIntent", &["I", LATER], "V"), &[0, 2, 1]),
+                        Call(STATIC, (WIDGETS, "getInstance", &[CONTEXT], WIDGETS), &[9]),
+                        ResultThing(1),
+                        New(2, NAME),
+                        Kind(3, FACE),
+                        Call(DIRECT, (NAME, "<init>", &[CONTEXT, CLASS], "V"), &[2, 9, 3]),
+                        Call(VIRTUAL, (WIDGETS, "updateAppWidget", &[NAME, VIEWS], "V"), &[1, 2, 0]),
                         Return,
                     ],
                 ),
@@ -445,7 +527,7 @@ impl Lists {
                     match op {
                         Call(_, m, _) => methods.push(*m),
                         Text(_, t) => drop(texts.insert(t.to_string())),
-                        Cast(_, t) | New(_, t) => drop(types.insert(t.to_string())),
+                        Cast(_, t) | New(_, t) | Kind(_, t) => drop(types.insert(t.to_string())),
                         Put(_, _, f) => fields.push(*f),
                         _ => {}
                     }
@@ -488,6 +570,7 @@ fn units(ops: &[Op], l: &Lists) -> Vec<u16> {
             Long(r, n) => out.extend([one(0x16, *r), *n as u16]),
             Widen(r, from) => out.push(one(0x81, r | from << 4)),
             Text(r, t) => out.extend([one(0x1A, *r), l.text(t) as u16]),
+            Kind(r, t) => out.extend([one(0x1C, *r), l.class(t) as u16]),
             Cast(r, t) => out.extend([one(0x1F, *r), l.class(t) as u16]),
             IfZero(r, far) => out.extend([one(0x38, *r), *far as u16]),
             Ready(r) => out.extend([one(0x63, *r), l.field(&READY) as u16]),
@@ -713,7 +796,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 11);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 12);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();

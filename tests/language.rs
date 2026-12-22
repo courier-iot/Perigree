@@ -760,7 +760,7 @@ fn canvas_programs() {
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
     fails("dock canvas\nmission { canvas.clear(canvas.linear(0.0, 0.0, 1.0, 1.0, [1.0])) }", "list of whole");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -944,7 +944,80 @@ fn android_apps() {
         assert!(code == 2 && errors.contains(want), "{more:?} {errors}");
     }
     std::fs::write(&key, "perigree android key 1\n12").unwrap();
-    assert!(build(&[]).2.contains("isn't a Perigree signing key"));
+    assert!(build(&[]).2.contains("isn't a signing key"));
+    for f in [path, &key, &out] {
+        std::fs::remove_file(f).unwrap();
+    }
+}
+
+/// Keys that Java's keytool made, where that is installed, checked by Android's own tool
+/// where that is. A new app must have the same certificate as the key.
+#[test]
+fn borrowed_keys() {
+    let p = temp("dock canvas\nmission { }\n");
+    let path = p.to_str().unwrap();
+    let (key, out) = (format!("{path}.jks"), format!("{path}.apk"));
+    let build = |more: &[&str], password: &str| {
+        let mut args = vec!["build", "--for", "android", path, "-o", &out, "--key", &key];
+        args.extend(more);
+        let done = Command::new(env!("CARGO_BIN_EXE_perigree"))
+            .args(&args)
+            .env("PERIGREE_KEY_PASSWORD", password)
+            .output()
+            .unwrap();
+        (done.status.code().unwrap(), String::from_utf8_lossy(&done.stderr).into_owned())
+    };
+    let (code, errors) = build(&[], "abc12345");
+    assert!(code == 2 && errors.contains("there is no key file"), "{errors}");
+    for (kind, method, size) in [("PKCS12", "RSA", "2048"), ("JKS", "RSA", "2048"), ("PKCS12", "EC", "256")] {
+        let _ = std::fs::remove_file(&key);
+        let made = Command::new("keytool")
+            .args(["-genkeypair", "-keystore", &key, "-storetype", kind, "-alias", "Stellar", "-keyalg", method])
+            .args(["-keysize", size, "-dname", "CN=Test", "-storepass", "abc12345", "-keypass", "abc12345"])
+            .output();
+        if !made.is_ok_and(|m| m.status.success()) {
+            continue;
+        }
+        let (code, errors) = build(&[], "abc12345");
+        assert_eq!(code, 0, "{kind} {method}: {errors}");
+        assert_eq!(build(&["--alias", "stellar"], "abc12345").0, 0);
+        assert!(build(&["--alias", "other"], "abc12345").1.contains("has no key called 'other'"));
+        assert!(build(&[], "wrong").1.contains("can't be opened with this password"));
+        if let Ok(seen) = Command::new("apksigner").args(["verify", "--print-certs", &out]).output() {
+            let said = String::from_utf8_lossy(&seen.stdout).into_owned();
+            assert!(seen.status.success() && said.contains("CN=Test"), "{said}{}", String::from_utf8_lossy(&seen.stderr));
+        }
+    }
+    for f in [path, &key, &out] {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+/// What other apps may ask has to be said twice: in the program and when building.
+#[test]
+fn other_apps() {
+    let p = temp("dock canvas, phone, widget\nbody B {\non asked(what: text, about: table of text to text) { }\non touched(x: whole, y: whole) { }\n}\nmission {\nb = launch B\nlink phone.asked -> b.asked\nlink widget.touched -> b.touched\n}\n");
+    let path = p.to_str().unwrap();
+    let (key, out) = (format!("{path}.key"), format!("{path}.apk"));
+    let build = |more: &[&str]| {
+        let mut args = vec!["build", "--for", "android", path, "-o", &out, "--key", &key];
+        args.extend(more);
+        let (code, _, errors) = perigree(&args, "");
+        (code, errors)
+    };
+    assert!(build(&[]).1.contains("need each other"));
+    assert!(build(&["--answers", "share,this"]).1.contains("can't have 'this'"));
+    assert!(build(&["--answers", "share", "--knows", "x"]).1.contains("can't have 'x'"));
+    assert!(build(&["--answers", "share", "--widget", "9x1"]).1.contains("--widget is"));
+    let (code, errors) = build(&["--answers", "share, com.a.b.GO", "--knows", "com.a.c", "--widget", "3x2"]);
+    assert_eq!(code, 0, "{errors}");
+    let app = std::fs::read(&out).unwrap();
+    for name in ["android.intent.action.SEND", "com.a.b.GO", "com.a.c", "app.perigree.Face"] {
+        let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(app.windows(wide.len()).any(|w| w == wide), "{name}");
+    }
+    fails("dock canvas, phone\nbody B {\non asked(what: text) { }\n}\nmission {\nb = launch B\nlink phone.asked -> b.asked\n}", "table of text to text");
+    fails("dock phone\nmission { phone.tell(\"a\", \"b\", [\"c\" to 1], [\"d\" to 2]) }", "table of text to text");
     for f in [path, &key, &out] {
         std::fs::remove_file(f).unwrap();
     }
@@ -1324,7 +1397,7 @@ fn previews() {
     assert_eq!((code, errors.as_str()), (0, ""));
     let made = std::fs::read(&out).unwrap();
     assert!(made.starts_with(b"\x7fELF") && made.windows(12).any(|w| w == b"try/this one"));
-    for (steps, what) in [("music.pause()", "the music dock"), ("camera.close()", "the camera dock"), ("fx.off()", "the fx dock"), ("videos.ask()", "the videos dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install")] {
+    for (steps, what) in [("music.pause()", "the music dock"), ("camera.close()", "the camera dock"), ("fx.off()", "the fx dock"), ("videos.ask()", "the videos dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install"), ("screen_text = phone.old_settings(\"x\")", "phone.old_settings")] {
         let (code, _, errors) = build(steps, "try");
         assert!(code == 4 && errors.contains(&format!("uses {what}, which a preview can't do")), "{code} {errors}");
     }

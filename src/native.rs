@@ -13,7 +13,7 @@
 //!   compiled along with the program.
 
 use crate::ast::BinOp;
-use crate::check::{check_runtime, phone_result, DOCK_SIGNALS, GIVES_REASON};
+use crate::check::{carries, check_runtime, phone_result, DOCK_SIGNALS, GIVES_REASON};
 use crate::core::*;
 use crate::error::{err_hint, err, location, Error, Pos, Res};
 use crate::inline::{improve, only_used};
@@ -26,6 +26,12 @@ const RUNTIME: &str = include_str!("runtime.peri");
 
 /// What a program without gradients, curves, fonts and layers has instead of paths.peri.
 const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  return color\n}\nfn gd_box(left: whole, top: whole, right: whole, bottom: whole, color: whole) { }\nfn gd_round(x: real, y: real, right: real, bottom: real, corner: real, color: whole) { }\nfn gd_hoop(x: real, y: real, outer: real, inner: real, color: whole) { }\nfn gd_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) { }\nfn gd_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) { }\nfn gd_dot(p: whole, x: whole, y: whole, color: whole, much: whole) { }\nfn ft_on() -> truth {\n  return false\n}\nfn ft_text_width(t: whole, size: real) -> real {\n  return 0.0\n}\nfn ft_write(t: whole, x: real, y: real, size: real, color: whole) { }\nfn cv_new_path() { }\nfn cv_move_to(x: real, y: real) { }\nfn cv_line_to(x: real, y: real) { }\nfn cv_curve_to(cx: real, cy: real, x: real, y: real) { }\nfn cv_bend_to(cx: real, cy: real, dx: real, dy: real, x: real, y: real) { }\nfn cv_arc_to(x: real, y: real, radius: real, from: real, degrees: real) { }\nfn cv_close_path() { }\nfn cv_use_font(font: whole) { }\nfn cv_draw_on(number: whole) { }\nfn ly_home() { }\nfn ly_quick(picture: whole, left: whole, top: whole, wide: whole, high: whole) -> truth {\n  return false\n}\nfn cv_face() -> whole {\n  return ui_get(76)\n}\n";
+
+/// What an app that has nothing to do with others has instead of others.peri.
+const ALONE: &str = "fn ot_first() { }\nfn ot_told(what: whole, thing: whole) {\n  if thing != 0 {\n    jv_do(22, thing, 0, 0, 0)\n  }\n}\nfn ot_more_state(maker: whole) { }\nfn ot_more_note(maker: whole) { }\nfn ot_pressed(n: whole) { }\n";
+
+/// The same for computers, which have nothing like it.
+const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\n";
 
 /// What a program without portals has instead of portal.peri.
 const NO_PORTAL: &str = "fn pt_look() -> truth {\n  return false\n}\nfn pt_any() -> truth {\n  return false\n}\nfn pt_near(q: whole, kind: whole, p: whole, count: whole) { }\nfn pt_gone(q: whole) { }\n";
@@ -174,8 +180,8 @@ fn attempt(
         g.body_helpers(b);
     }
     if rich {
-        for (n, (_, _, params)) in DOCK_SIGNALS.iter().enumerate() {
-            g.emitter(&format!("cv_emit{n}"), params, false);
+        for n in 0..DOCK_SIGNALS.len() {
+            g.emitter(&format!("cv_emit{n}"), &carries(n), false);
         }
     }
     g.type_helpers();
@@ -194,6 +200,15 @@ fn attempt(
     }
     if rich {
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
+        let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "mu_buttons", "phone.asked"]) || program.phone.contains(&"widget");
+        os.push(match (system, others) {
+            (System::Android, true) => include_str!("others.peri"),
+            (System::Android, false) => ALONE,
+            _ => "fn ot_first() { }\n",
+        });
+        if others && system != System::Android {
+            os.push(NO_OTHERS);
+        }
         if program.phone.contains(&"portal") {
             os.push(include_str!("portal.peri"));
             os.extend(match system {

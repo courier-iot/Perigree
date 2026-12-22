@@ -115,6 +115,9 @@ computers and `fetch.peri` on Android.
 
 `paths.peri` has gradients, curves, letters from font files and layers. Only programs that use those have it.
 
+`others.peri` deals with other apps, the widget and the settings of an app's older self, for programs that use that.
+`keyfile.rs` reads signing keys that were made for other tools.
+
 `background.peri` holds what apps do out of sight. Android only allows that through a few classes of
 the app's own, so `dex.rs` writes those, instruction by instruction and without Java. Apps that don't need them
 don't get them.
@@ -172,8 +175,8 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Now** what a rebuilt Stellar Disc still needs: first its looks and library, then links from other apps, a widget
-  and downloads on the phone
+- **Now** what a rebuilt Stellar Disc still needs: downloads on the phone, a sign-in page inside the app, even
+  loudness and a picture of the sound
 - **Then** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Later** ESP32, a compiler written in Perigree, and an operating system
 
@@ -186,7 +189,8 @@ make with it is yours.
 
 ## Made with
 
-Signing Android apps uses the open-source Rust libraries `p256`, `sha2` and `getrandom`. The
+Signing Android apps uses the open-source Rust libraries `p256`, `rsa`, `sha2` and `getrandom`, and reading key files of
+other tools `aes`, `cbc`, `des`, `hmac`, `rc2` and `sha1`. The
 letters in apps and windows come from [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under
 the license in `font/OFL.txt`, which is also included in every program that draws. Programs on computers that
 play music also carry the license of libopus, in `licenses/libopus.txt`; if you share one, share that license
