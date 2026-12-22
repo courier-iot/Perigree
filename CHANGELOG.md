@@ -14,6 +14,8 @@
 - Programs with a camera, photos or videos in them now also run on computers. There, these docks are never allowed and
   have nothing, so one program works everywhere
 - `near.address` gives the address in the Wi-Fi, also on a phone that shares its mobile internet as a hotspot
+- A test that gets stuck is stopped after two minutes and says which program it was, so a build on GitHub no longer
+  waits for hours
 
 ## v0.27.0
 

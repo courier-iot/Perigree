@@ -25,6 +25,8 @@ jobs:
             built: perigree.exe
             name: perigree-windows-x64.exe
     runs-on: ${{ matrix.os }}
+    # Something that gets stuck should say so, and not run for hours.
+    timeout-minutes: 30
     env:
       # Build everything into the program, so it runs without extra files.
       RUSTFLAGS: -C target-feature=+crt-static

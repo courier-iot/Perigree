@@ -1,9 +1,11 @@
 //! Runs the real perigree command on small programs.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -54,7 +56,7 @@ fn sealed_acts_the_same(path: &str, input: &[u8]) {
 
 /// Run a program that was only just written.
 fn run_new(program: &str, input: &[u8]) -> (i32, String, String) {
-    settle(|| built_command(program).stdin(Stdio::null()).output());
+    settle(|| built_command(program).stdin(Stdio::null()).finish());
     let runner = runner();
     let Some((first, rest)) = runner.split_first() else { return start(program, &[], input) };
     let mut args: Vec<&str> = rest.iter().map(|s| s.as_str()).collect();
@@ -113,6 +115,84 @@ fn built_command(program: &str) -> Command {
     c
 }
 
+/// A program that a test has started. It ends with the test, also when that fails: GitHub waits
+/// for everything that still runs. One that gets stuck is stopped, and the test says which it was.
+struct Running {
+    child: Child,
+    name: String,
+    heard: [Heard; 2],
+}
+
+/// What a program says, and whether it has finished saying it.
+type Heard = Arc<Mutex<(Vec<u8>, bool)>>;
+
+fn listen(mut end: impl Read + Send + 'static) -> Heard {
+    let heard = Heard::default();
+    let ours = heard.clone();
+    std::thread::spawn(move || {
+        let mut part = [0; 8192];
+        while let Ok(n @ 1..) = end.read(&mut part) {
+            ours.lock().unwrap().0.extend(&part[..n]);
+        }
+        ours.lock().unwrap().1 = true;
+    });
+    heard
+}
+
+impl Running {
+    /// Both ends of the program have to be pipes.
+    fn new(mut child: Child, name: String) -> Running {
+        let heard = [listen(child.stdout.take().unwrap()), listen(child.stderr.take().unwrap())];
+        Running { child, name, heard }
+    }
+
+    fn finish(mut self) -> Output {
+        // Other systems than our own are slower to imitate.
+        let most = Duration::from_secs(if runner().is_empty() { 120 } else { 900 });
+        let began = Instant::now();
+        let mut ended = None;
+        loop {
+            ended = ended.or(self.child.try_wait().unwrap());
+            if let Some(status) = ended {
+                if self.heard.iter().all(|h| h.lock().unwrap().1) {
+                    let [stdout, stderr] = self.heard.each_ref().map(|h| std::mem::take(&mut h.lock().unwrap().0));
+                    return Output { status, stdout, stderr };
+                }
+            }
+            if began.elapsed() > most {
+                let [said, errors] = self.heard.each_ref().map(|h| {
+                    let all = h.lock().unwrap().0.clone();
+                    String::from_utf8_lossy(&all[all.len().saturating_sub(2000)..]).into_owned()
+                });
+                panic!("stuck: {} (ended: {ended:?})\nIt said: {said}\nIts problems: {errors}", self.name);
+            }
+            std::thread::sleep(Duration::from_millis(if began.elapsed().as_millis() < 200 { 1 } else { 10 }));
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Run a command to its end, but not forever.
+trait Finish {
+    fn begin(&mut self) -> std::io::Result<Running>;
+    fn finish(&mut self) -> std::io::Result<Output> {
+        Ok(self.begin()?.finish())
+    }
+}
+
+impl Finish for Command {
+    fn begin(&mut self) -> std::io::Result<Running> {
+        let child = self.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        Ok(Running::new(child, format!("{self:?}")))
+    }
+}
+
 fn start(program: &str, args: &[&str], input: &[u8]) -> (i32, String, String) {
     let mut child = Command::new(program)
         .args(args)
@@ -121,8 +201,11 @@ fn start(program: &str, args: &[&str], input: &[u8]) -> (i32, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let _ = child.stdin.take().unwrap().write_all(input);
-    let o = child.wait_with_output().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let running = Running::new(child, format!("{program} {args:?}"));
+    let _ = stdin.write_all(input);
+    drop(stdin);
+    let o = running.finish();
     let s = |b: Vec<u8>| String::from_utf8(b).unwrap();
     (o.status.code().unwrap_or(-1), s(o.stdout), s(o.stderr))
 }
@@ -606,7 +689,7 @@ fn with_files(source: &str, prepare: &dyn Fn(&std::path::Path)) -> (i32, String,
             command = built_command(out.to_str().unwrap());
         }
         command.current_dir(&folder);
-        let o = settle(|| command.output());
+        let o = settle(|| command.finish());
         let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|f| f.unwrap())
@@ -963,7 +1046,7 @@ fn borrowed_keys() {
         let done = Command::new(env!("CARGO_BIN_EXE_perigree"))
             .args(&args)
             .env("PERIGREE_KEY_PASSWORD", password)
-            .output()
+            .finish()
             .unwrap();
         (done.status.code().unwrap(), String::from_utf8_lossy(&done.stderr).into_owned())
     };
@@ -974,7 +1057,7 @@ fn borrowed_keys() {
         let made = Command::new("keytool")
             .args(["-genkeypair", "-keystore", &key, "-storetype", kind, "-alias", "Stellar", "-keyalg", method])
             .args(["-keysize", size, "-dname", "CN=Test", "-storepass", "abc12345", "-keypass", "abc12345"])
-            .output();
+            .finish();
         if !made.is_ok_and(|m| m.status.success()) {
             continue;
         }
@@ -983,7 +1066,7 @@ fn borrowed_keys() {
         assert_eq!(build(&["--alias", "stellar"], "abc12345").0, 0);
         assert!(build(&["--alias", "other"], "abc12345").1.contains("has no key called 'other'"));
         assert!(build(&[], "wrong").1.contains("can't be opened with this password"));
-        if let Ok(seen) = Command::new("apksigner").args(["verify", "--print-certs", &out]).output() {
+        if let Ok(seen) = Command::new("apksigner").args(["verify", "--print-certs", &out]).finish() {
             let said = String::from_utf8_lossy(&seen.stdout).into_owned();
             assert!(seen.status.success() && said.contains("CN=Test"), "{said}{}", String::from_utf8_lossy(&seen.stderr));
         }
@@ -1051,7 +1134,7 @@ mission {
     let (code, _, errors) =
         perigree(&["build", "--for", system(), p.to_str().unwrap(), "--with", folder.to_str().unwrap(), "-o", &program], "");
     assert_eq!(code, 0, "{errors}");
-    let ran = built_command(&program).current_dir(&work).output().unwrap();
+    let ran = built_command(&program).current_dir(&work).finish().unwrap();
     let out = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
     let link = if system() == "windows" { "z.1" } else { "here" };
     assert_eq!(out, format!("true\ntrue\n3\n{link}\n-1\n-1\ntrue\ntrue\ntrue\ntrue\nsecret é false\ntrue\n"));
@@ -1510,10 +1593,10 @@ fn files_in_parts() {
     let p = temp(steps);
     let folder = std::env::temp_dir().join(format!("perigree-parts-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let out = folder.join(if cfg!(windows) { "p.exe" } else { "p" });
-    let (code, _, errors) = perigree(&["build", p.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+    let out = folder.join("p.exe");
+    let (code, _, errors) = perigree(&["build", "--for", system(), p.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
     assert_eq!(code, 0, "{errors}");
-    let got = std::process::Command::new(&out).current_dir(&folder).output().unwrap();
+    let got = settle(|| built_command(out.to_str().unwrap()).current_dir(&folder).finish());
     assert_eq!(String::from_utf8_lossy(&got.stdout), "23 -1 hello world, this is it []\ngone\n-5 no\n");
     std::fs::remove_dir_all(folder).unwrap();
     std::fs::remove_file(p).unwrap();
@@ -1714,12 +1797,12 @@ mission {{
 }}
 "));
     let (good, bad) = (guest("Ann", "ABCD 2345"), guest("Bob", "ABCD 2346"));
-    let running = built_command(&host).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let running = built_command(&host).begin().unwrap();
     std::thread::sleep(std::time::Duration::from_secs(4));
-    let say = |program: &str| String::from_utf8(built_command(program).output().unwrap().stdout).unwrap();
+    let say = |program: &str| String::from_utf8(built_command(program).finish().unwrap().stdout).unwrap();
     assert_eq!(say(&bad), "the code is wrong, or the room was closed\n");
     assert_eq!(say(&good), "joined Host\nHost: hello Ann\nHost: hello Host\ntrue\n");
-    let heard = String::from_utf8(running.wait_with_output().unwrap().stdout).unwrap();
+    let heard = String::from_utf8(running.finish().stdout).unwrap();
     assert_eq!(heard, "joined Ann\nAnn: 10\nAnn: 524288\nleft Ann\n");
 
     // Now the guest uses a portal of the host, but not the one that isn't offered.
@@ -1783,13 +1866,13 @@ mission {
   near.join(\"127.0.0.1\", \"Ann\", \"ABCD 2345\")
 }
 ");
-    let running = built_command(&host).current_dir(&folder).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let running = built_command(&host).current_dir(&folder).begin().unwrap();
     std::thread::sleep(std::time::Duration::from_secs(4));
     assert_eq!(
         say(&guest),
         "echo2 -1 no device with that name has joined\nmine -1 that device doesn't offer it, or it isn't open there\necho: echo one\necho: echo zwölf\necho 0 \n"
     );
-    let heard = String::from_utf8(running.wait_with_output().unwrap().stdout).unwrap();
+    let heard = String::from_utf8(running.finish().stdout).unwrap();
     assert_eq!(heard, "echo: echo one\necho: echo zwölf\necho 0\n");
     settle(|| std::fs::remove_dir_all(&folder));
     fails("dock near\nmission { near.host(\"a\") }", "near.host");
