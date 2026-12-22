@@ -170,8 +170,7 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Now** the portal, for programs in other languages, with recovery when they crash
-- **Then** faster programs
+- **Now** faster programs
 - **Then** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Later** ESP32, a compiler written in Perigree, and an operating system
 

@@ -29,8 +29,14 @@ pub const FRAME: u8 = 5; // rbp, x29
 pub const KEPT1: u8 = 12; // r12, x20
 pub const KEPT2: u8 = 13; // r13, x21
 pub const KEPT3: u8 = 14; // r14, x22
-/// Four more that only ARM has to spare: x24 to x27.
+/// Four more on each: r8 to r11, or x24 to x27. Linux and Windows change the first
+/// four, so what asks them for something saves those.
+pub const KEPT_X64: [u8; 4] = [8, 9, 10, 11];
 pub const KEPT_ARM: [u8; 4] = [16, 17, 18, 19];
+/// Real numbers have registers of their own: xmm0 to xmm15, or d0 to d15. Those up to
+/// this one are for calculating, and 8 to 15 survive calls.
+pub const REAL_TEMPS: u8 = 6;
+pub const KEPT_REALS: [u8; 8] = [8, 9, 10, 11, 12, 13, 14, 15];
 
 fn arm(reg: u8) -> u32 {
     match reg {
@@ -98,6 +104,14 @@ impl Math {
             Math::Compare => 0x3B,
         }
     }
+}
+
+/// A place in memory: the address in one register, maybe eight times another, and more.
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub base: u8,
+    pub eights: Option<u8>,
+    pub at: i32,
 }
 
 /// Places in the code to fill in once everything has its address.
@@ -623,6 +637,29 @@ impl Asm {
         }
     }
 
+    /// The same for any register.
+    pub fn math_reg_number(&mut self, op: Math, reg: u8, n: i32) {
+        if reg == VALUE {
+            return self.math_number(op, n);
+        }
+        if !self.x64() {
+            return self.a64_math_number(op, arm(reg), n);
+        }
+        let form = match op {
+            Math::Add => 0xC0,
+            Math::Subtract => 0xE8,
+            Math::Compare => 0xF8,
+            Math::Move => unreachable!("use set"),
+        } | reg & 7;
+        self.put(&[0x48 | reg >> 3]);
+        if let Ok(n) = i8::try_from(n) {
+            self.put(&[0x83, form, n as u8]);
+        } else {
+            self.put(&[0x81, form]);
+            self.put(&n.to_le_bytes());
+        }
+    }
+
     pub fn math_number(&mut self, op: Math, n: i32) {
         if !self.x64() {
             return self.a64_math_number(op, 0, n);
@@ -837,38 +874,179 @@ impl Asm {
 
     // ---- real numbers ----
 
-    /// Get VALUE and SECOND ready for real_math or real_compare.
-    pub fn take_reals(&mut self) {
-        if self.x64() {
-            self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x66, 0x48, 0x0F, 0x6E, 0xC9]);
+    /// An x86-64 instruction on two real registers.
+    fn sse(&mut self, prefix: u8, op: u8, reg: u8, other: u8) {
+        self.put(&[prefix]);
+        let high = (reg >> 3) << 2 | other >> 3;
+        if high != 0 {
+            self.put(&[0x40 | high]);
+        }
+        self.put(&[0x0F, op, 0xC0 | (reg & 7) << 3 | other & 7]);
+    }
+
+    /// The same between a real register and memory at [base + at].
+    fn sse_mem(&mut self, op: u8, reg: u8, base: u8, at: i32) {
+        self.put(&[0xF2]);
+        if reg >= 8 {
+            self.put(&[0x44]);
+        }
+        let short = i8::try_from(at).is_ok();
+        self.put(&[0x0F, op, if short { 0x40 } else { 0x80 } | (reg & 7) << 3 | base]);
+        if base == TOP {
+            self.put(&[0x24]);
+        }
+        if short {
+            self.put(&[at as u8]);
         } else {
-            self.a64(0x9E670000); // fmov d0, x0
-            self.a64(0x9E670000 | 1 << 5 | 1);
+            self.put(&at.to_le_bytes());
         }
     }
 
-    fn a64_give_real(&mut self) {
-        self.a64(0x9E660000); // fmov x0, d0
+    fn sse_code(op: BinOp) -> u8 {
+        match op {
+            BinOp::Add => 0x58,
+            BinOp::Sub => 0x5C,
+            BinOp::Mul => 0x59,
+            _ => 0x5E,
+        }
     }
 
-    pub fn real_math(&mut self, op: BinOp) {
-        if self.x64() {
-            let code = match op {
-                BinOp::Add => 0x58,
-                BinOp::Sub => 0x5C,
-                BinOp::Mul => 0x59,
-                _ => 0x5E,
-            };
-            self.put(&[0xF2, 0x0F, code, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+    fn a64_real_mem(&mut self, load: bool, real: u32, base: u32, at: i32) {
+        let bit = (load as u32) << 22;
+        if at >= 0 && at % 8 == 0 && at < 32768 {
+            self.a64(0xFD000000 | bit | (at as u32 / 8) << 10 | base << 5 | real);
+        } else if (-256..256).contains(&at) {
+            self.a64(0xFC000000 | bit | (at as u32 & 0x1FF) << 12 | base << 5 | real);
         } else {
-            let code = match op {
-                BinOp::Add => 0x1E602800,
-                BinOp::Sub => 0x1E603800,
-                BinOp::Mul => 0x1E600800,
-                _ => 0x1E601800,
+            self.a64_set(T2, at as i64);
+            self.a64_regs(0xFC206800 | bit, real, base, T2);
+        }
+    }
+
+    pub fn real_move(&mut self, to: u8, from: u8) {
+        if to == from {
+            return;
+        }
+        if self.x64() {
+            self.sse(0x66, 0x28, to, from);
+        } else {
+            self.a64(0x1E604000 | (from as u32) << 5 | to as u32);
+        }
+    }
+
+    /// Bring the bits of a real from an ordinary register.
+    pub fn real_from(&mut self, real: u8, reg: u8) {
+        if self.x64() {
+            self.put(&[0x66, 0x48 | (real >> 3) << 2 | reg >> 3, 0x0F, 0x6E, 0xC0 | (real & 7) << 3 | reg & 7]);
+        } else {
+            self.a64(0x9E670000 | arm(reg) << 5 | real as u32);
+        }
+    }
+
+    /// Bring the bits of a real to an ordinary register.
+    pub fn real_to(&mut self, reg: u8, real: u8) {
+        if self.x64() {
+            self.put(&[0x66, 0x48 | (real >> 3) << 2 | reg >> 3, 0x0F, 0x7E, 0xC0 | (real & 7) << 3 | reg & 7]);
+        } else {
+            self.a64(0x9E660000 | (real as u32) << 5 | arm(reg));
+        }
+    }
+
+    pub fn real_load(&mut self, real: u8, base: u8, at: i32) {
+        if self.x64() {
+            self.sse_mem(0x10, real, base, at);
+        } else {
+            self.a64_real_mem(true, real as u32, arm(base), at);
+        }
+    }
+
+    pub fn real_store(&mut self, base: u8, at: i32, real: u8) {
+        if self.x64() {
+            self.sse_mem(0x11, real, base, at);
+        } else {
+            self.a64_real_mem(false, real as u32, arm(base), at);
+        }
+    }
+
+    /// A real register = the item of the list at VALUE, at position SECOND
+    pub fn real_load_item(&mut self, real: u8, fixed: i32) {
+        if self.x64() {
+            self.put(&[0xF2]);
+            if real >= 8 {
+                self.put(&[0x44]);
+            }
+            self.put(&[0x0F, 0x10, 0x44 | (real & 7) << 3, 0xC8, fixed as u8]);
+        } else {
+            self.a64_item();
+            self.a64_real_mem(true, real as u32, T1, fixed);
+        }
+    }
+
+    pub fn real_zero(&mut self, real: u8) {
+        if self.x64() {
+            self.sse(0x66, 0xEF, real, real);
+        } else {
+            self.a64(0x9E670000 | ZERO << 5 | real as u32);
+        }
+    }
+
+    /// Add to a real register, take away from it, multiply or divide it.
+    pub fn real_op(&mut self, op: BinOp, to: u8, other: u8) {
+        if self.x64() {
+            return self.sse(0xF2, Self::sse_code(op), to, other);
+        }
+        let code = match op {
+            BinOp::Add => 0x1E602800,
+            BinOp::Sub => 0x1E603800,
+            BinOp::Mul => 0x1E600800,
+            _ => 0x1E601800,
+        };
+        self.a64_regs(code, to as u32, to as u32, other as u32);
+    }
+
+    /// The same with a real in memory.
+    pub fn real_op_mem(&mut self, op: BinOp, to: u8, base: u8, at: i32) {
+        if self.x64() {
+            self.sse_mem(Self::sse_code(op), to, base, at);
+        } else {
+            self.a64_real_mem(true, 30, arm(base), at);
+            self.real_op(op, to, 30);
+        }
+    }
+
+    /// Go somewhere if a comparison holds, or if it doesn't. Not-a-number never
+    /// compares as equal, less or greater.
+    pub fn real_jump(&mut self, op: BinOp, a: u8, b: u8, when: bool, to: Label) {
+        if !self.x64() {
+            self.a64_regs(0x1E602000, 0, a as u32, b as u32); // fcmp
+            let condition = match op {
+                BinOp::Eq => 0,
+                BinOp::Ne => 1,
+                BinOp::Lt => 4,
+                BinOp::Le => 9,
+                BinOp::Gt => 12,
+                _ => 10,
             };
-            self.a64_regs(code, 0, 0, 1);
-            self.a64_give_real();
+            return self.a64_jump_if(condition ^ !when as u32, to);
+        }
+        // Compare the other way round, because 'above' is false for not-a-number.
+        let (a, b) = if matches!(op, BinOp::Lt | BinOp::Le) { (b, a) } else { (a, b) };
+        self.sse(0x66, 0x2E, a, b);
+        const ODD: u8 = 0xA;
+        const BE: u8 = 0x6;
+        match op {
+            BinOp::Lt | BinOp::Gt => self.jump_if(if when { A } else { BE }, to),
+            BinOp::Le | BinOp::Ge => self.jump_if(if when { AE } else { B }, to),
+            _ if (op == BinOp::Eq) == when => {
+                let no = self.label();
+                self.jump_if(ODD, no);
+                self.jump_if(E, to);
+                self.here(no);
+            }
+            _ => {
+                self.jump_if(NE, to);
+                self.jump_if(ODD, to);
+            }
         }
     }
 
@@ -942,14 +1120,14 @@ impl Asm {
         }
     }
 
-    pub fn whole_to_real(&mut self) {
+    /// A real register = the whole number in VALUE
+    pub fn whole_to_real(&mut self, real: u8) {
         if self.x64() {
-            // Clear xmm0 first, or the processor waits for whatever last used it.
-            self.put(&[0x66, 0x0F, 0xEF, 0xC0]);
-            self.put(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+            // Clear it first, or the processor waits for whatever last used it.
+            self.real_zero(real);
+            self.put(&[0xF2, 0x48 | (real >> 3) << 2, 0x0F, 0x2A, 0xC0 | (real & 7) << 3]);
         } else {
-            self.a64(0x9E620000); // scvtf d0, x0
-            self.a64_give_real();
+            self.a64(0x9E620000 | real as u32); // scvtf from x0
         }
     }
 
@@ -963,18 +1141,19 @@ impl Asm {
         }
     }
 
-    pub fn square_root(&mut self, negative: Label) {
+    /// Take the square root of a real register. The next one is needed to help.
+    pub fn square_root(&mut self, real: u8, negative: Label) {
         if self.x64() {
-            // xmm1 = the number, xmm0 = 0; negative when 0 is above it
-            self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC8, 0x66, 0x0F, 0xEF, 0xC0, 0x66, 0x0F, 0x2E, 0xC1]);
+            // negative when 0 is above it
+            self.real_zero(real + 1);
+            self.sse(0x66, 0x2E, real + 1, real);
             self.jump_if(A, negative);
-            self.put(&[0xF2, 0x0F, 0x51, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+            self.sse(0xF2, 0x51, real, real);
         } else {
-            self.a64(0x9E670000);
-            self.a64(0x1E602008); // fcmp d0, 0
+            let real = real as u32;
+            self.a64(0x1E602008 | real << 5); // fcmp with 0
             self.a64_jump_if(4, negative); // less than, and not for not-a-number
-            self.a64(0x1E61C000); // fsqrt
-            self.a64_give_real();
+            self.a64(0x1E61C000 | real << 5 | real); // fsqrt
         }
     }
 
@@ -1057,11 +1236,153 @@ impl Asm {
 
     // ---- for the runtime ----
 
-    pub fn load_byte(&mut self) {
-        if self.x64() {
-            self.put(&[0x0F, 0xB6, 0x00]);
+    /// An x86-64 instruction with a register and a place in memory.
+    fn mem_spot(&mut self, prefix: &[u8], wide: bool, op: &[u8], reg: u8, s: Spot) {
+        self.put(prefix);
+        let index = s.eights.unwrap_or(0);
+        let rex = 0x40 | (wide as u8) << 3 | (reg >> 3) << 2 | (index >> 3) << 1 | s.base >> 3;
+        if rex != 0x40 {
+            self.put(&[rex]);
+        }
+        self.put(op);
+        let short = i8::try_from(s.at).is_ok();
+        let form = if short { 0x40 } else { 0x80 } | (reg & 7) << 3;
+        if s.eights.is_some() {
+            self.put(&[form | 4, 0xC0 | (index & 7) << 3 | s.base & 7]);
         } else {
-            self.a64(0x39400000);
+            self.put(&[form | s.base & 7]);
+            if s.base & 7 == 4 {
+                self.put(&[0x24]);
+            }
+        }
+        if short {
+            self.put(&[s.at as u8]);
+        } else {
+            self.put(&s.at.to_le_bytes());
+        }
+    }
+
+    /// Bring a place down to one ARM register and a distance that is a multiple of
+    /// 'size' and below 4096 of them.
+    fn a64_spot(&mut self, s: Spot, size: i32) -> (u32, u32) {
+        let mut base = arm(s.base);
+        if let Some(index) = s.eights {
+            self.a64_regs(0x8B000000 | 3 << 10, T1, base, arm(index));
+            base = T1;
+        }
+        if s.at >= 0 && s.at % size == 0 && s.at / size < 4096 {
+            return (base, (s.at / size) as u32);
+        }
+        self.a64_add(T1, base, s.at);
+        (T1, 0)
+    }
+
+    /// Load 8 bytes, 4 or 1, the last two without a sign.
+    pub fn load_spot(&mut self, size: i32, reg: u8, s: Spot) {
+        if self.x64() {
+            return match size {
+                8 => self.mem_spot(&[], true, &[0x8B], reg, s),
+                4 => self.mem_spot(&[], false, &[0x8B], reg, s),
+                _ => self.mem_spot(&[], false, &[0x0F, 0xB6], reg, s),
+            };
+        }
+        let (base, n) = self.a64_spot(s, size);
+        let code = match size {
+            8 => 0xF9400000,
+            4 => 0xB9400000,
+            _ => 0x39400000,
+        };
+        self.a64(code | n << 10 | base << 5 | arm(reg));
+    }
+
+    pub fn store_spot(&mut self, size: i32, reg: u8, s: Spot) {
+        if self.x64() {
+            return match size {
+                8 => self.mem_spot(&[], true, &[0x89], reg, s),
+                4 => self.mem_spot(&[], false, &[0x89], reg, s),
+                _ => self.mem_spot(&[], false, &[0x88], reg, s),
+            };
+        }
+        let (base, n) = self.a64_spot(s, size);
+        let code = match size {
+            8 => 0xF9000000,
+            4 => 0xB9000000,
+            _ => 0x39000000,
+        };
+        self.a64(code | n << 10 | base << 5 | arm(reg));
+    }
+
+    pub fn real_spot(&mut self, load: bool, real: u8, s: Spot) {
+        if self.x64() {
+            return self.mem_spot(&[0xF2], false, &[0x0F, if load { 0x10 } else { 0x11 }], real, s);
+        }
+        let (base, n) = self.a64_spot(s, 8);
+        self.a64(0xFD000000 | (load as u32) << 22 | n << 10 | base << 5 | real as u32);
+    }
+
+    /// Blend a color over dots, four at a time, exactly as cv_mix in canvas.peri does
+    /// for one. How much, from 0 to 256, is in VALUE. On the stack are the first dot, how
+    /// many, which is a multiple of 4 and not 0, and the color.
+    pub fn blend(&mut self) {
+        let again = self.label();
+        if self.x64() {
+            // xmm1 = much and xmm2 = 256 - much, eight times; xmm0 = 0; xmm3 = the color's
+            // parts times much; xmm4 = the part of a dot that is always full
+            self.put(&[
+                0xB9, 0x00, 0x01, 0x00, 0x00, 0x29, 0xC1, 0x66, 0x0F, 0x6E, 0xD1, 0xF2, 0x0F, 0x70, 0xD2, 0x00,
+                0x66, 0x0F, 0x6C, 0xD2, 0x66, 0x0F, 0x6E, 0xC8, 0xF2, 0x0F, 0x70, 0xC9, 0x00, 0x66, 0x0F, 0x6C,
+                0xC9, 0x5A, 0x66, 0x0F, 0x6E, 0xDA, 0x66, 0x0F, 0xEF, 0xC0, 0x66, 0x0F, 0x60, 0xD8, 0x66, 0x0F,
+                0x6C, 0xDB, 0x66, 0x0F, 0xD5, 0xD9, 0x66, 0x0F, 0x76, 0xE4, 0x66, 0x0F, 0x72, 0xF4, 0x18, 0x59,
+                0x5A,
+            ]);
+            self.here(again);
+            // Spread the parts of four dots to 16 bits, multiply by xmm2, add xmm3, and pack
+            // the upper halves again.
+            self.put(&[
+                0xF3, 0x0F, 0x6F, 0x0A, 0x66, 0x0F, 0x6F, 0xE9, 0x66, 0x0F, 0x60, 0xC8, 0x66, 0x0F, 0x68, 0xE8,
+                0x66, 0x0F, 0xD5, 0xCA, 0x66, 0x0F, 0xD5, 0xEA, 0x66, 0x0F, 0xFD, 0xCB, 0x66, 0x0F, 0xFD, 0xEB,
+                0x66, 0x0F, 0x71, 0xD1, 0x08, 0x66, 0x0F, 0x71, 0xD5, 0x08, 0x66, 0x0F, 0x67, 0xCD, 0x66, 0x0F,
+                0xEB, 0xCC, 0xF3, 0x0F, 0x7F, 0x0A, 0x48, 0x83, 0xC2, 0x10, 0x48, 0x83, 0xE9, 0x04,
+            ]);
+            return self.jump_if(G, again);
+        }
+        self.a64(0x4E020C01); // dup v1.8h, w0
+        self.a64(0x52802010); // mov w16, 256
+        self.a64(0x4B000210); // sub w16, w16, w0
+        self.a64(0x4E020E02); // dup v2.8h, w16
+        self.a64_pop(1); // the color
+        self.a64(0x0E040C23); // dup v3.2s, w1
+        self.a64(0x2F08A463); // uxtl v3.8h, v3.8b
+        self.a64(0x4E619C63); // mul v3.8h, v3.8h, v1.8h
+        self.a64(0x52BFE010); // mov w16, 0xFF000000
+        self.a64(0x4E040E04); // dup v4.4s, w16
+        self.a64_pop(1); // how many
+        self.a64_pop(2); // the first dot
+        self.here(again);
+        self.a64(0x3DC00041); // ldr q1, [x2]
+        self.a64(0x2F08A425); // uxtl v5.8h, v1.8b
+        self.a64(0x6F08A426); // uxtl2 v6.8h, v1.16b
+        self.a64(0x4E629CA5); // mul v5.8h, v5.8h, v2.8h
+        self.a64(0x4E629CC6); // mul v6.8h, v6.8h, v2.8h
+        self.a64(0x4E6384A5); // add v5.8h, v5.8h, v3.8h
+        self.a64(0x4E6384C6); // add v6.8h, v6.8h, v3.8h
+        self.a64(0x0F0884A1); // shrn v1.8b, v5.8h, 8
+        self.a64(0x4F0884C1); // shrn2 v1.16b, v6.8h, 8
+        self.a64(0x4EA41C21); // orr v1.16b, v1.16b, v4.16b
+        self.a64(0x3C810441); // str q1, [x2], 16
+        self.a64(0xF1001021); // subs x1, x1, 4
+        self.a64_jump_if(12, again);
+    }
+
+    /// Shift VALUE by a known number of bits, with zeros coming in.
+    pub fn shift_by(&mut self, left: bool, n: u32) {
+        assert!((1..64).contains(&n));
+        if self.x64() {
+            self.put(&[0x48, 0xC1, if left { 0xE0 } else { 0xE8 }, n as u8]);
+        } else if left {
+            self.a64(0xD3400000 | (64 - n) << 16 | (63 - n) << 10);
+        } else {
+            self.a64(0xD3400000 | n << 16 | 63 << 10);
         }
     }
 
@@ -1073,15 +1394,7 @@ impl Asm {
         }
     }
 
-    /// Load and store 4 bytes.
-    pub fn load_four(&mut self) {
-        if self.x64() {
-            self.put(&[0x8B, 0x00]);
-        } else {
-            self.a64(0xB9400000);
-        }
-    }
-
+    /// Store 4 bytes.
     pub fn store_four(&mut self) {
         if self.x64() {
             self.put(&[0x89, 0x08]);
@@ -1148,8 +1461,18 @@ impl Asm {
     /// the stack, with the sixth in VALUE.
     pub fn system_call(&mut self) {
         if self.x64() {
-            // mov r9, rax; pop r8, r10, rdx, rsi, rdi, rax; syscall
-            self.put(&[0x49, 0x89, 0xC1, 0x41, 0x58, 0x41, 0x5A, 0x5A, 0x5E, 0x5F, 0x58, 0x0F, 0x05]);
+            // The first of the extra registers belong to whoever called us.
+            KEPT_X64.into_iter().for_each(|r| self.push(r));
+            self.put(&[0x49, 0x89, 0xC1]); // mov r9, rax
+            let [rsi, rdi, r8, r10] = [6, 7, 8, 10];
+            for (n, reg) in [r8, r10, THIRD, rsi, rdi, VALUE].into_iter().enumerate() {
+                self.load(reg, TOP, 32 + n as i32 * 8);
+            }
+            self.put(&[0x0F, 0x05]);
+            for (n, reg) in KEPT_X64.into_iter().rev().enumerate() {
+                self.load(reg, TOP, n as i32 * 8);
+            }
+            self.discard(10);
         } else {
             self.a64_move(5, 0);
             for reg in [4, 3, 2, 1, 0, 8] {
@@ -1177,7 +1500,9 @@ impl Asm {
     /// and the stack lined up to 16.
     pub fn call_windows(&mut self, name: &str, count: usize) {
         assert!(self.x64());
-        let above = |n: usize| (count - 1 - n) as i32 * 8;
+        // The first of the extra registers belong to whoever called us.
+        KEPT_X64.into_iter().for_each(|r| self.push(r));
+        let above = |n: usize| 32 + (count - 1 - n) as i32 * 8;
         let saved = 32 + count.saturating_sub(4) as i32 * 8;
         self.put(&[0x48, 0x89, 0xE0]); // mov rax, rsp
         self.put(&[0x48, 0x81, 0xEC]); // sub rsp, room
@@ -1197,6 +1522,10 @@ impl Asm {
         self.put(&[0xFF, 0x15]);
         self.later(Goal::Import(n));
         self.load(TOP, TOP, saved);
+        for (n, reg) in KEPT_X64.into_iter().rev().enumerate() {
+            self.load(reg, TOP, n as i32 * 8);
+        }
+        self.discard(4);
     }
 
     fn import(&mut self, name: &str) -> usize {

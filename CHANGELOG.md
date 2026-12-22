@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.22.0
+
+**Added**
+- `examples/speed.peri`, which measures how fast a device is
+- The planetary shield, a goalpost in `MISSION.md`, and rules for how it learns
+
+**Removed**
+- Nothing
+
+**Changed**
+- Real numbers stay in the processor's own registers for them: calculations are up to three times faster
+- Intel and AMD programs keep twice as many whole numbers in registers
+- See-through shapes are drawn four dots at a time, about ten times faster
+- Long lists grow without being copied on Linux and Android
+- Changing items in lists and shapes, and the support code in every program, takes fewer steps
+
 ## v0.21.0
 
 **Added**

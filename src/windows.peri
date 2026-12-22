@@ -394,3 +394,8 @@ fn os_local() -> whole {
   win_FileTimeToLocalFileTime(raw_global(13), raw_global(14))
   return raw_load(raw_global(14)) / 10000 - 11644473600000
 }
+
+// Windows can't make memory larger where it is.
+fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
+  return 0
+}

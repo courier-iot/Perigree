@@ -1532,6 +1532,15 @@ fn rt_list_copy(p: whole) -> whole {
 
 fn rt_list_grow(p: whole) -> whole {
   room = max(raw_load(p + 16) * 2, 4)
+  old = rt_room(raw_load(p + 16) * 8 + 24)
+  if old >= 1048576 {
+    // The system may be able to move a large one without copying it.
+    moved = os_stretch(p, old, rt_room(room * 8 + 24))
+    if moved != 0 {
+      raw_store(moved + 16, room)
+      return moved
+    }
+  }
   q = rt_alloc(room * 8 + 24)
   raw_copy(q, p, raw_load(p + 8) * 8 + 24)
   raw_store(q + 16, room)

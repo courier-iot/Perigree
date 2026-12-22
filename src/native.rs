@@ -225,8 +225,10 @@ fn attempt(
 enum Simple {
     Number(i32),
     Slot(u8, i32),
-    /// A variable that lives in a register: KEPT1 to KEPT3 or, outside bodies, SELF.
+    /// A variable that lives in a register: one of the KEPT ones or, outside bodies, SELF.
     Reg(u8),
+    /// The same for a real number, in a real register.
+    Float(u8),
 }
 
 /// Something 'return', 'stop' and 'skip' may have to leave.
@@ -334,6 +336,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
         "sys_mprotect" => (10, 226),
+        "sys_mremap" => (25, 216),
         "sys_random" => (318, 278),
         "sys_bind" => (49, 200),
         "sys_listen" => (50, 201),
@@ -354,6 +357,25 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         _ => unreachable!("{name}"),
     };
     if chip == Chip::X64 { x64 } else { arm64 }
+}
+
+/// How many bytes a raw function loads or stores.
+fn raw_size(name: &str) -> i32 {
+    match name {
+        "raw_four" | "raw_set_four" => 4,
+        "raw_byte" | "raw_set_byte" => 1,
+        _ => 8,
+    }
+}
+
+/// Whether an address depends on variables only, and not on what is in memory.
+fn steady_address(e: &Ex) -> bool {
+    match e {
+        Ex::Whole(_) | Ex::Local(_) => true,
+        Ex::WholeOp(_, a, b, _) => steady_address(a) && steady_address(b),
+        Ex::Builtin(Builtin::Raw("raw_global"), args, _) => steady_address(&args[0]),
+        _ => false,
+    }
 }
 
 /// Estimate how often each slot is used, counting a loop as ten rounds.
@@ -923,21 +945,21 @@ set i = i + 2
 
     /// Decide which variables get registers and where the others go.
     /// Gives the registers used.
-    fn arrange(&mut self, r: &Routine) -> Vec<u8> {
+    fn arrange(&mut self, r: &Routine) -> (Vec<u8>, usize) {
         let mut uses = Uses(vec![0; self.slots.len()]);
         uses.code(&r.code, 1);
         let mut order: Vec<usize> = (0..self.slots.len())
             .filter(|n| !counted(&self.slots[*n]) && uses.0[*n] >= 6)
             .collect();
         order.sort_by_key(|n| std::cmp::Reverse(uses.0[*n]));
+        let (mut reals, order): (Vec<usize>, Vec<usize>) = order.into_iter().partition(|n| self.slots[*n] == Type::Real);
+        reals.truncate(KEPT_REALS.len());
         // In a body, SELF is the body.
         let mut free = vec![KEPT1, KEPT2, KEPT3];
         if self.body.is_none() {
             free.insert(0, SELF);
         }
-        if self.system.chip() == Chip::Arm64 {
-            free.extend(KEPT_ARM);
-        }
+        free.extend(if self.system.chip() == Chip::Arm64 { KEPT_ARM } else { KEPT_X64 });
         let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
         let params = r.params.len();
         self.places = vec![];
@@ -945,6 +967,8 @@ set i = i + 2
         for n in 0..self.slots.len() {
             self.places.push(if let Some(i) = order.iter().take(used.len()).position(|x| *x == n) {
                 Simple::Reg(used[i])
+            } else if let Some(i) = reals.iter().position(|x| *x == n) {
+                Simple::Float(KEPT_REALS[i])
             } else if n < params {
                 Simple::Slot(FRAME, 16 + (params - 1 - n) as i32 * 8)
             } else {
@@ -952,7 +976,7 @@ set i = i + 2
                 Simple::Slot(FRAME, -8 * self.in_frame as i32)
             });
         }
-        used
+        (used, reals.len())
     }
 
     fn routine(&mut self, name: &str, r: &'p Routine, body: Option<usize>) {
@@ -962,7 +986,7 @@ set i = i + 2
     fn routine_with(&mut self, name: &str, r: &Routine, body: Option<usize>, runtime: Option<&Program>) {
         self.body = body;
         self.slots = r.slots.iter().map(|s| s.1.clone()).collect();
-        let used = self.arrange(r);
+        let (used, reals) = self.arrange(r);
         self.hidden = 0;
         self.drops = vec![];
         self.done = self.a.label();
@@ -981,9 +1005,16 @@ set i = i + 2
         for reg in &used {
             self.a.push(*reg); // whoever called us may be using it
         }
+        for real in &KEPT_REALS[..reals] {
+            self.a.real_to(VALUE, *real);
+            self.a.push(VALUE);
+        }
         for n in 0..r.params.len() {
-            if let Simple::Reg(reg) = self.places[n] {
-                self.a.load(reg, FRAME, 16 + (r.params.len() - 1 - n) as i32 * 8);
+            let at = 16 + (r.params.len() - 1 - n) as i32 * 8;
+            match self.places[n] {
+                Simple::Reg(reg) => self.a.load(reg, FRAME, at),
+                Simple::Float(real) => self.a.real_load(real, FRAME, at),
+                _ => {}
             }
         }
         self.in_runtime = runtime.is_some();
@@ -1001,6 +1032,9 @@ set i = i + 2
         }
         for (n, reg) in used.iter().enumerate() {
             self.a.load(*reg, FRAME, -8 * (frame + n + 1) as i32);
+        }
+        for (n, real) in KEPT_REALS[..reals].iter().enumerate() {
+            self.a.real_load(*real, FRAME, -8 * (frame + used.len() + n + 1) as i32);
         }
         self.a.leave();
         for (l, stub) in std::mem::take(&mut self.stubs) {
@@ -1239,15 +1273,22 @@ set i = i + 2
             Simple::Number(n) => self.a.set(reg, n as i64),
             Simple::Slot(base, at) => self.a.load(reg, base, at),
             Simple::Reg(from) => self.a.math_reg(Math::Move, reg, from),
+            Simple::Float(from) => self.a.real_to(reg, from),
         }
     }
 
     /// Add, subtract or compare VALUE with an operand.
     fn with_simple(&mut self, op: Math, s: Simple) {
+        self.reg_with_simple(op, VALUE, s)
+    }
+
+    /// The same for any register.
+    fn reg_with_simple(&mut self, op: Math, reg: u8, s: Simple) {
         match s {
-            Simple::Number(n) => self.a.math_number(op, n),
-            Simple::Slot(base, at) => self.a.math_mem(op, VALUE, base, at),
-            Simple::Reg(from) => self.a.math_reg(op, VALUE, from),
+            Simple::Number(n) => self.a.math_reg_number(op, reg, n),
+            Simple::Slot(base, at) => self.a.math_mem(op, reg, base, at),
+            Simple::Reg(from) => self.a.math_reg(op, reg, from),
+            Simple::Float(_) => unreachable!("checked: whole numbers"),
         }
     }
 
@@ -1256,6 +1297,10 @@ set i = i + 2
             Some(Simple::Number(n)) => self.a.push_number(n),
             Some(Simple::Slot(base, at)) => self.a.push_mem(base, at),
             Some(Simple::Reg(from)) => self.a.push(from),
+            Some(Simple::Float(from)) => {
+                self.a.real_to(VALUE, from);
+                self.a.push(VALUE);
+            }
             None => {
                 self.ex(e, rt);
                 self.a.push(VALUE);
@@ -1284,6 +1329,9 @@ set i = i + 2
     /// Compare two whole numbers, setting the processor's flags.
     fn compare(&mut self, a: &Ex, b: &Ex, rt: Option<&Program>) {
         if let Some(s) = self.simple(b) {
+            if let Some(Simple::Reg(reg)) = self.simple(a) {
+                return self.reg_with_simple(Math::Compare, reg, s);
+            }
             self.ex(a, rt);
             self.with_simple(Math::Compare, s);
         } else {
@@ -1302,6 +1350,10 @@ set i = i + 2
             Ex::WholeCmp(op, a, b) => {
                 self.compare(a, b, rt);
                 self.a.jump_if(conditions(*op).1, to);
+            }
+            Ex::RealCmp(op, a, b) => {
+                let (a, b) = self.reals(a, b, rt);
+                self.a.real_jump(*op, a, b, false, to);
             }
             Ex::And(a, b) => {
                 self.jump_unless(a, to, rt);
@@ -1334,6 +1386,10 @@ set i = i + 2
             Ex::WholeCmp(op, a, b) => {
                 self.compare(a, b, rt);
                 self.a.jump_if(conditions(*op).0, to);
+            }
+            Ex::RealCmp(op, a, b) => {
+                let (a, b) = self.reals(a, b, rt);
+                self.a.real_jump(*op, a, b, true, to);
             }
             Ex::And(a, b) => {
                 let no = self.a.label();
@@ -1413,6 +1469,12 @@ set i = i + 2
             self.a.load(VALUE, VALUE, 24);
             return self.a.load_item(LIST);
         }
+        self.position(i, pos, rt);
+        self.a.load_item(LIST);
+    }
+
+    /// SECOND = a position in the list in VALUE, which stays there.
+    fn position(&mut self, i: &Ex, pos: Pos, rt: Option<&Program>) {
         if let Some(s) = self.simple(i) {
             self.set_simple(SECOND, s);
         } else {
@@ -1422,7 +1484,6 @@ set i = i + 2
             self.a.pop(VALUE);
         }
         self.check_index(pos);
-        self.a.load_item(LIST);
     }
 
     /// Somewhere to jump to when a table doesn't have the key that is this far up.
@@ -1551,10 +1612,6 @@ set i = i + 2
                 self.a.negate();
                 self.a.jump_overflow(big);
             }
-            Ex::NegReal(x) => {
-                self.ex(x, rt);
-                self.a.flip_sign();
-            }
             Ex::Not(x) => {
                 self.ex(x, rt);
                 self.a.flip_truth();
@@ -1574,25 +1631,26 @@ set i = i + 2
             }
             Ex::WholeOp(op, a, b, pos) => self.whole_op(*op, a, b, *pos, rt),
             Ex::RealCmp(op, a, b) => {
-                self.reals(a, b, rt);
+                let (a, b) = self.reals(a, b, rt);
+                self.a.real_move(1, b);
+                self.a.real_move(0, a);
                 self.a.real_compare(*op);
             }
-            Ex::RealOp(op, a, b, pos) => {
-                self.reals(a, b, rt);
-                if matches!(op, BinOp::Div | BinOp::Mod) {
-                    let zero = self.problem(err(*pos, "you can't divide by zero"));
-                    self.a.test_real_zero();
-                    self.a.jump_if(E, zero);
+            Ex::RealOp(BinOp::Mod, a, b, pos) => {
+                self.pair(a, b, rt);
+                let zero = self.problem(err(*pos, "you can't divide by zero"));
+                self.a.test_real_zero();
+                self.a.jump_if(E, zero);
+                if self.system.chip() == Chip::X64 {
+                    return self.a.real_mod();
                 }
-                if *op == BinOp::Mod {
-                    if self.system.chip() == Chip::X64 {
-                        return self.a.real_mod();
-                    }
-                    self.a.push(VALUE);
-                    self.a.push(SECOND);
-                    return self.call("rt_real_mod", 2);
-                }
-                self.a.real_math(*op);
+                self.a.push(VALUE);
+                self.a.push(SECOND);
+                self.call("rt_real_mod", 2);
+            }
+            Ex::RealOp(..) | Ex::NegReal(_) | Ex::Builtin(Builtin::Sqrt | Builtin::WholeToReal | Builtin::AbsReal, ..) => {
+                self.real(e, 0, rt);
+                self.a.real_to(VALUE, 0);
             }
             Ex::Table(_, _, all) => {
                 let put = (!all.is_empty()).then(|| self.tool(&self.type_of(e), "put"));
@@ -1626,10 +1684,7 @@ set i = i + 2
                 self.a.here(end);
             }
             Ex::With(first, x) => {
-                for (slot, e) in first {
-                    self.ex(e, rt);
-                    self.replace(self.places[*slot], &Type::Whole);
-                }
+                self.fill(first, rt);
                 self.ex(x, rt);
             }
             Ex::Same(yes, a, b) => self.same(*yes, a, b, rt),
@@ -1785,15 +1840,328 @@ set i = i + 2
         }
     }
 
-    /// Two reals ready for real_math or real_compare.
-    fn reals(&mut self, a: &Ex, b: &Ex, rt: Option<&Program>) {
-        if let Ex::Real(n) = b {
-            self.ex(a, rt);
-            self.a.set(SECOND, n.to_bits() as i64);
-        } else {
-            self.pair(a, b, rt);
+    // ---- real numbers ----
+    //
+    // Calculations with reals use the temporary real registers like a small stack: a
+    // value goes in register 'r', and what is needed to work it out in those above it.
+    // Calling a function may change all of them. Values that need no calls are 'quiet'.
+
+    /// Whether a value that isn't real can be worked out without calling anything or
+    /// using real registers.
+    fn quiet(&self, e: &Ex) -> bool {
+        match e {
+            Ex::Whole(_) | Ex::Truth(_) => true,
+            Ex::Local(n) => !counted(&self.slots[*n]) && self.slots[*n] != Type::Real,
+            Ex::Field(_) => !counted(&self.type_of(e)) && self.type_of(e) != Type::Real,
+            Ex::NegWhole(x, _) | Ex::Not(x) => self.quiet(x),
+            Ex::WholeOp(_, a, b, _) | Ex::WholeCmp(_, a, b) | Ex::And(a, b) | Ex::Or(a, b) => self.quiet(a) && self.quiet(b),
+            Ex::Member(..) | Ex::Index(..) => !counted(&self.type_of(e)) && self.type_of(e) != Type::Real && self.quiet_part(e),
+            Ex::Builtin(Builtin::Length, args, _) => matches!(self.type_of(&args[0]), Type::List(_)) && self.quiet_part(&args[0]),
+            Ex::Builtin(Builtin::Raw(name), args, _) => {
+                name.starts_with("sys_")
+                    || matches!(
+                        *name,
+                        "raw_load" | "raw_byte" | "raw_four" | "raw_and" | "raw_xor" | "raw_shl" | "raw_shr" | "raw_global"
+                    ) && args.iter().all(|a| self.quiet(a))
+            }
+            _ => false,
         }
-        self.a.take_reals();
+    }
+
+    /// The same for finding a part of a variable.
+    fn quiet_part(&self, e: &Ex) -> bool {
+        match e {
+            Ex::Local(_) | Ex::Field(_) => true,
+            Ex::Member(x, _) => self.quiet_part(x),
+            Ex::Index(x, i, _) => self.quiet_part(x) && matches!(self.type_of(x), Type::List(_)) && self.quiet(i),
+            _ => false,
+        }
+    }
+
+    /// How many real registers a real value needs, if it is quiet.
+    fn needs(&self, e: &Ex) -> Option<u8> {
+        match e {
+            Ex::Real(_) | Ex::Local(_) | Ex::Field(_) => Some(1),
+            Ex::Member(..) | Ex::Index(..) => self.quiet_part(e).then_some(1),
+            Ex::RealOp(op, a, b, _) if *op != BinOp::Mod => Some(self.needs(a)?.max(self.needs(b)? + 1)),
+            Ex::NegReal(x) => self.needs(x),
+            Ex::Builtin(Builtin::AbsReal, args, _) => self.needs(&args[0]),
+            Ex::Builtin(Builtin::Sqrt, args, _) => Some(self.needs(&args[0])?.max(2)),
+            Ex::Builtin(Builtin::WholeToReal | Builtin::Raw("raw_real"), args, _) => self.quiet(&args[0]).then_some(1),
+            _ => None,
+        }
+    }
+
+    /// Work out a real value into a temporary register. Those below it stay as they
+    /// are if the value is quiet.
+    fn real(&mut self, e: &Ex, r: u8, rt: Option<&Program>) {
+        match self.simple(e) {
+            Some(Simple::Float(from)) => return self.a.real_move(r, from),
+            Some(Simple::Slot(base, at)) => return self.a.real_load(r, base, at),
+            _ => {}
+        }
+        match e {
+            Ex::Real(n) if n.to_bits() == 0 => self.a.real_zero(r),
+            Ex::RealOp(op, a, b, pos) if *op != BinOp::Mod => {
+                let fits = |n: Option<u8>| n.is_some_and(|n| r + 1 + n <= REAL_TEMPS);
+                if matches!(self.simple(b), Some(Simple::Float(_) | Simple::Slot(..))) || fits(self.needs(b)) {
+                    self.real(a, r, rt);
+                    return self.real_with(*op, r, b, r + 1, *pos, rt);
+                }
+                if matches!(**a, Ex::Real(_)) || self.simple(a).is_some() {
+                    // Nothing in b can change a variable, so a can wait.
+                    self.real(b, r, rt);
+                    self.a.real_move(r + 1, r);
+                    self.real(a, r, rt);
+                } else {
+                    self.real(a, r, rt);
+                    self.a.real_to(VALUE, r);
+                    self.a.push(VALUE);
+                    self.real(b, r, rt);
+                    self.a.real_move(r + 1, r);
+                    self.a.pop(VALUE);
+                    self.a.real_from(r, VALUE);
+                }
+                self.real_nonzero(*op, r + 1, b, *pos);
+                self.a.real_op(*op, r, r + 1);
+            }
+            Ex::NegReal(x) => {
+                self.real(x, r, rt);
+                self.a.real_to(VALUE, r);
+                self.a.flip_sign();
+                self.a.real_from(r, VALUE);
+            }
+            Ex::Builtin(Builtin::AbsReal, args, _) => {
+                self.real(&args[0], r, rt);
+                self.a.real_to(VALUE, r);
+                self.a.clear_sign();
+                self.a.real_from(r, VALUE);
+            }
+            Ex::Builtin(Builtin::Sqrt, args, pos) => {
+                self.real(&args[0], r, rt);
+                let negative = self.problem(err(*pos, "a negative number has no square root"));
+                self.a.square_root(r, negative);
+            }
+            Ex::Builtin(Builtin::WholeToReal, args, _) => {
+                self.ex(&args[0], rt);
+                self.a.whole_to_real(r);
+            }
+            Ex::Builtin(Builtin::Raw("raw_real"), args, _) => match &args[0] {
+                Ex::Builtin(Builtin::Raw("raw_load"), at, _) => {
+                    let spot = self.spot(&at[0], rt);
+                    self.a.real_spot(true, r, spot);
+                }
+                bits => {
+                    self.ex(bits, rt);
+                    self.a.real_from(r, VALUE);
+                }
+            },
+            Ex::Member(x, n) if self.steady(x) => {
+                self.look(x, rt);
+                self.a.real_load(r, VALUE, 8 + *n as i32 * 8);
+            }
+            Ex::Index(x, i, pos) if self.steady(x) && matches!(self.type_of(x), Type::List(_)) => {
+                self.look(x, rt);
+                self.position(i, *pos, rt);
+                self.a.real_load_item(r, LIST);
+            }
+            Ex::With(first, x) => {
+                self.fill(first, rt);
+                self.real(x, r, rt);
+            }
+            Ex::Choose(c, a, b) => {
+                let (other, end) = (self.a.label(), self.a.label());
+                self.jump_unless(c, other, rt);
+                self.real(a, r, rt);
+                self.a.jump(end);
+                self.a.here(other);
+                self.real(b, r, rt);
+                self.a.here(end);
+            }
+            _ => {
+                self.ex(e, rt);
+                self.a.real_from(r, VALUE);
+            }
+        }
+    }
+
+    /// Add a quiet value to a real register, or take it away and so on, with 'spare'
+    /// and those above it free to use.
+    fn real_with(&mut self, op: BinOp, to: u8, b: &Ex, spare: u8, pos: Pos, rt: Option<&Program>) {
+        if let Some(Simple::Float(from)) = self.simple(b) {
+            self.real_nonzero(op, from, b, pos);
+            return self.a.real_op(op, to, from);
+        }
+        if op != BinOp::Div {
+            if let Some(Simple::Slot(base, at)) = self.simple(b) {
+                return self.a.real_op_mem(op, to, base, at);
+            }
+            if let Ex::Member(x, n) = b {
+                self.look(x, rt);
+                return self.a.real_op_mem(op, to, VALUE, 8 + *n as i32 * 8);
+            }
+        }
+        self.real(b, spare, rt);
+        self.real_nonzero(op, spare, b, pos);
+        self.a.real_op(op, to, spare);
+    }
+
+    /// Stop before dividing by zero.
+    fn real_nonzero(&mut self, op: BinOp, r: u8, b: &Ex, pos: Pos) {
+        if op != BinOp::Div || matches!(b, Ex::Real(n) if *n != 0.0) {
+            return;
+        }
+        let zero = self.problem(err(pos, "you can't divide by zero"));
+        self.a.real_to(SECOND, r);
+        self.a.test_real_zero();
+        self.a.jump_if(E, zero);
+    }
+
+    /// Two reals to compare. Gives the registers they are in.
+    fn reals(&mut self, a: &Ex, b: &Ex, rt: Option<&Program>) -> (u8, u8) {
+        if let Some(Simple::Float(a)) = self.simple(a) {
+            if let Some(Simple::Float(b)) = self.simple(b) {
+                return (a, b);
+            }
+            self.real(b, 0, rt);
+            return (a, 0);
+        }
+        if let Some(Simple::Float(b)) = self.simple(b) {
+            self.real(a, 0, rt);
+            return (0, b);
+        }
+        if self.needs(b).is_some_and(|n| n < REAL_TEMPS) {
+            self.real(a, 0, rt);
+            self.real(b, 1, rt);
+        } else {
+            self.real(a, 0, rt);
+            self.a.real_to(VALUE, 0);
+            self.a.push(VALUE);
+            self.real(b, 0, rt);
+            self.a.real_move(1, 0);
+            self.a.pop(VALUE);
+            self.a.real_from(0, VALUE);
+        }
+        (0, 1)
+    }
+
+    /// Whether it is better to work this out in a real register.
+    fn in_reals(e: &Ex) -> bool {
+        match e {
+            Ex::RealOp(op, ..) => *op != BinOp::Mod,
+            Ex::NegReal(_) | Ex::Builtin(Builtin::Sqrt | Builtin::WholeToReal | Builtin::AbsReal, ..) => true,
+            Ex::With(_, x) => Self::in_reals(x),
+            _ => false,
+        }
+    }
+
+    /// Give a variable a new value, which isn't counted.
+    fn give(&mut self, place: Simple, e: &Ex, rt: Option<&Program>) {
+        match (place, e) {
+            // Changing it by something can happen where it is.
+            (Simple::Float(to), Ex::RealOp(op, a, b, pos))
+                if *op != BinOp::Mod && matches!(self.simple(a), Some(Simple::Float(from)) if from == to) =>
+            {
+                if self.needs(b).is_some_and(|n| n <= REAL_TEMPS) {
+                    return self.real_with(*op, to, b, 0, *pos, rt);
+                }
+                self.real(b, 0, rt);
+                self.real_nonzero(*op, 0, b, *pos);
+                self.a.real_op(*op, to, 0);
+            }
+            (Simple::Float(to), _) => {
+                self.real(e, 0, rt);
+                self.a.real_move(to, 0);
+            }
+            (Simple::Reg(to), Ex::WholeOp(op @ (BinOp::Add | BinOp::Sub), a, b, pos))
+                if matches!(self.simple(a), Some(Simple::Reg(from)) if from == to) && self.simple(b).is_some() =>
+            {
+                let math = if *op == BinOp::Add { Math::Add } else { Math::Subtract };
+                let b = self.simple(b).unwrap();
+                self.reg_with_simple(math, to, b);
+                if !self.in_runtime {
+                    let big = self.too_big(*pos);
+                    self.a.jump_overflow(big);
+                }
+            }
+            (Simple::Slot(base, at), _) if Self::in_reals(e) => {
+                self.real(e, 0, rt);
+                self.a.real_store(base, at, 0);
+            }
+            _ => {
+                self.ex(e, rt);
+                self.replace(place, &Type::Whole);
+            }
+        }
+    }
+
+    /// Fill the variables that come before a value; see inline.rs.
+    fn fill(&mut self, first: &[(usize, Ex)], rt: Option<&Program>) {
+        for (slot, e) in first {
+            self.give(self.places[*slot], e, rt);
+        }
+    }
+
+    /// Whether a place can be found without anything on the stack: every position is
+    /// at hand, only the first may still have to be worked out, and there are no tables.
+    fn plain(&self, p: &Place) -> bool {
+        let mut t = self.root(&p.root).1;
+        let mut first = true;
+        for s in &p.path {
+            t = match (s, t) {
+                (Step::Member(i), Type::Shape(id)) => self.p.shapes[id].fields[*i].1.clone(),
+                (Step::Index(i, _), Type::List(inner)) => {
+                    if self.simple(i).is_none() && !(first && self.quiet(i)) {
+                        return false;
+                    }
+                    first = false;
+                    *inner
+                }
+                _ => return false,
+            };
+        }
+        true
+    }
+
+    /// Follow a plain place: VALUE = its address. With 'holding', real register 0
+    /// has something that must stay.
+    fn find_plain(&mut self, p: &Place, holding: bool, rt: Option<&Program>) {
+        let (Simple::Slot(base, at), mut t) = self.root(&p.root) else { unreachable!("has parts") };
+        self.a.address(VALUE, base, at);
+        for s in &p.path {
+            let ours = self.a.label();
+            self.a.move_reg(THIRD, VALUE);
+            self.a.load(VALUE, VALUE, 0);
+            self.a.compare_uses();
+            self.a.jump_if(E, ours);
+            self.a.push(THIRD);
+            if holding {
+                self.a.real_to(THIRD, 0);
+                self.a.push(THIRD);
+            }
+            self.a.push(VALUE);
+            let copy = format!("t{}_copy", self.type_id(&t));
+            self.call(&copy, 1);
+            if holding {
+                self.a.pop(THIRD);
+                self.a.real_from(0, THIRD);
+            }
+            self.a.pop(THIRD);
+            self.a.store(THIRD, 0, VALUE);
+            self.a.here(ours);
+            t = match (s, t) {
+                (Step::Member(i), Type::Shape(id)) => {
+                    self.a.address(VALUE, VALUE, 8 + *i as i32 * 8);
+                    self.p.shapes[id].fields[*i].1.clone()
+                }
+                (Step::Index(i, pos), Type::List(inner)) => {
+                    self.position(i, *pos, rt);
+                    self.a.item_address(LIST);
+                    *inner
+                }
+                _ => unreachable!("checked: plain"),
+            };
+        }
     }
 
     fn same(&mut self, yes: bool, a: &Ex, b: &Ex, rt: Option<&Program>) {
@@ -2119,15 +2487,6 @@ set i = i + 2
                     self.a.real_to_whole();
                 }
             }
-            Builtin::WholeToReal => {
-                self.ex(&args[0], rt);
-                self.a.whole_to_real();
-            }
-            Builtin::Sqrt => {
-                self.ex(&args[0], rt);
-                let negative = self.problem(err(pos, "a negative number has no square root"));
-                self.a.square_root(negative);
-            }
             Builtin::Sin | Builtin::Cos => {
                 self.push_value(&args[0], rt);
                 self.call(if b == Builtin::Sin { "rt_sin" } else { "rt_cos" }, 1);
@@ -2141,10 +2500,6 @@ set i = i + 2
                 self.a.jump_overflow(big);
                 self.a.here(end);
             }
-            Builtin::AbsReal => {
-                self.ex(&args[0], rt);
-                self.a.clear_sign();
-            }
             Builtin::MinWhole | Builtin::MaxWhole => {
                 self.pair(&args[0], &args[1], rt);
                 self.a.choose(b == Builtin::MinWhole);
@@ -2154,7 +2509,7 @@ set i = i + 2
                 self.push_value(&args[1], rt);
                 self.call(if b == Builtin::MinReal { "rt_min_real" } else { "rt_max_real" }, 2);
             }
-            Builtin::Raw(_) => unreachable!("handled earlier"),
+            Builtin::Sqrt | Builtin::WholeToReal | Builtin::AbsReal | Builtin::Raw(_) => unreachable!("handled earlier"),
         }
     }
 
@@ -2203,6 +2558,19 @@ set i = i + 2
         if let ("raw_global", Ex::Whole(n)) = (name, &args[0]) {
             return self.a.global_address(*n as usize * 8);
         }
+        if let "raw_load" | "raw_four" | "raw_byte" = name {
+            let spot = self.spot(&args[0], rt);
+            return self.a.load_spot(raw_size(name), VALUE, spot);
+        }
+        if let "raw_store" | "raw_set_four" | "raw_set_byte" = name {
+            if self.raw_store(raw_size(name), &args[0], &args[1], rt) {
+                return;
+            }
+        }
+        if let ("raw_shl" | "raw_shr", Some(Ex::Whole(n @ 1..=63))) = (name, args.get(1)) {
+            self.ex(&args[0], rt);
+            return self.a.shift_by(name == "raw_shl", *n as u32);
+        }
         if args.len() == 2 {
             self.pair(&args[0], &args[1], rt);
         } else {
@@ -2212,11 +2580,8 @@ set i = i + 2
             self.ex(&args[args.len() - 1], rt);
         }
         match name {
-            "raw_load" => self.a.load(VALUE, VALUE, 0),
-            "raw_byte" => self.a.load_byte(),
             "raw_store" => self.a.store(VALUE, 0, SECOND),
             "raw_set_byte" => self.a.store_byte(),
-            "raw_four" => self.a.load_four(),
             "raw_set_four" => self.a.store_four(),
             "raw_and" => self.a.and_pair(),
             "raw_xor" => self.a.xor_pair(),
@@ -2225,6 +2590,7 @@ set i = i + 2
             "raw_bits" | "raw_real" | "raw_addr" => {}
             "raw_trunc" => self.a.real_to_whole(),
             "raw_copy" => self.a.copy(),
+            "raw_blend" => self.a.blend(),
             "raw_run" => {
                 // Values: code, body, message. The body goes in SELF meanwhile.
                 self.a.pop(SECOND);
@@ -2240,6 +2606,98 @@ set i = i + 2
             "raw_jump" => self.a.jump_away(),
             _ => unreachable!("raw: {name}"),
         }
+    }
+
+    /// Work out an address in as few steps as the processor allows. The result may use
+    /// VALUE and SECOND.
+    fn spot(&mut self, e: &Ex, rt: Option<&Program>) -> Spot {
+        let (mut at, mut eights, mut others) = (0i64, None, vec![]);
+        let mut todo = vec![e];
+        while let Some(x) = todo.pop() {
+            match x {
+                Ex::WholeOp(BinOp::Add, a, b, _) => todo.extend([&**b, &**a]),
+                Ex::WholeOp(BinOp::Sub, a, b, _) if matches!(**b, Ex::Whole(_)) => {
+                    let Ex::Whole(n) = **b else { unreachable!() };
+                    at -= n;
+                    todo.push(a);
+                }
+                Ex::Whole(n) => at += n,
+                Ex::WholeOp(BinOp::Mul, a, b, _)
+                    if eights.is_none() && matches!(**b, Ex::Whole(8)) && matches!(self.simple(a), Some(Simple::Reg(_) | Simple::Slot(..))) =>
+                {
+                    eights = self.simple(a);
+                }
+                x => others.push(x),
+            }
+        }
+        if i32::try_from(at).is_err() || others.is_empty() {
+            self.ex(e, rt);
+            return Spot { base: VALUE, eights: None, at: 0 };
+        }
+        let mut base = VALUE;
+        match (&others[..], self.simple(others[0])) {
+            ([_], Some(Simple::Reg(reg))) => base = reg,
+            _ => {
+                self.ex(others[0], rt);
+                for x in &others[1..] {
+                    if let Some(s) = self.simple(x) {
+                        self.with_simple(Math::Add, s);
+                    } else {
+                        self.a.push(VALUE);
+                        self.ex(x, rt);
+                        self.a.pop(SECOND);
+                        self.a.pair_math(BinOp::Add);
+                    }
+                }
+            }
+        }
+        let eights = eights.map(|s| match s {
+            Simple::Reg(reg) => reg,
+            s => {
+                self.set_simple(SECOND, s);
+                SECOND
+            }
+        });
+        Spot { base, eights, at: at as i32 }
+    }
+
+    /// Store something at an address, if that can be done quickly.
+    fn raw_store(&mut self, size: i32, to: &Ex, e: &Ex, rt: Option<&Program>) -> bool {
+        if let Some(s) = self.simple(e).filter(|s| !matches!(s, Simple::Float(_))) {
+            let spot = self.spot(to, rt);
+            let reg = if let Simple::Reg(reg) = s { reg } else { THIRD };
+            if reg == THIRD {
+                self.set_simple(THIRD, s);
+            }
+            self.a.store_spot(size, reg, spot);
+            return true;
+        }
+        // Working out the value could change what the address depends on.
+        if !self.quiet(to) {
+            return false;
+        }
+        match e {
+            Ex::Builtin(Builtin::Raw("raw_bits"), args, _) if size == 8 => {
+                if self.needs(&args[0]).is_none() && !steady_address(to) {
+                    return false;
+                }
+                self.real(&args[0], 0, rt);
+                let spot = self.spot(to, rt);
+                self.a.real_spot(false, 0, spot);
+            }
+            _ => {
+                let calm = self.quiet(e);
+                if !calm && !steady_address(to) {
+                    return false;
+                }
+                self.ex(e, rt);
+                self.a.push(VALUE);
+                let spot = self.spot(to, rt);
+                self.a.pop(THIRD);
+                self.a.store_spot(size, THIRD, spot);
+            }
+        }
+        true
     }
 
     // ---- bodies ----
@@ -2318,6 +2776,7 @@ set i = i + 2
         let (base, at) = match place {
             Simple::Slot(base, at) => (base, at),
             Simple::Reg(reg) => return self.a.math_reg(Math::Move, reg, VALUE),
+            Simple::Float(real) => return self.a.real_from(real, VALUE),
             Simple::Number(_) => unreachable!("not a variable"),
         };
         if counted(t) {
@@ -2447,14 +2906,18 @@ set i = i + 2
 
     fn st(&mut self, s: &St, rt: Option<&Program>) {
         match s {
+            St::Create(n, e) if !counted(&self.slots[*n]) => self.give(self.places[*n], e, rt),
             St::Create(n, e) => {
                 self.ex(e, rt);
                 let t = self.slots[*n].clone();
                 self.replace(self.places[*n], &t);
             }
             St::Set(p, e) if p.path.is_empty() => {
-                self.ex(e, rt);
                 let (place, t) = self.root(&p.root);
+                if !counted(&t) {
+                    return self.give(place, e, rt);
+                }
+                self.ex(e, rt);
                 self.replace(place, &t);
             }
             St::Set(p, e) if matches!(self.holder(p), Type::Table(..)) => {
@@ -2504,6 +2967,24 @@ set i = i + 2
                 self.code_in(code, rt);
                 self.a.here(end);
             }
+            St::Set(p, e) if self.plain(p) && !counted(&self.type_of_in(e, rt)) => {
+                // Most often it is a number at hand, or a real to work out.
+                if let Some(s) = self.simple(e).filter(|s| !matches!(s, Simple::Float(_))) {
+                    self.find_plain(p, false, rt);
+                    self.set_simple(SECOND, s);
+                    self.a.store(VALUE, 0, SECOND);
+                } else if self.type_of_in(e, rt) == Type::Real {
+                    self.real(e, 0, rt);
+                    self.find_plain(p, true, rt);
+                    self.a.real_store(VALUE, 0, 0);
+                } else {
+                    self.ex(e, rt);
+                    self.a.push(VALUE);
+                    self.find_plain(p, false, rt);
+                    self.a.pop(SECOND);
+                    self.a.store(VALUE, 0, SECOND);
+                }
+            }
             St::Set(p, e) => {
                 self.push_value(e, rt);
                 let (t, keys) = self.find(p, p.path.len(), rt);
@@ -2518,9 +2999,18 @@ set i = i + 2
                 }
             }
             St::Add(p, e) => {
-                self.push_value(e, rt);
-                let (t, keys) = self.find(p, p.path.len(), rt);
-                self.drop_keys(&keys);
+                let quick = self.simple(e).filter(|s| !matches!(s, Simple::Float(_)) && p.path.is_empty());
+                let t = if quick.is_some() {
+                    let (place, t) = self.root(&p.root);
+                    let Simple::Slot(base, at) = place else { unreachable!("a list") };
+                    self.a.address(VALUE, base, at);
+                    t
+                } else {
+                    self.push_value(e, rt);
+                    let (t, keys) = self.find(p, p.path.len(), rt);
+                    self.drop_keys(&keys);
+                    t
+                };
                 self.make_ours(&t);
                 // THIRD still holds the slot's address, which growing needs.
                 let fits = self.a.label();
@@ -2534,7 +3024,10 @@ set i = i + 2
                 self.a.store(THIRD, 0, VALUE);
                 self.a.load(SECOND, VALUE, 8);
                 self.a.here(fits);
-                self.a.pop(THIRD);
+                match quick {
+                    Some(s) => self.set_simple(THIRD, s),
+                    None => self.a.pop(THIRD),
+                }
                 self.a.store_item(LIST);
                 self.a.count_up(VALUE, 8); // inc length
             }
@@ -2584,11 +3077,18 @@ set i = i + 2
                 self.a.here(top);
                 self.looped(again, out, code, rt);
                 self.a.here(again);
-                self.set_simple(VALUE, place);
-                self.with_simple(Math::Compare, end);
-                self.a.jump_if(GE, out); // checked before adding, so it can't overflow
-                self.a.add_one();
-                self.replace(place, &Type::Whole);
+                // Checked before adding, so it can't overflow.
+                if let Simple::Reg(reg) = place {
+                    self.reg_with_simple(Math::Compare, reg, end);
+                    self.a.jump_if(GE, out);
+                    self.a.math_reg_number(Math::Add, reg, 1);
+                } else {
+                    self.set_simple(VALUE, place);
+                    self.with_simple(Math::Compare, end);
+                    self.a.jump_if(GE, out);
+                    self.a.add_one();
+                    self.replace(place, &Type::Whole);
+                }
                 self.a.jump(top);
                 self.a.here(out);
             }

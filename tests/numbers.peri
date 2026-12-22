@@ -1,0 +1,279 @@
+// Made by a program: much arithmetic of all kinds, to compare ways of running it.
+dock screen
+
+shape P {
+  x: real
+  n: whole
+  y: real
+}
+
+fn f4(p1: whole, p2: whole, p3: real) -> whole {
+  return p2
+}
+
+fn f8(p5: whole, p6: real, p7: real) -> real {
+  return p6
+}
+
+fn f19(p9: real, p10: real, p11: whole) -> whole {
+  if abs(abs(3.0)) != p9 + (p9 + p10) {
+    w12 = p11 * (p11 * p11)
+    screen.show(p9)
+    screen.show(p10)
+    screen.show(p11)
+    screen.show(w12)
+  } else {
+    if -(p10 * p9) >= (p10 - p9) * p9 {
+      w13 = max(p11 / 8, p11 - p11)
+      screen.show("{p9}")
+      screen.show("{w13}")
+      screen.show(p9)
+      screen.show(p10)
+      screen.show(p11)
+      screen.show(w13)
+    }
+    screen.show(p9)
+    screen.show(p10)
+    screen.show(p11)
+  }
+  if not f8(p11, p9, p10) + max(p9, p9) != f8(p11, p9, p9) {
+    if (p11 + p11) * p11 <= p11 - 0 + (p11 + p11) {
+      screen.show("{p9}")
+      screen.show("{p10}")
+      w14 = p11
+      screen.show(p9)
+      screen.show(p10)
+      screen.show(p11)
+      screen.show(w14)
+    } else {
+      screen.show("{p10}")
+      screen.show(p9)
+      screen.show(p10)
+      screen.show(p11)
+    }
+    r15 = -sqrt(abs(p10 + p9))
+    screen.show(p9)
+    screen.show(p10)
+    screen.show(r15)
+    screen.show(p11)
+  }
+  if p10 > p9 / p10 - min(p9, p10) {
+    screen.show("{p10}")
+    r16 = p9
+    screen.show(p9)
+    screen.show(p10)
+    screen.show(r16)
+    screen.show(p11)
+  } else {
+    if sqrt(abs(p9 * 1000000.0)) == (p9 - p9) * (p9 - p10) {
+      screen.show("{p11}")
+      screen.show("{p10}")
+      screen.show(p9)
+      screen.show(p10)
+      screen.show(p11)
+    } else {
+      screen.show("{p10}")
+      w17 = p11
+      set w17 = (w17 + min(p11, w17)) mod 1000003
+      screen.show(p9)
+      screen.show(p10)
+      screen.show(p11)
+      screen.show(w17)
+    }
+    if not -p10 <= -(p9 + p9) {
+      screen.show("{p10}")
+      screen.show("{p9}")
+      r18 = to_real(p11 + p11)
+      screen.show(p9)
+      screen.show(p10)
+      screen.show(r18)
+      screen.show(p11)
+    }
+    screen.show(p9)
+    screen.show(p10)
+    screen.show(p11)
+  }
+  return f4(p11, p11, p10)
+}
+
+fn f21(p20: whole) -> whole {
+  return 3
+}
+
+mission {
+  la = [1.5, 2.0, -3.25, 0.5]
+  lb = [3, 1, 4, 1]
+  lc = [
+    P { x = 1.0, n = 2, y = 3.0 },
+    P { x = 0.5, n = -1, y = 2.5 },
+    P { x = 9.0, n = 0, y = -1.0 },
+    P { x = 2.0, n = 5, y = 0.25 },
+  ]
+  ld = P { x = 4.0, n = 1, y = 0.125 }
+  le = [
+    [1.0, 2.0, 3.0, 4.0],
+    [0.5, 0.25, 0.75, 1.0],
+    [2.0, 2.0, 2.0, 2.0],
+    [-1.0, 0.0, 1.0, 2.0],
+  ]
+  r22 = max(0.0 * la[3] - sqrt(abs(ld.y)), abs(ld.x) - abs(la[0]))
+  r23 = le[3][(2 mod 4 + 4) mod 4] * sqrt(abs(lc[3].x * la[3]))
+  r24 = ld.x mod ld.x / (r23 mod r22) / sqrt(abs(abs(la[1])))
+  set lc[2].x = r24 + lc[3].x - f8(7, la[0], lc[1].y)
+  set lc[3].x = r23
+  set lc[3].y = r22
+  r25 = lc[3].y
+  w26 = -1 * lb[0] + lb[0] / 7
+  if le[3][(w26 mod 4 + 4) mod 4] * la[2] / -la[2] == r23 - r25 - (lc[(w26 mod 4 + 4) mod 4].x - r24) {
+    set w26 = (w26 + lc[(w26 mod 4 + 4) mod 4].n / -5) mod 1000003
+    screen.show(r22)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(w26)
+  } else {
+    set r24 = r24 / (7.5 / ld.x - (r22 - ld.y))
+    set w26 = 8 mod 1000003
+    if abs(ld.y) - 0.0 * la[1] != la[0] - (r23 - la[(max(lb[1], w26) mod 4 + 4) mod 4]) {
+      r27 = r24
+      screen.show(r22)
+      screen.show(r23)
+      screen.show(r24)
+      screen.show(r25)
+      screen.show(r27)
+      screen.show(w26)
+    }
+    screen.show(r22)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(w26)
+  }
+  w28 = f4(lc[3].n, 255, 1.0)
+  r29 = abs(ld.y) * -r23
+  w30 = f19(ld.y, r25, lb[1])
+  for i31 in 0 to 3 {
+    w32 = i31
+    r33 = 2.25 * la[i31] - (r23 + ld.y) - lc[1].x
+    screen.show(r22)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(r29)
+    screen.show(r33)
+    screen.show(w26)
+    screen.show(w28)
+    screen.show(w30)
+    screen.show(w32)
+  }
+  if (r29 - 2.25) * to_real(w30) > la[3] + r25 and lb[2] == f4(w26, lb[0], ld.x) * 0 {
+    r34 = ld.y
+    if f21(w26) < (7 - w28) mod 7 {
+      set r25 = r25 + (ld.y + (r29 + r23))
+      if w26 * w30 - (w26 - w28) <= w28 + 100000 - (w26 + lc[3].n) {
+        w35 = 3 mod 7 + (lb[1] - w28)
+        set le[0][3] = f8(lb[3], 0.1, ld.x) + (lc[1].y - r29)
+        screen.show(r22)
+        screen.show(r23)
+        screen.show(r24)
+        screen.show(r25)
+        screen.show(r29)
+        screen.show(r34)
+        screen.show(w26)
+        screen.show(w28)
+        screen.show(w30)
+        screen.show(w35)
+      }
+      screen.show(r22)
+      screen.show(r23)
+      screen.show(r24)
+      screen.show(r25)
+      screen.show(r29)
+      screen.show(r34)
+      screen.show(w26)
+      screen.show(w28)
+      screen.show(w30)
+    }
+    r36 = sin(ld.x)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(r29)
+    screen.show(r34)
+    screen.show(r36)
+    screen.show(w26)
+    screen.show(w28)
+    screen.show(w30)
+  } else {
+    set r23 = (lc[2].x - lc[2].y) / -la[2] / sqrt(abs(ld.y))
+    w37 = (w30 + 1) * w28
+    r38 = (ld.x + r22) / (r29 + r29) - f8(w30, la[0], r29)
+    screen.show(r22)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(r29)
+    screen.show(r38)
+    screen.show(w26)
+    screen.show(w28)
+    screen.show(w30)
+    screen.show(w37)
+  }
+  set w26 = (w26 - (100000 - w30)) mod 1000003
+  set lc[(w28 mod 4 + 4) mod 4].n = lc[1].n + lb[(w26 mod 4 + 4) mod 4]
+  set w30 = f4(w30, 0, ld.y) mod 1000003
+  if f8(w26, la[3], r24) - r29 * la[3] != r23 {
+    r39 = abs(lc[3].y)
+    screen.show(r22)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(r29)
+    screen.show(r39)
+    screen.show(w26)
+    screen.show(w28)
+    screen.show(w30)
+  }
+  if lc[1].x != sin(la[0] + ld.y) {
+    w40 = lc[1].n + w26
+    for i41 in 0 to 3 {
+      set la[3] = abs(la[i41])
+      screen.show(r22)
+      screen.show(r23)
+      screen.show(r24)
+      screen.show(r25)
+      screen.show(r29)
+      screen.show(w26)
+      screen.show(w28)
+      screen.show(w30)
+      screen.show(w40)
+    }
+    c42 = ld
+    screen.show(r22)
+    screen.show(r23)
+    screen.show(r24)
+    screen.show(r25)
+    screen.show(r29)
+    screen.show(w26)
+    screen.show(w28)
+    screen.show(w30)
+    screen.show(w40)
+  }
+  set la[((w28 - w30) mod 4 + 4) mod 4] = to_real(w28 + lb[(lb[3] mod 4 + 4) mod 4])
+  r43 = la[1] / abs(sqrt(abs(la[3])))
+  set r22 = r24
+  screen.show(r22)
+  screen.show(r23)
+  screen.show(r24)
+  screen.show(r25)
+  screen.show(r29)
+  screen.show(r43)
+  screen.show(w26)
+  screen.show(w28)
+  screen.show(w30)
+  screen.show(la)
+  screen.show(lb)
+  screen.show(lc)
+  screen.show(ld)
+  screen.show(le)
+}

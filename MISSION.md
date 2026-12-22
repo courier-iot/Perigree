@@ -15,14 +15,16 @@ Each one counts when it has been shown to work, not when the code is written.
 - [ ] **3. Constellation.** A phone, a PC, a server and several small chips work as one, and go on when one of them drops out.
 - [ ] **4. Doctor Moon.** A guardian runs apart from the system it watches. It notices damage and crashes, repairs
   them from a copy known to be good, and writes down what it did. We test it by breaking things on purpose.
-- [ ] **5. Star chart.** A map in three dimensions of real stars, from public data, that you can fly through.
-- [ ] **6. Navigator.** It plans a trip from Earth to Mars that agrees with published numbers. After that come routes between
+- [ ] **5. Planetary shield.** Armor around the core that adapts. It learns what normal looks like, holds back what
+  doesn't fit, remembers attacks and warns the other devices. We test it by attacking it ourselves, on purpose.
+- [ ] **6. Star chart.** A map in three dimensions of real stars, from public data, that you can fly through.
+- [ ] **7. Navigator.** It plans a trip from Earth to Mars that agrees with published numbers. After that come routes between
   stars, with honest travel times.
-- [ ] **7. Ship's mind.** An AI at the core that runs on our own hardware, without the internet. It knows the state of every
+- [ ] **8. Ship's mind.** An AI at the core that runs on our own hardware, without the internet. It knows the state of every
   device, answers questions about it, and suggests what to do.
-- [ ] **8. Autopilot.** It flies a simulated spacecraft from launch to landing, and survives failures that we cause on purpose.
-  The guardian and the AI both have to do their part.
-- [ ] **9. First flight.** Perigree runs on something that really leaves the ground, such as a weather balloon, and one
+- [ ] **9. Autopilot.** It flies a simulated spacecraft from launch to landing, and survives failures that we cause on purpose.
+  The guardian, the shield and the AI all have to do their part.
+- [ ] **10. First flight.** Perigree runs on something that really leaves the ground, such as a weather balloon, and one
   day perhaps a small satellite.
 
 **The horizon:** a real spacecraft with people aboard. That takes years of proof, and review by many experts.
@@ -35,7 +37,17 @@ Each one counts when it has been shown to work, not when the code is written.
 - First comes repair by restoring: restart what failed, or go back to a copy that is known to work.
 - Later the AI may write a repair of its own. It is tried in a closed-off place first, has to pass the tests, and
   the old version stays ready to come back.
+- The core keeps a sealed copy of the guardian, and the guardian one of the core. Neither puts a copy in place
+  without a signature that proves it is genuine, so a sick one can't "repair" a healthy one.
 - Every repair is written down, so that people can see what changed and why.
+
+## How the shield learns
+
+- It may become stricter by itself, but only its owner can make it looser. So nobody can teach it to let them in.
+- What it blocks on its own runs out after a while, and a few things can never be blocked, so nobody can trick it
+  into locking its owner out.
+- It is a program built with the language and not a part of it, so that it can change as fast as attacks do.
+- No shield stops everything. What gets through is the guardian's work.
 
 ## What this asks of us today
 

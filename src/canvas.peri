@@ -297,7 +297,12 @@ fn cv_row(dots: whole, start: whole, end: whole, color: whole, much: whole) {
     if p < stop_at {
       raw_set_four(p, color)
     }
-  } else {
+  } else if much > 0 {
+    count = raw_and((stop_at - p) / 4, -4)
+    if count > 0 {
+      raw_blend(p, count, color, much)
+      set p = p + count * 4
+    }
     while p < stop_at {
       cv_dot(p, color, much)
       set p = p + 4

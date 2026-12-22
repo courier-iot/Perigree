@@ -174,3 +174,12 @@ fn os_move(from: whole, into: whole) -> whole {
   rt_free(p, raw_load(into + 8) + 1)
   return result
 }
+
+// Make memory from os_map larger, maybe somewhere else. 0 if that isn't possible.
+fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
+  q = raw_syscall(sys_mremap(), p, size, larger, 1, 0, 0)
+  if q < 0 {
+    return 0
+  }
+  return q
+}

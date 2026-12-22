@@ -1,0 +1,61 @@
+// Measures how fast this device is with whole numbers, real numbers and lists. Lower
+// numbers are better.
+dock screen, clock
+
+fn fib(n: whole) -> whole {
+  if n < 2 {
+    return n
+  }
+  return fib(n - 1) + fib(n - 2)
+}
+
+// How many steps a point of a fractal takes to fly away.
+fn steps(cx: real, cy: real) -> whole {
+  x = 0.0
+  y = 0.0
+  n = 0
+  while n < 200 and x * x + y * y < 4.0 {
+    next = x * x - y * y + cx
+    set y = 2.0 * x * y + cy
+    set x = next
+    set n = n + 1
+  }
+  return n
+}
+
+fn primes(limit: whole) -> whole {
+  crossed = [] of truth
+  for i in 0 to limit {
+    add false to crossed
+  }
+  found = 0
+  for i in 2 to limit {
+    if crossed[i] {
+      skip
+    }
+    set found = found + 1
+    multiple = i * i
+    while multiple <= limit {
+      set crossed[multiple] = true
+      set multiple = multiple + i
+    }
+  }
+  return found
+}
+
+mission {
+  start = clock.now()
+  calls = fib(35)
+  first = clock.now()
+  total = 0
+  for row in 0 to 599 {
+    for column in 0 to 599 {
+      set total = total + steps(to_real(column) / 300.0 - 1.5, to_real(row) / 300.0 - 1.0)
+    }
+  }
+  second = clock.now()
+  found = primes(5000000)
+  screen.show("Calling functions: {first - start} ms ({calls})")
+  screen.show("Real numbers: {second - first} ms ({total})")
+  screen.show("Lists: {clock.now() - second} ms ({found} primes)")
+}

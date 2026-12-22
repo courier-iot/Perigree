@@ -759,7 +759,7 @@ fn canvas_programs() {
     fails(&format!("dock screen\n{body}link screen.show -> b.t\n}}"), "the screen dock doesn't send");
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -1042,6 +1042,7 @@ fn broken_code_never_crashes() {
 #[test]
 fn shapes_and_tools() {
     program(include_str!("shapes.peri"), include_str!("shapes.txt").trim_end());
+    program(include_str!("numbers.peri"), include_str!("numbers.txt").trim_end());
     let both = "dock screen, files
 shape P { a: whole }
 mission {
