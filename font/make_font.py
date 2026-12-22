@@ -1,6 +1,7 @@
-"""Makes src/font.bin from JetBrains Mono. Needs Pillow and fontTools.
+"""Makes src/font.bin and src/bold.bin from JetBrains Mono. Needs Pillow and fontTools.
 
-Usage: python3 font/make_font.py JetBrainsMono-Medium.ttf
+Usage: python3 font/make_font.py JetBrainsMono-Medium.ttf src/font.bin
+       python3 font/make_font.py JetBrainsMono-ExtraBold.ttf src/bold.bin
 
 The file: how many characters, then their codes in order (4 bytes each), then
 each character's picture: 24 by 52 dots, from 0 (clear) to 15 (solid). Dots are
@@ -37,5 +38,5 @@ for c in codes:
             run += 1
         out += bytes([dots[at] << 4 | run - 1])
         at += run
-open("src/font.bin", "wb").write(out)
+open(sys.argv[2], "wb").write(out)
 print(len(codes), "characters,", len(out), "bytes")

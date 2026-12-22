@@ -641,3 +641,41 @@ fn os_music_folder() -> whole {
   os_unmap(room, 65536)
   return t
 }
+
+// When a file last changed, in milliseconds since 1970.
+fn os_changed(path: whole) -> whole {
+  room = os_map(65536)
+  time = 0
+  if raw_load(path + 8) < 8000 {
+    os_set_unit(room + os_widen(path + 16, path + 16 + raw_load(path + 8), room) * 2, 0)
+    if os_low(win_GetFileAttributesExW(room, 0, room + 32768)) != 0 {
+      set time = (raw_four(room + 32788) + raw_four(room + 32792) * 4294967296) / 10000 - 11644473600000
+    }
+  }
+  os_unmap(room, 65536)
+  return time
+}
+
+// Put a file in the recycle bin.
+fn os_throw_away(path: whole) -> truth {
+  room = os_map(131072)
+  done = false
+  if raw_load(path + 8) < 8000 {
+    os_set_unit(room + 65536 + os_widen(path + 16, path + 16 + raw_load(path + 8), room + 65536) * 2, 0)
+    for i in 0 to 8000 {
+      if raw_byte(room + 65536 + i * 2) == 47 and raw_byte(room + 65537 + i * 2) == 0 {
+        raw_set_byte(room + 65536 + i * 2, 92)
+      }
+    }
+    if win_GetFullPathNameW(room + 65536, 16000, room + 1024, 0) > 0 {
+      // Delete it in the way that can be undone, without any windows.
+      about = room
+      raw_set_four(about + 8, 3)
+      raw_store(about + 16, room + 1024)
+      raw_set_four(about + 32, 1108)
+      set done = os_low(win_SHFileOperationW(about)) == 0 and os_low(win_GetFileAttributesW(room + 1024)) == 4294967295
+    }
+  }
+  os_unmap(room, 131072)
+  return done
+}

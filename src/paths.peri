@@ -1,0 +1,1562 @@
+// Gradients, curves, letters from font files, and layers. Programs only have this
+// if they use some of it.
+//
+// Slots: 414 gradients, 415 two paths (the program's, and one for our own shapes), 419
+// which of them is meant, 416 the screen's picture while a layer is drawn on, 417 bold
+// letters, 418 letters are bold, 420 fonts, 421 the one in use, 422 letters drawn so far,
+// 424 how many gradients were made, 425 how many letters are kept.
+
+// ---- gradients ----
+//
+// A gradient is used like a color, but its number is larger than any color's. There are
+// 64 places of 2176 bytes: 0 its number, 8 which kind (1 along a line, 2 around a point,
+// 3 turning), 16 to 48 where it is, 56 a sum of what it was made from, and from 128 on its
+// 256 colors. Asking for the same one again finds it, and new ones replace old ones.
+
+fn gd_sum(sum: whole, n: whole) -> whole {
+  s = raw_xor(sum, n) * 1099511628211
+  return raw_xor(s, raw_shr(s, 29))
+}
+
+fn gd_make(kind: whole, a: real, b: real, c: real, d: real, colors: whole) -> whole {
+  count = raw_load(colors + 8)
+  sum = gd_sum(gd_sum(gd_sum(gd_sum(kind + 14695981039, raw_bits(a)), raw_bits(b)), raw_bits(c)), raw_bits(d))
+  for i in 0 to count - 1 {
+    set sum = gd_sum(sum, raw_load(colors + 24 + i * 8))
+  }
+  g = gd_place(kind, sum)
+  if raw_load(g + 64) == 0 {
+    raw_store(g + 64, 1)
+    tu_w(g, 2, a)
+    tu_w(g, 3, b)
+    tu_w(g, 4, c)
+    tu_w(g, 5, d)
+    for n in 0 to 255 {
+      dot = 0
+      if count == 1 {
+        set dot = raw_load(colors + 24)
+      } else if count > 1 {
+        at = n * (count - 1) * 256 / 255
+        k = min(count - 2, raw_shr(at, 8))
+        much = at - k * 256
+        one = raw_and(raw_load(colors + 24 + k * 8), 4294967295)
+        two = raw_and(raw_load(colors + 32 + k * 8), 4294967295)
+        set dot = gd_between(one, two, much)
+      }
+      gd_note(g, n, dot)
+    }
+  }
+  return raw_load(g)
+}
+
+// A color between two, where one may be more see-through than the other.
+fn gd_between(one: whole, two: whole, much: whole) -> whole {
+  return pc_pack(raw_and(raw_shr(pc_spread(one) * (256 - much) + pc_spread(two) * much, 8), 71777214294589695))
+}
+
+// The gradient with this sum, or a place for a new one. Then step 8 is 0.
+fn gd_place(kind: whole, sum: whole) -> whole {
+  if ui_get(414) == 0 {
+    ui_set(414, os_map(147456))
+  }
+  for i in 0 to 63 {
+    g = ui_get(414) + i * 2176
+    if raw_load(g + 56) == sum and raw_load(g + 8) == kind and raw_load(g) != 0 {
+      return g
+    }
+  }
+  made = ui_get(424)
+  ui_set(424, made + 1)
+  new = ui_get(414) + made mod 64 * 2176
+  // The part that says how solid a color is says 'fully'.
+  raw_store(new, 1103789817856 + made mod 16777216)
+  raw_store(new + 8, kind)
+  raw_store(new + 56, sum)
+  raw_store(new + 64, 0)
+  return new
+}
+
+// Next to each color is how much it covers, from 0 to 256, so that nothing has to work
+// that out for every dot.
+fn gd_note(g: whole, n: whole, dot: whole) {
+  color = raw_and(dot, 4294967295)
+  raw_store(g + 128 + n * 8, color + cv_strength(color) * 4294967296)
+}
+
+fn gd_find(color: whole) -> whole {
+  g = ui_get(414) + raw_and(color, 63) * 2176
+  if raw_load(g) == color {
+    return g
+  }
+  return 0
+}
+
+fn cv_linear(x1: real, y1: real, x2: real, y2: real, colors: whole) -> whole {
+  dx = cv_dots(x2) - cv_dots(x1)
+  dy = cv_dots(y2) - cv_dots(y1)
+  long = max(0.0001, dx * dx + dy * dy)
+  return gd_make(1, cv_dots(x1), cv_dots(y1), dx / long, dy / long, colors)
+}
+
+fn cv_radial(x: real, y: real, radius: real, colors: whole) -> whole {
+  return gd_make(2, cv_dots(x), cv_dots(y), 1.0 / max(0.01, cv_dots(radius)), 0.0, colors)
+}
+
+fn cv_sweep(x: real, y: real, degrees: real, colors: whole) -> whole {
+  return gd_make(3, cv_dots(x), cv_dots(y), degrees / 360.0, 0.0, colors)
+}
+
+// The same gradient, more see-through. 'part' is from 0 to 255.
+fn gd_fainter(color: whole, part: whole) -> whole {
+  g = gd_find(color)
+  if g == 0 {
+    return 0
+  }
+  new = gd_place(raw_load(g + 8), gd_sum(raw_load(g + 56), part + 1))
+  if raw_load(new + 64) == 0 and new != g {
+    raw_store(new + 64, 1)
+    raw_copy(new + 16, g + 16, 32)
+    for i in 0 to 255 {
+      dot = raw_four(g + 128 + i * 8)
+      gd_note(new, i, raw_and(dot, 16777215) + raw_shr(dot, 24) * part / 255 * 16777216)
+    }
+  }
+  return raw_load(new)
+}
+
+// How far a place is around a point, from 0 to 1, clockwise from the right.
+fn gd_turn(x: real, y: real) -> real {
+  a = abs(x)
+  b = abs(y)
+  most = max(a, b)
+  if most == 0.0 {
+    return 0.0
+  }
+  r = min(a, b) / most
+  s = r * r
+  turn = (((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * r + r) * 0.15915494309189535
+  if b > a {
+    set turn = 0.25 - turn
+  }
+  if x < 0.0 {
+    set turn = 0.5 - turn
+  }
+  if y < 0.0 {
+    set turn = 1.0 - turn
+  }
+  return turn
+}
+
+// Which of the 256 colors a place has.
+fn gd_index(g: whole, x: real, y: real) -> whole {
+  dx = x - tu_r(g, 2)
+  dy = y - tu_r(g, 3)
+  t = 0.0
+  if raw_load(g + 8) == 1 {
+    set t = dx * tu_r(g, 4) + dy * tu_r(g, 5)
+  } else if raw_load(g + 8) == 2 {
+    set t = sqrt(dx * dx + dy * dy) * tu_r(g, 4)
+  } else {
+    set t = gd_turn(dx, dy) - tu_r(g, 4) + 1024.0
+    set t = t - to_real(raw_trunc(t))
+  }
+  return raw_trunc(max(0.0, min(1.0, t)) * 255.0 + 0.5)
+}
+
+fn gd_color(g: whole, x: whole, y: whole) -> whole {
+  if g == 0 {
+    return 0
+  }
+  return raw_four(g + 128 + gd_index(g, to_real(x) + 0.5, to_real(y) + 0.5) * 8)
+}
+
+fn gd_put(p: whole, color: whole, much: whole) {
+  cover = raw_shr(cv_strength(color) * much, 8)
+  if cover >= 256 {
+    raw_set_four(p, color)
+  } else if cover > 0 {
+    raw_set_four(p, cv_mix(raw_four(p), color, cover))
+  }
+}
+
+// One dot of a letter in a gradient.
+fn gd_dot(p: whole, x: whole, y: whole, color: whole, much: whole) {
+  gd_put(p, gd_color(gd_find(color), x, y), much)
+}
+
+// A row of dots, from x to just before 'end'.
+fn gd_row(y: whole, start: whole, end: whole, g: whole) {
+  if g == 0 or start >= end {
+    return
+  }
+  line = cv_line_at(y)
+  colors = g + 128
+  p = line + start * 4
+  stop_at = line + end * 4
+  if raw_load(g + 8) == 1 {
+    step = raw_trunc(tu_r(g, 4) * 16711680.0)
+    if step == 0 {
+      // The same all along, as on most backgrounds.
+      color = raw_four(colors + gd_index(g, to_real(start) + 0.5, to_real(y) + 0.5) * 8)
+      cv_row(line, start, end, color, cv_strength(color))
+      return
+    }
+    t = (to_real(start) + 0.5 - tu_r(g, 2)) * tu_r(g, 4) + (to_real(y) + 0.5 - tu_r(g, 3)) * tu_r(g, 5)
+    at = raw_trunc(max(-100000.0, min(100000.0, t)) * 16711680.0) + 32768
+    while p < stop_at {
+      dot_a = raw_load(colors + raw_shr(max(0, min(16711680, at)), 16) * 8)
+      covera = raw_shr(dot_a, 32)
+      if covera == 256 {
+        raw_set_four(p, dot_a)
+      } else if covera > 0 {
+        cv_dot(p, raw_and(dot_a, 4294967295), covera)
+      }
+      set at = at + step
+      set p = p + 4
+    }
+  } else if raw_load(g + 8) == 2 {
+    dy = to_real(y) + 0.5 - tu_r(g, 3)
+    dx = to_real(start) + 0.5 - tu_r(g, 2)
+    square = dy * dy
+    scale = tu_r(g, 4) * 255.0
+    while p < stop_at {
+      far = min(255.0, sqrt(dx * dx + square) * scale + 0.5)
+      dot_b = raw_load(colors + raw_trunc(far) * 8)
+      coverb = raw_shr(dot_b, 32)
+      if coverb == 256 {
+        raw_set_four(p, dot_b)
+      } else if coverb > 0 {
+        cv_dot(p, raw_and(dot_b, 4294967295), coverb)
+      }
+      set dx = dx + 1.0
+      set p = p + 4
+    }
+  } else {
+    x = to_real(start) + 0.5
+    down = to_real(y) + 0.5
+    while p < stop_at {
+      dot_c = raw_load(colors + gd_index(g, x, down) * 8)
+      coverc = raw_shr(dot_c, 32)
+      if coverc == 256 {
+        raw_set_four(p, dot_c)
+      } else if coverc > 0 {
+        cv_dot(p, raw_and(dot_c, 4294967295), coverc)
+      }
+      set x = x + 1.0
+      set p = p + 4
+    }
+  }
+}
+
+// ---- the usual shapes in a gradient ----
+
+fn gd_box(left: whole, top: whole, right: whole, bottom: whole, color: whole) {
+  g = gd_find(color)
+  for line in top to bottom - 1 {
+    gd_row(line, left, right, g)
+  }
+}
+
+fn gd_round(x: real, y: real, right: real, bottom: real, corner: real, color: whole) {
+  pa_own()
+  r = max(0.0, min(corner, min(right - x, bottom - y) / 2.0))
+  pa_arc(x + r, y + r, r, 180.0, 90.0)
+  pa_arc(right - r, y + r, r, 270.0, 90.0)
+  pa_arc(right - r, bottom - r, r, 0.0, 90.0)
+  pa_arc(x + r, bottom - r, r, 90.0, 90.0)
+  pa_paint(color)
+}
+
+fn gd_hoop(x: real, y: real, outer: real, inner: real, color: whole) {
+  pa_own()
+  pa_arc(x, y, outer, 0.0, 360.0)
+  if inner > 0.0 {
+    pa_move(x + inner, y)
+    pa_arc(x, y, inner, 0.0, -360.0)
+  }
+  pa_paint(color)
+}
+
+fn gd_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) {
+  pa_own()
+  pa_move(x1, y1)
+  pa_line(x2, y2)
+  pa_draw(thickness, color)
+}
+
+fn gd_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) {
+  pa_own()
+  pa_move(x1, y1)
+  pa_line(x2, y2)
+  pa_line(x3, y3)
+  pa_paint(color)
+}
+
+// ---- paths ----
+//
+// A path is kept as many short straight pieces, in dots. For each point: x, y, and 0 if
+// a part begins there, 1 if a line leads there, or 2 if that line closes the part.
+//
+// About a path, in 8-byte steps: 0 its points, 1 how many, 2 room for how many, 3 whether
+// there is a place to go on from, 4 and 5 where the part began, 6 and 7 where we are.
+
+fn pa_self() -> whole {
+  if ui_get(415) == 0 {
+    ui_set(415, os_map(8192))
+  }
+  return ui_get(415) + ui_get(419) * 512
+}
+
+// Begin a shape of our own, leaving the program's path alone.
+fn pa_own() {
+  ui_set(419, 1)
+  raw_store(pa_self() + 8, 0)
+  raw_store(pa_self() + 24, 0)
+}
+
+fn pa_add(x: real, y: real, kind: whole) {
+  s = pa_self()
+  count = raw_load(s + 8)
+  if count == raw_load(s + 16) {
+    room = max(1024, count * 2)
+    bigger = os_map(room * 24)
+    if count > 0 {
+      raw_copy(bigger, raw_load(s), count * 24)
+      os_unmap(raw_load(s), count * 24)
+    }
+    raw_store(s, bigger)
+    raw_store(s + 16, room)
+  }
+  p = raw_load(s) + count * 24
+  tu_w(p, 0, x)
+  tu_w(p, 1, y)
+  raw_store(p + 16, kind)
+  raw_store(s + 8, count + 1)
+  tu_w(s, 6, x)
+  tu_w(s, 7, y)
+}
+
+fn pa_move(x: real, y: real) {
+  s = pa_self()
+  raw_store(s + 24, 1)
+  tu_w(s, 4, x)
+  tu_w(s, 5, y)
+  pa_add(x, y, 0)
+}
+
+fn pa_line(x: real, y: real) {
+  s = pa_self()
+  if raw_load(s + 24) == 0 {
+    pa_move(x, y)
+  } else {
+    if raw_load(s + 24) == 2 {
+      // The last part was closed, so go on from where it began.
+      pa_move(tu_r(s, 4), tu_r(s, 5))
+    }
+    pa_add(x, y, 1)
+  }
+}
+
+fn pa_arc(x: real, y: real, radius: real, from: real, degrees: real) {
+  turn = max(-3600.0, min(3600.0, degrees))
+  steps = 1 + raw_trunc(abs(turn) / 360.0 * (8.0 + sqrt(max(0.0, radius)) * 6.0))
+  for i in 0 to steps {
+    a = from + turn * to_real(i) / to_real(steps)
+    pa_line(x + rt_cos(a) * radius, y + rt_sin(a) * radius)
+  }
+}
+
+// ---- the program's path ----
+
+fn cv_new_path() {
+  ui_set(419, 0)
+  raw_store(pa_self() + 8, 0)
+  raw_store(pa_self() + 24, 0)
+}
+
+fn cv_move_to(x: real, y: real) {
+  ui_set(419, 0)
+  pa_move(cv_dots(x), cv_dots(y))
+}
+
+fn cv_line_to(x: real, y: real) {
+  ui_set(419, 0)
+  pa_line(cv_dots(x), cv_dots(y))
+}
+
+fn cv_curve_to(cx: real, cy: real, x: real, y: real) {
+  s = pa_begun(cx, cy)
+  ax = tu_r(s, 6)
+  ay = tu_r(s, 7)
+  bx = cv_dots(cx)
+  by = cv_dots(cy)
+  px = cv_dots(x)
+  py = cv_dots(y)
+  steps = pa_steps(abs(ax - 2.0 * bx + px) + abs(ay - 2.0 * by + py))
+  for i in 1 to steps {
+    t = to_real(i) / to_real(steps)
+    u = 1.0 - t
+    pa_line(u * u * ax + 2.0 * u * t * bx + t * t * px, u * u * ay + 2.0 * u * t * by + t * t * py)
+  }
+}
+
+fn cv_bend_to(cx: real, cy: real, dx: real, dy: real, x: real, y: real) {
+  s = pa_begun(cx, cy)
+  ax = tu_r(s, 6)
+  ay = tu_r(s, 7)
+  bx = cv_dots(cx)
+  by = cv_dots(cy)
+  ex = cv_dots(dx)
+  ey = cv_dots(dy)
+  px = cv_dots(x)
+  py = cv_dots(y)
+  bend = max(abs(ax - 2.0 * bx + ex) + abs(ay - 2.0 * by + ey), abs(bx - 2.0 * ex + px) + abs(by - 2.0 * ey + py))
+  steps = pa_steps(bend * 3.0)
+  for i in 1 to steps {
+    t = to_real(i) / to_real(steps)
+    u = 1.0 - t
+    a = u * u * u
+    b = 3.0 * u * u * t
+    c = 3.0 * u * t * t
+    d = t * t * t
+    pa_line(a * ax + b * bx + c * ex + d * px, a * ay + b * by + c * ey + d * py)
+  }
+}
+
+// The program's path, which needs to have begun somewhere.
+fn pa_begun(x: real, y: real) -> whole {
+  ui_set(419, 0)
+  s = pa_self()
+  if raw_load(s + 24) == 0 {
+    pa_move(cv_dots(x), cv_dots(y))
+  } else if raw_load(s + 24) == 2 {
+    pa_move(tu_r(s, 4), tu_r(s, 5))
+  }
+  return s
+}
+
+// How many straight pieces a curve needs to look smooth.
+fn pa_steps(bend: real) -> whole {
+  return max(1, min(200, 1 + raw_trunc(sqrt(bend * 1.5))))
+}
+
+fn cv_arc_to(x: real, y: real, radius: real, from: real, degrees: real) {
+  ui_set(419, 0)
+  pa_arc(cv_dots(x), cv_dots(y), cv_dots(radius), from, degrees)
+}
+
+fn cv_close_path() {
+  ui_set(419, 0)
+  s = pa_self()
+  if raw_load(s + 24) == 1 {
+    pa_add(tu_r(s, 4), tu_r(s, 5), 2)
+    raw_store(s + 24, 2)
+  }
+}
+
+fn cv_fill(color: whole) {
+  ui_set(419, 0)
+  pa_paint(color)
+}
+
+fn cv_stroke(thickness: real, color: whole) {
+  ui_set(419, 0)
+  pa_draw(cv_dots(thickness), color)
+}
+
+fn pa_paint(color: whole) {
+  pa_clip()
+  pa_outline()
+  pa_rows(color, 0)
+  ui_set(68, 1)
+}
+
+// Turn the path into edges.
+fn pa_outline() {
+  s = pa_self()
+  p = raw_load(s)
+  count = raw_load(s + 8)
+  bx = 0.0
+  by = 0.0
+  x = 0.0
+  y = 0.0
+  for i in 0 to count - 1 {
+    nx = tu_r(p, i * 3)
+    ny = tu_r(p, i * 3 + 1)
+    if raw_load(p + i * 24 + 16) == 0 {
+      // What isn't closed closes itself when it is filled.
+      pa_edge(x, y, bx, by)
+      set bx = nx
+      set by = ny
+    } else {
+      pa_edge(x, y, nx, ny)
+    }
+    set x = nx
+    set y = ny
+  }
+  pa_edge(x, y, bx, by)
+}
+
+// ---- filling ----
+//
+// Slot 426 has, in 8-byte steps: 0 to 3 the part to fill (left, top, right, bottom), 4 the
+// edges, 5 how many, 6 room for how many, 7 the first edge in each row, 8 room for how many
+// rows, 9 how much each dot of a row is covered, 10 room for how many, and 12 to 14 the pen
+// (whether it is down, and where it went down), 15 and 16 where it is.
+//
+// An edge has 6 steps: x where it begins, y where it begins and ends, how much x changes
+// for each row, 1 or -1 for its direction, and the next edge in the same row.
+
+fn pa_field() -> whole {
+  if ui_get(426) == 0 {
+    ui_set(426, os_map(4096))
+  }
+  return ui_get(426)
+}
+
+fn pa_clip() {
+  pa_ready(ui_get(173), ui_get(174), ui_get(175), ui_get(176))
+}
+
+fn pa_ready(left: whole, top: whole, right: whole, bottom: whole) {
+  f = pa_field()
+  raw_store(f, left)
+  raw_store(f + 8, top)
+  raw_store(f + 16, right)
+  raw_store(f + 24, bottom)
+  raw_store(f + 40, 0)
+  rows = max(0, bottom - top) + 1
+  if rows > raw_load(f + 64) {
+    if raw_load(f + 64) > 0 {
+      os_unmap(raw_load(f + 56), raw_load(f + 64) * 8)
+    }
+    raw_store(f + 56, os_map(rows * 16))
+    raw_store(f + 64, rows * 2)
+  }
+  heads = raw_load(f + 56)
+  for i in 0 to rows - 1 {
+    raw_store(heads + i * 8, 0)
+  }
+  wide = max(0, right - left) + 4
+  if wide > raw_load(f + 80) {
+    if raw_load(f + 80) > 0 {
+      os_unmap(raw_load(f + 72), raw_load(f + 80) * 8)
+    }
+    raw_store(f + 72, os_map(wide * 16))
+    raw_store(f + 80, wide * 2)
+  }
+}
+
+fn pa_edge(ax: real, ay: real, bx: real, by: real) {
+  if ay == by {
+    return
+  }
+  f = pa_field()
+  top = to_real(raw_load(f + 8))
+  bottom = to_real(raw_load(f + 24))
+  x = ax
+  y = ay
+  end = by
+  slope = (bx - ax) / (by - ay)
+  way = 1.0
+  if ay > by {
+    set x = bx
+    set y = by
+    set end = ay
+    set way = -1.0
+  }
+  if end <= top or y >= bottom {
+    return
+  }
+  if y < top {
+    set x = x + (top - y) * slope
+    set y = top
+  }
+  count = raw_load(f + 40)
+  if count == raw_load(f + 48) {
+    room = max(1024, count * 2)
+    bigger = os_map(room * 48)
+    if count > 0 {
+      raw_copy(bigger, raw_load(f + 32), count * 48)
+      os_unmap(raw_load(f + 32), count * 48)
+    }
+    raw_store(f + 32, bigger)
+    raw_store(f + 48, room)
+  }
+  // Edges are known by their place plus 1, because the room can move.
+  e = raw_load(f + 32) + count * 48
+  tu_w(e, 0, x)
+  tu_w(e, 1, y)
+  tu_w(e, 2, min(end, bottom))
+  tu_w(e, 3, slope)
+  tu_w(e, 4, way)
+  head = raw_load(f + 56) + raw_trunc(y - top) * 8
+  raw_store(e + 40, raw_load(head))
+  raw_store(head, count + 1)
+  raw_store(f + 40, count + 1)
+}
+
+// Part of an edge within one row, from xa to xb. Say how much more is covered from each
+// dot on; adding those up gives how much each dot is covered.
+fn pa_cover(sums: whole, from: real, until: real, amount: real, wide: real) {
+  xa = min(from, until)
+  xb = max(from, until)
+  d = amount
+  if xb <= 0.0 {
+    tu_w(sums, 0, tu_r(sums, 0) + d)
+    return
+  }
+  if xa >= wide {
+    return
+  }
+  if xa < 0.0 {
+    outside = -xa / (xb - xa)
+    tu_w(sums, 0, tu_r(sums, 0) + d * outside)
+    set d = d * (1.0 - outside)
+    set xa = 0.0
+  }
+  if xb > wide {
+    set d = d * (wide - xa) / (xb - xa)
+    set xb = wide
+  }
+  i = raw_trunc(xa)
+  first = to_real(i)
+  if xb <= first + 1.0 {
+    middle = (xa + xb) * 0.5 - first
+    tu_w(sums, i, tu_r(sums, i) + d * (1.0 - middle))
+    tu_w(sums, i + 1, tu_r(sums, i + 1) + d * middle)
+    return
+  }
+  // It crosses several dots. What is covered grows evenly on the way.
+  each = d / (xb - xa)
+  x = xa
+  k = i
+  while x < xb {
+    edge = min(xb, to_real(k) + 1.0)
+    part = (edge - x) * each
+    middle2 = (x + edge) * 0.5 - to_real(k)
+    tu_w(sums, k, tu_r(sums, k) + part * (1.0 - middle2))
+    tu_w(sums, k + 1, tu_r(sums, k + 1) + part * middle2)
+    set x = edge
+    set k = k + 1
+  }
+}
+
+// Fill what the edges surround: on the picture in a color, or if 'bits' isn't 0 as one
+// byte for each dot there.
+fn pa_rows(color: whole, bits: whole) {
+  f = pa_field()
+  left = raw_load(f)
+  top = raw_load(f + 8)
+  wide = raw_load(f + 16) - left
+  if wide <= 0 or raw_load(f + 40) == 0 {
+    return
+  }
+  most = to_real(wide)
+  edges = raw_load(f + 32)
+  heads = raw_load(f + 56)
+  sums = raw_load(f + 72)
+  shift = to_real(left)
+  much = cv_strength(color)
+  g = 0
+  if color > 4294967295 {
+    set g = gd_find(color)
+    if g == 0 {
+      return
+    }
+  }
+  active = 0
+  for row in 0 to raw_load(f + 24) - top - 1 {
+    // Edges that begin in this row join the others.
+    n = raw_load(heads + row * 8)
+    while n != 0 {
+      e = edges + (n - 1) * 48
+      after = raw_load(e + 40)
+      raw_store(e + 40, active)
+      set active = n
+      set n = after
+    }
+    if active != 0 {
+      low = wide
+      high = -1
+      floor_ = to_real(top + row + 1)
+      last = 0
+      set n = active
+      while n != 0 {
+        e2 = edges + (n - 1) * 48
+        next = raw_load(e2 + 40)
+        y = tu_r(e2, 1)
+        end = min(floor_, tu_r(e2, 2))
+        x = tu_r(e2, 0)
+        to_x = x + (end - y) * tu_r(e2, 3)
+        a = x - shift
+        b = to_x - shift
+        pa_cover(sums, a, b, (end - y) * tu_r(e2, 4), most)
+        set low = min(low, raw_trunc(max(0.0, min(most, min(a, b)))))
+        set high = max(high, raw_trunc(max(0.0, min(most, max(a, b)))) + 1)
+        if tu_r(e2, 2) <= floor_ {
+          // This one is done.
+          if last == 0 {
+            set active = next
+          } else {
+            raw_store(edges + (last - 1) * 48 + 40, next)
+          }
+        } else {
+          tu_w(e2, 0, to_x)
+          tu_w(e2, 1, end)
+          set last = n
+        }
+        set n = next
+      }
+      if bits != 0 {
+        pa_bits(sums, low, min(high, wide), bits + row * wide, wide)
+      } else {
+        pa_ink(sums, low, high, wide, left, top + row, color, much, g)
+      }
+    }
+  }
+}
+
+fn pa_bits(sums: whole, low: whole, high: whole, into: whole, wide: whole) {
+  cover = 0.0
+  for i in low to high {
+    set cover = cover + tu_r(sums, i)
+    raw_store(sums + i * 8, 0)
+    if i < wide {
+      raw_set_byte(into + i, raw_trunc(min(1.0, abs(cover)) * 255.0 + 0.5))
+    }
+  }
+}
+
+fn pa_ink(sums: whole, low: whole, high: whole, wide: whole, left: whole, y: whole, color: whole, much: whole, g: whole) {
+  line = cv_line_at(y)
+  cover = 0.0
+  full = -1
+  for i in low to min(high, wide) {
+    set cover = cover + tu_r(sums, i)
+    raw_store(sums + i * 8, 0)
+    a = abs(cover)
+    if a > 0.998 {
+      if full < 0 {
+        set full = i
+      }
+    } else {
+      if full >= 0 {
+        pa_full(line, left + full, left + min(wide, i), y, color, much, g)
+        set full = -1
+      }
+      if a > 0.002 and i < wide {
+        p = line + (left + i) * 4
+        if g != 0 {
+          gd_put(p, gd_color(g, left + i, y), raw_trunc(a * 256.0))
+        } else {
+          cv_dot(p, color, raw_trunc(a * to_real(much)))
+        }
+      }
+    }
+  }
+  if full >= 0 or abs(cover) > 0.998 {
+    // The other side is beyond what we draw on.
+    if full < 0 {
+      set full = min(high, wide)
+    }
+    pa_full(line, left + full, left + wide, y, color, much, g)
+  }
+}
+
+fn pa_full(line: whole, start: whole, end: whole, y: whole, color: whole, much: whole, g: whole) {
+  if start < end {
+    if g != 0 {
+      gd_row(y, start, end, g)
+    } else {
+      cv_row(line, start, end, color, much)
+    }
+  }
+}
+
+// ---- drawing lines ----
+//
+// A line is filled along its outline: along one side, around the end, and back along
+// the other. The pen notes that outline.
+
+fn pa_pen(x: real, y: real) {
+  f = pa_field()
+  if raw_load(f + 96) == 0 {
+    raw_store(f + 96, 1)
+    tu_w(f, 13, x)
+    tu_w(f, 14, y)
+  } else {
+    pa_edge(tu_r(f, 15), tu_r(f, 16), x, y)
+  }
+  tu_w(f, 15, x)
+  tu_w(f, 16, y)
+}
+
+fn pa_lift() {
+  f = pa_field()
+  if raw_load(f + 96) != 0 {
+    pa_edge(tu_r(f, 15), tu_r(f, 16), tu_r(f, 13), tu_r(f, 14))
+    raw_store(f + 96, 0)
+  }
+}
+
+// Go around a point, beginning at a distance (nx, ny) from it.
+fn pa_around(x: real, y: real, nx: real, ny: real, turn: real, half: real) {
+  steps = 1 + raw_trunc(turn * (4.0 + sqrt(half) * 5.0))
+  for i in 0 to steps {
+    a = turn * 360.0 * to_real(i) / to_real(steps)
+    c = rt_cos(a)
+    s = rt_sin(a)
+    pa_pen(x + nx * c - ny * s, y + nx * s + ny * c)
+  }
+}
+
+// The left side of a corner: from a over p to b.
+fn pa_corner(ax: real, ay: real, x: real, y: real, bx: real, by: real, half: real) {
+  one = sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay))
+  two = sqrt((bx - x) * (bx - x) + (by - y) * (by - y))
+  ux = (x - ax) / one
+  uy = (y - ay) / one
+  vx = (bx - x) / two
+  vy = (by - y) / two
+  cross = ux * vy - uy * vx
+  along = ux * vx + uy * vy
+  // Where both sides meet.
+  mx = (uy + vy) * half / max(0.001, 1.0 + along)
+  my = -(ux + vx) * half / max(0.001, 1.0 + along)
+  if along > 0.87 {
+    pa_pen(x + mx, y + my)
+  } else if cross >= 0.0 {
+    pa_around(x, y, uy * half, -ux * half, gd_turn(along, cross), half)
+  } else if along > -0.95 and mx * mx + my * my < min(one * one, two * two) + half * half {
+    pa_pen(x + mx, y + my)
+  } else {
+    pa_pen(x + uy * half, y - ux * half)
+    pa_pen(x, y)
+    pa_pen(x + vy * half, y - vx * half)
+  }
+}
+
+fn pa_draw(thickness: real, color: whole) {
+  half = thickness / 2.0
+  s = pa_self()
+  count = raw_load(s + 8)
+  if half <= 0.0 or count == 0 {
+    return
+  }
+  pa_clip()
+  // Points that are on top of each other have no direction, so leave those out.
+  room = os_map(count * 16 + 64)
+  p = raw_load(s)
+  i = 0
+  while i < count {
+    many = 0
+    closed = false
+    first = i
+    going = true
+    while going {
+      x = tu_r(p, i * 3)
+      y = tu_r(p, i * 3 + 1)
+      far = true
+      if many > 0 {
+        dx = x - tu_r(room, many * 2 - 2)
+        dy = y - tu_r(room, many * 2 - 1)
+        set far = dx * dx + dy * dy > 0.0025
+      }
+      if far {
+        tu_w(room, many * 2, x)
+        tu_w(room, many * 2 + 1, y)
+        set many = many + 1
+      }
+      if raw_load(p + i * 24 + 16) == 2 {
+        set closed = true
+      }
+      set i = i + 1
+      set going = i < count
+      if going {
+        set going = raw_load(p + i * 24 + 16) != 0
+      }
+    }
+    if closed and many > 1 {
+      ex = tu_r(room, 0) - tu_r(room, many * 2 - 2)
+      ey = tu_r(room, 1) - tu_r(room, many * 2 - 1)
+      if ex * ex + ey * ey <= 0.0025 {
+        set many = many - 1
+      }
+    }
+    pa_tube(room, many, closed and many > 2, half)
+  }
+  os_unmap(room, count * 16 + 64)
+  pa_rows(color, 0)
+  ui_set(68, 1)
+}
+
+fn pa_tube(q: whole, many: whole, closed: truth, half: real) {
+  if many == 1 {
+    pa_around(tu_r(q, 0), tu_r(q, 1), half, 0.0, 1.0, half)
+    pa_lift()
+    return
+  }
+  for way in 0 to 1 {
+    for i in 0 to many - 1 {
+      here = i
+      if way == 1 {
+        set here = many - 1 - i
+      }
+      before = here - 1 + 2 * way
+      after = here + 1 - 2 * way
+      if closed {
+        set before = (before + many) mod many
+        set after = (after + many) mod many
+      }
+      x = tu_r(q, here * 2)
+      y = tu_r(q, here * 2 + 1)
+      if closed or i > 0 and i < many - 1 {
+        pa_corner(tu_r(q, before * 2), tu_r(q, before * 2 + 1), x, y, tu_r(q, after * 2), tu_r(q, after * 2 + 1), half)
+      } else if i == many - 1 {
+        // Around the end, to the other side.
+        dx = x - tu_r(q, before * 2)
+        dy = y - tu_r(q, before * 2 + 1)
+        long = sqrt(dx * dx + dy * dy)
+        pa_around(x, y, dy / long * half, -dx / long * half, 0.5, half)
+      }
+    }
+    if closed {
+      pa_lift()
+    }
+  }
+  pa_lift()
+}
+
+// ---- letters from font files ----
+//
+// These are TrueType fonts: tables with the outlines of all letters, as curves. Slot 420
+// has 32 places of 128 bytes, in 8-byte steps: 0 the file, 1 its size, 2 its name, 3 units
+// for the size of a letter, 4 whether places are long numbers, 5 the outlines, 6 where each
+// is, 7 widths, 8 how many of those, 9 the table of letters and 10 its kind, 11 height above
+// the line and 12 below it, 13 how many letters, 14 the end of the file.
+
+fn ft_two(p: whole) -> whole {
+  return raw_byte(p) * 256 + raw_byte(p + 1)
+}
+
+fn ft_side(p: whole) -> whole {
+  n = ft_two(p)
+  if n >= 32768 {
+    return n - 65536
+  }
+  return n
+}
+
+// Where a table is, or 0.
+fn ft_table(start: whole, size: whole, name: whole) -> whole {
+  for i in 0 to ft_two(start + 4) - 1 {
+    p = start + 12 + i * 16
+    if p + 16 > start + size {
+      return 0
+    }
+    if rt_same_bytes(p, name + 16, 4) {
+      at = pn_big(p + 8)
+      if at + 64 > size and at + pn_big(p + 12) > size or at > size {
+        return 0
+      }
+      return start + at
+    }
+  }
+  return 0
+}
+
+fn cv_font(name: whole) -> whole {
+  if ui_get(420) == 0 {
+    ui_set(420, os_map(4096))
+  }
+  free = 0
+  for i in 1 to 31 {
+    f = ui_get(420) + i * 128
+    if raw_load(f) == 0 {
+      if free == 0 {
+        set free = i
+      }
+    } else if rt_text_same(raw_load(f + 16), name) {
+      return i
+    }
+  }
+  if free == 0 {
+    return -1003
+  }
+  start = os_packed(name)
+  if start == 0 {
+    return -1004
+  }
+  size = ui_get(423)
+  new = ui_get(420) + free * 128
+  if not ft_read(new, start, size) {
+    return -1007
+  }
+  rt_keep(name)
+  raw_store(new + 16, name)
+  raw_store(new, start)
+  return free
+}
+
+fn ft_read(f: whole, start: whole, size: whole) -> truth {
+  if size < 100 {
+    return false
+  }
+  if pn_big(start) != 65536 and pn_big(start) != 1953658213 {
+    return false
+  }
+  head = ft_table(start, size, raw_addr("head"))
+  about = ft_table(start, size, raw_addr("hhea"))
+  most = ft_table(start, size, raw_addr("maxp"))
+  shapes = ft_table(start, size, raw_addr("glyf"))
+  places = ft_table(start, size, raw_addr("loca"))
+  widths = ft_table(start, size, raw_addr("hmtx"))
+  letters_ = ft_table(start, size, raw_addr("cmap"))
+  if head == 0 or about == 0 or most == 0 or shapes == 0 or places == 0 or widths == 0 or letters_ == 0 {
+    return false
+  }
+  raw_store(f + 8, size)
+  raw_store(f + 24, max(16, ft_two(head + 18)))
+  raw_store(f + 32, ft_two(head + 50))
+  raw_store(f + 40, shapes)
+  raw_store(f + 48, places)
+  raw_store(f + 56, widths)
+  raw_store(f + 64, max(1, ft_two(about + 34)))
+  raw_store(f + 88, ft_side(about + 4))
+  raw_store(f + 96, -ft_side(about + 6))
+  raw_store(f + 104, ft_two(most + 4))
+  raw_store(f + 112, start + size)
+  raw_store(f + 80, 0)
+  for i in 0 to min(100, ft_two(letters_ + 2)) - 1 {
+    p = letters_ + 4 + i * 8
+    if p + 8 <= start + size {
+      table = letters_ + pn_big(p + 4)
+      if table + 16 <= start + size and table > letters_ {
+        kind = ft_two(table)
+        if kind == 12 or kind == 4 and raw_load(f + 80) != 12 {
+          raw_store(f + 72, table)
+          raw_store(f + 80, kind)
+        }
+      }
+    }
+  }
+  return raw_load(f + 80) != 0
+}
+
+// Which outline a letter has, or 0 for none.
+fn ft_which(f: whole, code: whole) -> whole {
+  table = raw_load(f + 72)
+  end = raw_load(f + 112)
+  if raw_load(f + 80) == 12 {
+    low = 0
+    high = min(pn_big(table + 12), (end - table - 16) / 12) - 1
+    while low <= high {
+      middle = (low + high) / 2
+      p = table + 16 + middle * 12
+      if code < pn_big(p) {
+        set high = middle - 1
+      } else if code > pn_big(p + 4) {
+        set low = middle + 1
+      } else {
+        return pn_big(p + 8) + code - pn_big(p)
+      }
+    }
+    return 0
+  }
+  if code > 65535 {
+    return 0
+  }
+  twice = ft_two(table + 6)
+  if table + 16 + twice * 4 > end {
+    return 0
+  }
+  for i in 0 to twice / 2 - 1 {
+    if code <= ft_two(table + 14 + i * 2) {
+      start = ft_two(table + 16 + twice + i * 2)
+      if code < start {
+        return 0
+      }
+      more = ft_two(table + 16 + twice * 2 + i * 2)
+      place = table + 16 + twice * 3 + i * 2
+      if ft_two(place) == 0 {
+        return raw_and(code + more, 65535)
+      }
+      at = place + ft_two(place) + (code - start) * 2
+      if at + 2 > end {
+        return 0
+      }
+      n = ft_two(at)
+      if n == 0 {
+        return 0
+      }
+      return raw_and(n + more, 65535)
+    }
+  }
+  return 0
+}
+
+// How far the next letter is, in the font's units.
+fn ft_wide(f: whole, glyph: whole) -> whole {
+  p = raw_load(f + 56) + min(glyph, raw_load(f + 64) - 1) * 4
+  if p + 2 > raw_load(f + 112) {
+    return 0
+  }
+  return ft_two(p)
+}
+
+// Where the outline of a letter is, or 0 if it has none.
+fn ft_shape(f: whole, glyph: whole) -> whole {
+  if glyph < 0 or glyph >= raw_load(f + 104) {
+    return 0
+  }
+  places = raw_load(f + 48)
+  from = 0
+  until = 0
+  if raw_load(f + 32) != 0 {
+    if places + glyph * 4 + 8 > raw_load(f + 112) {
+      return 0
+    }
+    set from = pn_big(places + glyph * 4)
+    set until = pn_big(places + glyph * 4 + 4)
+  } else {
+    if places + glyph * 2 + 4 > raw_load(f + 112) {
+      return 0
+    }
+    set from = ft_two(places + glyph * 2) * 2
+    set until = ft_two(places + glyph * 2 + 2) * 2
+  }
+  p = raw_load(f + 40) + from
+  if until < from + 10 or raw_load(f + 40) + until > raw_load(f + 112) {
+    return 0
+  }
+  return p
+}
+
+// Add the outline of a letter to our path. The four numbers turn and size it, and it
+// goes to x, y.
+fn ft_outline(f: whole, glyph: whole, a: real, b: real, c: real, d: real, x: real, y: real, deep: whole) {
+  p = ft_shape(f, glyph)
+  if p == 0 or deep > 6 {
+    return
+  }
+  end = raw_load(f + 112)
+  parts = ft_side(p)
+  if parts < 0 {
+    // This one is put together from others, like letters with accents.
+    q = p + 10
+    going = true
+    while going and q + 6 <= end {
+      flags = ft_two(q)
+      other = ft_two(q + 2)
+      set q = q + 4
+      dx = 0
+      dy = 0
+      if raw_and(flags, 1) != 0 {
+        set dx = ft_side(q)
+        set dy = ft_side(q + 2)
+        set q = q + 4
+      } else {
+        set dx = raw_byte(q) - raw_shr(raw_byte(q), 7) * 256
+        set dy = raw_byte(q + 1) - raw_shr(raw_byte(q + 1), 7) * 256
+        set q = q + 2
+      }
+      if raw_and(flags, 2) == 0 {
+        set dx = 0
+        set dy = 0
+      }
+      e = 1.0
+      g = 0.0
+      h = 0.0
+      k = 1.0
+      if raw_and(flags, 8) != 0 {
+        set e = to_real(ft_side(q)) / 16384.0
+        set k = e
+        set q = q + 2
+      } else if raw_and(flags, 64) != 0 {
+        set e = to_real(ft_side(q)) / 16384.0
+        set k = to_real(ft_side(q + 2)) / 16384.0
+        set q = q + 4
+      } else if raw_and(flags, 128) != 0 {
+        set e = to_real(ft_side(q)) / 16384.0
+        set g = to_real(ft_side(q + 2)) / 16384.0
+        set h = to_real(ft_side(q + 4)) / 16384.0
+        set k = to_real(ft_side(q + 6)) / 16384.0
+        set q = q + 8
+      }
+      fx = x + a * to_real(dx) + c * to_real(dy)
+      fy = y + b * to_real(dx) + d * to_real(dy)
+      ft_outline(f, other, a * e + c * g, b * e + d * g, a * h + c * k, b * h + d * k, fx, fy, deep + 1)
+      set going = raw_and(flags, 32) != 0
+    }
+    return
+  }
+  if parts == 0 or p + 12 + parts * 2 > end {
+    return
+  }
+  count = ft_two(p + 8 + parts * 2) + 1
+  r = p + 10 + parts * 2
+  set r = r + 2 + ft_two(r)
+  if count > 20000 {
+    return
+  }
+  // For each point: whether it is on the outline, x and y.
+  room = os_map(count * 24 + 64)
+  i = 0
+  while i < count and r < end {
+    flag = raw_byte(r)
+    set r = r + 1
+    again = 0
+    if raw_and(flag, 8) != 0 and r < end {
+      set again = raw_byte(r)
+      set r = r + 1
+    }
+    for n in 0 to again {
+      if i < count {
+        raw_store(room + i * 24, flag)
+        set i = i + 1
+      }
+    }
+  }
+  for side in 0 to 1 {
+    v = 0
+    short = 2 + side * 2
+    same = 16 + side * 16
+    for j in 0 to count - 1 {
+      kind = raw_load(room + j * 24)
+      if raw_and(kind, short) != 0 {
+        if r < end {
+          if raw_and(kind, same) != 0 {
+            set v = v + raw_byte(r)
+          } else {
+            set v = v - raw_byte(r)
+          }
+        }
+        set r = r + 1
+      } else if raw_and(kind, same) == 0 {
+        if r + 2 <= end {
+          set v = v + ft_side(r)
+        }
+        set r = r + 2
+      }
+      raw_store(room + j * 24 + 8 + side * 8, v)
+    }
+  }
+  start = 0
+  for part in 0 to parts - 1 {
+    last = min(count - 1, ft_two(p + 10 + part * 2))
+    if last > start {
+      ft_part(room, start, last, a, b, c, d, x, y)
+    }
+    set start = last + 1
+  }
+  os_unmap(room, count * 24 + 64)
+}
+
+// One closed line of an outline. Points that aren't on it pull it towards them, and
+// between two of those there is one on it that isn't written down.
+fn ft_part(room: whole, first: whole, last: whole, a: real, b: real, c: real, d: real, x: real, y: real) {
+  count = last - first + 1
+  px = 0.0
+  py = 0.0
+  pulled = false
+  qx = 0.0
+  qy = 0.0
+  bx = 0.0
+  by = 0.0
+  begun = false
+  skip_ = 0
+  // Begin at a point that is on the line.
+  while skip_ < count and raw_and(raw_load(room + (first + skip_) * 24), 1) == 0 {
+    set skip_ = skip_ + 1
+  }
+  if skip_ == count {
+    // There is none, so begin between two others.
+    set skip_ = 0
+    one = room + first * 24
+    two = room + last * 24
+    ox = to_real(raw_load(one + 8) + raw_load(two + 8)) / 2.0
+    oy = to_real(raw_load(one + 16) + raw_load(two + 16)) / 2.0
+    set bx = x + a * ox + c * oy
+    set by = y + b * ox + d * oy
+    set begun = true
+    set px = bx
+    set py = by
+    pa_move(px, py)
+  }
+  for i in 0 to count - 1 {
+    s = room + (first + (skip_ + i) mod count) * 24
+    ux = to_real(raw_load(s + 8))
+    uy = to_real(raw_load(s + 16))
+    nx = x + a * ux + c * uy
+    ny = y + b * ux + d * uy
+    if raw_and(raw_load(s), 1) == 1 {
+      if not begun {
+        set begun = true
+        set bx = nx
+        set by = ny
+        pa_move(nx, ny)
+      } else if pulled {
+        ft_curve(px, py, qx, qy, nx, ny)
+      } else {
+        pa_line(nx, ny)
+      }
+      set pulled = false
+      set px = nx
+      set py = ny
+    } else {
+      if pulled {
+        hx = (qx + nx) / 2.0
+        hy = (qy + ny) / 2.0
+        ft_curve(px, py, qx, qy, hx, hy)
+        set px = hx
+        set py = hy
+      }
+      set pulled = true
+      set qx = nx
+      set qy = ny
+    }
+  }
+  if pulled {
+    ft_curve(px, py, qx, qy, bx, by)
+  } else {
+    pa_line(bx, by)
+  }
+}
+
+fn ft_curve(ax: real, ay: real, bx: real, by: real, px: real, py: real) {
+  steps = min(24, pa_steps(abs(ax - 2.0 * bx + px) + abs(ay - 2.0 * by + py)))
+  for i in 1 to steps {
+    t = to_real(i) / to_real(steps)
+    u = 1.0 - t
+    pa_line(u * u * ax + 2.0 * u * t * bx + t * t * px, u * u * ay + 2.0 * u * t * by + t * t * py)
+  }
+}
+
+// Letters that were drawn before are kept, because the same ones come back all the
+// time. Slot 422 has 2048 places of 48 bytes: what it is, the dots, how far left and up they
+// begin, and how many there are across and down. Slot 427 counts the bytes they take.
+
+fn ft_kept(f: whole, number: whole, glyph: whole, size: real, quarter: whole) -> whole {
+  if ui_get(422) == 0 {
+    ui_set(422, os_map(98304))
+  }
+  if ui_get(425) > 1500 or ui_get(427) > 16777216 {
+    for n in 0 to 2047 {
+      old = ui_get(422) + n * 48
+      if raw_load(old) != 0 and raw_load(old + 8) != 0 {
+        rt_free(raw_load(old + 8), raw_load(old + 32) * raw_load(old + 40) + 1)
+      }
+      raw_store(old, 0)
+    }
+    ui_set(425, 0)
+    ui_set(427, 0)
+  }
+  what = 1 + quarter + number * 4 + glyph * 256 + raw_trunc(size * 8.0) * 16777216
+  at = raw_and(raw_shr(gd_sum(7, what), 5), 2047)
+  k = ui_get(422) + at * 48
+  while raw_load(k) != 0 {
+    if raw_load(k) == what {
+      return k
+    }
+    set at = raw_and(at + 1, 2047)
+    set k = ui_get(422) + at * 48
+  }
+  raw_store(k, what)
+  raw_store(k + 8, 0)
+  ui_set(425, ui_get(425) + 1)
+  p = ft_shape(f, glyph)
+  if p == 0 {
+    return k
+  }
+  scale = size / to_real(raw_load(f + 24))
+  // How far the outline goes is written in front of it.
+  left = cv_floor(to_real(ft_side(p + 2)) * scale) - 1
+  right = cv_floor(to_real(ft_side(p + 6)) * scale) + 3
+  top = cv_floor(-to_real(ft_side(p + 8)) * scale) - 1
+  bottom = cv_floor(-to_real(ft_side(p + 4)) * scale) + 3
+  wide = right - left
+  high = bottom - top
+  if wide < 1 or high < 1 or wide > 4000 or high > 4000 {
+    return k
+  }
+  bits = rt_alloc(wide * high + 1)
+  for i in 0 to wide * high {
+    raw_set_byte(bits + i, 0)
+  }
+  pa_own()
+  ft_outline(f, glyph, scale, 0.0, 0.0, -scale, to_real(quarter) / 4.0, 0.0, 0)
+  pa_ready(left, top, right, bottom)
+  pa_outline()
+  pa_rows(0, bits)
+  raw_store(k + 8, bits)
+  raw_store(k + 16, left)
+  raw_store(k + 24, top)
+  raw_store(k + 32, wide)
+  raw_store(k + 40, high)
+  ui_set(427, ui_get(427) + wide * high)
+  return k
+}
+
+fn ft_on() -> truth {
+  return ui_get(421) != 0
+}
+
+fn cv_use_font(font: whole) {
+  ui_set(421, 0)
+  if font > 0 and font < 32 and ui_get(420) != 0 {
+    if raw_load(ui_get(420) + font * 128) != 0 {
+      ui_set(421, font)
+    }
+  }
+}
+
+fn ft_text_width(t: whole, size: real) -> real {
+  f = ui_get(420) + ui_get(421) * 128
+  p = t + 16
+  end = p + raw_load(t + 8)
+  sum = 0
+  while p < end {
+    length = ui_size(p, end)
+    set sum = sum + ft_wide(f, ft_which(f, ui_code(p, length)))
+    set p = p + length
+  }
+  return to_real(sum) * size / to_real(raw_load(f + 24))
+}
+
+fn ft_write(t: whole, x: real, y: real, size: real, color: whole) {
+  f = ui_get(420) + ui_get(421) * 128
+  dots = cv_dots(size)
+  if dots < 1.0 {
+    return
+  }
+  scale = dots / to_real(raw_load(f + 24))
+  above = to_real(raw_load(f + 88)) * scale
+  below = to_real(raw_load(f + 96)) * scale
+  // Rows are 1.3 times as high as the letters' size, with these in the middle.
+  line = cv_floor(cv_dots(y) + (dots * 1.3 - above - below) / 2.0 + above + 0.5)
+  at = cv_dots(x)
+  p = t + 16
+  end = p + raw_load(t + 8)
+  picture = ui_get(64)
+  g = 0
+  if color > 4294967295 {
+    set g = gd_find(color)
+  }
+  much = cv_strength(color)
+  while p < end {
+    length = ui_size(p, end)
+    glyph = ft_which(f, ui_code(p, length))
+    set p = p + length
+    wide = to_real(ft_wide(f, glyph)) * scale
+    if at + wide + dots >= to_real(ui_get(173)) and at - dots <= to_real(ui_get(175)) {
+      whole_ = cv_floor(at)
+      quarter = min(3, raw_trunc((at - to_real(whole_)) * 4.0))
+      k = ft_kept(f, ui_get(421), glyph, dots, quarter)
+      if raw_load(k + 8) != 0 {
+        ft_ink(picture, k, whole_ + raw_load(k + 16), line + raw_load(k + 24), color, much, g)
+      }
+    }
+    set at = at + wide
+  }
+  ui_set(68, 1)
+}
+
+fn ft_ink(picture: whole, k: whole, left: whole, top: whole, color: whole, much: whole, g: whole) {
+  wide = raw_load(k + 32)
+  first = max(0, ui_get(173) - left)
+  last = min(wide, ui_get(175) - left) - 1
+  for row in max(0, ui_get(174) - top) to min(raw_load(k + 40), ui_get(176) - top) - 1 {
+    bits = raw_load(k + 8) + row * wide
+    line = cv_line_at(top + row) + left * 4
+    for i in first to last {
+      ink = raw_byte(bits + i)
+      if ink > 0 {
+        cover = ink + raw_shr(ink, 7)
+        if g != 0 {
+          gd_put(line + i * 4, gd_color(g, left + i, top + row), cover)
+        } else {
+          cv_dot(line + i * 4, color, raw_shr(cover * much, 8))
+        }
+      }
+    }
+  }
+}
+
+// ---- bold ----
+
+fn cv_bold(yes: truth) {
+  ui_set(418, pc_one(yes))
+  if yes and ui_get(417) == 0 and raw_four(raw_bold()) > 0 {
+    ui_set(417, cv_unpack(raw_bold()))
+  }
+}
+
+fn pc_one(yes: truth) -> whole {
+  if yes {
+    return 1
+  }
+  return 0
+}
+
+fn cv_face() -> whole {
+  if ui_get(418) != 0 and ui_get(417) != 0 {
+    return ui_get(417)
+  }
+  return ui_get(76)
+}
+
+// ---- layers ----
+
+fn cv_layer(width: real, height: real) -> whole {
+  wide = max(1, min(8192, cv_floor(cv_dots(width) + 0.5)))
+  high = max(1, min(8192, cv_floor(cv_dots(height) + 0.5)))
+  dots = rt_alloc(wide * high * 4)
+  cv_row(dots, 0, wide * high, cv_color(0, 0, 0), 256)
+  picture = rt_alloc(400)
+  raw_store(picture, 1)
+  raw_store(picture + 8, dots)
+  raw_store(picture + 16, wide)
+  raw_store(picture + 24, high)
+  raw_store(picture + 392, 1)
+  return max(0, pc_add(0, picture))
+}
+
+fn cv_draw_on(number: whole) {
+  ly_home()
+  picture = pc_find(number)
+  if number > 0 and picture != 0 {
+    if raw_load(picture) == 1 and raw_load(picture + 392) == 1 {
+      ui_set(416, ui_get(64))
+      ui_set(64, picture + 8)
+      cv_everywhere()
+    }
+  }
+}
+
+// Back to the screen.
+fn ly_home() {
+  if ui_get(416) != 0 {
+    ui_set(64, ui_get(416))
+    ui_set(416, 0)
+    cv_everywhere()
+  }
+}
+
+// A layer that is drawn at its own size is only copied.
+fn ly_quick(picture: whole, left: whole, top: whole, wide: whole, high: whole) -> truth {
+  if raw_load(picture + 392) != 1 or raw_load(picture) != 1 {
+    return false
+  }
+  if raw_load(picture + 16) != wide or raw_load(picture + 24) != high {
+    return false
+  }
+  first = max(ui_get(173), left)
+  last = min(ui_get(175), left + wide)
+  if first < last {
+    for y in max(ui_get(174), top) to min(ui_get(176), top + high) - 1 {
+      raw_copy(cv_line_at(y) + first * 4, raw_load(picture + 8) + ((y - top) * wide + first - left) * 4, (last - first) * 4)
+    }
+  }
+  return true
+}

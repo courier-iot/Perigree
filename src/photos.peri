@@ -370,6 +370,10 @@ fn vd_show(place: whole) {
   jv_call(63, ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
 }
 
+fn vd_keep(path: whole, name: whole) -> truth {
+  return ms_keep(path, name, raw_addr("video"), raw_addr("Movies/"))
+}
+
 fn vd_watch(video: whole) {
   bg_ready()
   mu_pause()

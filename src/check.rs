@@ -14,12 +14,12 @@ const DOCKS: &[(&str, &str)] = &[
     ("dice", "roll"),
     (
         "canvas",
-        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture, picture_width, picture_height, disc, window, only, everywhere, triangle, typing, open and forget",
+        "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture, picture_width, picture_height, disc, window, only, everywhere, triangle, linear, radial, sweep, new_path, move_to, line_to, curve_to, bend_to, arc_to, close_path, fill, stroke, font, use_font, bold, layer, draw_on, typing, open and forget",
     ),
     ("sound", "play, tone, slide and noise"),
     (
         "music",
-        "ask, allowed, songs, title, artist, album, seconds, cover, play, play_file, radio, pause, resume, seek, position, length, playing, volume, repeat, background and label",
+        "ask, allowed, songs, title, artist, album, seconds, cover, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background and label",
     ),
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install, preview and close"),
     ("web", "get, ask, save, fetch, upload and read"),
@@ -27,7 +27,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("portal", "open, say, finish, close, running, internet, folder, limit, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade and off"),
-    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch and open"),
+    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, keep and open"),
     ("camera", "ask, allowed, open, close, picture, snap and light"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash and hash_file"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
@@ -69,6 +69,24 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cv_everywhere", "canvas", "everywhere", &[], Nothing),
         ("cv_triangle", "canvas", "triangle", &[Real, Real, Real, Real, Real, Real, Whole], Nothing),
         ("cv_typing", "canvas", "typing", &[Truth], Nothing),
+        // The last of these three is really a list of whole.
+        ("cv_linear", "canvas", "linear", &[Real, Real, Real, Real, Nothing], Whole),
+        ("cv_radial", "canvas", "radial", &[Real, Real, Real, Nothing], Whole),
+        ("cv_sweep", "canvas", "sweep", &[Real, Real, Real, Nothing], Whole),
+        ("cv_new_path", "canvas", "new_path", &[], Nothing),
+        ("cv_move_to", "canvas", "move_to", &[Real, Real], Nothing),
+        ("cv_line_to", "canvas", "line_to", &[Real, Real], Nothing),
+        ("cv_curve_to", "canvas", "curve_to", &[Real, Real, Real, Real], Nothing),
+        ("cv_bend_to", "canvas", "bend_to", &[Real, Real, Real, Real, Real, Real], Nothing),
+        ("cv_arc_to", "canvas", "arc_to", &[Real, Real, Real, Real, Real], Nothing),
+        ("cv_close_path", "canvas", "close_path", &[], Nothing),
+        ("cv_fill", "canvas", "fill", &[Whole], Nothing),
+        ("cv_stroke", "canvas", "stroke", &[Real, Whole], Nothing),
+        ("cv_font", "canvas", "font", &[Text], Whole),
+        ("cv_use_font", "canvas", "use_font", &[Whole], Nothing),
+        ("cv_bold", "canvas", "bold", &[Truth], Nothing),
+        ("cv_layer", "canvas", "layer", &[Real, Real], Whole),
+        ("cv_draw_on", "canvas", "draw_on", &[Whole], Nothing),
         ("cv_open_file", "canvas", "open", &[Text], Whole),
         ("cv_forget", "canvas", "forget", &[Whole], Nothing),
         ("cv_load", "canvas", "load", &[Text], Whole),
@@ -89,6 +107,11 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_album", "music", "album", &[Whole], Text),
         ("mu_seconds", "music", "seconds", &[Whole], Real),
         ("mu_cover", "music", "cover", &[Whole], Whole),
+        ("mu_file", "music", "file", &[Whole], Text),
+        ("mu_added", "music", "added", &[Whole], Whole),
+        ("mu_track", "music", "track", &[Whole], Whole),
+        ("mu_remove", "music", "remove", &[Whole], Nothing),
+        ("mu_keep", "music", "keep", &[Text, Text], Truth),
         ("mu_play", "music", "play", &[Whole], Nothing),
         ("mu_play_file", "music", "play_file", &[Text], Nothing),
         ("mu_save_wav", "music", "save_wav", &[Text, Text], Whole),
@@ -182,6 +205,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("vd_time", "videos", "time", &[Whole], Whole),
         ("vd_seconds", "videos", "seconds", &[Whole], Real),
         ("vd_small", "videos", "small", &[Whole], Whole),
+        ("vd_keep", "videos", "keep", &[Text, Text], Truth),
         ("vd_watch", "videos", "watch", &[Whole], Nothing),
         ("vd_open", "videos", "open", &[Text], Nothing),
         ("cm_ask", "camera", "ask", &[], Nothing),
@@ -221,7 +245,7 @@ pub fn phone_result(function: &str) -> Type {
 pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
 
 /// Those that look for a file packed into the app.
-const NEEDS_FILE: &[&str] = &["cv_load", "cv_open_file", "sd_play", "mu_play_file"];
+const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
 
 /// The signals that docks send, and what they carry. canvas.peri has them in
 /// the same order.
@@ -267,6 +291,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("portal", "noted", &[Type::Text, Type::Text]),
     ("portal", "mended", &[Type::Text, Type::Whole]),
     ("portal", "ended", &[Type::Text, Type::Whole, Type::Text]),
+    ("music", "removed", &[Type::Truth]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -317,6 +342,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_kill", Type::Whole, 0, Type::Whole),
     ("sys_setsid", Type::Whole, 0, Type::Whole),
     ("sys_getuid", Type::Whole, 0, Type::Whole),
+    ("sys_stat", Type::Whole, 0, Type::Whole),
     ("sys_prctl", Type::Whole, 0, Type::Whole),
     ("sys_prlimit", Type::Whole, 0, Type::Whole),
     ("sys_getcwd", Type::Whole, 0, Type::Whole),
@@ -346,6 +372,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_four", Type::Whole, 1, Type::Whole),
     ("raw_set_four", Type::Whole, 2, Type::Nothing),
     ("raw_font", Type::Whole, 0, Type::Whole),
+    ("raw_bold", Type::Whole, 0, Type::Whole),
     // Addresses that Android can call, for functions in android.peri.
     ("entry_program", Type::Whole, 0, Type::Whole),
     ("entry_ui_destroy", Type::Whole, 0, Type::Whole),
@@ -383,7 +410,7 @@ const SYSTEM: &[&str] = &[
     "win_connect", "win_send", "win_recv", "win_sendto", "win_recvfrom", "win_setsockopt", "win_ioctlsocket",
     "win_closesocket", "win_getsockname",
     "win_CreateJobObjectW", "win_SetInformationJobObject", "win_AssignProcessToJobObject", "win_TerminateJobObject",
-    "win_ResumeThread", "win_GetProcessTimes", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SetNamedPipeHandleState",
+    "win_ResumeThread", "win_GetProcessTimes", "win_GetFileAttributesExW", "win_SHFileOperationW", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SetNamedPipeHandleState",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
@@ -1747,6 +1774,8 @@ impl Checker {
                 for t in takes.iter_mut().filter(|t| **t == Type::Nothing) {
                     *t = if dock == "tools" || dock == "portal" {
                         Type::List(Box::new(Type::Text))
+                    } else if dock == "canvas" {
+                        Type::List(Box::new(Type::Whole))
                     } else {
                         Type::Table(Box::new(Type::Text), Box::new(Type::Text))
                     };

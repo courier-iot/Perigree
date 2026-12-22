@@ -522,6 +522,8 @@ fn rt_put_file_problem(path: whole, problem: whole, deed: whole) {
     rt_put(raw_addr("it exists already"))
   } else if problem == -1002 {
     rt_put(raw_addr("it isn't a picture"))
+  } else if problem == -1007 {
+    rt_put(raw_addr("it isn't a TrueType font (.ttf)"))
   } else if problem == -1003 {
     rt_put(raw_addr("too many files are in use already"))
   } else if problem == -1004 {

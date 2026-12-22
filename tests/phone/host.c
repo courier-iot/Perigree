@@ -41,6 +41,7 @@ int main(int n,char**v){
   if(!strncmp(s,"key=",4)){CHECKED(java_types(14,s+4));run(60);continue;}
   if(!strncmp(s,"plug=",5)){int k=atoi(s+5);q[qn++]=(ev){0,0,0,k};CHECKED(qf(0,1,0));q[qn++]=(ev){1,0,0,k};CHECKED(qf(0,1,0));run(60);continue;}
   if(!strncmp(s,"news=",5)){CHECKED(java_news(atoi(s+5)));run(100);continue;}
+  if(!strncmp(s,"deleted=",8)){CHECKED(java_tell(29,atoi(s+8)?-1:0,0));run(100);continue;}
   if(!strncmp(s,"looked=",7)){CHECKED(java_looked(atoi(s+7)));run(100);continue;}
   if(!strncmp(s,"radio=",6)){CHECKED(java_radio(atoi(s+6)));run(100);continue;}
   if(!strncmp(s,"sees=",5)){CHECKED(java_sees(s+5));run(150);continue;}

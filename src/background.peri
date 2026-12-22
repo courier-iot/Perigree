@@ -30,7 +30,7 @@ fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
     cm_frame(env, thing)
     return
   }
-  if a >= 20 and a != 23 {
+  if a >= 20 and a != 23 and a != 29 {
     set b = 0
     if thing != 0 and value == -1 {
       // Hold on to it, because the program looks at it later.
@@ -653,6 +653,8 @@ fn bg_told(what: whole, value: whole) {
       jv_do(22, value, 0, 0, 0)
     }
     cv_emit33(ui_get(233))
+  } else if what == 29 {
+    cv_emit41(pm_yes(value == -1), ui_get(241))
   } else if what == 27 {
     cm_told()
   } else if what == 28 {

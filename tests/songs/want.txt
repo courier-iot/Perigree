@@ -1,11 +1,11 @@
-broken, , , 0, 0
-d, , , 4, 0
-Five, Bo, , 5, 1000003
-Six, , Tests, 5, 1000004
-Three, , , 4, 0
-Two, , Tests, 4, 0
-Été 1, Ann, , 4, 0
-Été 1, Ann, , 4, 0
+broken, , , 0, 0, songs/broken.mp3, 0, true
+d, , , 4, 0, songs/d.wav, 0, true
+Five, Bo, , 5, 1000003, songs/e.ogg, 0, true
+Six, , Tests, 5, 1000004, songs/f.opus, 0, true
+Three, , , 4, 0, songs/c.flac, 0, true
+Two, , Tests, 4, 0, songs/b.m4a, 0, true
+Été 1, Ann, , 4, 0, songs/a.mp3, 0, true
+Été 1, Ann, , 4, 0, songs/deep/a.mp3, 0, true
 a.mp3 70604
 7d2bf941adff58552ec129dd8cdd257f935faa16fb4858f9299b19a1b82721a2
 b.m4a 70604

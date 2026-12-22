@@ -364,6 +364,16 @@ fn wn_letter(code: whole) -> whole {
 // How many, then for each: where its name, its contents and their sizes are,
 // counted from the start.
 
+// The bytes of a packed file, or 0. Slot 423 says how many.
+fn os_packed(name: whole) -> whole {
+  file = wn_packed(name)
+  if file == 0 {
+    return 0
+  }
+  ui_set(423, raw_load(file + 24))
+  return raw_packed() + raw_load(file + 16)
+}
+
 fn cv_load(name: whole) -> whole {
   known = pc_known(name)
   if known > 0 {

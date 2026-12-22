@@ -321,6 +321,7 @@ fn cm_show() {
   }
   if picture == 0 {
     set picture = rt_alloc(400)
+    raw_store(picture + 392, 0)
     raw_store(picture, 1)
     raw_store(picture + 8, rt_alloc(across * down * 4))
     raw_store(picture + 16, across)

@@ -113,6 +113,8 @@ everything, and `services.peri`, which reaches Android's sound and music.
 get only the ones they use. `web.peri` keeps track of requests, `curl.peri` and `process.peri` make them on
 computers and `fetch.peri` on Android.
 
+`paths.peri` has gradients, curves, letters from font files and layers. Only programs that use those have it.
+
 `background.peri` holds what apps do out of sight. Android only allows that through a few classes of
 the app's own, so `dex.rs` writes those, instruction by instruction and without Java. Apps that don't need them
 don't get them.
@@ -170,7 +172,8 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Now** faster programs
+- **Now** what a rebuilt Stellar Disc still needs: first its looks and library, then links from other apps, a widget
+  and downloads on the phone
 - **Then** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Later** ESP32, a compiler written in Perigree, and an operating system
 

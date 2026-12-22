@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.23.0
+
+**Added**
+- Gradients: `canvas.linear`, `canvas.radial` and `canvas.sweep`, for every shape and for letters
+- Curves: `canvas.new_path`, `move_to`, `line_to`, `curve_to`, `bend_to`, `arc_to`, `close_path`, `fill` and `stroke`
+- Bold letters with `canvas.bold`, and fonts of your own with `canvas.font` and `canvas.use_font`
+- Layers, to draw something once and use it often: `canvas.layer` and `canvas.draw_on`
+- `music.file`, `music.added` and `music.track`, which tell more about songs
+- `music.remove`, `music.keep` and `videos.keep`, to delete songs and to save downloads for all apps
+- `examples/nebula.peri`, which shows the new drawing
+
+**Removed**
+- Nothing
+
+**Changed**
+- The plan in the README lists what the new Stellar Disc needs first
+
 ## v0.22.0
 
 **Added**

@@ -263,3 +263,156 @@ fn os_put_setting(p: whole) {
   }
   rt_put_bytes(p, end - p)
 }
+
+// When a file last changed, in milliseconds since 1970.
+fn os_changed(path: whole) -> whole {
+  room = os_map(8192)
+  about = room + 4608
+  time = 0
+  if raw_load(path + 8) < 4500 {
+    os_join_text(room, path)
+    if raw_syscall(sys_stat(), -100, room, about, 0, 0, 0) == 0 {
+      set time = raw_load(about + 88) * 1000
+    }
+  }
+  os_unmap(room, 8192)
+  return time
+}
+
+// Put a file in the desktop's trash, with a note that says where it was.
+fn os_throw_away(path: whole) -> truth {
+  room = os_map(65536)
+  home = os_setting(raw_addr("HOME="))
+  if home == 0 or raw_load(path + 8) > 4000 {
+    os_unmap(room, 65536)
+    return false
+  }
+  other = os_setting(raw_addr("XDG_DATA_HOME="))
+  if other != 0 {
+    os_join(room, other)
+  } else {
+    os_join_text(os_join(room, home), raw_addr("/.local"))
+    raw_syscall(sys_mkdirat(), -100, room, 448, 0, 0, 0)
+    os_join_text(room + os_length(room), raw_addr("/share"))
+  }
+  raw_syscall(sys_mkdirat(), -100, room, 448, 0, 0, 0)
+  long = os_length(room)
+  os_join_text(room + long, raw_addr("/Trash"))
+  raw_syscall(sys_mkdirat(), -100, room, 448, 0, 0, 0)
+  set long = os_length(room)
+  // The full path, with the unusual letters of an address.
+  full = room + 16384
+  end = full
+  if raw_byte(path + 16) != 47 {
+    raw_syscall(sys_getcwd(), full, 4000, 0, 0, 0, 0)
+    set end = os_join_text(full + os_length(full), raw_addr("/"))
+  }
+  os_join_text(end, path)
+  start = full + os_length(full)
+  while start > full and raw_byte(start - 1) != 47 {
+    set start = start - 1
+  }
+  done = false
+  n = 1
+  while n > 0 and n < 1000 {
+    mark = raw_load(raw_global(3))
+    rt_put_bytes(start, os_length(start))
+    if n > 1 {
+      rt_put(raw_addr("."))
+      rt_put_whole(n)
+    }
+    name = rt_take(mark)
+    os_join_text(room + long, raw_addr("/info"))
+    raw_syscall(sys_mkdirat(), -100, room, 448, 0, 0, 0)
+    note = room + 8192
+    os_join_text(os_join_text(os_join(note, room), raw_addr("/")), name)
+    os_join_text(note + os_length(note), raw_addr(".trashinfo"))
+    os_join_text(room + long, raw_addr("/files"))
+    raw_syscall(sys_mkdirat(), -100, room, 448, 0, 0, 0)
+    into = room + 32768
+    os_join_text(os_join_text(os_join(into, room), raw_addr("/")), name)
+    rt_text_free(name)
+    // Only a note that isn't there yet, so nothing in the trash is lost.
+    file = raw_syscall(sys_openat(), -100, note, 524481, 384, 0, 0)
+    set n = n + 1
+    if file >= 0 {
+      set mark = raw_load(raw_global(3))
+      rt_put(raw_addr("[Trash Info]\nPath="))
+      for i in 0 to os_length(full) - 1 {
+        os_put_address(raw_byte(full + i))
+      }
+      rt_put(raw_addr("\nDeletionDate="))
+      day = os_day()
+      rt_put(day)
+      nr_let_go(day)
+      rt_put(raw_addr("\n"))
+      words = rt_take(mark)
+      os_put(file, words + 16, raw_load(words + 8))
+      rt_text_free(words)
+      os_close(file)
+      set done = raw_syscall(sys_renameat(), -100, full, -100, into, 0, 0) == 0
+      if not done {
+        raw_syscall(sys_unlinkat(), -100, note, 0, 0, 0, 0)
+      }
+      set n = 0
+    } else if file != -17 {
+      set n = 0
+    }
+  }
+  os_unmap(room, 65536)
+  return done
+}
+
+fn os_length(p: whole) -> whole {
+  n = 0
+  while raw_byte(p + n) != 0 {
+    set n = n + 1
+  }
+  return n
+}
+
+fn os_put_address(byte: whole) {
+  if byte >= 48 and byte <= 57 or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122 or byte == 47 or byte == 45 or byte == 46 or byte == 95 {
+    rt_put_byte(byte)
+  } else {
+    signs = raw_addr("0123456789ABCDEF") + 16
+    rt_put_byte(37)
+    rt_put_byte(raw_byte(signs + byte / 16))
+    rt_put_byte(raw_byte(signs + byte mod 16))
+  }
+}
+
+// The time here, as in 2026-12-31T23:59:59.
+fn os_day() -> whole {
+  seconds = os_local() / 1000
+  days = seconds / 86400
+  rest = seconds mod 86400
+  // Count from March, so that the odd day comes last.
+  a = days + 719468
+  era = a / 146097
+  b = a - era * 146097
+  years = (b - b / 1460 + b / 36524 - b / 146096) / 365
+  c = b - (365 * years + years / 4 - years / 100)
+  m = (5 * c + 2) / 153
+  day = c - (153 * m + 2) / 5 + 1
+  month = m + 3
+  year = years + era * 400
+  if month > 12 {
+    set month = month - 12
+    set year = year + 1
+  }
+  mark = raw_load(raw_global(3))
+  rt_put_whole(year)
+  os_put_two(45, month)
+  os_put_two(45, day)
+  os_put_two(84, rest / 3600)
+  os_put_two(58, rest / 60 mod 60)
+  os_put_two(58, rest mod 60)
+  return rt_take(mark)
+}
+
+fn os_put_two(sign: whole, n: whole) {
+  rt_put_byte(sign)
+  rt_put_byte(48 + n / 10)
+  rt_put_byte(48 + n mod 10)
+}

@@ -125,13 +125,13 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/content/ContentResolver","query")){
   if(!strcmp(m->cls,"android/content/ContentResolver")&&strncmp(ok((obj*)v[0],n)->data,"content:",8)){obj*k=make("android/database/Cursor");k->n=1;k->a=-1;k->data=strdup(strrchr(ok((obj*)v[0],n)->data,'/')+1);r=(J)k;}else if(!granted)throw_("Security");else{
   if(strcmp(ok((obj*)v[0],n)->data,"content://media/external/audio/media"))DIE("query %s",(char*)((obj*)v[0])->data);
-  static const char*want[]={"_id","title","artist","album","duration"};for(int i=0;i<5;i++)if(strcmp(ok(((obj**)ok((obj*)v[1],n)->data)[i],n)->data,want[i]))DIE("columns");
+  static const char*want[]={"_id","title","artist","album","duration","_data","date_added","track"};if(ok((obj*)v[1],n)->n!=8)DIE("how many columns");for(int i=0;i<8;i++)if(strcmp(ok(((obj**)ok((obj*)v[1],n)->data)[i],n)->data,want[i]))DIE("columns");
   if(v[3])DIE("args");ok((obj*)v[2],n);ok((obj*)v[4],n);obj*k=make("android/database/Cursor");k->n=getenv("SONGS")?atoi(getenv("SONGS")):8;k->a=-1;r=(J)k;}}
  else if(IS("android/database/Cursor","getCount"))r=HI(o->n);
  else if(IS("android/database/Cursor","moveToNext"))r=0xab00|(++o->a<o->n);
- else if(IS("android/database/Cursor","getLong")){if((int)v[0]==0)r=5000000000+o->a;else if((int)v[0]==4)r=o->a==2?1200:180000+o->a*7000;else DIE("column");}
+ else if(IS("android/database/Cursor","getLong")){if((int)v[0]==0)r=5000000000+o->a;else if((int)v[0]==4)r=o->a==2?1200:180000+o->a*7000;else if((int)v[0]==6)r=1700000000+o->a;else if((int)v[0]==7)r=1001+o->a;else DIE("column");}
  else if(IS("android/database/Cursor","getString")&&o->data)r=text(o->data);
- else if(IS("android/database/Cursor","getString")){char s[200];int k=v[0];if(k==1){if(o->a<8)strcpy(s,TITLES[o->a]);else sprintf(s,"Song %ld",(long)o->a);}else if(k==2)strcpy(s,o->a==5?"<unknown>":"The Nebulas");else if(k==3){if(o->a==6)goto null;strcpy(s,"First Light");}else DIE("column");r=text(s);null:;}
+ else if(IS("android/database/Cursor","getString")){char s[200];int k=v[0];if(k==1){if(o->a<8)strcpy(s,TITLES[o->a]);else sprintf(s,"Song %ld",(long)o->a);}else if(k==2)strcpy(s,o->a==5?"<unknown>":"The Nebulas");else if(k==3){if(o->a==6)goto null;strcpy(s,"First Light");}else if(k==5)sprintf(s,"/storage/emulated/0/Music/song%ld.mp3",(long)o->a);else DIE("column");r=text(s);null:;}
  else if(IS("android/database/Cursor","close"));
  else if(IS("android/media/AudioManager","generateAudioSessionId"))r=HI(77);
  else if(!strncmp(c,"android/media/audiofx/",22)){const char*k=c+22;
@@ -146,6 +146,13 @@ static J call(void*e,obj*o,mid*m,J*v){
   else DIE("no %s.%s",c,n);}
  else if(!strcmp(c,"android/media/PlaybackParams")){if(!strcmp(n,"setSpeed"))o->t0=F(v[0]);else o->pos=F(v[0]);r=(J)o;}
  else if(IS(ACT,"getFilesDir")){obj*k=make("java/io/File");k->data=strdup("/files");r=(J)k;}
+ else if(IS("java/util/ArrayList","add")){o->data=strdup(ok((obj*)v[0],n)->data);r=1;}
+ else if(IS("android/provider/MediaStore","createDeleteRequest")){if(sdk<30)DIE("createDeleteRequest");ok((obj*)v[0],n);obj*k=make("android/app/PendingIntent");k->data=strdup(ok((obj*)v[1],n)->data);r=(J)k;}
+ else if(IS(ACT,"startIntentSenderForResult")){if((int)v[1]!=29||v[2]||v[3]||v[4]||v[5])DIE("sender");printf("asks to delete %s\n",(char*)ok((obj*)v[0],n)->data);}
+ else if(IS("android/content/ContentResolver","delete")){printf("deletes %s\n",(char*)ok((obj*)v[0],n)->data);r=HI(1);}
+ else if(IS("android/content/ContentValues","put")){if(!o->data)o->data=calloc(1,2000);sprintf(o->data+strlen(o->data),"%s=%s ",(char*)ok((obj*)v[0],n)->data,(char*)ok((obj*)v[1],n)->data);}
+ else if(IS("android/content/ContentResolver","insert")){printf("new in %s: %s\n",(char*)ok((obj*)v[0],n)->data,(char*)ok((obj*)v[1],n)->data);obj*k=make("android/net/Uri");k->data=strdup("/tmp/kept.bin");r=(J)k;}
+ else if(IS("android/content/ContentResolver","update")){printf("then %s\n",(char*)ok((obj*)v[1],n)->data);r=HI(1);}
  else if(IS("android/net/Uri","fromFile")){obj*u=make("android/net/Uri");char t[900];sprintf(t,"file://%s",(char*)ok((obj*)v[0],n)->data);u->data=strdup(t);r=(J)u;}
  else if(!strcmp(c,"android/content/Intent")&&!strcmp(n,"setData")){strcat(o->data,ok((obj*)v[0],n)->data);r=(J)o;}
  else if(IS("android/hardware/Camera","getNumberOfCameras"))r=HI(getenv("NOCAM")?0:2);

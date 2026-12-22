@@ -24,6 +24,9 @@ use std::collections::HashMap;
 
 const RUNTIME: &str = include_str!("runtime.peri");
 
+/// What a program without gradients, curves, fonts and layers has instead of paths.peri.
+const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  return color\n}\nfn gd_box(left: whole, top: whole, right: whole, bottom: whole, color: whole) { }\nfn gd_round(x: real, y: real, right: real, bottom: real, corner: real, color: whole) { }\nfn gd_hoop(x: real, y: real, outer: real, inner: real, color: whole) { }\nfn gd_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) { }\nfn gd_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) { }\nfn gd_dot(p: whole, x: whole, y: whole, color: whole, much: whole) { }\nfn ft_on() -> truth {\n  return false\n}\nfn ft_text_width(t: whole, size: real) -> real {\n  return 0.0\n}\nfn ft_write(t: whole, x: real, y: real, size: real, color: whole) { }\nfn cv_new_path() { }\nfn cv_move_to(x: real, y: real) { }\nfn cv_line_to(x: real, y: real) { }\nfn cv_curve_to(cx: real, cy: real, x: real, y: real) { }\nfn cv_bend_to(cx: real, cy: real, dx: real, dy: real, x: real, y: real) { }\nfn cv_arc_to(x: real, y: real, radius: real, from: real, degrees: real) { }\nfn cv_close_path() { }\nfn cv_use_font(font: whole) { }\nfn cv_draw_on(number: whole) { }\nfn ly_home() { }\nfn ly_quick(picture: whole, left: whole, top: whole, wide: whole, high: whole) -> truth {\n  return false\n}\nfn cv_face() -> whole {\n  return ui_get(76)\n}\n";
+
 /// What a program without portals has instead of portal.peri.
 const NO_PORTAL: &str = "fn pt_look() -> truth {\n  return false\n}\nfn pt_any() -> truth {\n  return false\n}\nfn pt_near(q: whole, kind: whole, p: whole, count: whole) { }\nfn pt_gone(q: whole) { }\n";
 
@@ -101,6 +104,7 @@ fn attempt(
     far: bool,
 ) -> Option<Vec<u8>> {
     let mut g = Gen {
+        bold: 0,
         font: 0,
         packed: 0,
         fence: 0,
@@ -132,8 +136,17 @@ fn attempt(
     let rich = system == System::Android || program.native;
     // Songs take a lot of code, which most programs don't need.
     let music = system != System::Android && (program.phone.contains(&"music") || program.phone.contains(&"fx")) || program.uses.contains("mu_save_wav");
+    let has = |names: &[&str]| names.iter().any(|n| program.uses.contains(n));
+    // So do gradients, curves, fonts and layers.
+    let fancy = has(&["cv_linear", "cv_radial", "cv_sweep", "cv_fill", "cv_stroke", "cv_font", "cv_bold", "cv_layer"]);
     if rich {
         g.a.data.extend(include_bytes!("font.bin"));
+        g.bold = g.a.data.len();
+        if has(&["cv_bold"]) {
+            g.a.data.extend(include_bytes!("bold.bin"));
+        } else {
+            g.a.data.extend([0; 8]);
+        }
         g.title = g.text(&extras.title);
         if system != System::Android {
             // The letters' license has to come along. In apps it is a file.
@@ -180,6 +193,7 @@ fn attempt(
         }
     }
     if rich {
+        os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
         if program.phone.contains(&"portal") {
             os.push(include_str!("portal.peri"));
             os.extend(match system {
@@ -252,6 +266,8 @@ enum Stub {
 }
 
 struct Gen<'p> {
+    /// The same for the bold letters.
+    bold: usize,
     /// Where the font is in the data, for apps.
     font: usize,
     /// Where packed files and the title are.
@@ -329,6 +345,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_kill" => (62, 129),
         "sys_setsid" => (112, 157),
         "sys_getuid" => (102, 174),
+        "sys_stat" => (262, 79),
         "sys_prctl" => (157, 167),
         "sys_prlimit" => (302, 261),
         "sys_getcwd" => (79, 17),
@@ -2551,8 +2568,8 @@ set i = i + 2
             };
             return self.a.data_address(at);
         }
-        if name == "raw_font" {
-            let at = self.font;
+        if let "raw_font" | "raw_bold" = name {
+            let at = if name == "raw_font" { self.font } else { self.bold };
             return self.a.data_address(at);
         }
         if let ("raw_global", Ex::Whole(n)) = (name, &args[0]) {

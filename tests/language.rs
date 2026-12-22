@@ -759,7 +759,8 @@ fn canvas_programs() {
     fails(&format!("dock screen\n{body}link screen.show -> b.t\n}}"), "the screen dock doesn't send");
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed"] {
+    fails("dock canvas\nmission { canvas.clear(canvas.linear(0.0, 0.0, 1.0, 1.0, [1.0])) }", "list of whole");
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -1398,7 +1399,7 @@ fn songs() {
 mission {
   music.folder("songs")
   all = music.songs()
-  for s in all { screen.show("{music.title(s)}, {music.artist(s)}, {music.album(s)}, {round(music.seconds(s) * 10.0)}, {music.cover(s)}") }
+  for s in all { screen.show("{music.title(s)}, {music.artist(s)}, {music.album(s)}, {round(music.seconds(s) * 10.0)}, {music.cover(s)}, {music.file(s)}, {music.track(s)}, {music.added(s) > 1000000000000}") }
   for name in files.list("songs") {
     size = music.save_wav("songs/{name}", "new.wav") else 0
     screen.show("{name} {size}")

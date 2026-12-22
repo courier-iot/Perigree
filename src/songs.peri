@@ -2,7 +2,7 @@
 //
 // About a song, in 8-byte steps: 0 its number, made from its path, 1 title, 2 artist,
 // 3 album, 4 milliseconds, 5 its path, 6 and 7 where its picture is in the file and
-// how large.
+// how large, 8 which one it is on its album, 9 when it came here.
 
 fn mu_folder(path: whole) {
   k = dk()
@@ -18,7 +18,7 @@ fn mu_songs() -> whole {
     raw_store(k + 224, os_music_folder())
   }
   for i in 0 to raw_load(k + 200) - 1 {
-    p = raw_load(k + 192) + i * 64
+    p = raw_load(k + 192) + i * 80
     for n in 1 to 5 {
       if n != 4 {
         nr_let_go(raw_load(p + n * 8))
@@ -34,7 +34,7 @@ fn mu_songs() -> whole {
   sg_sort(k, count)
   out = rt_list(count)
   for i in 0 to count - 1 {
-    raw_store(out + 24 + i * 8, raw_load(raw_load(k + 192) + i * 64))
+    raw_store(out + 24 + i * 8, raw_load(raw_load(k + 192) + i * 80))
   }
   return out
 }
@@ -83,18 +83,18 @@ fn sg_dotted(name: whole) -> truth {
 
 fn sg_add(k: whole, path: whole, name: whole) {
   count = raw_load(k + 200)
-  if count * 64 >= raw_load(k + 216) {
+  if count * 80 >= raw_load(k + 216) {
     room = max(65536, raw_load(k + 216) * 2)
     q = os_map(room)
     if raw_load(k + 216) > 0 {
-      raw_copy(q, raw_load(k + 192), count * 64)
+      raw_copy(q, raw_load(k + 192), count * 80)
       os_unmap(raw_load(k + 192), raw_load(k + 216))
     }
     raw_store(k + 192, q)
     raw_store(k + 216, room)
   }
-  p = raw_load(k + 192) + count * 64
-  tu_zero(p, 64)
+  p = raw_load(k + 192) + count * 80
+  tu_zero(p, 80)
   // A number that stays the same as long as the file stays where it is.
   number = 5381
   for i in 0 to raw_load(path + 8) - 1 {
@@ -104,6 +104,7 @@ fn sg_add(k: whole, path: whole, name: whole) {
   raw_store(p, max(1, number))
   rt_keep(path)
   raw_store(p + 40, path)
+  raw_store(p + 72, os_changed(path))
   tg_look(p, path)
   if raw_load(p + 8) == 0 {
     // Then the name of the file has to do.
@@ -159,13 +160,13 @@ fn sg_sort(k: whole, count: whole) {
       for i in start to b_end - 1 {
         first = a < a_end
         if first and b < b_end {
-          set first = not sg_before(from + b * 64, from + a * 64)
+          set first = not sg_before(from + b * 80, from + a * 80)
         }
         if first {
-          raw_copy(into + i * 64, from + a * 64, 64)
+          raw_copy(into + i * 80, from + a * 80, 80)
           set a = a + 1
         } else {
-          raw_copy(into + i * 64, from + b * 64, 64)
+          raw_copy(into + i * 80, from + b * 80, 80)
           set b = b + 1
         }
       }
@@ -185,7 +186,7 @@ fn mu_find(song: whole) -> whole {
   count = raw_load(k + 200)
   for i in 0 to count - 1 {
     n = (raw_load(k + 208) + i) mod count
-    p = raw_load(k + 192) + n * 64
+    p = raw_load(k + 192) + n * 80
     if raw_load(p) == song {
       raw_store(k + 208, n)
       return p
@@ -214,6 +215,108 @@ fn mu_artist(song: whole) -> whole {
 
 fn mu_album(song: whole) -> whole {
   return mu_about(song, 3)
+}
+
+fn mu_file(song: whole) -> whole {
+  return mu_about(song, 5)
+}
+
+fn mu_added(song: whole) -> whole {
+  return mu_number(song, 9)
+}
+
+fn mu_track(song: whole) -> whole {
+  return mu_number(song, 8)
+}
+
+fn mu_number(song: whole, n: whole) -> whole {
+  p = mu_find(song)
+  if p == 0 {
+    return 0
+  }
+  return raw_load(p + n * 8)
+}
+
+// Songs go where deleted files go, so that they can come back.
+fn mu_remove(song: whole) {
+  p = mu_find(song)
+  done = false
+  if p != 0 {
+    set done = os_throw_away(raw_load(p + 40))
+  }
+  cv_emit41(pm_one(done), ui_get(241))
+}
+
+// Copy a file to a folder of our own in the one for music.
+fn mu_keep(path: whole, name: whole) -> truth {
+  base = os_music_folder()
+  if raw_load(base + 8) == 0 or not pm_plain(name) {
+    nr_let_go(base)
+    return false
+  }
+  os_make_folder(base)
+  folder = zp_inside(base, raw_title())
+  nr_let_go(base)
+  os_make_folder(folder)
+  into = pm_free(folder, name)
+  nr_let_go(folder)
+  part = wb_part(into)
+  done = pk_copy(os_open(path, 0), os_open(part, 1))
+  if done {
+    set done = os_move(part, into) >= 0
+  }
+  if not done {
+    os_remove(part)
+  }
+  rt_text_free(part)
+  nr_let_go(into)
+  return done
+}
+
+// A name that nothing in the folder has yet: name.mp3, name (2).mp3 and so on.
+fn pm_free(folder: whole, name: whole) -> whole {
+  path = zp_inside(folder, name)
+  n = 2
+  while os_exists(path) and n < 1000 {
+    nr_let_go(path)
+    dot = raw_load(name + 8)
+    for i in 1 to raw_load(name + 8) - 1 {
+      if raw_byte(name + 16 + i) == 46 {
+        set dot = i
+      }
+    }
+    mark = raw_load(raw_global(3))
+    rt_put_bytes(name + 16, dot)
+    rt_put(raw_addr(" ("))
+    rt_put_whole(n)
+    rt_put(raw_addr(")"))
+    rt_put_bytes(name + 16 + dot, raw_load(name + 8) - dot)
+    other = rt_take(mark)
+    set path = zp_inside(folder, other)
+    rt_text_free(other)
+    set n = n + 1
+  }
+  return path
+}
+
+fn pm_one(yes: truth) -> whole {
+  if yes {
+    return 1
+  }
+  return 0
+}
+
+// The number a text begins with, as in "7/12".
+fn tg_first(p: whole, size: whole) -> whole {
+  n = 0
+  for i in 0 to min(size, 6) - 1 {
+    byte = raw_byte(p + i)
+    if byte < 48 or byte > 57 {
+      return n
+    }
+    set n = n * 10 + byte - 48
+  }
+  return n
 }
 
 fn mu_seconds(song: whole) -> real {
@@ -429,6 +532,8 @@ fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
           tg_keep(s, 2, tg_text(r, many))
         } else if name == 5521740 {
           tg_keep(s, 3, tg_text(r, many))
+        } else if name == 5526123 {
+          tg_track(s, tg_text(r, many))
         } else if name == 5261635 {
           tg_picture(s, r, many, start - p, true)
         }
@@ -440,6 +545,8 @@ fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
           tg_keep(s, 2, tg_text(r, many))
         } else if name == 1413565506 {
           tg_keep(s, 3, tg_text(r, many))
+        } else if name == 1414677323 {
+          tg_track(s, tg_text(r, many))
         } else if name == 1095780675 {
           tg_picture(s, r, many, start - p, false)
         }
@@ -448,6 +555,13 @@ fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
     }
   }
   os_unmap(p, size + 64)
+}
+
+fn tg_track(s: whole, t: whole) {
+  if t != 0 {
+    raw_store(s + 64, tg_first(t + 16, raw_load(t + 8)))
+    nr_let_go(t)
+  }
 }
 
 // Text in one of four ways to write letters.
@@ -582,6 +696,8 @@ fn tg_vorbis(s: whole, start: whole, end: whole) {
       tg_keep(s, 2, tg_letters(p + 7, long - 7))
     } else if st_same(p, raw_addr("album="), p + long) {
       tg_keep(s, 3, tg_letters(p + 6, long - 6))
+    } else if st_same(p, raw_addr("tracknumber="), p + long) {
+      raw_store(s + 64, tg_first(p + 12, long - 12))
     }
     set p = p + long
     set i = i + 1
@@ -661,6 +777,8 @@ fn tg_atoms(s: whole, start: whole, end: whole, far: whole) {
           tg_keep(s, 2, tg_letters(q, many))
         } else if name == 2841734242 {
           tg_keep(s, 3, tg_letters(q, many))
+        } else if name == 1953655662 and many >= 4 {
+          raw_store(s + 64, raw_byte(q + 2) * 256 + raw_byte(q + 3))
         } else if name == 1668249202 and raw_load(s + 56) == 0 {
           raw_store(s + 48, q + far)
           raw_store(s + 56, many)

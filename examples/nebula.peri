@@ -1,0 +1,82 @@
+// A small show of light: gradients, curves, bold letters, and a sky that is drawn once
+// on a layer and then only copied, so that it costs almost nothing. Touch to turn.
+dock canvas
+
+body Nebula {
+  sky = 0
+  wide = 0.0
+  time = 0.0
+  turn = 0.0
+
+  // The sky only changes when the screen does.
+  on paint_sky() {
+    w = canvas.width()
+    h = canvas.height()
+    if sky > 0 {
+      canvas.forget(sky)
+    }
+    set wide = w
+    set sky = canvas.layer(w, h)
+    night = [canvas.color(6, 6, 24), canvas.color(38, 14, 84), canvas.color(12, 40, 96)]
+    pink = canvas.color(255, 70, 160)
+    blue = canvas.color(60, 170, 255)
+    canvas.draw_on(sky)
+    canvas.clear(canvas.linear(0.0, 0.0, w * 0.4, h, night))
+    canvas.clear(canvas.radial(w * 0.2, h * 0.3, h * 0.6, [canvas.see_through(pink, 0.45), canvas.see_through(pink, 0.0)]))
+    canvas.clear(canvas.radial(w * 0.9, h * 0.7, h * 0.6, [canvas.see_through(blue, 0.4), canvas.see_through(blue, 0.0)]))
+    for i in 0 to 160 {
+      x = to_real(i * 7919 mod 1000) / 1000.0 * w
+      y = to_real(i * 104729 mod 997) / 997.0 * h
+      canvas.circle(x, y, 0.4 + to_real(i mod 5) * 0.25, canvas.see_through(canvas.color(255, 255, 255), 0.3 + to_real(i mod 7) * 0.1))
+    }
+    canvas.draw_on(0)
+  }
+
+  on frame(seconds: real) {
+    set time = time + seconds
+    set turn = turn + seconds * 24.0
+    w = canvas.width()
+    h = canvas.height()
+    if sky == 0 or w != wide {
+      send self.paint_sky()
+      return
+    }
+    canvas.picture(sky, 0.0, 0.0, w, h)
+    x = w / 2.0
+    y = h * 0.42
+    size = min(w, h) * 0.28
+    white = canvas.color(255, 255, 255)
+    cyan = canvas.color(0, 230, 255)
+    pink = canvas.color(255, 60, 170)
+    canvas.glow(x, y, size * 1.7, canvas.see_through(pink, 0.35))
+    canvas.ring(x, y, size, size * 0.14, canvas.sweep(x, y, turn, [cyan, pink, canvas.color(255, 200, 60), cyan]))
+    canvas.circle(x, y, size * 0.7, canvas.radial(x - size * 0.2, y - size * 0.25, size, [canvas.color(120, 60, 200), canvas.color(16, 8, 48)]))
+
+    // A wave that moves along.
+    canvas.new_path()
+    for i in 0 to 48 {
+      part = to_real(i) / 48.0
+      strength = sin(part * 180.0) * h * 0.05
+      canvas.line_to(w * (0.1 + 0.8 * part), h * 0.76 + sin(part * 720.0 + time * 160.0) * strength)
+    }
+    canvas.stroke(4.0, canvas.linear(w * 0.1, 0.0, w * 0.9, 0.0, [cyan, pink]))
+
+    canvas.bold(true)
+    words = "NEBULA"
+    height = size * 0.34
+    left = x - canvas.text_width(words, height) / 2.0
+    canvas.write(words, left, y - height * 0.65, height, canvas.linear(left, 0.0, x * 2.0 - left, 0.0, [white, cyan]))
+    canvas.bold(false)
+  }
+
+  on touched(x: real, y: real) {
+    set turn = turn + 60.0
+  }
+}
+
+mission {
+  canvas.window(480.0, 720.0)
+  nebula = launch Nebula
+  link canvas.frame -> nebula.frame
+  link canvas.touched -> nebula.touched
+}

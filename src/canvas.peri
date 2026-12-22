@@ -135,6 +135,7 @@ fn cv_handle(p: whole) -> whole {
 // Move to a picture of another size, keeping what was drawn. Two pictures take
 // turns, and none is given back, because Android's thread may be looking.
 fn cv_resize(wide: whole, high: whole) {
+  ly_home()
   need = wide * high * 4 + 8
   old = ui_get(64)
   dots = ui_get(78)
@@ -177,6 +178,7 @@ fn cv_linked(n: whole) -> truth {
 }
 
 fn cv_present() {
+  ly_home()
   ui_set(68, 0)
   number = ui_get(90) + 1
   ui_set(90, number)
@@ -187,7 +189,7 @@ fn cv_present() {
 }
 
 fn cv_any_linked() -> truth {
-  for n in 0 to 36 {
+  for n in 0 to 41 {
     if cv_linked(n) {
       return true
     }
@@ -260,6 +262,9 @@ fn cv_color(red: whole, green: whole, blue: whole) -> whole {
 // The same color, but only partly covering what is behind it.
 fn cv_see_through(color: whole, amount: real) -> whole {
   part = raw_trunc(max(0.0, min(1.0, amount)) * 255.0 + 0.5)
+  if color > 4294967295 {
+    return gd_fainter(color, part)
+  }
   return raw_and(color, 16777215) + part * 16777216
 }
 
@@ -335,6 +340,10 @@ fn cv_everywhere() {
 }
 
 fn cv_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) {
+  if color > 4294967295 {
+    gd_triangle(cv_dots(x1), cv_dots(y1), cv_dots(x2), cv_dots(y2), cv_dots(x3), cv_dots(y3), color)
+    return
+  }
   much = cv_strength(color)
   ay = cv_dots(y1)
   by = cv_dots(y2)
@@ -372,6 +381,11 @@ fn cv_crossing(x1: real, y1: real, x2: real, y2: real, y: real) -> real {
 
 fn cv_clear(color: whole) {
   picture = ui_get(64)
+  if color > 4294967295 {
+    gd_box(0, 0, raw_load(picture + 8), raw_load(picture + 16), color)
+    ui_set(68, 1)
+    return
+  }
   solid = raw_and(color, 16777215) + 4278190080
   cv_row(raw_load(picture), 0, raw_load(picture + 8) * raw_load(picture + 16), solid, 256)
   ui_set(68, 1)
@@ -383,7 +397,9 @@ fn cv_box(x: real, y: real, width: real, height: real, color: whole) {
   right = min(ui_get(175), cv_floor(cv_dots(x + width) + 0.5))
   bottom = min(ui_get(176), cv_floor(cv_dots(y + height) + 0.5))
   much = cv_strength(color)
-  if left < right {
+  if color > 4294967295 {
+    gd_box(left, top, right, bottom, color)
+  } else if left < right {
     for line in top to bottom - 1 {
       cv_row(cv_line_at(line), left, right, color, much)
     }
@@ -419,6 +435,10 @@ fn cv_round_box(x: real, y: real, width: real, height: real, corner: real, color
   bottom = cv_floor(cv_dots(y + height) + 0.5)
   half = min(right - left, to_real(bottom - top)) / 2.0
   round = max(0.0, min(cv_dots(corner), half))
+  if color > 4294967295 {
+    gd_round(left, to_real(top), right, to_real(bottom), cv_dots(corner), color)
+    return
+  }
   much = cv_strength(color)
   for line in max(ui_get(174), top) to min(ui_get(176), bottom) - 1 {
     middle = to_real(line) + 0.5
@@ -446,6 +466,10 @@ fn cv_hoop(x: real, y: real, outer: real, inner: real, color: whole) {
   much = cv_strength(color)
   edge = outer + 0.5
   if outer <= 0.0 {
+    return
+  }
+  if color > 4294967295 {
+    gd_hoop(x, y, outer, inner, color)
     return
   }
   for line in max(ui_get(174), cv_floor(y - edge)) to min(ui_get(176) - 1, cv_floor(y + edge)) {
@@ -502,6 +526,10 @@ fn cv_hoop(x: real, y: real, outer: real, inner: real, color: whole) {
 
 // A line with round ends.
 fn cv_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) {
+  if color > 4294967295 {
+    gd_line(cv_dots(x1), cv_dots(y1), cv_dots(x2), cv_dots(y2), cv_dots(thickness), color)
+    return
+  }
   ax = cv_dots(x1)
   ay = cv_dots(y1)
   dx = cv_dots(x2) - ax
@@ -606,10 +634,12 @@ fn cv_glow_row(start: whole, count: whole, color: whole, from: whole, step: whol
 // ---- letters ----
 
 fn cv_unpack_letters() {
-  font = raw_font()
+  ui_set(76, cv_unpack(raw_font()))
+}
+
+fn cv_unpack(font: whole) -> whole {
   count = raw_four(font)
   letters_at = os_map(count * 1248)
-  ui_set(76, letters_at)
   p = font + 4 + count * 4
   q = letters_at
   end = letters_at + count * 1248
@@ -621,14 +651,22 @@ fn cv_unpack_letters() {
     }
     set q = q + raw_and(run, 15) + 1
   }
+  return letters_at
 }
 
 fn cv_text_width(t: whole, size: real) -> real {
+  if ft_on() {
+    return ft_text_width(t, size)
+  }
   return to_real(rt_text_length(t)) * size * 0.6
 }
 
 // Letters are 0.6 as wide as their size, and a row of them 1.3 as high.
 fn cv_write(t: whole, x: real, y: real, size: real, color: whole) {
+  if ft_on() {
+    ft_write(t, x, y, size, color)
+    return
+  }
   step = cv_dots(size) * 0.6
   if step < 1.0 {
     return
@@ -650,7 +688,7 @@ fn cv_write(t: whole, x: real, y: real, size: real, color: whole) {
 
 fn cv_letter(picture_number: whole, x: real, y: real, step: real, color: whole) {
   picture = ui_get(64)
-  plain = ui_get(76) + picture_number * 1248
+  plain = cv_face() + picture_number * 1248
   much = cv_strength(color)
   left = cv_floor(x + 0.5)
   top = cv_floor(y + 0.5)
@@ -674,7 +712,11 @@ fn cv_letter(picture_number: whole, x: real, y: real, step: real, color: whole) 
       two = raw_byte(lower + at) * (256 - a) + raw_byte(lower + next) * a
       ink = one * (256 - b) + two * b
       if ink > 0 {
-        cv_dot(p, color, raw_shr(raw_shr(ink, 8) * much, 8) / 15)
+        if color > 4294967295 {
+          gd_dot(p, left + column, top + row, color, raw_shr(ink, 8) / 15)
+        } else {
+          cv_dot(p, color, raw_shr(raw_shr(ink, 8) * much, 8) / 15)
+        }
       }
       set p = p + 4
     }

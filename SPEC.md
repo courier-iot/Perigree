@@ -333,6 +333,64 @@ Pictures are PNG or JPEG files, or on phones also WebP, from the folder given to
 | `canvas.open(path)` | gives a picture from a file, such as one that `web.save` made; can fail |
 | `canvas.forget(picture)` | frees the memory of a picture; don't use it afterwards |
 
+### Gradients
+
+A gradient is used in the place of a color, in every shape, in letters and in `canvas.clear`:
+
+| Canvas action | What it gives |
+|---|---|
+| `canvas.linear(x1, y1, x2, y2, colors)` | goes from the first color at x1, y1 to the last at x2, y2 |
+| `canvas.radial(x, y, radius, colors)` | goes from the middle out to the radius |
+| `canvas.sweep(x, y, degrees, colors)` | goes around a point clockwise, beginning at these degrees; 0 is to the right |
+
+`colors` is a `list of whole` with evenly spaced colors, and some can be see-through. `canvas.see_through` also works
+on a whole gradient. Places are those of the canvas and not of the shape. Make gradients where you use them:
+asking for the same one again costs nothing, but only the last 64 are kept. A glow can't have one.
+
+```
+sky = canvas.linear(0.0, 0.0, 0.0, canvas.height(), [canvas.color(8, 6, 30), canvas.color(120, 30, 140)])
+canvas.clear(sky)
+```
+
+### Curves
+
+Any other shape is a path. Begin with `canvas.new_path()`, add to it, and then fill it, draw its line, or both:
+
+| Canvas action | What it does |
+|---|---|
+| `canvas.new_path()` | forgets the path before |
+| `canvas.move_to(x, y)` | begins a part here; a path can have several |
+| `canvas.line_to(x, y)` | adds a straight line |
+| `canvas.curve_to(x1, y1, x, y)` | adds a curve to x, y that is pulled towards x1, y1 |
+| `canvas.bend_to(x1, y1, x2, y2, x, y)` | the same with two places that pull, one near each end |
+| `canvas.arc_to(x, y, radius, from, degrees)` | adds part of a circle around x, y; clockwise, or the other way below 0 |
+| `canvas.close_path()` | goes back to where this part began |
+| `canvas.fill(color)` | fills the path |
+| `canvas.stroke(thickness, color)` | draws its line, with round ends and corners |
+
+A part inside another that goes around the other way is a hole.
+
+### Letters
+
+- `canvas.bold(true)` makes the built-in letters bold, until `canvas.bold(false)`.
+- `canvas.font(name)` gives a font from the folder given to `--with`, as a `whole`. It must be a TrueType font (`.ttf`).
+- `canvas.use_font(font)` uses it for `canvas.write` and `canvas.text_width` from then on, and `canvas.use_font(0)` goes
+  back to the built-in letters. For bold letters of a font, pack its bold file. Letters that a font doesn't have
+  show its empty box. Check that a font's license lets you share it.
+
+### Layers
+
+What takes long to draw but rarely changes, like a background, can be drawn once on a layer:
+
+- `canvas.layer(width, height)` gives a black picture to draw on, as a `whole`, or 0 if there are too many pictures.
+- `canvas.draw_on(layer)` makes all drawing go there, and `canvas.draw_on(0)` back to the screen. `canvas.width()`
+  and `canvas.height()` are the layer's meanwhile. When the screen is shown, drawing goes back by itself.
+- Draw it with `canvas.picture`. At its own size that is very fast. Free it with `canvas.forget`.
+
+Layers are solid: they can't be see-through. `examples/nebula.peri` uses all of this.
+
+### Signals
+
 The canvas also sends signals, which are linked like a body's:
 
 | Signal | When |
@@ -399,6 +457,11 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.title(song)`, `artist`, `album` | `text`, empty if unknown; first use `songs()` |
 | `music.seconds(song)` | how long it is, as `real` |
 | `music.cover(song)` | its picture for the canvas, or 0; only the last 16 are kept |
+| `music.file(song)` | its file with the folders it is in |
+| `music.added(song)` | when it came to the phone, in milliseconds since 1970; on a computer when the file last changed |
+| `music.track(song)` | which one it is on its album, as `whole`, or 0 |
+| `music.remove(song)` | deletes it; the answer comes as `music.removed`. Android asks the phone's owner first, and computers put it in the trash, without asking |
+| `music.keep(path, name)` | copies a file into a folder with the app's name inside Music, and gives `truth`: did it work? On phones from Android 10 on |
 | `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on |
 | `music.radio(address)` | plays an MP3, AAC or Ogg stream from the web; the answer comes as `music.tuned` |
 | `music.save_wav(from, path)` | turns a song file into a WAV file, and gives its size; a problem if it isn't music |
@@ -433,6 +496,7 @@ Programs that also use the canvas can link these signals:
 |---|---|
 | `music.allowed(yes: truth)` | after `music.ask()` |
 | `music.finished()` | the music ended, or could not be played |
+| `music.removed(done: truth)` | after `music.remove`; use `music.songs()` for the new list |
 | `music.tuned(worked: truth, problem: text)` | a radio station plays now, or can't be played |
 | `music.on_air(title: text)` | a station plays something else now; most of them say what, some don't |
 | `phone.hidden()`, `phone.shown()` | the app or window went out of sight, or came back |
@@ -518,6 +582,7 @@ without any permission, use `phone.pick` and `canvas.open`. `examples/photo_wall
 | `videos.name(video)`, `album`, `time` | as for photos |
 | `videos.seconds(video)` | how long it is, as `real` |
 | `videos.small(video)` | a picture from it for the canvas, or 0; kept together with the small photos |
+| `videos.keep(path, name)` | copies a video file into a folder with the app's name inside Movies; from Android 10 on |
 | `videos.watch(video)` | shows it on the whole screen, with the usual buttons |
 | `videos.open(path or address)` | the same for a file the app has, or an `https://` address of a video |
 

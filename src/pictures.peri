@@ -58,6 +58,7 @@ fn pc_sizes(dots: whole, wide: whole, high: whole) -> whole {
   raw_store(picture + 8, dots)
   raw_store(picture + 16, wide)
   raw_store(picture + 24, high)
+  raw_store(picture + 392, 0)
   from = dots
   across = wide
   down = high
@@ -149,6 +150,10 @@ fn cv_picture(number: whole, x: real, y: real, width: real, height: real) {
   wide = cv_floor(cv_dots(x + width) + 0.5) - left
   high = cv_floor(cv_dots(y + height) + 0.5) - top
   if picture == 0 or wide < 1 or high < 1 {
+    return
+  }
+  if ly_quick(picture, left, top, wide, high) {
+    ui_set(68, 1)
     return
   }
   from = pc_fitting(picture, to_real(wide), to_real(high))
@@ -295,6 +300,7 @@ fn pc_add(name: whole, picture: whole) -> whole {
 }
 
 fn cv_forget(number: whole) {
+  ly_home()
   if number >= 1 and number <= ui_get(117) {
     p = pc_room() + 368 + number * 16
     pc_drop(raw_load(p + 8))
@@ -365,4 +371,19 @@ fn tu_r(p: whole, i: whole) -> real {
 
 fn tu_w(p: whole, i: whole, v: real) {
   raw_store(p + i * 8, raw_bits(v))
+}
+
+// Whether a name is only a name, and doesn't lead anywhere else.
+fn pm_plain(name: whole) -> truth {
+  size = raw_load(name + 8)
+  if size < 1 or raw_byte(name + 16) == 46 {
+    return false
+  }
+  for i in 0 to size - 1 {
+    byte = raw_byte(name + 16 + i)
+    if byte == 47 or byte == 92 or byte == 58 or byte < 32 {
+      return false
+    }
+  }
+  return true
 }
