@@ -24,6 +24,9 @@ use std::collections::HashMap;
 
 const RUNTIME: &str = include_str!("runtime.peri");
 
+/// What a program without portals has instead of portal.peri.
+const NO_PORTAL: &str = "fn pt_look() -> truth {\n  return false\n}\nfn pt_any() -> truth {\n  return false\n}\nfn pt_near(q: whole, kind: whole, p: whole, count: whole) { }\nfn pt_gone(q: whole) { }\n";
+
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\n";
 
@@ -177,6 +180,16 @@ fn attempt(
         }
     }
     if rich {
+        if program.phone.contains(&"portal") {
+            os.push(include_str!("portal.peri"));
+            os.extend(match system {
+                System::Windows => vec![include_str!("portal32.peri")],
+                System::Android => vec![include_str!("wall.peri"), "fn os_app() -> truth {\n  return true\n}\n"],
+                _ => vec![include_str!("wall.peri"), "fn os_app() -> truth {\n  return false\n}\n"],
+            });
+        } else {
+            os.push(NO_PORTAL);
+        }
         os.push(if system == System::Windows { include_str!("winsock.peri") } else { include_str!("net.peri") });
     }
     if rich && system != System::Android {
@@ -312,6 +325,11 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_dup3" => (292, 24),
         "sys_execve" => (59, 221),
         "sys_kill" => (62, 129),
+        "sys_setsid" => (112, 157),
+        "sys_getuid" => (102, 174),
+        "sys_prctl" => (157, 167),
+        "sys_prlimit" => (302, 261),
+        "sys_getcwd" => (79, 17),
         "sys_wait4" => (61, 260),
         "sys_pipe" => (293, 59),
         "sys_chdir" => (80, 49),
@@ -853,7 +871,7 @@ set i = i + 2
                 self.call("wn_stay", 0);
             }
         }
-        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"near") || self.p.uses.contains("tm_ring")) {
+        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"portal") || self.p.phone.contains(&"near") || self.p.uses.contains("tm_ring")) {
             self.call("wb_run", 0);
         }
         if self.system != System::Android && !self.p.phone.is_empty() {

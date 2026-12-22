@@ -118,7 +118,8 @@ the app's own, so `dex.rs` writes those, instruction by instruction and without 
 don't get them.
 
 `keyboard.peri` connects the phone's own keyboard and clipboard, and `tools.peri` with `child.peri` runs
-other programs, also ones that arrived later. `zip.peri` makes and opens zips.
+other programs, also ones that arrived later. `portal.peri` keeps programs running behind a wall, which
+`wall.peri` builds on Linux and Android and `portal32.peri` on Windows. `zip.peri` makes and opens zips.
 
 `vault.peri` has the encryption, `near.peri` connects devices with `net.peri` or `winsock.peri` below it, and
 `photos.peri` reaches the photos and videos on a phone. `camera.peri` runs its camera, `fx.peri` has the sound
@@ -169,10 +170,12 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Now** Stellar Forge IDE, an app written in Perigree that makes, builds and installs apps on the phone itself
-- **Then** what the first rebuilt app needs: radio streams, sound effects, video and the camera
-- **Then** rebuild complete apps in Perigree, starting with a music player
+- **Now** the portal, for programs in other languages, with recovery when they crash
+- **Then** faster programs
+- **Then** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Later** ESP32, a compiler written in Perigree, and an operating system
+
+[MISSION.md](MISSION.md) says where all of this is going.
 
 ## License
 

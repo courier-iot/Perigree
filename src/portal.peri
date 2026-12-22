@@ -1,0 +1,672 @@
+// The portal dock: programs that keep running next to ours, behind a wall. They
+// hear lines and say lines, and that is all that gets through. When one crashes,
+// only that one is gone, and it can be started again by itself.
+//
+// Slot 412 has 64 places of 1024 bytes, in 8-byte steps: 0 where it is (0 free,
+// 1 not open, 2 open, 3 waiting to start again, 4 on another device), 1 its name,
+// 2 the program, 3 its values, 4 the room those take, 5 its number, 6 to 8 its
+// input, output and problems, 9 the internet is allowed, 10 megabytes and 11 seconds
+// it may use, 12 how often to mend it, 13 how often we did, 14 when it began,
+// 15 when to begin again, 16 others may reach it, 17 which others do, 18 to 21 what
+// it still has to hear (where, how much, room, how much has gone), 22 to 26 what it
+// said (where, how much, room, how far we looked, just after a return), 27 to 31
+// the same for its problems, 32 close its input after that, 33 it was stuck,
+// 34 its job on Windows, 35 how it ended, 36 which other device it is on, 37 how
+// many folders it may use, 40 to 55 their paths and whether it may change them.
+//
+// wall.peri and portal32.peri have the os_gate functions. Between devices, what is
+// sent through near.peri begins with a kind: 3 may I reach this, 4 a line for it,
+// 5 something it said or that happened, 6 finish.
+
+fn pt_find(name: whole, make: truth) -> whole {
+  if ui_get(412) == 0 {
+    if not make {
+      return 0
+    }
+    ui_set(412, os_map(65536))
+  }
+  free = 0
+  for i in 0 to 63 {
+    g = ui_get(412) + i * 1024
+    if raw_load(g) == 0 {
+      if free == 0 {
+        set free = g
+      }
+    } else if rt_text_same(raw_load(g + 8), name) {
+      return g
+    }
+  }
+  if make and free != 0 {
+    raw_store(free, 1)
+    raw_store(free + 8, tl_kept(name))
+  }
+  if make {
+    return free
+  }
+  return 0
+}
+
+// ---- rules, which count from the next time it opens ----
+
+fn pt_internet(name: whole, yes: truth) {
+  g = pt_find(name, true)
+  if g != 0 {
+    raw_store(g + 72, pt_one(yes))
+  }
+}
+
+fn pt_one(yes: truth) -> whole {
+  if yes {
+    return 1
+  }
+  return 0
+}
+
+fn pt_limit(name: whole, megabytes: whole, seconds: whole) {
+  g = pt_find(name, true)
+  if g != 0 {
+    raw_store(g + 80, min(16777216, max(0, megabytes)))
+    raw_store(g + 88, min(1000000000, max(0, seconds)))
+  }
+}
+
+fn pt_mend(name: whole, times: whole) {
+  g = pt_find(name, true)
+  if g != 0 {
+    raw_store(g + 96, max(0, times))
+  }
+}
+
+fn pt_folder(name: whole, path: whole, change: truth) {
+  g = pt_find(name, true)
+  if g == 0 {
+    return
+  }
+  n = raw_load(g + 296)
+  for i in 0 to n - 1 {
+    if rt_text_same(raw_load(g + 320 + i * 16), path) {
+      raw_store(g + 328 + i * 16, pt_one(change))
+      return
+    }
+  }
+  if n < 8 {
+    raw_store(g + 320 + n * 16, tl_kept(path))
+    raw_store(g + 328 + n * 16, pt_one(change))
+    raw_store(g + 296, n + 1)
+  } else {
+    // A rule that can't be kept must not go unnoticed.
+    pt_tell(g, 1, 0, tl_kept(raw_addr("a portal can have at most 8 folders")))
+  }
+}
+
+fn pt_offer(name: whole) {
+  g = pt_find(name, true)
+  if g != 0 {
+    raw_store(g + 128, 1)
+  }
+}
+
+fn pt_wall() -> whole {
+  return os_gate_wall()
+}
+
+// ---- opening ----
+
+// The name is also a folder, so it can't lead anywhere else.
+fn pt_good_name(name: whole) -> truth {
+  size = raw_load(name + 8)
+  if size < 1 or size > 60 {
+    return false
+  }
+  for i in 0 to size - 1 {
+    byte = raw_byte(name + 16 + i)
+    letter_ = byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122
+    if not letter_ and not (byte >= 48 and byte <= 57) and byte != 45 and byte != 95 {
+      return false
+    }
+  }
+  return true
+}
+
+fn pt_open(name: whole, tool: whole, values: whole) {
+  g = pt_find(name, true)
+  if g == 0 {
+    cv_emit40(tl_kept(name), -1, tl_kept(raw_addr("too many portals")), ui_get(240))
+    return
+  }
+  pt_quiet(g)
+  if not pt_good_name(name) {
+    pt_over(g, -1, raw_addr("a portal's name has 1 to 60 letters from a to z, digits, - or _"))
+    return
+  }
+  // Keep a copy of the program and its values, to start it again later.
+  count = raw_load(values + 8)
+  size = 64 + raw_load(tool + 8) + count * 32
+  for i in 0 to count - 1 {
+    set size = size + raw_load(raw_load(values + 24 + i * 8) + 8) + 8
+  }
+  room = os_map(size)
+  raw_store(room + 8, count)
+  p = pt_copy(room + 24 + count * 8, tool)
+  raw_store(g + 16, room + 24 + count * 8)
+  for i in 0 to count - 1 {
+    raw_store(room + 24 + i * 8, p)
+    set p = pt_copy(p, raw_load(values + 24 + i * 8))
+  }
+  raw_store(g + 24, room)
+  raw_store(g + 32, size)
+  raw_store(g + 104, 0)
+  pt_begin(g)
+}
+
+// Copy a text, and give where the next one can go.
+fn pt_copy(p: whole, t: whole) -> whole {
+  size = raw_load(t + 8)
+  raw_store(p + 8, size)
+  raw_copy(p + 16, t + 16, size)
+  return p + 16 + (size + 8) / 8 * 8
+}
+
+fn pt_begin(g: whole) -> truth {
+  raw_store(g + 256, 0)
+  raw_store(g + 264, 0)
+  raw_store(g + 280, 0)
+  why = os_gate_open(g)
+  if why != 0 {
+    pt_over(g, -1, why)
+    return false
+  }
+  raw_store(g, 2)
+  raw_store(g + 112, cv_nanoseconds())
+  return true
+}
+
+// Forget what was said and what it should still hear.
+fn pt_empty(g: whole) {
+  for i in 0 to 2 {
+    b = g + 144
+    if i == 1 {
+      set b = g + 176
+    } else if i == 2 {
+      set b = g + 216
+    }
+    if raw_load(b + 16) > 0 {
+      os_unmap(raw_load(b), raw_load(b + 16))
+    }
+    for n in 0 to 3 {
+      raw_store(b + n * 8, 0)
+    }
+  }
+  raw_store(g + 208, 0)
+  raw_store(g + 248, 0)
+}
+
+// End it without a word to our own program.
+fn pt_quiet(g: whole) {
+  if raw_load(g) == 2 {
+    os_gate_stop(g)
+    os_gate_shut(g)
+  }
+  if raw_load(g) > 1 {
+    raw_store(g, 1)
+  }
+  pt_empty(g)
+  if raw_load(g + 32) > 0 {
+    os_unmap(raw_load(g + 24), raw_load(g + 32))
+    raw_store(g + 32, 0)
+  }
+}
+
+// It has ended for good.
+fn pt_over(g: whole, result: whole, why: whole) {
+  pt_quiet(g)
+  pt_tell(g, 3, result, tl_kept(why))
+  raw_store(g + 136, 0)
+}
+
+fn pt_close(name: whole) {
+  g = pt_find(name, false)
+  if g != 0 {
+    if raw_load(g) == 4 {
+      pt_quiet(g)
+    } else if raw_load(g) > 1 {
+      pt_quiet(g)
+      // Others who used it should know.
+      pt_send(g, 3, -1, raw_addr("it was closed"))
+      raw_store(g + 136, 0)
+    }
+  }
+}
+
+fn pt_running(name: whole) -> truth {
+  g = pt_find(name, false)
+  if g == 0 {
+    return false
+  }
+  return raw_load(g) > 1
+}
+
+fn pt_any() -> truth {
+  if ui_get(412) != 0 {
+    for i in 0 to 63 {
+      if raw_load(ui_get(412) + i * 1024) > 1 {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// ---- lines to it ----
+
+fn pt_say(name: whole, line: whole) {
+  g = pt_find(name, false)
+  if g == 0 {
+    return
+  }
+  if raw_load(g) == 4 {
+    pt_ask(g, 4, line)
+  } else {
+    pt_hear(g, line + 16, raw_load(line + 8))
+  }
+}
+
+fn pt_hear(g: whole, p: whole, count: whole) {
+  if raw_load(g) != 2 or raw_load(g + 256) != 0 or raw_load(g + 264) != 0 {
+    return
+  }
+  if raw_load(g + 152) + count > 33554432 {
+    // It hasn't read anything for a long time.
+    raw_store(g + 264, 1)
+    os_gate_stop(g)
+    return
+  }
+  into = wb_room(g + 120, count + 1)
+  raw_copy(into, p, count)
+  raw_set_byte(into + count, 10)
+  raw_store(g + 152, raw_load(g + 152) + count + 1)
+  pt_push(g)
+}
+
+fn pt_push(g: whole) {
+  going = true
+  while going and raw_load(g + 168) < raw_load(g + 152) {
+    n = os_gate_put(g, raw_load(g + 144) + raw_load(g + 168), raw_load(g + 152) - raw_load(g + 168))
+    if n > 0 {
+      raw_store(g + 168, raw_load(g + 168) + n)
+    } else {
+      set going = false
+      if n < 0 {
+        // It doesn't listen any more, so there is nothing left to send.
+        raw_store(g + 168, raw_load(g + 152))
+      }
+    }
+  }
+  if raw_load(g + 168) >= raw_load(g + 152) {
+    raw_store(g + 168, 0)
+    raw_store(g + 152, 0)
+    if raw_load(g + 256) == 1 {
+      raw_store(g + 256, 2)
+      os_gate_finish(g)
+    }
+  } else if raw_load(g + 168) > 1048576 {
+    left = raw_load(g + 152) - raw_load(g + 168)
+    raw_copy(raw_load(g + 144), raw_load(g + 144) + raw_load(g + 168), left)
+    raw_store(g + 152, left)
+    raw_store(g + 168, 0)
+  }
+}
+
+fn pt_finish(name: whole) {
+  g = pt_find(name, false)
+  if g != 0 {
+    if raw_load(g) == 4 {
+      pt_ask(g, 6, raw_addr(""))
+    } else {
+      pt_done(g)
+    }
+  }
+}
+
+fn pt_done(g: whole) {
+  if raw_load(g) == 2 and raw_load(g + 256) == 0 {
+    raw_store(g + 256, 1)
+    pt_push(g)
+  }
+}
+
+// ---- lines from it ----
+
+// Bytes as a text. What isn't a letter becomes a question mark.
+fn pt_text(p: whole, count: whole) -> whole {
+  if rt_is_text(p, p + count) {
+    return rt_text(p, count)
+  }
+  room = os_map(count + 16)
+  i = 0
+  while i < count {
+    size = 1
+    if raw_byte(p + i) >= 128 {
+      set size = 0
+      for n in 2 to 4 {
+        if size == 0 and i + n <= count {
+          if rt_is_text(p + i, p + i + n) {
+            set size = n
+          }
+        }
+      }
+    }
+    if size == 0 {
+      raw_set_byte(room + i, 63)
+      set size = 1
+    } else {
+      raw_copy(room + i, p + i, size)
+    }
+    set i = i + size
+  }
+  t = rt_text(room, count)
+  os_unmap(room, count + 16)
+  return t
+}
+
+// Take lines out of what came in. 'b' is where that is kept. A return also ends a
+// line, because that is how programs show progress.
+fn pt_lines(g: whole, b: whole, what: whole, rest: truth) -> truth {
+  p = raw_load(b)
+  used = raw_load(b + 8)
+  start = 0
+  i = raw_load(b + 24)
+  after = raw_load(b + 32)
+  found = false
+  while i < used {
+    byte = raw_byte(p + i)
+    if byte == 10 or byte == 13 {
+      if byte == 10 and after == 1 {
+        set after = 0
+      } else {
+        pt_tell(g, what, 0, pt_text(p + start, i - start))
+        set found = true
+        set after = byte / 13
+      }
+      set start = i + 1
+    } else {
+      set after = 0
+    }
+    set i = i + 1
+  }
+  if start < used and (rest or used - start > 16000000) {
+    pt_tell(g, what, 0, pt_text(p + start, used - start))
+    set found = true
+    set start = used
+  }
+  if start > 0 {
+    raw_copy(p, p + start, used - start)
+    raw_store(b + 8, used - start)
+  }
+  raw_store(b + 24, used - start)
+  raw_store(b + 32, after)
+  if used == start and raw_load(b + 16) > 1048576 {
+    os_unmap(p, raw_load(b + 16))
+    raw_store(b, 0)
+    raw_store(b + 16, 0)
+  }
+  return found
+}
+
+// Read what it says. Not too much at once, so that nothing else has to wait.
+fn pt_read(g: whole, all: truth) -> truth {
+  found = false
+  for i in 0 to 1 {
+    b = g + 176 + i * 40
+    got = 1
+    rounds = 0
+    while got > 0 and (rounds < 16 or all and rounds < 1024) {
+      set got = os_gate_take(g, i, wb_room(b - 24, 65536), 65536)
+      if got > 0 {
+        raw_store(b + 8, raw_load(b + 8) + got)
+        if pt_lines(g, b, i, false) {
+          set found = true
+        }
+      }
+      set rounds = rounds + 1
+    }
+    if all {
+      if pt_lines(g, b, i, true) {
+        set found = true
+      }
+    }
+  }
+  return found
+}
+
+fn pt_look() -> truth {
+  if ui_get(412) == 0 {
+    return false
+  }
+  found = false
+  for i in 0 to 63 {
+    g = ui_get(412) + i * 1024
+    if raw_load(g) == 2 {
+      pt_push(g)
+      // Ask this first, so that its last words are complete.
+      ended = os_gate_ended(g)
+      if pt_read(g, ended) {
+        set found = true
+      }
+      if ended {
+        set found = true
+        pt_fell(g)
+      }
+    } else if raw_load(g) == 3 {
+      if cv_nanoseconds() >= raw_load(g + 120) {
+        set found = true
+        raw_store(g + 104, raw_load(g + 104) + 1)
+        if pt_begin(g) {
+          pt_tell(g, 2, raw_load(g + 104), rt_text(0, 0))
+        }
+      }
+    }
+  }
+  return found
+}
+
+// It ended. Begin again if that wasn't on purpose and we may.
+fn pt_fell(g: whole) {
+  result = raw_load(g + 280)
+  why = os_gate_why(result)
+  if raw_load(g + 264) == 1 {
+    set why = raw_addr("it stopped reading what it was told")
+    set result = max(1, result)
+  }
+  now = cv_nanoseconds()
+  if now - raw_load(g + 112) > 60000000000 {
+    // It was fine for a while, so this is a new problem.
+    raw_store(g + 104, 0)
+  }
+  if result != 0 and raw_load(g + 104) < raw_load(g + 96) {
+    os_gate_shut(g)
+    pt_empty(g)
+    raw_store(g, 3)
+    // Wait longer each time, up to half a minute.
+    raw_store(g + 120, now + min(30000000000, raw_shl(500000000, min(10, raw_load(g + 104)))))
+  } else {
+    pt_over(g, result, why)
+  }
+}
+
+// ---- telling ----
+
+// Tell our program and other devices: 0 it said something, 1 the same but as a
+// problem, 2 it was mended, 3 it ended. Takes over the text.
+fn pt_tell(g: whole, what: whole, number: whole, t: whole) {
+  pt_send(g, what, number, t)
+  name = tl_kept(raw_load(g + 8))
+  if what == 0 {
+    cv_emit37(name, t, ui_get(237))
+  } else if what == 1 {
+    cv_emit38(name, t, ui_get(238))
+  } else if what == 2 {
+    nr_let_go(t)
+    cv_emit39(name, number, ui_get(239))
+  } else {
+    cv_emit40(name, number, t, ui_get(240))
+  }
+}
+
+fn pt_other(i: whole) -> whole {
+  return ui_get(345) + 2048 + i * 256
+}
+
+fn pt_send(g: whole, what: whole, number: whole, t: whole) {
+  if raw_load(g + 136) == 0 or raw_load(g) == 4 {
+    return
+  }
+  name = raw_load(g + 8)
+  size = raw_load(name + 8) + raw_load(t + 8) + 16
+  room = os_map(size)
+  raw_set_byte(room, raw_load(name + 8))
+  raw_copy(room + 1, name + 16, raw_load(name + 8))
+  p = room + 1 + raw_load(name + 8)
+  raw_set_byte(p, what)
+  raw_store(p + 1, number)
+  raw_copy(p + 9, t + 16, raw_load(t + 8))
+  for i in 0 to 15 {
+    if raw_and(raw_load(g + 136), raw_shl(1, i)) != 0 {
+      if raw_load(pt_other(i)) == 4 {
+        nr_pass(pt_other(i), 5, room, p + 9 + raw_load(t + 8) - room)
+      }
+    }
+  }
+  os_unmap(room, size)
+}
+
+// ---- portals on other devices ----
+
+fn pt_reach(who: whole, name: whole) {
+  g = pt_find(name, true)
+  if g == 0 {
+    cv_emit40(tl_kept(name), -1, tl_kept(raw_addr("too many portals")), ui_get(240))
+    return
+  }
+  pt_quiet(g)
+  if not pt_good_name(name) {
+    pt_over(g, -1, raw_addr("a portal's name has 1 to 60 letters from a to z, digits, - or _"))
+    return
+  }
+  if ui_get(345) != 0 {
+    for i in 0 to 15 {
+      if raw_load(pt_other(i)) == 4 {
+        if rt_text_same(raw_load(pt_other(i) + 80), who) {
+          raw_store(g, 4)
+          raw_store(g + 288, i)
+          pt_ask(g, 3, raw_addr(""))
+          return
+        }
+      }
+    }
+  }
+  pt_over(g, -1, raw_addr("no device with that name has joined"))
+}
+
+// Send something to the device that has it: the name and maybe a line.
+fn pt_ask(g: whole, kind: whole, t: whole) {
+  name = raw_load(g + 8)
+  if raw_load(t + 8) > 16000000 {
+    pt_tell(g, 1, 0, tl_kept(raw_addr("that line is too long for another device")))
+    return
+  }
+  size = raw_load(name + 8) + raw_load(t + 8) + 16
+  room = os_map(size)
+  raw_set_byte(room, raw_load(name + 8))
+  raw_copy(room + 1, name + 16, raw_load(name + 8))
+  raw_copy(room + 1 + raw_load(name + 8), t + 16, raw_load(t + 8))
+  nr_pass(pt_other(raw_load(g + 288)), kind, room, 1 + raw_load(name + 8) + raw_load(t + 8))
+  os_unmap(room, size)
+}
+
+// near.peri got something for us from another device.
+fn pt_near(q: whole, kind: whole, p: whole, count: whole) {
+  if count < 1 or kind > 6 {
+    return
+  }
+  long = raw_byte(p)
+  if count < 1 + long or not rt_is_text(p + 1, p + count) and kind != 5 {
+    return
+  }
+  if not rt_is_text(p + 1, p + 1 + long) {
+    return
+  }
+  i = (q - pt_other(0)) / 256
+  name = rt_text(p + 1, long)
+  g = pt_find(name, false)
+  rest = p + 1 + long
+  left = count - 1 - long
+  if kind == 5 {
+    // Only from the device where we asked for it.
+    if g != 0 and left >= 9 {
+      if raw_load(g) == 4 and raw_load(g + 288) == i and rt_is_text(rest + 9, rest + left) {
+        what = raw_byte(rest)
+        number = raw_load(rest + 1)
+        t = rt_text(rest + 9, left - 9)
+        if what == 3 {
+          pt_quiet(g)
+        }
+        if what <= 3 {
+          pt_tell(g, what, number, t)
+        } else {
+          nr_let_go(t)
+        }
+      }
+    }
+  } else {
+    ready = false
+    if g != 0 {
+      set ready = raw_load(g + 128) == 1 and (raw_load(g) == 2 or raw_load(g) == 3)
+    }
+    if not ready {
+      if kind == 3 {
+        pt_refuse(q, p, long)
+      }
+    } else if kind == 3 {
+      raw_store(g + 136, pt_or(raw_load(g + 136), raw_shl(1, i)))
+    } else if raw_and(raw_load(g + 136), raw_shl(1, i)) != 0 {
+      // Someone who didn't ask first isn't heard.
+      if kind == 4 {
+        pt_hear(g, rest, left)
+      } else {
+        pt_done(g)
+      }
+    }
+  }
+  nr_let_go(name)
+}
+
+fn pt_or(a: whole, b: whole) -> whole {
+  return a + b - raw_and(a, b)
+}
+
+fn pt_refuse(q: whole, p: whole, long: whole) {
+  room = os_map(4096)
+  raw_copy(room, p, 1 + long)
+  raw_set_byte(room + 1 + long, 3)
+  raw_store(room + 2 + long, -1)
+  why = raw_addr("that device doesn't offer it, or it isn't open there")
+  raw_copy(room + 10 + long, why + 16, raw_load(why + 8))
+  nr_pass(q, 5, room, 10 + long + raw_load(why + 8))
+  os_unmap(room, 4096)
+}
+
+// A device is gone, and its place may go to someone else.
+fn pt_gone(q: whole) {
+  if ui_get(412) == 0 {
+    return
+  }
+  i = (q - pt_other(0)) / 256
+  for n in 0 to 63 {
+    g = ui_get(412) + n * 1024
+    raw_store(g + 136, raw_load(g + 136) - raw_and(raw_load(g + 136), raw_shl(1, i)))
+    if raw_load(g) == 4 and raw_load(g + 288) == i {
+      pt_over(g, -1, raw_addr("the other device is gone"))
+    }
+  }
+}

@@ -1,0 +1,534 @@
+// The wall around a portal's program on Linux and Android. The program gets a
+// folder of its own, few settings, no other files, no internet unless allowed, and
+// limits. All of that is set up in the new process, before the program begins, and
+// can't be undone by it.
+//
+// Two parts of Linux do this. Landlock says which files a process may reach.
+// Android doesn't let apps use it, but keeps apps apart from each other. Seccomp
+// checks every call to the system, with a small program that we write here.
+
+fn gt_folder_text(g: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("portals/"))
+  rt_put(raw_load(g + 8))
+  return rt_take(mark)
+}
+
+fn gt_landlock() -> whole {
+  if os_app() {
+    return 0
+  }
+  return max(0, raw_syscall(444, 0, 0, 1, 0, 0, 0))
+}
+
+fn gt_seccomp() -> truth {
+  return raw_syscall(sys_prctl(), 21, 0, 0, 0, 0, 0) >= 0
+}
+
+// What the wall can hold back here.
+fn os_gate_wall() -> whole {
+  mark = raw_load(raw_global(3))
+  if gt_landlock() > 0 {
+    rt_put(raw_addr("files, "))
+  }
+  if gt_seccomp() {
+    rt_put(raw_addr("internet, "))
+  }
+  rt_put(raw_addr("memory, time"))
+  return rt_take(mark)
+}
+
+// ---- opening ----
+
+fn os_gate_open(g: whole) -> whole {
+  tool = raw_load(g + 16)
+  room = os_map(65536)
+  if raw_load(tool + 8) < 1 or raw_load(tool + 8) > 4000 {
+    os_unmap(room, 65536)
+    return raw_addr("this program isn't here")
+  }
+  own = false
+  for i in 0 to raw_load(tool + 8) - 1 {
+    if raw_byte(tool + 16 + i) == 47 {
+      set own = true
+    }
+  }
+  // The full path goes to room, because the program begins in another folder.
+  raw_syscall(sys_getcwd(), room + 16384, 8192, 0, 0, 0, 0)
+  if own {
+    p = room
+    if raw_byte(tool + 16) != 47 {
+      set p = os_join_text(os_join(room, room + 16384), raw_addr("/"))
+    }
+    os_join_text(p, tool)
+    set own = raw_syscall(sys_faccessat(), -100, room, 0, 0, 0, 0) == 0
+    if own and raw_syscall(sys_faccessat(), -100, room, 1, 0, 0, 0) != 0 {
+      // It was only downloaded so far, so allow running it.
+      raw_syscall(sys_fchmodat(), -100, room, 320, 0, 0, 0)
+    }
+  } else {
+    set own = os_find_tool(tool, room)
+    if not own {
+      home = os_setting(raw_addr("HOME="))
+      if home != 0 {
+        os_join_text(os_join_text(os_join(room, home), raw_addr("/.local/bin/")), tool)
+        set own = raw_syscall(sys_faccessat(), -100, room, 1, 0, 0, 0) == 0
+      }
+    }
+  }
+  if not own {
+    os_unmap(room, 65536)
+    return raw_addr("this program isn't here")
+  }
+  os_make_folder(raw_addr("portals"))
+  folder = gt_folder_text(g)
+  os_make_folder(folder)
+  os_join_text(os_join_text(os_join(room + 24576, room + 16384), raw_addr("/")), folder)
+  rt_text_free(folder)
+  inside = raw_syscall(sys_openat(), -100, room + 24576, sys_folder() + 524288, 0, 0, 0)
+  if inside < 0 {
+    os_unmap(room, 65536)
+    return raw_addr("its folder can't be made")
+  }
+  os_close(inside)
+  // Pipes for its input, output and problems, and one to hear whether it began.
+  for i in 0 to 3 {
+    os_pipe(room + 40960 + i * 16)
+  }
+  // If it ends without reading everything, that shouldn't stop us as well.
+  raw_store(room + 41984, 1)
+  raw_syscall(sys_sigaction(), 13, room + 41984, 0, 8, 0, 0)
+  child = raw_syscall(sys_clone(), 17, 0, 0, 0, 0, 0)
+  if child == 0 {
+    gt_child(g, room)
+  }
+  os_close(raw_load(room + 40960))
+  os_close(raw_load(room + 40984))
+  os_close(raw_load(room + 41000))
+  os_close(raw_load(room + 41016))
+  raw_store(g + 40, child)
+  raw_store(g + 48, raw_load(room + 40968))
+  raw_store(g + 56, raw_load(room + 40976))
+  raw_store(g + 64, raw_load(room + 40992))
+  why = 0
+  if child < 0 {
+    set why = raw_addr("the system wouldn't start it")
+  } else if os_get(raw_load(room + 41008), room, 1) == 1 {
+    set why = raw_addr("the system wouldn't run it")
+    if raw_byte(room) == 1 {
+      set why = raw_addr("the wall around it couldn't be built")
+    }
+    raw_syscall(sys_wait4(), child, 0, 0, 0, 0, 0)
+  }
+  os_close(raw_load(room + 41008))
+  if why != 0 {
+    os_gate_shut(g)
+  } else {
+    for i in 6 to 8 {
+      raw_syscall(sys_fcntl(), raw_load(g + i * 8), 4, 2048, 0, 0, 0)
+    }
+  }
+  os_unmap(room, 65536)
+  return why
+}
+
+// ---- in the new process ----
+
+fn gt_fail(room: whole, what: whole) {
+  raw_set_byte(room + 42500, what)
+  os_put(raw_load(room + 41016), room + 42500, 1)
+  raw_syscall(sys_exit(), 127, 0, 0, 0, 0, 0)
+}
+
+fn gt_most(room: whole, what: whole, soft: whole, hard: whole) {
+  raw_store(room + 42600, soft)
+  raw_store(room + 42608, hard)
+  if raw_syscall(sys_prlimit(), 0, what, room + 42600, 0, 0, 0) != 0 {
+    gt_fail(room, 1)
+  }
+}
+
+fn gt_child(g: whole, room: whole) {
+  // Apart from our terminal, and gone when we are.
+  raw_syscall(sys_setsid(), 0, 0, 0, 0, 0, 0)
+  raw_syscall(sys_prctl(), 1, 9, 0, 0, 0, 0)
+  raw_store(room + 41984, 0)
+  raw_syscall(sys_sigaction(), 13, room + 41984, 0, 8, 0, 0)
+  raw_syscall(sys_dup3(), raw_load(room + 40960), 0, 0, 0, 0, 0)
+  raw_syscall(sys_dup3(), raw_load(room + 40984), 1, 0, 0, 0, 0)
+  raw_syscall(sys_dup3(), raw_load(room + 41000), 2, 0, 0, 0, 0)
+  settings = gt_settings(room)
+  tool = raw_load(g + 16)
+  values = raw_load(g + 24)
+  count = raw_load(values + 8)
+  size = 64 + count * 8
+  for i in 0 to count - 1 {
+    set size = size + raw_load(raw_load(values + 24 + i * 8) + 8) + 1
+  }
+  first = os_map(size)
+  raw_store(first, room)
+  p = first + count * 8 + 16
+  for i in 0 to count - 1 {
+    raw_store(first + 8 + i * 8, p)
+    set p = os_join_text(p, raw_load(values + 24 + i * 8)) + 1
+  }
+  // No picture of our memory if it crashes.
+  gt_most(room, 4, 0, 0)
+  if raw_load(g + 80) > 0 {
+    gt_most(room, 2, raw_load(g + 80) * 1048576, raw_load(g + 80) * 1048576)
+  }
+  if raw_load(g + 88) > 0 {
+    gt_most(room, 0, raw_load(g + 88), raw_load(g + 88) + 5)
+  }
+  // From here on, nothing it runs can get more rights than it has.
+  if raw_syscall(sys_prctl(), 38, 1, 0, 0, 0, 0) != 0 {
+    gt_fail(room, 1)
+  }
+  version = gt_landlock()
+  if version > 0 {
+    gt_files(g, room, version)
+  }
+  if raw_syscall(sys_chdir(), room + 24576, 0, 0, 0, 0, 0) != 0 {
+    gt_fail(room, 1)
+  }
+  // Our own files and connections stay ours.
+  for i in 3 to 4095 {
+    if i != raw_load(room + 41016) {
+      os_close(i)
+    }
+  }
+  if gt_seccomp() {
+    gt_calls(room, raw_load(g + 72) == 1)
+  }
+  // A file that was just saved can still be busy for a moment.
+  tries = 0
+  while raw_syscall(sys_execve(), room, first, settings, 0, 0, 0) == -26 and tries < 40 {
+    raw_store(room + 42600, 0)
+    raw_store(room + 42608, 50000000)
+    raw_syscall(sys_ppoll(), 0, 0, room + 42600, 0, 0, 0)
+    set tries = tries + 1
+  }
+  if os_app() {
+    os_become(room, first, settings)
+  }
+  gt_fail(room, 2)
+}
+
+// Settings can hold passwords and keys, so only a few go along.
+fn gt_settings(room: whole) -> whole {
+  os_setting(raw_addr("?"))
+  all = os_map(65536)
+  n = 0
+  names = raw_addr("PATH= LANG= LANGUAGE= LC_ALL= LC_CTYPE= TERM= TZ= USER= LOGNAME= SSL_CERT_FILE= SSL_CERT_DIR= ANDROID_ROOT= ANDROID_DATA= ")
+  p = ui_get(169)
+  while raw_byte(p) != 0 {
+    at = names + 16
+    while at < names + 16 + raw_load(names + 8) {
+      long = 0
+      while raw_byte(at + long) != 32 {
+        set long = long + 1
+      }
+      if rt_same_bytes(p, at, long) and n < 1000 {
+        raw_store(all + n * 8, p)
+        set n = n + 1
+      }
+      set at = at + long + 1
+    }
+    while raw_byte(p) != 0 {
+      set p = p + 1
+    }
+    set p = p + 1
+  }
+  q = all + 16384
+  raw_store(all + n * 8, q)
+  set q = os_join(os_join_text(q, raw_addr("HOME=")), room + 24576) + 1
+  raw_store(all + n * 8 + 8, q)
+  set q = os_join(os_join_text(q, raw_addr("TMPDIR=")), room + 24576) + 1
+  // Python keeps what it says for itself unless it is asked not to.
+  raw_store(all + n * 8 + 16, q)
+  set q = os_join_text(q, raw_addr("PYTHONUNBUFFERED=1")) + 1
+  home = os_setting(raw_addr("HOME="))
+  if home != 0 {
+    raw_store(all + n * 8 + 24, q)
+    set q = os_join_text(os_join(os_join_text(q, raw_addr("PYTHONUSERBASE=")), home), raw_addr("/.local")) + 1
+  }
+  return all
+}
+
+// ---- files ----
+
+// Let it reach a path. A path that isn't there needs no rule.
+fn gt_let(room: whole, rules: whole, path: whole, rights: whole) {
+  allowed = rights
+  file = raw_syscall(sys_openat(), -100, path, 2621440 + sys_folder(), 0, 0, 0)
+  if file < 0 {
+    set file = raw_syscall(sys_openat(), -100, path, 2621440, 0, 0, 0)
+    // Only these mean something for a single file.
+    set allowed = raw_and(rights, 49159)
+  }
+  if file < 0 {
+    return
+  }
+  raw_store(room + 42700, allowed)
+  raw_set_four(room + 42708, file)
+  if raw_syscall(445, rules, 1, room + 42700, 0, 0, 0) != 0 {
+    gt_fail(room, 1)
+  }
+  os_close(file)
+}
+
+// Let it read and run what is in these places. Each ends with a space.
+fn gt_read(room: whole, rules: whole, places: whole) {
+  p = places + 16
+  while p < places + 16 + raw_load(places + 8) {
+    long = 0
+    while raw_byte(p + long) != 32 {
+      set long = long + 1
+    }
+    raw_copy(room + 43000, p, long)
+    raw_set_byte(room + 43000 + long, 0)
+    gt_let(room, rules, room + 43000, 13)
+    set p = p + long + 1
+  }
+}
+
+fn gt_files(g: whole, room: whole, version: whole) {
+  // Everything that this version of Linux knows about is forbidden first.
+  every = 8191
+  size = 8
+  if version >= 2 {
+    set every = 16383
+  }
+  if version >= 3 {
+    set every = 32767
+  }
+  if version >= 5 {
+    set every = 65535
+  }
+  raw_store(room + 42720, every)
+  raw_store(room + 42728, 0)
+  raw_store(room + 42736, 0)
+  if version >= 6 {
+    // Also signals to other programs, and one more way to talk to them.
+    set size = 24
+    raw_store(room + 42736, 3)
+  }
+  rules = raw_syscall(444, room + 42720, size, 0, 0, 0, 0)
+  if rules < 0 {
+    gt_fail(room, 1)
+  }
+  // Running, reading and listing what belongs to the system.
+  list_ = raw_addr("/usr /bin /sbin /lib /lib32 /lib64 /etc /opt /nix/store /sys/devices/system/cpu /run/systemd/resolve /run/resolvconf /run/NetworkManager /var/lib/ca-certificates ")
+  gt_read(room, rules, list_)
+  // What the system says about itself and its programs. It keeps the settings of
+  // programs outside the wall secret, but not from the administrator, who then only
+  // gets to see general things and the program itself.
+  if raw_syscall(sys_getuid(), 0, 0, 0, 0, 0, 0) == 0 {
+    gt_read(room, rules, raw_addr("/proc/self /proc/cpuinfo /proc/meminfo /proc/stat /proc/uptime /proc/version /proc/loadavg /proc/filesystems /proc/sys "))
+  } else {
+    gt_read(room, rules, raw_addr("/proc "))
+  }
+  for i in 0 to 4 {
+    device = raw_addr("/dev/null")
+    if i == 1 {
+      set device = raw_addr("/dev/zero")
+    } else if i == 2 {
+      set device = raw_addr("/dev/full")
+    } else if i == 3 {
+      set device = raw_addr("/dev/random")
+    } else if i == 4 {
+      set device = raw_addr("/dev/urandom")
+    }
+    os_join_text(room + 43000, device)
+    gt_let(room, rules, room + 43000, raw_and(every, 49158))
+  }
+  // Itself, and what programs installed for one person need.
+  gt_let(room, rules, room, 13)
+  home = os_setting(raw_addr("HOME="))
+  if home != 0 {
+    os_join_text(os_join(room + 43000, home), raw_addr("/.local/lib"))
+    gt_let(room, rules, room + 43000, 13)
+    os_join_text(os_join(room + 43000, home), raw_addr("/.local/share/pipx"))
+    gt_let(room, rules, room + 43000, 13)
+  }
+  gt_let(room, rules, room + 24576, every)
+  for i in 0 to raw_load(g + 296) - 1 {
+    path = raw_load(g + 320 + i * 16)
+    if raw_load(path + 8) < 8000 {
+      os_join_text(room + 43000, path)
+      if raw_load(g + 328 + i * 16) == 1 {
+        gt_let(room, rules, room + 43000, every)
+      } else {
+        gt_let(room, rules, room + 43000, 13)
+      }
+    }
+  }
+  if raw_syscall(446, rules, 0, 0, 0, 0, 0) != 0 {
+    gt_fail(room, 1)
+  }
+  os_close(rules)
+}
+
+// ---- calls to the system ----
+
+// One step of the small program that checks calls: what to do, how many steps to
+// go on if that is so and if not, and a number.
+fn gt_step(p: whole, code: whole, yes: whole, no: whole, n: whole) -> whole {
+  raw_set_four(p, code + yes * 65536 + no * 16777216)
+  raw_set_four(p + 4, n)
+  return p + 8
+}
+
+// Refuse a call, with this as the problem.
+fn gt_refuse(p: whole, call: whole, problem: whole) -> whole {
+  return gt_step(gt_step(p, 21, 0, 1, call), 6, 0, 0, 327680 + problem)
+}
+
+fn gt_calls(room: whole, internet: truth) {
+  start = room + 52000
+  arm = sys_exit() == 94
+  p = gt_step(start, 32, 0, 0, 4)
+  // Calls made in the way of another chip would have other numbers.
+  if arm {
+    set p = gt_step(p, 21, 1, 0, 3221225655)
+  } else {
+    set p = gt_step(p, 21, 1, 0, 3221225534)
+  }
+  set p = gt_step(p, 6, 0, 0, 2147483648)
+  set p = gt_step(p, 32, 0, 0, 0)
+  if not arm {
+    set p = gt_step(gt_step(p, 53, 0, 1, 1073741824), 6, 0, 0, 327681)
+  }
+  // Looking into other programs, the system's keys, and changing what the system
+  // looks like. Then a newer way to do many calls that nothing could check.
+  numbers = raw_addr("101310311250248249321298323165272308438")
+  if arm {
+    set numbers = raw_addr("117270271219217218280241282040097268438")
+  }
+  for i in 0 to 12 {
+    n = 0
+    for k in 0 to 2 {
+      set n = n * 10 + raw_byte(numbers + 16 + i * 3 + k) - 48
+    }
+    set p = gt_refuse(p, n, 1)
+  }
+  set p = gt_refuse(p, 425, 38)
+  // What it starts stays in its group, so that nothing is left when it ends. These
+  // calls seem to work but do nothing.
+  set p = gt_refuse(p, sys_setsid(), 0)
+  if arm {
+    set p = gt_refuse(p, 154, 0)
+  } else {
+    set p = gt_refuse(p, 109, 0)
+  }
+  if internet {
+    // Only the internet, not the other programs that listen on this computer
+    // through files.
+    set p = gt_step(p, 21, 0, 7, sys_socket())
+    set p = gt_step(p, 32, 0, 0, 16)
+    set p = gt_step(p, 21, 4, 0, 2)
+    set p = gt_step(p, 21, 3, 0, 10)
+    set p = gt_step(p, 21, 2, 0, 16)
+    // Android finds addresses by asking another program that way.
+    other = 2
+    if os_app() {
+      set other = 1
+    }
+    set p = gt_step(p, 21, 1, 0, other)
+    set p = gt_step(p, 6, 0, 0, 327693)
+    set p = gt_step(p, 6, 0, 0, 2147418112)
+  } else {
+    set p = gt_refuse(p, sys_socket(), 13)
+  }
+  set p = gt_step(p, 6, 0, 0, 2147418112)
+  raw_store(room + 42800, (p - start) / 8)
+  raw_store(room + 42808, start)
+  if raw_syscall(sys_prctl(), 22, 2, room + 42800, 0, 0, 0) != 0 {
+    gt_fail(room, 1)
+  }
+}
+
+// ---- while it runs ----
+
+// Give it some bytes. 0 means later, and less that it doesn't listen any more.
+fn os_gate_put(g: whole, p: whole, count: whole) -> whole {
+  if raw_load(g + 48) < 0 {
+    return -1
+  }
+  n = os_put(raw_load(g + 48), p, count)
+  if n == -11 {
+    return 0
+  }
+  return n
+}
+
+fn os_gate_take(g: whole, which: whole, p: whole, room: whole) -> whole {
+  if raw_load(g + 56 + which * 8) < 0 {
+    return 0
+  }
+  return max(0, os_get(raw_load(g + 56 + which * 8), p, room))
+}
+
+fn os_gate_finish(g: whole) {
+  if raw_load(g + 48) >= 0 {
+    os_close(raw_load(g + 48))
+    raw_store(g + 48, -1)
+  }
+}
+
+fn os_gate_ended(g: whole) -> truth {
+  raw_store(raw_global(205), 0)
+  if raw_load(g + 40) > 0 {
+    if raw_syscall(sys_wait4(), raw_load(g + 40), raw_global(205), 1, 0, 0, 0) == 0 {
+      return false
+    }
+    gt_note(g)
+  }
+  return true
+}
+
+fn gt_note(g: whole) {
+  code = raw_four(raw_global(205))
+  if raw_and(code, 127) != 0 {
+    raw_store(g + 280, 128 + raw_and(code, 127))
+  } else {
+    raw_store(g + 280, raw_and(raw_shr(code, 8), 255))
+  }
+  // Whatever it started goes with it.
+  raw_syscall(sys_kill(), -raw_load(g + 40), 9, 0, 0, 0, 0)
+  raw_store(g + 40, 0)
+}
+
+fn os_gate_why(result: whole) -> whole {
+  if result == 0 {
+    return raw_addr("")
+  }
+  if result == 152 {
+    return raw_addr("it used up its time")
+  }
+  if result == 137 {
+    return raw_addr("it was stopped")
+  }
+  if result > 128 and result < 160 {
+    return raw_addr("it crashed")
+  }
+  return raw_addr("it gave up")
+}
+
+fn os_gate_stop(g: whole) {
+  if raw_load(g + 40) > 0 {
+    raw_syscall(sys_kill(), raw_load(g + 40), 9, 0, 0, 0, 0)
+    raw_store(raw_global(205), 0)
+    raw_syscall(sys_wait4(), raw_load(g + 40), raw_global(205), 0, 0, 0, 0)
+    gt_note(g)
+  }
+}
+
+fn os_gate_shut(g: whole) {
+  for i in 6 to 8 {
+    if raw_load(g + i * 8) >= 0 {
+      os_close(raw_load(g + i * 8))
+    }
+    raw_store(g + i * 8, -1)
+  }
+}

@@ -24,6 +24,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, install, preview and close"),
     ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
+    ("portal", "open, say, finish, close, running, internet, folder, limit, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade and off"),
     ("videos", "ask, allowed, all, name, album, time, seconds, small, watch and open"),
@@ -122,6 +123,19 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // The third is really a list of text.
         ("tl_run", "tools", "run", &[Text, Text, Nothing, Text], Nothing),
         ("tl_stop", "tools", "end", &[Text], Nothing),
+        // The third is really a list of text.
+        ("pt_open", "portal", "open", &[Text, Text, Nothing], Nothing),
+        ("pt_say", "portal", "say", &[Text, Text], Nothing),
+        ("pt_finish", "portal", "finish", &[Text], Nothing),
+        ("pt_close", "portal", "close", &[Text], Nothing),
+        ("pt_running", "portal", "running", &[Text], Truth),
+        ("pt_internet", "portal", "internet", &[Text, Truth], Nothing),
+        ("pt_folder", "portal", "folder", &[Text, Text, Truth], Nothing),
+        ("pt_limit", "portal", "limit", &[Text, Whole, Whole], Nothing),
+        ("pt_mend", "portal", "mend", &[Text, Whole], Nothing),
+        ("pt_wall", "portal", "wall", &[], Text),
+        ("pt_offer", "portal", "offer", &[Text], Nothing),
+        ("pt_reach", "portal", "reach", &[Text, Text], Nothing),
         ("ph_hide", "phone", "hide", &[], Nothing),
         ("ph_close", "phone", "close", &[], Nothing),
         ("ph_open", "phone", "open", &[Text], Nothing),
@@ -249,6 +263,10 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("camera", "allowed", &[Type::Truth]),
     ("camera", "saw", &[Type::Text]),
     ("camera", "snapped", &[Type::Truth]),
+    ("portal", "heard", &[Type::Text, Type::Text]),
+    ("portal", "noted", &[Type::Text, Type::Text]),
+    ("portal", "mended", &[Type::Text, Type::Whole]),
+    ("portal", "ended", &[Type::Text, Type::Whole, Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -296,6 +314,11 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_execve", Type::Whole, 0, Type::Whole),
     ("sys_wait4", Type::Whole, 0, Type::Whole),
     ("sys_kill", Type::Whole, 0, Type::Whole),
+    ("sys_setsid", Type::Whole, 0, Type::Whole),
+    ("sys_getuid", Type::Whole, 0, Type::Whole),
+    ("sys_prctl", Type::Whole, 0, Type::Whole),
+    ("sys_prlimit", Type::Whole, 0, Type::Whole),
+    ("sys_getcwd", Type::Whole, 0, Type::Whole),
     ("sys_folder", Type::Whole, 0, Type::Whole),
     ("sys_socket", Type::Whole, 0, Type::Whole),
     ("sys_connect", Type::Whole, 0, Type::Whole),
@@ -357,6 +380,8 @@ const SYSTEM: &[&str] = &[
     "win_SystemFunction036", "win_WSAStartup", "win_WSAGetLastError", "win_socket", "win_bind", "win_listen", "win_accept",
     "win_connect", "win_send", "win_recv", "win_sendto", "win_recvfrom", "win_setsockopt", "win_ioctlsocket",
     "win_closesocket", "win_getsockname",
+    "win_CreateJobObjectW", "win_SetInformationJobObject", "win_AssignProcessToJobObject", "win_TerminateJobObject",
+    "win_ResumeThread", "win_GetProcessTimes", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SetNamedPipeHandleState",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
@@ -832,7 +857,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "photos", "near", "fx", "videos", "camera"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1232,7 +1257,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools", "near"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "portal", "near"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -1718,7 +1743,7 @@ impl Checker {
                 let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
                 let mut takes = takes.to_vec();
                 for t in takes.iter_mut().filter(|t| **t == Type::Nothing) {
-                    *t = if dock == "tools" {
+                    *t = if dock == "tools" || dock == "portal" {
                         Type::List(Box::new(Type::Text))
                     } else {
                         Type::Table(Box::new(Type::Text), Box::new(Type::Text))

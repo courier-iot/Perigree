@@ -1,0 +1,258 @@
+// A portal's program on Windows. A job keeps it and all it starts together, with
+// limits, and ends them with us. Its files and the internet are not held back here.
+
+fn os_gate_wall() -> whole {
+  return tl_kept(raw_addr("memory, time"))
+}
+
+fn os_gate_open(g: whole) -> whole {
+  values = raw_load(g + 24)
+  mark = raw_load(raw_global(3))
+  w_quote(raw_load(g + 16))
+  for n in 0 to raw_load(values + 8) - 1 {
+    rt_put_byte(32)
+    w_quote(raw_load(values + 24 + n * 8))
+  }
+  t = rt_take(mark)
+  size = raw_load(t + 8) * 2 + 16
+  line = os_map(size)
+  os_set_unit(line + os_widen(t + 16, t + 16 + raw_load(t + 8), line) * 2, 0)
+  rt_text_free(t)
+  // A path can have / everywhere, but starting a program is stricter.
+  i = 1
+  while p32_unit(line + i * 2) != 34 and p32_unit(line + i * 2) != 0 {
+    if p32_unit(line + i * 2) == 47 {
+      os_set_unit(line + i * 2, 92)
+    }
+    set i = i + 1
+  }
+  os_make_folder(raw_addr("portals"))
+  set mark = raw_load(raw_global(3))
+  rt_put(raw_addr("portals/"))
+  rt_put(raw_load(g + 8))
+  folder = rt_take(mark)
+  os_make_folder(folder)
+  room = os_map(262144)
+  os_set_unit(room + 8192 + os_widen(folder + 16, folder + 16 + raw_load(folder + 8), room + 8192) * 2, 0)
+  rt_text_free(folder)
+  win_GetFullPathNameW(room + 8192, 8000, room + 16384, 0)
+  raw_set_four(room, 24)
+  raw_set_four(room + 16, 1)
+  for k in 0 to 2 {
+    win_CreatePipe(room + 32 + k * 16, room + 40 + k * 16, room, 65536)
+  }
+  // Our ends stay ours.
+  win_SetHandleInformation(raw_load(room + 40), 1, 0)
+  win_SetHandleInformation(raw_load(room + 48), 1, 0)
+  win_SetHandleInformation(raw_load(room + 64), 1, 0)
+  about = room + 256
+  raw_set_four(about, 104)
+  raw_set_four(about + 60, 256)
+  raw_store(about + 80, raw_load(room + 32))
+  raw_store(about + 88, raw_load(room + 56))
+  raw_store(about + 96, raw_load(room + 72))
+  job = win_CreateJobObjectW(0, 0)
+  limits = room + 768
+  flags = 8192 + 1024
+  if raw_load(g + 88) > 0 {
+    set flags = flags + 2
+    raw_store(limits, raw_load(g + 88) * 10000000)
+  }
+  if raw_load(g + 80) > 0 {
+    set flags = flags + 256
+    raw_store(limits + 112, raw_load(g + 80) * 1048576)
+  }
+  raw_set_four(limits + 16, flags)
+  why = 0
+  if job == 0 {
+    set why = raw_addr("the wall around it couldn't be built")
+  } else if os_low(win_SetInformationJobObject(job, 9, limits, 144)) == 0 {
+    set why = raw_addr("the wall around it couldn't be built")
+  } else {
+    p32_settings(room + 32768, room + 16384)
+    // It begins only when it is in the job.
+    if os_low(win_CreateProcessW(0, line, 0, 0, 1, 134218756, room + 32768, room + 16384, about, room + 512)) == 0 {
+      set why = raw_addr("this program isn't here")
+    } else {
+      if os_low(win_AssignProcessToJobObject(job, raw_load(room + 512))) == 0 {
+        win_TerminateProcess(raw_load(room + 512), 1)
+        win_CloseHandle(raw_load(room + 512))
+        set why = raw_addr("the wall around it couldn't be built")
+      } else {
+        win_ResumeThread(raw_load(room + 520))
+      }
+      win_CloseHandle(raw_load(room + 520))
+    }
+  }
+  win_CloseHandle(raw_load(room + 32))
+  win_CloseHandle(raw_load(room + 56))
+  win_CloseHandle(raw_load(room + 72))
+  raw_store(g + 40, raw_load(room + 512))
+  raw_store(g + 48, raw_load(room + 40))
+  raw_store(g + 56, raw_load(room + 48))
+  raw_store(g + 64, raw_load(room + 64))
+  raw_store(g + 272, job)
+  // Writing gives up at once when the pipe is full.
+  raw_set_four(room + 128, 1)
+  win_SetNamedPipeHandleState(raw_load(g + 48), room + 128, 0, 0)
+  if why != 0 {
+    raw_store(g + 40, 0)
+    os_gate_shut(g)
+  }
+  os_unmap(room, 262144)
+  os_unmap(line, size)
+  return why
+}
+
+// Settings can hold passwords and keys, so only a few go along: those that Windows
+// programs need, and a place for passing files that is its own folder.
+fn p32_settings(into: whole, folder: whole) {
+  names = raw_addr("SYSTEMROOT= SYSTEMDRIVE= WINDIR= PATH= PATHEXT= COMSPEC= USERPROFILE= HOMEDRIVE= HOMEPATH= APPDATA= LOCALAPPDATA= PROGRAMDATA= PROGRAMFILES= PROGRAMFILES(X86)= COMMONPROGRAMFILES= NUMBER_OF_PROCESSORS= PROCESSOR_ARCHITECTURE= OS= USERNAME= LANG= ")
+  p = win_GetEnvironmentStringsW()
+  q = into
+  while p32_unit(p) != 0 {
+    long = 0
+    while p32_unit(p + long * 2) != 0 {
+      set long = long + 1
+    }
+    at = names + 16
+    while at < names + 16 + raw_load(names + 8) {
+      size = 0
+      same = true
+      while raw_byte(at + size) != 32 {
+        unit = p32_unit(p + size * 2)
+        if unit >= 97 and unit <= 122 {
+          set unit = unit - 32
+        }
+        if size >= long or unit != raw_byte(at + size) {
+          set same = false
+        }
+        set size = size + 1
+      }
+      if same and q + long * 2 < into + 200000 {
+        raw_copy(q, p, long * 2 + 2)
+        set q = q + long * 2 + 2
+      }
+      set at = at + size + 1
+    }
+    set p = p + long * 2 + 2
+  }
+  for i in 0 to 1 {
+    word = raw_addr("TEMP=")
+    if i == 1 {
+      set word = raw_addr("TMP=")
+    }
+    set q = q + os_widen(word + 16, word + 16 + raw_load(word + 8), q) * 2
+    from = folder
+    while p32_unit(from) != 0 {
+      os_set_unit(q, p32_unit(from))
+      set q = q + 2
+      set from = from + 2
+    }
+    os_set_unit(q, 0)
+    set q = q + 2
+  }
+  word2 = raw_addr("PYTHONUNBUFFERED=1")
+  set q = q + os_widen(word2 + 16, word2 + 16 + raw_load(word2 + 8), q) * 2
+  os_set_unit(q, 0)
+  os_set_unit(q + 2, 0)
+}
+
+fn p32_unit(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256
+}
+
+fn os_gate_put(g: whole, p: whole, count: whole) -> whole {
+  if raw_load(g + 48) == 0 {
+    return -1
+  }
+  return os_put(raw_load(g + 48), p, min(count, 4096))
+}
+
+fn os_gate_take(g: whole, which: whole, p: whole, room: whole) -> whole {
+  pipe = raw_load(g + 56 + which * 8)
+  if pipe == 0 {
+    return 0
+  }
+  if os_low(win_PeekNamedPipe(pipe, 0, 0, 0, raw_global(205), 0)) == 0 {
+    return 0
+  }
+  if raw_four(raw_global(205)) == 0 {
+    return 0
+  }
+  return max(0, os_get(pipe, p, min(room, raw_four(raw_global(205)))))
+}
+
+fn os_gate_finish(g: whole) {
+  if raw_load(g + 48) != 0 {
+    win_CloseHandle(raw_load(g + 48))
+    raw_store(g + 48, 0)
+  }
+}
+
+fn os_gate_ended(g: whole) -> truth {
+  if raw_load(g + 40) == 0 {
+    return true
+  }
+  if os_low(win_WaitForSingleObject(raw_load(g + 40), 0)) != 0 {
+    if raw_load(g + 88) > 0 {
+      // Windows only looks at the time now and then, so look as well.
+      times = rt_alloc(32)
+      win_GetProcessTimes(raw_load(g + 40), times, times + 8, times + 16, times + 24)
+      used = raw_load(times + 16) + raw_load(times + 24)
+      rt_free(times, 32)
+      if used > raw_load(g + 88) * 10000000 {
+        win_TerminateJobObject(raw_load(g + 272), 1816)
+      }
+    }
+    return false
+  }
+  p32_note(g)
+  return true
+}
+
+fn p32_note(g: whole) {
+  win_GetExitCodeProcess(raw_load(g + 40), raw_global(205))
+  raw_store(g + 280, raw_four(raw_global(205)))
+  win_CloseHandle(raw_load(g + 40))
+  raw_store(g + 40, 0)
+  // Whatever it started goes with it.
+  win_TerminateJobObject(raw_load(g + 272), 137)
+}
+
+fn os_gate_why(result: whole) -> whole {
+  if result == 0 {
+    return raw_addr("")
+  }
+  if result == 1816 {
+    return raw_addr("it used up its time")
+  }
+  if result == 137 {
+    return raw_addr("it was stopped")
+  }
+  if result >= 3221225472 {
+    return raw_addr("it crashed")
+  }
+  return raw_addr("it gave up")
+}
+
+fn os_gate_stop(g: whole) {
+  if raw_load(g + 40) != 0 {
+    win_TerminateJobObject(raw_load(g + 272), 137)
+    win_WaitForSingleObject(raw_load(g + 40), 5000)
+    p32_note(g)
+  }
+}
+
+fn os_gate_shut(g: whole) {
+  for i in 6 to 8 {
+    if raw_load(g + i * 8) != 0 {
+      win_CloseHandle(raw_load(g + i * 8))
+      raw_store(g + i * 8, 0)
+    }
+  }
+  if raw_load(g + 272) != 0 {
+    win_CloseHandle(raw_load(g + 272))
+    raw_store(g + 272, 0)
+  }
+}

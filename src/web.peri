@@ -194,10 +194,10 @@ fn wb_look() -> truth {
 // Without a canvas, keep going until every request and clock.ring is done.
 fn wb_run() {
   rt_deliver()
-  while ui_get(181) > 0 or ui_get(338) > 0 or ui_get(332) > 0 or nr_open() {
+  while ui_get(181) > 0 or ui_get(338) > 0 or ui_get(332) > 0 or nr_open() or pt_any() {
     if tm_busy() {
       rt_deliver()
-    } else if ui_get(181) > 0 or ui_get(332) > 0 or nr_open() {
+    } else if ui_get(181) > 0 or ui_get(332) > 0 or nr_open() or pt_any() {
       os_sleep(5000000)
     } else {
       os_sleep(min(1000, max(1, tm_left())) * 1000000)

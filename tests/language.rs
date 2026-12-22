@@ -759,7 +759,7 @@ fn canvas_programs() {
     fails(&format!("dock screen\n{body}link screen.show -> b.t\n}}"), "the screen dock doesn't send");
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -1548,6 +1548,76 @@ mission {{
     assert_eq!(say(&good), "joined Host\nHost: hello Ann\nHost: hello Host\ntrue\n");
     let heard = String::from_utf8(running.wait_with_output().unwrap().stdout).unwrap();
     assert_eq!(heard, "joined Ann\nAnn: 10\nAnn: 524288\nleft Ann\n");
+
+    // Now the guest uses a portal of the host, but not the one that isn't offered.
+    let echo = folder.join("echo.exe").to_str().unwrap().to_string();
+    let file = folder.join("echo.peri");
+    std::fs::write(&file, "dock screen, keyboard\nmission {\n  line = keyboard.ask(\"\") else \"\"\n  while line != \"\" {\n    screen.show(\"echo {line}\")\n    set line = keyboard.ask(\"\") else \"\"\n  }\n}\n").unwrap();
+    // QEMU leaves starting programs to the PC, which needs one of its own kind.
+    let kind = if system() == "linux-arm" && cfg!(target_arch = "x86_64") { "linux" } else { system() };
+    assert_eq!(perigree(&["build", "--for", kind, file.to_str().unwrap(), "-o", &echo], "").0, 0);
+    let tool = if cfg!(windows) { echo.replace('\\', "/") } else if system() == "windows" { format!("Z:{echo}") } else { echo };
+    let host = make("host2", &format!("dock screen, near, portal
+body B {{
+  on heard(name: text, line: text) {{
+    screen.show(\"{{name}}: {{line}}\")
+  }}
+  on ended(name: text, result: whole, why: text) {{
+    screen.show(\"{{name}} {{result}}\")
+  }}
+  on left(who: text) {{
+    portal.close(\"mine\")
+    near.leave()
+  }}
+}}
+mission {{
+  b = launch B
+  link portal.heard -> b.heard
+  link portal.ended -> b.ended
+  link near.left -> b.left
+  portal.offer(\"echo\")
+  portal.open(\"echo\", \"{tool}\", [] of text)
+  portal.open(\"mine\", \"{tool}\", [] of text)
+  near.host(\"Host\", \"abcd-2345\")
+}}
+"));
+    let guest = make("guest2", "dock screen, near, portal
+body B {
+  on joined(who: text) {
+    portal.reach(\"Nobody\", \"echo2\")
+    portal.reach(who, \"mine\")
+    portal.reach(who, \"echo\")
+    portal.say(\"mine\", \"let me in\")
+    portal.say(\"echo\", \"one\")
+    portal.say(\"echo\", \"zwölf\")
+    portal.finish(\"echo\")
+  }
+  on heard(name: text, line: text) {
+    screen.show(\"{name}: {line}\")
+  }
+  on ended(name: text, result: whole, why: text) {
+    screen.show(\"{name} {result} {why}\")
+    if name == \"echo\" {
+      near.leave()
+    }
+  }
+}
+mission {
+  b = launch B
+  link portal.heard -> b.heard
+  link portal.ended -> b.ended
+  link near.joined -> b.joined
+  near.join(\"127.0.0.1\", \"Ann\", \"ABCD 2345\")
+}
+");
+    let running = built_command(&host).current_dir(&folder).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert_eq!(
+        say(&guest),
+        "echo2 -1 no device with that name has joined\nmine -1 that device doesn't offer it, or it isn't open there\necho: echo one\necho: echo zwölf\necho 0 \n"
+    );
+    let heard = String::from_utf8(running.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(heard, "echo: echo one\necho: echo zwölf\necho 0\n");
     settle(|| std::fs::remove_dir_all(&folder));
     fails("dock near\nmission { near.host(\"a\") }", "near.host");
 }
@@ -1583,6 +1653,110 @@ mission {{
     assert_eq!((code, errors.as_str()), (0, ""));
     assert_eq!(out, "not packed\nversion 0 true false\nmissing -1 false false\nproblem 2 false true\n");
     fails("dock tools\nmission { tools.run(\"a\", \"b\", \"c\", \"\") }", "list of text");
+}
+
+/// A program behind a wall: it talks, can't reach a file outside, crashes and comes back.
+#[test]
+fn portals() {
+    if !can_build() {
+        return;
+    }
+    let helper_source = "dock screen, keyboard, files
+
+mission {
+  screen.show(\"ready\")
+  line = keyboard.ask(\"\") else \"end\"
+  while line != \"end\" {
+    if line == \"crash\" {
+      gone = [1]
+      screen.show(gone[5])
+    }
+    screen.show(\"{line}: {files.read(line) else \"hidden\"}\")
+    set line = keyboard.ask(\"\") else \"end\"
+  }
+  files.save(\"made.txt\", \"made\")
+  screen.show(\"bye\")
+}
+";
+    let file = temp(helper_source);
+    let helper = file.with_extension("exe");
+    // QEMU leaves starting programs to the PC, which needs one of its own kind.
+    let kind = if system() == "linux-arm" && cfg!(target_arch = "x86_64") { "linux" } else { system() };
+    // 'perigree run' makes programs for this computer, whatever is tested.
+    let own = file.with_extension("own.exe");
+    let here = if cfg!(windows) { "windows" } else if cfg!(target_arch = "aarch64") { "linux-arm" } else { "linux" };
+    for (kind, out) in [(kind, &helper), (here, &own)] {
+        let (code, _, errors) = perigree(&["build", "--for", kind, file.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+        assert_eq!((code, errors.as_str()), (0, ""));
+    }
+    let tool = "tools/helper.exe";
+    let source = format!(
+        "dock screen, portal, files
+
+body Desk {{
+  times = 0
+
+  on heard(name: text, line: text) {{
+    if starts(line, \"../../secret.txt: \") {{
+      // Only some systems can hide files.
+      screen.show(ends(line, \"hidden\") == has(portal.wall(), \"files\"))
+    }} else {{
+      screen.show(\"{{name}} {{line}}\")
+    }}
+    if line == \"ready\" {{
+      portal.say(name, \"../../secret.txt\")
+      if times < 2 {{
+        portal.say(name, \"crash\")
+      }} else {{
+        portal.finish(name)
+      }}
+      set times = times + 1
+    }}
+  }}
+
+  on mended(name: text, count: whole) {{
+    screen.show(\"{{name}} mended {{count}}\")
+  }}
+
+  on ended(name: text, result: whole, why: text) {{
+    screen.show(\"{{name}} ended {{result}} {{why}} {{portal.running(name)}}\")
+    if name == \"helper\" {{
+      screen.show(files.read(\"portals/helper/made.txt\") else \"nothing\")
+    }}
+  }}
+}}
+
+mission {{
+  desk = launch Desk
+  link portal.heard -> desk.heard
+  link portal.mended -> desk.mended
+  link portal.ended -> desk.ended
+  portal.open(\"none\", \"no-such-tool\", [] of text)
+  portal.open(\"../out\", \"{tool}\", [] of text)
+  portal.mend(\"helper\", 2)
+  portal.open(\"helper\", \"{tool}\", [] of text)
+}}
+"
+    );
+    let (code, out, errors) = with_files(&source, &|folder| {
+        let from = if folder.ends_with("run") { &own } else { &helper };
+        std::fs::create_dir(folder.join("tools")).unwrap();
+        std::fs::copy(from, folder.join("tools/helper.exe")).unwrap();
+        std::fs::write(folder.join("secret.txt"), "secret").unwrap();
+    });
+    assert_eq!((code, errors.as_str()), (0, ""));
+    let round = "helper ready\ntrue\n";
+    assert_eq!(
+        out,
+        format!(
+            "none ended -1 this program isn't here false\n../out ended -1 a portal's name has 1 to 60 letters from a to z, digits, - or _ false\n\
+             {round}helper mended 1\n{round}helper mended 2\n{round}helper bye\nhelper ended 0  false\nmade\n"
+        )
+    );
+    std::fs::remove_file(&file).unwrap();
+    settle(|| std::fs::remove_file(&helper));
+    settle(|| std::fs::remove_file(&own));
+    fails("dock portal\nmission { portal.open(\"a\", \"b\", \"c\") }", "list of text");
 }
 
 #[test]

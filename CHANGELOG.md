@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.21.0
+
+**Added**
+- `dock portal`: run programs in any language next to yours, behind a wall, and talk to them line by line
+- Crash recovery: `portal.mend` starts a failed program again, waiting longer each time
+- Rules for each portal: internet, folders, memory and time, with `portal.wall` to ask what holds here
+- Portals on other devices: `portal.offer` and `portal.reach`, over the encrypted connection of `near`
+- `examples/fetcher.peri`, which fetches songs with yt-dlp in a portal
+
+**Removed**
+- Nothing
+
+**Changed**
+- The plan in the README follows the mission
+
 ## v0.20.0
 
 **Added**

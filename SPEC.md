@@ -245,6 +245,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `fx`, `photos`, `videos`, `camera`, `codes` | see the parts with those names; `codes` is with the camera |
 | `web` | see The web |
 | `tools` | see Running other programs |
+| `portal` | see Portals |
 
 `clock.ring(name, seconds)` sends the signal `clock.rang(name: text)` after that time, once. A new one
 with the same name replaces the old one, and `clock.forget(name)` cancels it. The program keeps
@@ -686,6 +687,96 @@ A name with a `/` in it, like `"tools/perigree"`, is a file of the program's own
 `web.save` got. This also works in apps, for the same kind of programs. Only run what you trust: a tool
 can do everything that your program can.
 
+## Portals
+
+A portal runs another program, in any language, next to yours and behind a wall. You send it lines and it
+sends lines back; nothing else gets through. If it crashes, your program goes on, and the portal can start it
+again by itself. Use `tools` for a short job of your own, and a portal for what keeps running or what you
+don't fully trust.
+
+```
+dock screen, portal
+
+body Desk {
+  on heard(name: text, line: text) {
+    screen.show("{name} says {line}")
+    portal.finish(name)
+  }
+  on ended(name: text, result: whole, why: text) {
+    screen.show("{name} ended: {result} {why}")
+  }
+}
+
+mission {
+  desk = launch Desk
+  link portal.heard -> desk.heard
+  link portal.ended -> desk.ended
+  portal.mend("calc", 3)
+  portal.open("calc", "bc", [] of text)
+  portal.say("calc", "6 * 7")
+}
+```
+
+| Portal action | What it does |
+|---|---|
+| `portal.open(name, tool, values)` | starts a program, as in `tools.run`; one with this name that is open ends first |
+| `portal.say(name, line)` | sends it a line |
+| `portal.finish(name)` | says that no more lines will come, so that it can end by itself |
+| `portal.close(name)` | ends it now, and everything it started, without a signal |
+| `portal.running(name)` | gives `truth`: is it open, or waiting to be started again? |
+| `portal.wall()` | gives what the wall holds back on this system, like `files, internet, memory, time` |
+
+Rules for the wall count from the next `portal.open`:
+
+| Portal action | What it does |
+|---|---|
+| `portal.internet(name, truth)` | lets it use the internet; at first it can't |
+| `portal.folder(name, path, change)` | lets it read this folder or file, and also change it if the last value is `true`; up to 8 |
+| `portal.limit(name, megabytes, seconds)` | how much memory each of its processes may use, and how long it may calculate; 0 for no limit |
+| `portal.mend(name, times)` | starts it again when it fails, up to this many times in a row |
+
+| Signal | When |
+|---|---|
+| `portal.heard(name: text, line: text)` | it said a line |
+| `portal.noted(name: text, line: text)` | it said a line as a problem or a note (stderr) |
+| `portal.mended(name: text, times: whole)` | it failed and was started again; say again what it needs to know |
+| `portal.ended(name: text, result: whole, why: text)` | it ended for good; `result` is 0 if all went well, and -1 if it couldn't start |
+
+- It begins in a folder of its own, `portals/` and its name, inside your program's folder. That folder stays, so
+  what it made is there afterwards. The name has letters from a to z, digits, `-` and `_`.
+- It gets few of your settings (environment variables), because those can hold passwords.
+- The first new start comes after half a second, and each one after that waits twice as long, up to half a minute. After
+  a minute without trouble, the count begins again.
+- Lines can be up to 16 MB. A program that doesn't read for so long that 32 MB are waiting counts as stuck, and
+  ends. Bytes that aren't text become `?`.
+- A line may stay inside a program that saves up what it says. Perigree programs send it when they ask
+  for a line, and Python ones do at once.
+- A program without a canvas goes on until its portals have ended.
+
+What the wall can do depends on the system, so ask `portal.wall()` if it matters:
+
+| | files | internet | memory, time |
+|---|---|---|---|
+| Linux 5.13 or later | yes | yes | yes |
+| Android | no: it can reach your app's own files, but not those of other apps | yes | yes |
+| Windows | **no** | **no** | yes |
+
+On Linux it can still read what belongs to the system, such as `/usr` and `/etc`, and before Linux 6.12 it can stop
+other programs of yours. With `portal.internet`, it can also reach your own network. No wall is perfect, so
+don't run what you know to be harmful.
+
+### Portals on other devices
+
+With `dock near` as well, a joined device can use a portal, for example a phone that lets the PC do the work:
+
+- `portal.offer(name)`, on the device that has it, lets joined devices use the portal with this name.
+- `portal.reach(who, name)`, on the other one, connects to it. From then on `portal.say`, `portal.finish` and
+  the signals work as if it were here. If it isn't offered or open there, `portal.ended` says so.
+
+The other device can't choose the program, its values or its rules; it can only send lines. All who
+reached a portal hear what it says. `portal.close` there only stops listening. What a line can make the
+program do is up to that program, so don't offer one that runs any command it is sent.
+
 ## JSON
 
 `read_json(text)` gives a `Json`, and can fail. Then find things by their path, with dots and
@@ -805,7 +896,7 @@ perigree build --for android --preview try/game game.peri -o game.so
 The preview runs in a process of its own, so if it stops, the app goes on. Its `files` dock only reaches
 the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
 permissions, and can use the web and the clipboard. A preview can't use the `music`, `fx`, `photos`,
-`videos`, `camera` and `tools` docks,
+`videos`, `camera`, `tools` and `portal` docks,
 `sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install` and `phone.preview`; building one
 that does gives the exit code 4.
 

@@ -1,0 +1,47 @@
+// Fetches a song or video with yt-dlp, which has to be installed. It runs in a portal:
+// it can use the internet, but none of your files except its own folder, and when it
+// crashes it is started again. Only fetch what you are allowed to.
+dock screen, keyboard, portal
+
+body Fetcher {
+  on fetch(address: text) {
+    screen.show("The wall holds back: {portal.wall()}")
+    portal.internet("fetch", true)
+    portal.limit("fetch", 1000, 600)
+    portal.mend("fetch", 2)
+    portal.open("fetch", "yt-dlp", [
+      "--newline",
+      "--no-playlist",
+      "-o",
+      "%(title)s.%(ext)s",
+      "--",
+      address,
+    ])
+  }
+
+  on heard(name: text, line: text) {
+    screen.show(line)
+  }
+
+  on mended(name: text, times: whole) {
+    screen.show("It stopped, so here is try {times + 1}")
+  }
+
+  on ended(name: text, result: whole, why: text) {
+    if result == 0 {
+      screen.show("Done. Look in portals/fetch")
+    } else {
+      screen.show("That didn't work: {why}")
+    }
+  }
+}
+
+mission {
+  address = keyboard.ask("Address: ")
+  fetcher = launch Fetcher
+  link portal.heard -> fetcher.heard
+  link portal.noted -> fetcher.heard
+  link portal.mended -> fetcher.mended
+  link portal.ended -> fetcher.ended
+  send fetcher.fetch(address)
+}

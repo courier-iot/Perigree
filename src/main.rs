@@ -286,7 +286,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What a program uses that needs an app of its own, if this is for a preview.
 fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
     how.app[7]?;
-    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock")];
+    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("portal", "the portal dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock")];
     let actions = [
         ("ph_notify", "phone.notify"),
         ("ph_remind", "phone.remind"),
@@ -393,7 +393,7 @@ fn make_app(
     if program.phone.contains(&"phone") {
         needs.push(apk::Need::Buzz);
     }
-    if program.phone.contains(&"web") || program.phone.contains(&"near") || ["mu_radio", "vd_open"].iter().any(|n| program.uses.contains(n)) {
+    if program.phone.contains(&"web") || program.phone.contains(&"near") || ["mu_radio", "vd_open", "pt_internet"].iter().any(|n| program.uses.contains(n)) {
         needs.push(apk::Need::Web);
     }
     if program.phone.contains(&"near") {

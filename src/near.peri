@@ -496,6 +496,7 @@ fn nr_drop(q: whole, said: truth) {
     return
   }
   ready = raw_load(q) == 4
+  pt_gone(q)
   if ready {
     // Let the last words out if they can.
     nr_flush(q)
@@ -626,6 +627,9 @@ fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
     who = raw_load(q + 80)
     rt_keep(who)
     cv_emit28(who, rt_text(p + 5, length), ui_get(228))
+  } else if kind > 2 {
+    // For a portal. Older versions skip these.
+    pt_near(q, kind, p + 5, length)
   }
   return size + 4
 }
