@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.27.0
+
+**Added**
+- Pictures come in step with the phone's screen, and Android is told how long each one takes, so that it runs the
+  processor fast enough for them
+
+**Removed**
+- Nothing
+
+**Changed**
+- On phones, `music.play` no longer holds up the program: the song gets ready in the background. Until then
+  `music.playing` is true, `music.position` is where it will begin, and `music.length` is 0
+- `music.playing`, `music.position` and `music.length` cost next to nothing now, also when asked for every picture
+- What others show about the music follows half a second after it while the app is in sight
+- A picture is only shown if something was drawn
+
 ## v0.26.0
 
 **Added**

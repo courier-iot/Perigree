@@ -215,6 +215,21 @@ fn fx_off() {
 
 // Play what comes from an address for as long as it goes on. Getting it takes a
 // while, so Android tells us later how that went.
+// Let Android get something ready to play. The answer comes to mu_tuned.
+fn mu_soon() -> truth {
+  bg_ready()
+  if ui_get(374) == 0 {
+    ui_set(374, jv_keep(bg_new(raw_addr("app.perigree.Ear"))))
+  }
+  jv_put(0, ui_get(374))
+  mu_player(raw_addr("setOnPreparedListener"), raw_addr("(Landroid/media/MediaPlayer$OnPreparedListener;)V"))
+  jv_put(0, ui_get(374))
+  mu_player(raw_addr("setOnErrorListener"), raw_addr("(Landroid/media/MediaPlayer$OnErrorListener;)V"))
+  method = jv_find(ui_get(106), raw_addr("prepareAsync"), raw_addr("()V"))
+  jv_do(63, ui_get(106), method, ui_get(85), 0)
+  return jv_well()
+}
+
 fn mu_radio(address: whole) {
   rt_keep(address)
   old = ui_get(368)
@@ -230,21 +245,12 @@ fn mu_radio(address: whole) {
   mu_fresh()
   ui_set(367, 1)
   ui_set(369, 0)
-  if ui_get(374) == 0 {
-    ui_set(374, jv_keep(bg_new(raw_addr("app.perigree.Ear"))))
-  }
-  jv_put(0, ui_get(374))
-  mu_player(raw_addr("setOnPreparedListener"), raw_addr("(Landroid/media/MediaPlayer$OnPreparedListener;)V"))
-  jv_put(0, ui_get(374))
-  mu_player(raw_addr("setOnErrorListener"), raw_addr("(Landroid/media/MediaPlayer$OnErrorListener;)V"))
   jv_put(0, jv_text(address))
   method = jv_find(ui_get(106), raw_addr("setDataSource"), raw_addr("(Ljava/lang/String;)V"))
   jv_do(63, ui_get(106), method, ui_get(85), 0)
   well = jv_well()
   if well {
-    set method = jv_find(ui_get(106), raw_addr("prepareAsync"), raw_addr("()V"))
-    jv_do(63, ui_get(106), method, ui_get(85), 0)
-    set well = jv_well()
+    set well = mu_soon()
   }
   jv_end()
   nr_let_go(old)
@@ -266,12 +272,19 @@ fn mu_tuned(well: truth, who: whole) {
   if who == 0 {
     return
   }
-  same = ui_get(367) != 0 and ui_get(106) != 0
+  same = ui_get(106) != 0
   if same {
     set same = raw_and(jv_do(24, who, ui_get(106), 0, 0), 255) != 0
   }
   jv_do(22, who, 0, 0, 0)
   if not same {
+    return
+  }
+  if ui_get(367) == 0 {
+    if not well and ui_get(107) == 1 {
+      // A song that stopped halfway.
+      mu_over()
+    }
     return
   }
   if well and ui_get(107) == 4 {

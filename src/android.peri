@@ -267,6 +267,157 @@ fn ui_sample(plain: whole, x: whole, y: whole, wide: whole, high: whole) -> whol
   return (upper * (256 - b) + lower * b + 32768) / 65536
 }
 
+// ---- a steady pace ----
+//
+// A screen shows a new picture every 8 or 16 milliseconds. If ours come at any other time,
+// some stay longer than others, and what moves seems to shake. So wait for the screen's own
+// beat before each picture. If drawing takes nearly as long as that, use every second beat,
+// which looks better than missing some of them.
+//
+// Slots: 451 Android's own clock for this, 452 the last beat, 453 the one that our picture
+// began with, 454 the time between beats, 455 how long drawing takes, 456 how many beats a
+// picture gets, 464 where Android is told how much there is to do, 465 how to tell it, 466
+// how to ask for a beat, 467 when drawing began, 468 the last beat there was, 469 how many
+// were longer than usual, 470 a picture was shown since.
+
+// On Android's thread: ask for the next beat.
+fn bt_ask() {
+  if ui_get(451) == 0 {
+    bt_begin()
+  }
+  if ui_get(451) > 0 {
+    raw_call(ui_get(466), ui_get(451), entry_ui_beat(), 0)
+  }
+}
+
+fn ui_beat(time: whole, data: whole) {
+  ui_message(21, time, 0)
+}
+
+fn bt_name(library: whole, name: whole) -> whole {
+  room = ui_get(75) + 1024
+  os_join_text(room, name)
+  return ndk_dlsym(library, room)
+}
+
+// On Android's thread, because the clock belongs to a thread.
+fn bt_begin() {
+  room = os_map(4096)
+  os_join_text(room, raw_addr("libandroid.so"))
+  library = ndk_dlopen(room, 2)
+  if library == 0 {
+    ui_set(451, -1)
+    return
+  }
+  os_join_text(room, raw_addr("AChoreographer_getInstance"))
+  clock = ndk_dlsym(library, room)
+  os_join_text(room, raw_addr("AChoreographer_postFrameCallback"))
+  ui_set(466, ndk_dlsym(library, room))
+  made = 0
+  if clock != 0 and ui_get(466) != 0 {
+    set made = raw_call(clock)
+  }
+  if made == 0 {
+    set made = -1
+  }
+  ui_set(451, made)
+}
+
+// On the program's thread. A program that draws all the time should be treated as such: it
+// comes before others, and Android hears how long it takes, so that it can choose how fast
+// the processor has to be.
+fn bt_first() {
+  ui_set(456, 1)
+  // -8 is what Android gives the threads that draw its own apps, or a little less.
+  raw_syscall(140, 0, 0, -8, 0, 0, 0)
+  if ui_get(115) < 33 {
+    return
+  }
+  room = ui_get(75) + 1024
+  os_join_text(room, raw_addr("libandroid.so"))
+  library = ndk_dlopen(room, 2)
+  if library == 0 {
+    return
+  }
+  maker = bt_name(library, raw_addr("APerformanceHint_getManager"))
+  begin = bt_name(library, raw_addr("APerformanceHint_createSession"))
+  report = bt_name(library, raw_addr("APerformanceHint_reportActualWorkDuration"))
+  if maker == 0 or begin == 0 or report == 0 {
+    return
+  }
+  manager = raw_call(maker)
+  if manager == 0 {
+    return
+  }
+  raw_store(room, raw_syscall(178, 0, 0, 0, 0, 0, 0))
+  ui_set(464, raw_call(begin, manager, room, 1, 10000000))
+  ui_set(465, report)
+}
+
+fn os_beat() -> whole {
+  if ui_get(456) == 0 {
+    bt_first()
+  }
+  now = cv_nanoseconds()
+  if ui_get(453) != 0 and ui_get(470) != 0 {
+    took = max(1000000, min(200000000, now - ui_get(467)))
+    ui_set(455, (ui_get(455) * 7 + took) / 8)
+    if ui_get(464) != 0 {
+      raw_call(ui_get(465), ui_get(464), took)
+    }
+  }
+  beat = max(4000000, ui_get(454))
+  if ui_get(454) == 0 {
+    set beat = 16666667
+  }
+  if ui_get(456) == 1 and beat < 12000000 and ui_get(455) > beat * 8 / 10 {
+    ui_set(456, 2)
+  } else if ui_get(456) == 2 and (ui_get(455) < beat * 55 / 100 or beat >= 12000000) {
+    ui_set(456, 1)
+  }
+  soon = ui_get(453) + beat * ui_get(456) - beat / 2
+  until = now + 50000000
+  time = 0
+  while time == 0 {
+    ui_set(452, 0)
+    os_tell(246)
+    while ui_get(452) == 0 and now < until and ui_get(94) == 0 and ui_get(451) >= 0 {
+      if os_next(ui_get(75), 10) {
+        cv_take()
+      }
+      set now = cv_nanoseconds()
+    }
+    set time = ui_get(452)
+    if time == 0 {
+      // No beat came, for example because the screen went off.
+      set time = now
+    } else {
+      last = ui_get(468)
+      ui_set(468, time)
+      gap = time - last
+      if gap > 4000000 and gap < 40000000 and (ui_get(454) == 0 or gap < ui_get(454) + 500000 or ui_get(469) > 30) {
+        ui_set(454, gap)
+        ui_set(469, 0)
+      } else {
+        // The screen may have become slower.
+        ui_set(469, ui_get(469) + 1)
+      }
+      if time < soon and now < until {
+        set time = 0
+      }
+    }
+  }
+  ui_set(453, time)
+  ui_set(467, cv_nanoseconds())
+  ui_set(470, 0)
+  return time
+}
+
+// Whether showing a picture is what keeps the pace, so that it's done even if nothing changed.
+fn os_paced() -> truth {
+  return ui_get(451) < 0
+}
+
 // ---- what Android tells us ----
 
 fn ui_destroy(activity: whole) {
@@ -296,7 +447,7 @@ fn ui_goes_on(activity: whole) -> truth {
   if raw_and(ending, 255) == 0 {
     return true
   }
-  if raw_and(ui_get(192), 1) != 0 and ui_get(107) == 1 {
+  if raw_and(ui_get(192), 1) != 0 and (ui_get(107) == 1 or ui_get(107) == 4) {
     ui_set(448, 1)
     return true
   }
@@ -306,7 +457,7 @@ fn ui_goes_on(activity: whole) -> truth {
 // How long a program without a screen still waits when its music is paused, in milliseconds,
 // or -1. After ten minutes it ends.
 fn os_alone() -> whole {
-  if ui_get(443) != 0 or ui_get(62) == 0 or ui_get(107) == 1 or raw_and(ui_get(192), 2) != 0 {
+  if ui_get(443) != 0 or ui_get(62) == 0 or ui_get(107) == 1 or ui_get(107) == 4 or raw_and(ui_get(192), 2) != 0 {
     ui_set(444, 0)
     return -1
   }
@@ -432,7 +583,7 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
   from = 0
   for i in 0 to got - 1 {
     byte = raw_byte(room + i)
-    if byte >= 247 {
+    if byte >= 246 {
       ui_add(room + from, i - from)
       set from = i + 1
       if byte == 255 {
@@ -447,6 +598,8 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
         ui_set(62, 0)
       } else if byte == 252 {
         ui_set(63, 1)
+      } else if byte == 246 {
+        bt_ask()
       } else if byte <= 248 {
         // The phone's own keyboard comes or goes.
         kb_show(byte == 248)

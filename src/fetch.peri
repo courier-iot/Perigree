@@ -129,6 +129,15 @@ fn wk_call(r: whole, kind: whole, thing: whole, class: whole, name: whole, takes
   return result
 }
 
+fn wk_new(r: whole, name: whole) -> whole {
+  class = wk_class(r, name)
+  method = wk_do(r, 33, class, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("()V"), 2048), 0)
+  if wk_wrong(r) {
+    return 0
+  }
+  return wk_do(r, 30, class, method, raw_load(r + 64), 0)
+}
+
 fn wk_static(r: whole, class: whole, name: whole, takes: whole) -> whole {
   place = wk_class(r, class)
   method = wk_do(r, 113, place, wk_name(r, name, 1024), wk_name(r, takes, 2048), 0)

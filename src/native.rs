@@ -204,6 +204,7 @@ fn attempt(
     }
     if rich {
         if system == System::Android {
+            os.push(if has(&["mu_play"]) { include_str!("begin.peri") } else { "fn bg_song(r: whole) { }\nfn mu_over() { }\n" });
             os.push(if has(&["mu_ready", "mu_background"]) { include_str!("art.peri") } else { "fn bg_art(r: whole) { }\nfn ar_image(song: whole) -> whole {\n  return 0\n}\n" });
         }
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
@@ -977,8 +978,10 @@ set i = i + 2
             entry("wk_main");
             entry("ui_tell");
         }
-        if runtime.fns.iter().any(|f| f.name == "wk_art") {
-            entry("wk_art");
+        for name in ["wk_art", "wk_song", "ui_beat"] {
+            if runtime.fns.iter().any(|f| f.name == name) {
+                entry(name);
+            }
         }
         entry("ui_create")
     }

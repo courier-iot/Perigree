@@ -86,7 +86,7 @@ static int visit(net*w){ // 0 if the site can't be reached
  char*end=strstr(b,"\r\n\r\n");if(!end)return 0;w->code=atoi(b+9);w->in=end+4;w->headn=w->in-b;w->inn=have-(w->in-b);char*l=strcasestr(b,"content-length: ");w->want=l&&l<end?atol(l+16):w->inn;
  l=strcasestr(b,"location: ");if(w->code/100==3&&l&&l<end){sscanf(l+10,"%899s",path);if(path[0]=='/')sprintf(w->url,"http://%s:%d%s",host,port,path);else strcpy(w->url,path);continue;}
  w->done=1;return 1;}return 0;}
-static obj*tuning; static int have_key,granted_ears;
+static obj*tuning; int asked_player; static int have_key,granted_ears;
 static J call(void*e,obj*o,mid*m,J*v){
  if(e!=&mine)DIE("another thread's way into Java");
  calm(m->name);ok(o,m->name);J r=0;const char*n=m->name,*c=m->stat==1?m->cls:o->cls;
@@ -193,14 +193,14 @@ static J call(void*e,obj*o,mid*m,J*v){
   else if(!strcmp(n,"setPlaybackParams")){obj*k=ok((obj*)v[0],n);if(o->a!=4)DIE("speed while not playing");printf("speed %g pitch %g\n",k->t0,k->pos);}
   else if(!strcmp(n,"setAudioStreamType")){if((int)v[0]!=3)DIE("stream");}
   else if(!strcmp(n,"setDataSource"))NEED(o->a==0){if(strstr(m->sig,"String;)")){printf("tunes in to %s\n",(char*)ok((obj*)v[0],n)->data);o->n=1L<<40;}else if(strstr(m->sig,"Uri")){ok((obj*)v[0],n);const char*u=ok((obj*)v[1],n)->data;long id;if(sscanf(u,"content://media/external/audio/media/%ld",&id)!=1||id<5000000000){throw_("IOException");return 0;}o->n=id==5000000002?1200:180000+(id-5000000000)*7000;printf("plays %ld\n",id);songs++;}else{ok((obj*)v[0],n);if(v[1]!=1000||v[2]!=2500)DIE("offsets");o->n=2000;puts("plays a packed file");}o->a=2;}
-  else if(!strcmp(n,"prepare"))NEED(o->a==2)o->a=3;
+  else if(!strcmp(n,"prepare"))NEED(o->a==2){if(getenv("SLOW"))usleep(atoi(getenv("SLOW"))*1000);o->a=3;}
   else if(!strcmp(n,"start"))NEED(o->a>=3){if(o->a==6)o->pos=0;if(o->a!=4)o->t0=now();o->a=4;}
   else if(!strcmp(n,"pause"))NEED(o->a>=4){o->pos=at(o);o->a=5;}
   else if(!strcmp(n,"setVolume")){if(F(v[0])<0||F(v[0])>1||F(v[1])<0||F(v[1])>1)DIE("volume");if(getenv("LEVELS"))printf("level %.2f %.2f of %d\n",F(v[0]),F(v[1]),(int)((J)o>>4&0xfff));}
   else if(!strcmp(n,"setLooping"))o->c=v[0]&255;
   else if(!strcmp(n,"seekTo"))NEED(o->a>=3){o->pos=(int)v[0]/1000.0;o->t0=now();}
-  else if(!strcmp(n,"isPlaying"))r=0x100|(o->a==4);
-  else if(!strcmp(n,"getCurrentPosition"))r=HI(at(o)*1000);
+  else if(!strcmp(n,"isPlaying")&&++asked_player)r=0x100|(o->a==4);
+  else if(!strcmp(n,"getCurrentPosition")&&++asked_player)r=HI(at(o)*1000);
   else if(!strcmp(n,"getDuration"))r=HI(o->a>=3?o->n:-1);
   else DIE("MediaPlayer.%s",n);}
  else if(!strcmp(c,"android/media/AudioTrack")){

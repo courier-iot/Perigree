@@ -364,6 +364,17 @@ fn bg_told(what: whole, value: whole) { }
 
 fn bg_art(r: whole) { }
 
+fn bg_song(r: whole) { }
+
+// Computers show pictures at a steady pace by themselves.
+fn os_beat() -> whole {
+  return cv_nanoseconds()
+}
+
+fn os_paced() -> truth {
+  return true
+}
+
 fn os_alone() -> whole {
   return -1
 }

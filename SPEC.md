@@ -469,7 +469,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.track(song)` | which one it is on its album, as `whole`, or 0 |
 | `music.remove(song)` | deletes it; the answer comes as `music.removed`. Android asks the phone's owner first, and computers put it in the trash, without asking |
 | `music.keep(path, name)` | copies a file into a folder with the app's name inside Music, and gives `truth`: did it work? On phones from Android 10 on |
-| `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on |
+| `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on. A phone gets the song ready in the background; until then `music.length()` is 0 |
 | `music.radio(address)` | plays an MP3, AAC or Ogg stream from the web; the answer comes as `music.tuned` |
 | `music.save_wav(from, path)` | turns a song file into a WAV file, and gives its size; a problem if it isn't music |
 | `music.pause()`, `music.resume()` | `resume` starts over if it had ended; a radio goes on with what is live by then |

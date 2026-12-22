@@ -765,6 +765,23 @@ fn mu_player(name: whole, takes: whole) {
 
 // Get the player ready for something else. With fx.fade, the old one goes on for
 // a moment with a player of its own.
+// The address of a song, where threads can read it.
+fn ar_address(room: whole, song: whole) {
+  start = raw_addr("content://media/external/audio/media/")
+  raw_copy(room, start + 16, raw_load(start + 8))
+  p = room + raw_load(start + 8)
+  size = 1
+  while song / size >= 10 {
+    set size = size * 10
+  }
+  while size > 0 {
+    raw_set_byte(p, 48 + song / size mod 10)
+    set p = p + 1
+    set size = size / 10
+  }
+  raw_set_byte(p, 0)
+}
+
 fn mu_fresh() {
   if ui_get(106) != 0 {
     if raw_real(ui_get(361)) > 0.0 and ui_get(107) == 1 and ui_get(367) == 0 {
@@ -817,10 +834,15 @@ fn mu_level(player: whole, share: real) {
 
 fn mu_begin() {
   mu_player(raw_addr("prepare"), raw_addr("()V"))
+  mu_first()
+  mu_go()
+}
+
+// What a player is told when it's ready, before it starts.
+fn mu_first() {
   mu_start_level()
   jv_put(0, ui_get(116))
   mu_player(raw_addr("setLooping"), raw_addr("(Z)V"))
-  mu_go()
 }
 
 fn mu_start_level() {
@@ -841,6 +863,7 @@ fn mu_fading() -> whole {
 }
 
 fn mu_fade() {
+  mu_late()
   if ui_get(363) == 0 {
     return
   }
@@ -862,6 +885,7 @@ fn mu_go() {
   mu_player(raw_addr("start"), raw_addr("()V"))
   fx_pace()
   // A song that can't be played counts as finished straight away.
+  mu_changes()
   ui_set(107, 1)
   ui_set(193, 0)
 }
@@ -882,22 +906,6 @@ fn mu_focus() {
 fn mu_changed(song: whole, title: whole, artist: whole) {
   ui_set(194, song)
   mu_label(title, artist)
-}
-
-fn mu_play(song: whole) {
-  jv_begin()
-  mu_fresh()
-  where = mu_address(song)
-  jv_put(0, ui_get(84))
-  jv_put(1, where)
-  mu_player(raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
-  mu_begin()
-  jv_end()
-  title = mu_title(song)
-  artist = mu_artist(song)
-  mu_changed(song, title, artist)
-  raw_store(title, raw_load(title) - 1)
-  raw_store(artist, raw_load(artist) - 1)
 }
 
 fn mu_play_file(name: whole) -> whole {
@@ -923,7 +931,9 @@ fn mu_play_file(name: whole) -> whole {
 }
 
 fn mu_pause() {
-  if ui_get(107) == 4 {
+  if ui_get(107) == 4 and ui_get(367) == 0 {
+    ui_set(450, 1)
+  } else if ui_get(107) == 4 {
     // A radio that isn't on yet.
     jv_begin()
     mu_player(raw_addr("reset"), raw_addr("()V"))
@@ -937,13 +947,16 @@ fn mu_pause() {
     }
     mu_player(raw_addr("pause"), raw_addr("()V"))
     jv_end()
+    mu_changes()
     ui_set(107, 2)
     mu_tell()
   }
 }
 
 fn mu_resume() {
-  if ui_get(367) != 0 and ui_get(107) != 1 and ui_get(107) != 4 {
+  if ui_get(107) == 4 and ui_get(367) == 0 {
+    ui_set(450, 0)
+  } else if ui_get(367) != 0 and ui_get(107) != 1 and ui_get(107) != 4 {
     // A radio has gone on in the meantime, so tune in again.
     mu_radio(ui_get(368))
   } else if ui_get(107) == 2 or ui_get(107) == 3 {
@@ -955,11 +968,17 @@ fn mu_resume() {
 }
 
 fn mu_seek(seconds: real) {
-  if ui_get(107) != 0 and ui_get(367) == 0 {
+  place = raw_trunc(max(0.0, min(2000000.0, seconds)) * 1000.0)
+  if ui_get(107) == 4 and ui_get(367) == 0 {
+    ui_set(449, place)
+  } else if ui_get(107) != 0 and ui_get(367) == 0 {
     jv_begin()
-    jv_put(0, raw_trunc(max(0.0, min(2000000.0, seconds)) * 1000.0))
+    jv_put(0, place)
     mu_player(raw_addr("seekTo"), raw_addr("(I)V"))
     jv_end()
+    // Until the player is there, this is where it is.
+    ui_set(458, place)
+    ui_set(459, cv_nanoseconds())
     mu_tell()
   }
 }
@@ -974,22 +993,75 @@ fn mu_time(name: whole) -> real {
   return to_real(max(0, time)) / 1000.0
 }
 
+// The player lives in another program, and asking it means waiting for that. So ask it once in
+// a while, and count along in between. Slot 458 is where it was at time 459, in milliseconds
+// and nanoseconds, 460 how long the song is plus one, and 461 when it was last seen playing.
+fn mu_changes() {
+  ui_set(457, 0)
+  ui_set(459, 0)
+  ui_set(460, 0)
+  ui_set(461, 0)
+}
+
 fn mu_position() -> real {
-  return mu_time(raw_addr("getCurrentPosition"))
+  if ui_get(107) == 4 and ui_get(367) == 0 {
+    return to_real(ui_get(449)) / 1000.0
+  }
+  now = cv_nanoseconds()
+  passed = now - ui_get(459)
+  if ui_get(459) == 0 or passed > 1000000000 or ui_get(107) != 1 and passed > 200000000 {
+    place = raw_trunc(mu_time(raw_addr("getCurrentPosition")) * 1000.0)
+    guess = mu_guess(now)
+    // A little behind or ahead is only how long asking took. Don't jump for that.
+    if ui_get(459) != 0 and ui_get(107) == 1 and abs(place - guess) < 60 {
+      set place = guess
+    }
+    ui_set(458, place)
+    ui_set(459, now)
+  }
+  return to_real(mu_guess(now)) / 1000.0
+}
+
+fn mu_guess(now: whole) -> whole {
+  place = ui_get(458)
+  if ui_get(107) == 1 and ui_get(459) != 0 {
+    set place = place + raw_trunc(to_real(now - ui_get(459)) / 1000000.0 * (raw_real(ui_get(372)) + 1.0))
+    if ui_get(460) > 1 {
+      set place = min(place, ui_get(460) - 1)
+    }
+  }
+  return place
 }
 
 fn mu_length() -> real {
-  return mu_time(raw_addr("getDuration"))
+  if ui_get(107) == 4 {
+    return 0.0
+  }
+  if ui_get(460) < 2 {
+    ui_set(460, raw_trunc(mu_time(raw_addr("getDuration")) * 1000.0) + 1)
+  }
+  return to_real(ui_get(460) - 1) / 1000.0
 }
 
 fn mu_playing() -> truth {
-  if ui_get(107) != 1 {
+  if ui_get(107) == 4 and ui_get(367) == 0 {
+    return ui_get(450) == 0
+  }
+  if ui_get(107) != 1 or ui_get(457) != 0 {
     return false
   }
+  now = cv_nanoseconds()
+  if ui_get(461) != 0 and now - ui_get(461) < 190000000 {
+    return true
+  }
   jv_begin()
-  yes = jv_call(39, ui_get(106), raw_addr("isPlaying"), raw_addr("()Z"))
+  yes = jv_call(39, ui_get(106), raw_addr("isPlaying"), raw_addr("()Z")) != 0
   jv_end()
-  return yes != 0
+  ui_set(461, 0)
+  if yes {
+    ui_set(461, now)
+  }
+  return yes
 }
 
 fn mu_volume(amount: real) {
@@ -1037,6 +1109,7 @@ fn mu_check() -> truth {
   if mu_playing() {
     return false
   }
+  mu_changes()
   ui_set(107, 3)
   if not cv_linked(5) {
     // The program doesn't choose another song now, so show that it's over.

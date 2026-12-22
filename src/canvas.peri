@@ -21,7 +21,8 @@
 // sight, 8 back in sight, 9 back from a question, 10 the back button, 11 please
 // show the picture again, 12 a key went down and 13 came up, with its name,
 // 14 the wheel turned, with how far, 16 a letter was typed, 17 backspace (1) or
-// enter (2) on a phone, 18 something from background.peri, 19 a cover from art.peri.
+// enter (2) on a phone, 18 something from background.peri, 19 a cover from art.peri,
+// 20 a song from begin.peri, 21 the screen begins a new picture, at this time.
 
 fn ui_get(n: whole) -> whole {
   return raw_load(raw_global(16640) + n * 8)
@@ -111,6 +112,10 @@ fn cv_handle(p: whole) -> whole {
     bg_told(raw_load(p + 8), raw_load(p + 16))
   } else if kind == 19 {
     bg_art(raw_load(p + 8))
+  } else if kind == 20 {
+    bg_song(raw_load(p + 8))
+  } else if kind == 21 {
+    ui_set(452, raw_load(p + 8))
   } else if kind == 10 {
     cv_emit9(ui_get(209))
   } else if kind == 11 {
@@ -182,6 +187,7 @@ fn cv_linked(n: whole) -> truth {
 fn cv_present() {
   ly_home()
   ui_set(68, 0)
+  ui_set(470, 1)
   number = ui_get(90) + 1
   ui_set(90, number)
   os_present(number)
@@ -201,34 +207,43 @@ fn cv_any_linked() -> truth {
 
 // Keep the program going for as long as something listens to the canvas, the
 // music or the phone.
+// Handle a message, but let movements wait: only the last place counts. Step 32 of the room
+// for messages says that there is one, and 33 and 34 where.
+fn cv_take() {
+  p = ui_get(75)
+  if raw_load(p) == 2 {
+    raw_store(p + 256, 2)
+    raw_store(p + 264, raw_load(p + 8))
+    raw_store(p + 272, raw_load(p + 16))
+  } else {
+    cv_moved()
+    cv_handle(p)
+  }
+}
+
+fn cv_moved() {
+  p = ui_get(75) + 256
+  if raw_load(p) != 0 {
+    raw_store(p + 32, 2)
+    raw_store(p + 40, raw_load(p + 8))
+    raw_store(p + 48, raw_load(p + 16))
+    raw_store(p, 0)
+    cv_handle(p + 32)
+  }
+}
+
 fn cv_run() {
   ot_first()
   while true {
     rt_deliver()
     // A busy program should still feel a finger. Take all that has come in the meantime,
     // because a finger can move faster than pictures are drawn: only where it is now counts.
-    p = ui_get(75)
-    moved = false
     left = 100
-    while left > 0 and os_next(p, 0) {
+    while left > 0 and os_next(ui_get(75), 0) {
       set left = left - 1
-      if raw_load(p) == 2 {
-        set moved = true
-        raw_store(p + 264, raw_load(p + 8))
-        raw_store(p + 272, raw_load(p + 16))
-      } else {
-        if moved {
-          set moved = false
-          raw_store(p + 256, 2)
-          cv_handle(p + 256)
-        }
-        cv_handle(p)
-      }
+      cv_take()
     }
-    if moved {
-      raw_store(p + 256, 2)
-      cv_handle(p + 256)
-    }
+    cv_moved()
     tm_busy()
     ui_set(93, 0)
     if cv_linked(9) {
@@ -236,15 +251,16 @@ fn cv_run() {
     }
     // Nothing is drawn while the app is out of sight.
     frames = cv_linked(3) and ui_get(94) == 0
-    if frames or ui_get(68) != 0 and ui_get(94) == 0 {
+    if frames and os_paced() or ui_get(68) != 0 and ui_get(94) == 0 {
       cv_present()
     }
     if frames {
-      now = cv_nanoseconds()
+      now = os_beat()
+      cv_moved()
       passed = to_real(now - ui_get(74)) / 1000000000.0
       ui_set(74, now)
       // After a pause, carry on gently instead of jumping ahead.
-      cv_emit3(raw_bits(min(passed, 0.1)), ui_get(203))
+      cv_emit3(raw_bits(max(0.0, min(passed, 0.1))), ui_get(203))
     } else if raw_load(raw_load(raw_global(6))) == 0 {
       if not cv_any_linked() {
         return

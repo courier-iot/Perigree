@@ -15,7 +15,8 @@ typedef struct{calls*c;void*vm,*env,*clazz;const char*in,*ex;int32_t sdk;void*in
 static calls c; static act a; static int32_t rect[4];
 // callbacks must keep the registers that C expects to be kept
 #define CHECKED(call) {register long r19 __asm__("x19")=0x1919,r20 __asm__("x20")=0x2020,r23 __asm__("x23")=0x2323,r28 __asm__("x28")=0x2828;__asm__ volatile("":"+r"(r19),"+r"(r20),"+r"(r23),"+r"(r28));call;__asm__ volatile("":"+r"(r19),"+r"(r20),"+r"(r23),"+r"(r28));if(r19!=0x1919||r20!=0x2020||r23!=0x2323||r28!=0x2828){puts("REGISTER LOST");abort();}}
-static void run(int ms){struct timespec t0,t;clock_gettime(CLOCK_MONOTONIC,&t0);for(;;){struct pollfd p[8];for(int i=0;i<ncb;i++)p[i]=(struct pollfd){cbs[i].fd,POLLIN,0};int n=poll(p,ncb,ms);if(n<=0)return;clock_gettime(CLOCK_MONOTONIC,&t);if((t.tv_sec-t0.tv_sec)*1000+(t.tv_nsec-t0.tv_nsec)/1000000>ms*4+200)return;for(int i=0;i<ncb;i++)if(p[i].revents)CHECKED(if(cbs[i].f(cbs[i].fd,1,cbs[i].d)!=1)abort());clock_gettime(CLOCK_MONOTONIC,&t);if((t.tv_sec-t0.tv_sec)*1000+(t.tv_nsec-t0.tv_nsec)/1000000>20000){puts("(still busy)");return;}}}
+static void run(int ms){struct timespec t0,t;clock_gettime(CLOCK_MONOTONIC,&t0);for(;;){struct pollfd p[8];for(int i=0;i<ncb;i++)p[i]=(struct pollfd){cbs[i].fd,POLLIN,0};extern void(*beat_f)(long,void*);extern void*beat_d;static long next_;clock_gettime(CLOCK_MONOTONIC,&t);long at=t.tv_sec*1000000000L+t.tv_nsec;int most=ms;if(beat_f){if(next_<at-16666667L)next_=at;while(next_<=at)next_+=16666667;most=(next_-at)/1000000+1;if(most>ms)most=ms;}int n=poll(p,ncb,most);
+ if(n<=0&&beat_f){void(*f)(long,void*)=beat_f;beat_f=0;clock_gettime(CLOCK_MONOTONIC,&t);long b=t.tv_sec*1000000000L+t.tv_nsec;CHECKED(f(b,beat_d));if(ms>1&&(t.tv_sec-t0.tv_sec)*1000+(t.tv_nsec-t0.tv_nsec)/1000000<ms)continue;return;}if(n<=0)return;clock_gettime(CLOCK_MONOTONIC,&t);if((t.tv_sec-t0.tv_sec)*1000+(t.tv_nsec-t0.tv_nsec)/1000000>ms*4+200)return;for(int i=0;i<ncb;i++)if(p[i].revents)CHECKED(if(cbs[i].f(cbs[i].fd,1,cbs[i].d)!=1)abort());clock_gettime(CLOCK_MONOTONIC,&t);if((t.tv_sec-t0.tv_sec)*1000+(t.tv_nsec-t0.tv_nsec)/1000000>20000){puts("(still busy)");return;}}}
 static void touch(int act_,float x,float y){q[qn++]=(ev){act_,x,y,0};CHECKED(qf(0,1,0));}
 static void space(int l,int t,int r,int b){rect[0]=l;rect[1]=t;rect[2]=r;rect[3]=b;CHECKED(((void(*)(act*,int32_t*))c.cb[13])(&a,rect));}
 static void life(int k){CHECKED(((void(*)(act*))c.cb[k])(&a));}
@@ -61,6 +62,7 @@ int main(int n,char**v){
    CHECKED(((void(*)(act*,void*))c.cb[12])(&a,(void*)0x9999));life(5);static int left;puts("lives on");left++;run(100);if(*s=='r')goto again;continue;}
   if(!strcmp(s,"opened")){again:;static act b;extern int finishing;finishing=0;b=a;memset(&a,0x55,sizeof a);memset(&c,0,sizeof c);a=b;a.clazz=the_window;
    CHECKED(create(&a,0,0));life(0);life(1);CHECKED(((void(*)(act*,void*))c.cb[11])(&a,(void*)0x9999));CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));space(0,top,W,bottom);run(300);continue;}
+  if(!strcmp(s,"gap")){extern long paint_gap;printf("longest without a new picture: %ld ms\n",paint_gap);paint_gap=0;continue;}
   if(!strncmp(s,"shot=",5))shot(s+5);
   else if(sscanf(s,"tap=%f,%f",&x,&y)==2){touch(0,x,y);touch(1,x,y);run(60);}
   else if(sscanf(s,"down=%f,%f",&x,&y)==2){touch(0,x,y);}
@@ -73,6 +75,6 @@ int main(int n,char**v){
    int kh=DENS*48/160,lim=(rect[3]-rect[1])/9;if(lim<kh)kh=lim;int cw=DENS*24/420,kt=rect[3]-kh*5-cw/2+cw/4;const char*rows[]={"1234567890","qwertyuiop","asdfghjkl"," zxcvbnm<","#, .\n"};double u=(rect[2]-rect[0])/20.0;
    for(char*p=s+5;*p;p++){char ch=*p=='|'?'\n':*p;for(int r=0;r<5;r++){const char*f=strchr(rows[r],ch);if(!f||(ch==' '&&r!=4))continue;int k=f-rows[r];double hx=r<2?k*2+1:r==2?k*2+2:r==3?(k==8?18.5:k*2+2):(double[]){1.5,4,9,15,18}[k];float X=rect[0]+hx*u,Y=kt+kh*(r+.5);touch(0,X,Y);touch(1,X,Y);run(15);break;}}}
   else printf("? %s\n",s);}
- printf("painted %d times\n",painted);java_report();
+ {extern int asked_player;extern long told_n,told_most;printf("painted %d times, asked the player %d times, longest picture %ld ms\n",painted,asked_player,told_most/1000000);}java_report();
  char ls[400];sprintf(ls,"ls -la %s | tail -n +4",dir);fflush(stdout);system(ls);
  fflush(stdout);{extern int finishing;finishing=1;}((void(*)(act*))c.cb[5])(&a);puts("still there, which is only right while music plays");return 0;}

@@ -488,8 +488,30 @@ fn mu_label(title: whole, artist: whole) {
 }
 
 // Show others what is on, and whether it plays. Slot 111 has the last song.
+// Tell others what plays. While the app is in sight that waits a moment, because it holds up
+// the picture, and a new song often comes with something that moves. Slot 462 says since when.
 fn mu_tell() {
-  if raw_and(ui_get(192), 1) == 0 or ui_get(189) == 0 or ui_get(195) == 0 {
+  if ui_get(94) == 0 and ui_get(443) != 0 and cv_linked(3) {
+    if ui_get(462) == 0 {
+      ui_set(462, cv_nanoseconds())
+    }
+    return
+  }
+  mu_tell_now()
+}
+
+fn mu_late() {
+  if ui_get(462) != 0 {
+    if ui_get(94) != 0 or ui_get(443) == 0 or cv_nanoseconds() - ui_get(462) > 500000000 {
+      mu_tell_now()
+    }
+  }
+}
+
+fn mu_tell_now() {
+  ui_set(462, 0)
+  // A song that isn't ready yet can't be asked anything; there's more news when it is.
+  if raw_and(ui_get(192), 1) == 0 or ui_get(189) == 0 or ui_get(195) == 0 or ui_get(107) == 4 {
     return
   }
   jv_begin()

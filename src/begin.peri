@@ -1,0 +1,154 @@
+// Getting songs ready on Android. Ending one song, opening the next and preparing it can take
+// a phone a third of a second, so another thread does all of that, and the program only
+// starts the result. As in art.peri, what runs there has names that begin with 'wk_'.
+//
+// Slot 463 is the request, with these steps: 0 whether it is busy, 1 the song, 2 the audio
+// session, 3 the player before, which has to go, 4 the new one, 5 whether it's ready, 8 room,
+// 16 our way into Java, 19 whether there was a problem, 24 to 26 the message.
+//
+// Meanwhile slot 107 is 4, 106 is 0, 449 is where to begin, and 450 says that it should stay
+// paused. If another song is wanted by then, only that one is started.
+
+fn mu_play(song: whole) {
+  jv_begin()
+  bg_ready()
+  if ui_get(374) == 0 {
+    ui_set(374, jv_keep(bg_new(raw_addr("app.perigree.Ear"))))
+  }
+  old = ui_get(106)
+  ui_set(106, 0)
+  if old != 0 and raw_real(ui_get(361)) > 0.0 and ui_get(107) == 1 and ui_get(367) == 0 {
+    // It fades into the next one.
+    mu_let_go()
+    ui_set(362, old)
+    set old = 0
+  }
+  ui_set(367, 0)
+  ui_set(194, song)
+  ui_set(449, 0)
+  ui_set(450, 0)
+  mu_changes()
+  ui_set(107, 4)
+  session = fx_session()
+  if ui_get(463) == 0 {
+    made = os_map(4096)
+    raw_store(made + 64, os_map(131072))
+    ui_set(463, made)
+  }
+  if raw_load(ui_get(463)) == 0 {
+    raw_store(ui_get(463) + 16, session)
+    bn_begin(song, old)
+  } else if old != 0 {
+    mu_release(old)
+  }
+  jv_end()
+}
+
+fn bn_begin(song: whole, old: whole) {
+  r = ui_get(463)
+  ar_address(raw_load(r + 64) + 65536, song)
+  raw_store(r, 1)
+  raw_store(r + 8, song)
+  raw_store(r + 24, old)
+  raw_store(r + 32, 0)
+  raw_store(r + 40, 0)
+  raw_store(r + 152, 0)
+  ndk_pthread_create(raw_global(205), 0, entry_wk_song(), r)
+}
+
+fn wk_song(r: whole) {
+  java = ui_get(82)
+  raw_call(raw_load(raw_load(java) + 32), java, r + 128, 0)
+  wk_do(r, 19, 64, 0, 0, 0)
+  wk_prepare(r)
+  wk_do(r, 20, 0, 0, 0, 0)
+  raw_call(raw_load(raw_load(java) + 40), java)
+  raw_store(r + 192, 20)
+  raw_store(r + 200, r)
+  raw_store(r + 208, 0)
+  raw_syscall(sys_write(), ui_get(32), r + 192, 24, 0, 0, 0)
+}
+
+fn wk_prepare(r: whole) {
+  kind = raw_addr("android/media/MediaPlayer")
+  old = raw_load(r + 24)
+  if old != 0 {
+    wk_call(r, 63, old, kind, raw_addr("release"), raw_addr("()V"))
+    wk_do(r, 22, old, 0, 0, 0)
+    raw_store(r + 152, 0)
+  }
+  player = wk_new(r, kind)
+  if player == 0 {
+    return
+  }
+  raw_store(r + 32, wk_do(r, 21, player, 0, 0, 0))
+  wk_put(r, 0, raw_load(r + 16))
+  wk_call(r, 63, player, kind, raw_addr("setAudioSessionId"), raw_addr("(I)V"))
+  wk_put(r, 0, 3)
+  wk_call(r, 63, player, kind, raw_addr("setAudioStreamType"), raw_addr("(I)V"))
+  wk_put(r, 0, ui_get(374))
+  wk_call(r, 63, player, kind, raw_addr("setOnErrorListener"), raw_addr("(Landroid/media/MediaPlayer$OnErrorListener;)V"))
+  wk_put(r, 0, wk_text(r, raw_load(r + 64) + 65536))
+  place = wk_static(r, raw_addr("android/net/Uri"), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+  wk_put(r, 0, ui_get(84))
+  wk_put(r, 1, place)
+  wk_call(r, 63, player, kind, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
+  wk_call(r, 63, player, kind, raw_addr("prepare"), raw_addr("()V"))
+  if raw_load(r + 152) == 0 {
+    raw_store(r + 40, 1)
+  }
+}
+
+// The program's side again: a song is ready, or can't be played.
+fn bg_song(r: whole) {
+  player = raw_load(r + 32)
+  raw_store(r, 0)
+  wanted = ui_get(107) == 4 and ui_get(367) == 0
+  if wanted and ui_get(194) != raw_load(r + 8) {
+    // Someone went on to another one.
+    bn_begin(ui_get(194), player)
+    return
+  }
+  if not wanted or raw_load(r + 40) == 0 {
+    if player != 0 {
+      jv_begin()
+      mu_release(player)
+      jv_end()
+    }
+    if wanted {
+      // A song that can't be played counts as finished.
+      mu_over()
+    }
+    return
+  }
+  ui_set(106, player)
+  jv_begin()
+  mu_first()
+  if ui_get(449) != 0 {
+    jv_put(0, ui_get(449))
+    mu_player(raw_addr("seekTo"), raw_addr("(I)V"))
+  }
+  ui_set(107, 2)
+  if ui_get(450) == 0 {
+    mu_go()
+  }
+  jv_end()
+  if ui_get(449) != 0 {
+    ui_set(458, ui_get(449))
+    ui_set(459, cv_nanoseconds())
+  }
+  title = mu_title(ui_get(194))
+  artist = mu_artist(ui_get(194))
+  mu_changed(ui_get(194), title, artist)
+  raw_store(title, raw_load(title) - 1)
+  raw_store(artist, raw_load(artist) - 1)
+}
+
+fn mu_over() {
+  mu_changes()
+  ui_set(107, 3)
+  if not cv_linked(5) {
+    mu_tell()
+  }
+  cv_emit5(ui_get(205))
+}

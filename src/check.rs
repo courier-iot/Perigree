@@ -441,6 +441,8 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("entry_ui_tell", Type::Whole, 0, Type::Whole),
     ("entry_wk_main", Type::Whole, 0, Type::Whole),
     ("entry_wk_art", Type::Whole, 0, Type::Whole),
+    ("entry_wk_song", Type::Whole, 0, Type::Whole),
+    ("entry_ui_beat", Type::Whole, 0, Type::Whole),
     ("entry_ui_resume", Type::Whole, 0, Type::Whole),
 ];
 

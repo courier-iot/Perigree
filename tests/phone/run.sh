@@ -24,6 +24,8 @@
 # what the camera sees, snapped is a photo, and watched closes a video.
 # swiped closes the app like someone who swipes it away, opened opens it again in the same
 # process, and remade is Android making a new screen for it.
+# gap says how long the longest time without a new picture was since the last gap. With SLOW
+# songs take that many milliseconds to get ready.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
 # this is the app's other process, which shows previews.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.
