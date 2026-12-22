@@ -931,6 +931,16 @@ fn several_files() {
     settle(|| std::fs::remove_dir_all(&folder));
 }
 
+/// Perigree says that some of this only works on phones. Only builds the program: running it
+/// would open its window and wait for someone to close it, where there is a screen.
+fn notes(path: &str) -> bool {
+    let out = format!("{path}.note.exe");
+    let (code, _, errors) = perigree(&["build", "--for", system(), path, "-o", &out], "");
+    assert_eq!(code, 0, "{errors}");
+    settle(|| std::fs::remove_file(&out));
+    errors.contains("only works in Android apps")
+}
+
 #[test]
 fn phone_docks() {
     let body = "body B {\non t(yes: truth) { }\non f() { }\n}\nmission {\nb = launch B\n";
@@ -945,7 +955,7 @@ fn phone_docks() {
     let path = p.to_str().unwrap();
     assert_eq!(perigree(&["check", path], "").0, 0);
     let q = temp("dock canvas, photos\nmission { photos.ask() }");
-    assert!(perigree(&["run", q.to_str().unwrap()], "").2.contains("only works in Android apps"));
+    assert!(notes(q.to_str().unwrap()));
     std::fs::remove_file(q).unwrap();
 
     // Files are packed in, except hidden ones, and permissions are asked for.
@@ -1610,7 +1620,7 @@ fn camera_and_radio() {
     let (out, key) = (format!("{path}.apk"), format!("{path}.key"));
     let has = |dock: &str, steps: &str| {
         std::fs::write(path, format!("dock canvas, {dock}\nmission {{\n{steps}\n}}\n")).unwrap();
-        assert!(dock.starts_with("music") || perigree(&["run", path], "").2.contains("only works in Android apps"));
+        assert!(dock.starts_with("music") || notes(path));
         let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
         assert_eq!(code, 0, "{errors}");
         let app = std::fs::read(&out).unwrap();
