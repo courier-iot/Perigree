@@ -347,6 +347,75 @@ fn fl_save_base64(path: whole, t: whole) -> whole {
   return size
 }
 
+// How large a file is, or -1 if there is none.
+fn fl_size(path: whole) -> whole {
+  file = os_open(path, 0)
+  if file < 0 {
+    return -1
+  }
+  size = os_size(file)
+  os_close(file)
+  return size
+}
+
+// A part of a file as base64, for files that are too large for one text.
+fn fl_part(path: whole, from: whole, count: whole) -> whole {
+  if from < 0 or count < 0 or count > 100000000 {
+    return zp_wrong(raw_addr("a part begins at 0 or later, and has up to 100 MB"))
+  }
+  file = os_open(path, 0)
+  if file < 0 {
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  os_go_to(file, from)
+  room = os_map(count + 16)
+  size = 0
+  got = 1
+  while got > 0 and size < count {
+    set got = os_get(file, room + size, count - size)
+    set size = size + max(0, got)
+  }
+  os_close(file)
+  t = 0
+  if got >= 0 {
+    set t = fl_letters(room, size)
+  } else {
+    set t = zp_wrong(raw_addr("the file can't be read"))
+  }
+  os_unmap(room, count + 16)
+  return t
+}
+
+// Add such a part to the end of a file. Gives how many bytes that were.
+fn fl_add_base64(path: whole, t: whole) -> whole {
+  room = raw_load(t + 8) + 16
+  p = os_map(room)
+  size = fl_bytes(t, p)
+  if size < 0 {
+    os_unmap(p, room)
+    return zp_wrong(raw_addr("this text isn't base64"))
+  }
+  file = os_open(path, 2)
+  done = 0
+  well = file >= 0
+  while well and done < size {
+    n = os_put(file, p + done, size - done)
+    if n <= 0 {
+      set well = false
+    } else {
+      set done = done + n
+    }
+  }
+  if file >= 0 {
+    os_close(file)
+  }
+  os_unmap(p, room)
+  if not well {
+    return zp_wrong(raw_addr("the file can't be saved there"))
+  }
+  return size
+}
+
 // Ask and wait.
 fn wb_read(address: whole) -> whole {
   r = wb_begin(address, raw_addr("GET"), address, 0, 0, 0)

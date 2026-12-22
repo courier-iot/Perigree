@@ -77,3 +77,45 @@ fn os_net_name(s: whole, at: whole) {
 fn os_net_close(s: whole) {
   os_close(s)
 }
+
+// Our address on the Wi-Fi, in a hotspot of our own or on a cable, or 0 if there is no such
+// thing. Asks for the list of what this device is connected to: each has 16 bytes for its
+// name, like wlan0, and 24 for its address.
+fn os_net_best() -> whole {
+  one = os_net_socket(2)
+  if one < 0 {
+    return 0
+  }
+  room = rt_alloc(1296)
+  raw_store(room, 1280)
+  raw_store(room + 8, room + 16)
+  best = 0
+  rank = 99
+  if raw_syscall(sys_ioctl(), one, 35090, room, 0, 0, 0) == 0 {
+    for i in 0 to raw_four(room) / 40 - 1 {
+      p = room + 16 + i * 40
+      address = vl_big(p + 20)
+      a = raw_shr(address, 24)
+      b = raw_and(raw_shr(address, 16), 255)
+      private = a == 10 or a == 192 and b == 168 or a == 172 and b >= 16 and b <= 31
+      this = 50
+      // w is Wi-Fi, also when it's called wlp2s0; a and s are hotspots, like ap0, swlan0 and
+      // softap0, and e is a cable.
+      c = raw_byte(p)
+      if c == 119 {
+        set this = 1
+      } else if c == 97 or c == 115 {
+        set this = 2
+      } else if c == 101 {
+        set this = 3
+      }
+      if private and raw_four(p + 16) mod 65536 == 2 and this < rank and this < 50 {
+        set rank = this
+        set best = address
+      }
+    }
+  }
+  rt_free(room, 1296)
+  os_net_close(one)
+  return best
+}

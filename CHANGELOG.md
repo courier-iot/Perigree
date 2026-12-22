@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.28.0
+
+**Added**
+- `files.part` and `files.add_base64`: send and put together files of any size, piece by piece
+- `files.size`
+- `music.copy`: a song as a file of your own, wherever the phone keeps it
+
+**Removed**
+- Nothing
+
+**Changed**
+- Programs with a camera, photos or videos in them now also run on computers. There, these docks are never allowed and
+  have nothing, so one program works everywhere
+- `near.address` gives the address in the Wi-Fi, also on a phone that shares its mobile internet as a hotspot
+
 ## v0.27.0
 
 **Added**

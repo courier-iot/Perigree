@@ -218,6 +218,11 @@ fn nr_own() -> whole {
   if not os_net_begin() {
     return 0
   }
+  // A phone that shares its mobile internet has several; others only reach the Wi-Fi one.
+  best = os_net_best()
+  if best != 0 {
+    return best
+  }
   one = os_net_socket(2)
   if one < 0 {
     return 0

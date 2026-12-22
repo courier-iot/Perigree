@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, zip, unzip and packed"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, part, add_base64, zip, unzip and packed"),
     ("dice", "roll"),
     (
         "canvas",
@@ -115,6 +115,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_track", "music", "track", &[Whole], Whole),
         ("mu_remove", "music", "remove", &[Whole], Nothing),
         ("mu_keep", "music", "keep", &[Text, Text], Truth),
+        ("mu_copy", "music", "copy", &[Whole, Text], Truth),
         ("mu_play", "music", "play", &[Whole], Nothing),
         ("mu_play_file", "music", "play_file", &[Text], Nothing),
         ("mu_save_wav", "music", "save_wav", &[Text, Text], Whole),
@@ -199,6 +200,9 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cd_read", "codes", "read", &[Text], Text),
         ("qr_rows", "codes", "rows", &[Text], Nothing), // really a list of text
         ("fl_save_base64", "files", "save_base64", &[Text, Text], Whole),
+        ("fl_size", "files", "size", &[Text], Whole),
+        ("fl_part", "files", "part", &[Text, Whole, Whole], Text),
+        ("fl_add_base64", "files", "add_base64", &[Text, Text], Whole),
         ("vl_lock", "vault", "lock", &[Text, Text], Text),
         ("vl_unlock", "vault", "unlock", &[Text, Text], Text),
         ("vl_lock_file", "vault", "lock_file", &[Text, Text, Text], Whole),
@@ -283,7 +287,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];

@@ -691,6 +691,32 @@ fn mu_remove(song: whole) {
   }
 }
 
+// Copy a song to a file of our own. Android opens it for us, wherever it is.
+fn mu_copy(song: whole, path: whole) -> truth {
+  ours = os_open(path, 1)
+  if ours < 0 {
+    return false
+  }
+  jv_begin()
+  room = rt_alloc(64)
+  ar_address(room, song)
+  name = jv_checked(jv_do(167, room, 0, 0, 0))
+  rt_free(room, 64)
+  jv_put(0, name)
+  where = jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+  library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
+  how = jv_text(raw_addr("r"))
+  jv_put(0, where)
+  jv_put(1, how)
+  opened = jv_call(36, library, raw_addr("openFileDescriptor"), raw_addr("(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;"))
+  theirs = -1
+  if opened != 0 {
+    set theirs = jv_call(51, opened, raw_addr("detachFd"), raw_addr("()I"))
+  }
+  jv_end()
+  return pk_copy(theirs, ours)
+}
+
 fn mu_keep(path: whole, name: whole) -> truth {
   return ms_keep(path, name, raw_addr("audio"), raw_addr("Music/"))
 }

@@ -284,6 +284,9 @@ mission {
 | `files.full(path)` | gives the path with all folders in front, for other programs |
 | `files.read_base64(path)` | gives any file as a text of letters and digits, as many websites want it |
 | `files.save_base64(path, letters)` | the other way around: saves such a text as the file it stands for, and gives its size |
+| `files.size(path)` | how many bytes a file has, or -1 if it isn't there |
+| `files.part(path, from, count)` | a part of a file as letters and digits, from byte `from` on; empty after its end. For files that are too large for one text |
+| `files.add_base64(path, letters)` | adds such a part to the end of a file, making it if needed, and gives how many bytes that were |
 | `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
 | `files.unzip(zip, folder)` | takes everything out of a zip, and gives how many files that were |
 | `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
@@ -468,6 +471,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.added(song)` | when it came to the phone, in milliseconds since 1970; on a computer when the file last changed |
 | `music.track(song)` | which one it is on its album, as `whole`, or 0 |
 | `music.remove(song)` | deletes it; the answer comes as `music.removed`. Android asks the phone's owner first, and computers put it in the trash, without asking |
+| `music.copy(song, path)` | copies a song to a file of your own, and gives `truth`: did it work? |
 | `music.keep(path, name)` | copies a file into a folder with the app's name inside Music, and gives `truth`: did it work? On phones from Android 10 on |
 | `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on. A phone gets the song ready in the background; until then `music.length()` is 0 |
 | `music.radio(address)` | plays an MP3, AAC or Ogg stream from the web; the answer comes as `music.tuned` |
@@ -649,7 +653,8 @@ To draw the sound, call `fx.listen(true)` once and `fx.levels` in each frame. It
 
 ## Photos
 
-`dock photos` shows the photos on a phone. It only works in Android apps.
+`dock photos` shows the photos on a phone. It works in Android apps; on computers it's never
+allowed and has nothing, so that the same program still runs there.
 
 | Photos action | What it does |
 |---|---|
@@ -667,7 +672,8 @@ without any permission, use `phone.pick` and `canvas.open`. `examples/photo_wall
 
 ## Videos
 
-`dock videos` finds the videos on a phone and shows videos. It only works in Android apps.
+`dock videos` finds the videos on a phone and shows videos. It works in Android apps; on computers it's never
+allowed and has nothing, so that the same program still runs there.
 
 | Videos action | What it does |
 |---|---|
@@ -687,7 +693,8 @@ When someone leaves a video with the home button, it goes on in a small window.
 
 ## The camera and QR codes
 
-`dock camera` shows what the camera sees, reads QR codes in it and takes photos. It only works in Android apps.
+`dock camera` shows what the camera sees, reads QR codes in it and takes photos. It works in Android apps; on computers it's never
+allowed and has nothing, so that the same program still runs there.
 
 | Camera action | What it does |
 |---|---|
@@ -743,7 +750,8 @@ a room, and up to 16 others join it with a code. It works between all systems.
 | `near.failed(problem: text)` | the code is wrong, nobody is there, or there is no network |
 
 - Guests only hear the host. If everyone should hear everything, let the host pass it on.
-- One text can be up to 16 MB. For a file, send `files.read_base64` and save it with `files.save_base64`.
+- One text can be up to 16 MB. For a file, send `files.part` after `files.part`, and put them together with `files.add_base64`.
+  Let the other side ask for each one, so that they don't pile up. For songs, `music.copy` makes such a file.
 - All of it is locked with the code, in the way the vault does. Others on the Wi-Fi only see the room's name.
   Pick codes with `near.code()`: a short one of your own could be found by trying. If someone learns the
   code later, they can also read what they recorded before.

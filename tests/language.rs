@@ -1503,6 +1503,22 @@ mission {
     assert_eq!(out, want);
 }
 
+/// Files of any size go in parts.
+#[test]
+fn files_in_parts() {
+    let steps = "dock screen, files\nmission {\nfiles.save(\"a\", \"hello world, this is it\")\nat = 0\nwhile at < files.size(\"a\") {\nn = files.add_base64(\"b\", files.part(\"a\", at, 5))\nset at = at + n\n}\nscreen.show(\"{files.size(\"a\")} {files.size(\"gone\")} {files.read(\"b\")} [{files.part(\"a\", 100, 5)}]\")\nscreen.show(files.part(\"gone\", 0, 5) else \"gone\")\nscreen.show(\"{files.add_base64(\"b\", \"a*b\") else -5} {files.part(\"a\", -1, 5) else \"no\"}\")\nfiles.remove(\"a\")\nfiles.remove(\"b\")\n}\n";
+    let p = temp(steps);
+    let folder = std::env::temp_dir().join(format!("perigree-parts-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = folder.join(if cfg!(windows) { "p.exe" } else { "p" });
+    let (code, _, errors) = perigree(&["build", p.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+    assert_eq!(code, 0, "{errors}");
+    let got = std::process::Command::new(&out).current_dir(&folder).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&got.stdout), "23 -1 hello world, this is it []\ngone\n-5 no\n");
+    std::fs::remove_dir_all(folder).unwrap();
+    std::fs::remove_file(p).unwrap();
+}
+
 /// What needs a phone, and what an app may do because of it.
 #[test]
 fn camera_and_radio() {

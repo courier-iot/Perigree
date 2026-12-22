@@ -9,6 +9,14 @@
 // the room, 18 a problem, 19 how long it is.
 // The first 64 KB of the room are for values and names.
 
+fn os_size(file: whole) -> whole {
+  return raw_syscall(sys_lseek(), file, 0, 2, 0, 0, 0)
+}
+
+fn os_go_to(file: whole, at: whole) {
+  raw_syscall(sys_lseek(), file, at, 0, 0, 0, 0)
+}
+
 fn os_web_start(r: whole, how: whole, address: whole, headers: whole, content: whole, path: whole) {
   if path != 0 {
     if os_outside(path) {

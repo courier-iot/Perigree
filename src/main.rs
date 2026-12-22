@@ -220,9 +220,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     let app = how.system == System::Android;
     let only_phones = ["photos", "videos", "camera"].into_iter().find(|d| program.phone.contains(d));
     if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
-        eprintln!("Problem: {file} uses the {dock} dock, which only works in Android apps for now");
-        eprintln!("\nTry: perigree build --for android {file}");
-        return Ok(ExitCode::from(2));
+        eprintln!("Note: the {dock} dock only works in Android apps; on computers it's never allowed, and empty");
     }
     match cmd {
         "check" if how.json => print!("{}", error::to_json(file, source, &[])),

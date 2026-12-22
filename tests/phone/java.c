@@ -287,7 +287,7 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(!strcmp(c,"android/content/Intent")&&!strcmp(n,"getExtras")){if(strchr(o->data,'|')){obj*k=make("android/os/Bundle");k->data=o->data;r=(J)k;}}
  else if(IS("android/os/Bundle","keySet")){obj*k=make("java/util/HashMap$KeySet");k->data=o->data;r=(J)k;}
  else if(IS("java/util/HashMap$KeySet","toArray")){int k=0;for(char*p=o->data;*p;p++)k+=*p=='|';obj*x=make("[Ljava/lang/Object;");x->n=k;x->data=calloc(k,8);char*p=o->data;for(int i=0;i<k;i++){p=strchr(p,'|')+1;char t[300];sscanf(p,"%299[^=]",t);((J*)x->data)[i]=text(t);}r=(J)x;}
- else if(IS("android/os/Bundle","get")){char t[400];sprintf(t,"|%s=",(char*)ok((obj*)v[0],n)->data);char*p=strstr(o->data,t);if(!p)DIE("extra");p+=strlen(t);char z[9000]="";sscanf(p,"%8999[^|]",z);if(!strcmp(z,"BAD"))throw_("BadParcelable");else if(strcmp(z,"NULL"))r=text(z);}
+ else if(IS("android/os/Bundle","get")){char t[400];sprintf(t,"|%s=",(char*)ok((obj*)v[0],n)->data);char*p=strstr(o->data,t);if(!p)DIE("extra");p+=strlen(t);char z[9000]="";sscanf(p,"%8999[^|]",z);for(char*q=z;*q;q++)if(*q==1)*q=124;if(!strcmp(z,"BAD"))throw_("BadParcelable");else if(strcmp(z,"NULL"))r=text(z);}
  else if(IS("android/content/pm/PackageManager","getPackageInfo")){if(strcmp(ok((obj*)v[0],n)->data,"com.stellarhub.hubconnects"))throw_("NameNotFound");else r=(J)make("android/content/pm/PackageInfo");}
  else if(IS(ACT,"sendBroadcast"))printf("tells %s\n",(char*)ok((obj*)v[0],n)->data);
  else if(IS("android/appwidget/AppWidgetManager","getInstance")){if(v[0]!=(J)the_window)DIE("widgets");r=(J)make("android/appwidget/AppWidgetManager");}

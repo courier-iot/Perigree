@@ -247,6 +247,15 @@ fn mu_remove(song: whole) {
   cv_emit41(pm_one(done), ui_get(241))
 }
 
+// Copy a song to a file of our own.
+fn mu_copy(song: whole, path: whole) -> truth {
+  p = mu_find(song)
+  if p == 0 {
+    return false
+  }
+  return pk_copy(os_open(raw_load(p + 40), 0), os_open(path, 1))
+}
+
 // Copy a file to a folder of our own in the one for music.
 fn mu_keep(path: whole, name: whole) -> truth {
   base = os_music_folder()

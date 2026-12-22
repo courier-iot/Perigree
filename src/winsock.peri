@@ -102,3 +102,8 @@ fn os_net_name(s: whole, at: whole) {
 fn os_net_close(s: whole) {
   win_closesocket(s)
 }
+
+// Windows chooses well enough by itself.
+fn os_net_best() -> whole {
+  return 0
+}
