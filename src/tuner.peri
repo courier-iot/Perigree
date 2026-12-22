@@ -10,14 +10,14 @@
 // Places of the tools: 0 to 14 what Android's decoder can do, 15 the decoder, 16 its format,
 // 17 kind (1 AAC, 2 MP3), 18 what the frames say about themselves, 19 the time, 20 rate and 21
 // sides of the sound, 22 how much was written, 23 an array for it, 24 how to write, 25 to 28
-// where the titles are: bytes until one, how it stands, how much is still to come, how much is there.
+// where the titles are, 31 how long the one is that the program should get.
 
 fn wk_header(r: whole, line: whole, name: whole) -> whole {
   wk_put(r, 0, wk_text(r, wk_name(r, name, 3072)))
   return wk_call(r, 36, line, raw_addr("java/net/URLConnection"), raw_addr("getHeaderField"), raw_addr("(Ljava/lang/String;)Ljava/lang/String;"))
 }
 
-fn wk_is_aac(r: whole, line: whole) -> truth {
+fn wk_is_ours(r: whole, line: whole) -> truth {
   t = wk_header(r, line, raw_addr("content-type"))
   if t == 0 {
     return false
@@ -25,12 +25,17 @@ fn wk_is_aac(r: whole, line: whole) -> truth {
   p = raw_load(r + 64) + 4096
   count = min(60, raw_and(wk_do(r, 164, t, 0, 0, 0), 4294967295))
   wk_do(r, 220, t, 0, count, p)
+  ours_ = false
   for i in 0 to count - 3 {
-    if wk_low(p + i * 2) == 97 and wk_low(p + i * 2 + 2) == 97 and wk_low(p + i * 2 + 4) == 99 {
-      return true
+    word = wk_low(p + i * 2) * 65536 + wk_low(p + i * 2 + 2) * 256 + wk_low(p + i * 2 + 4)
+    // "aac", "mpe" and "mp3", but not "url": that's a list, as in audio/mpegurl.
+    if word == 6381923 or word == 7172197 or word == 7172147 {
+      set ours_ = true
+    } else if word == 7697004 {
+      return false
     }
   }
-  return false
+  return ours_
 }
 
 fn wk_low(p: whole) -> whole {
@@ -44,7 +49,7 @@ fn wk_low(p: whole) -> whole {
 // Play what comes in. False if somebody else should.
 fn wk_radio(r: whole, line: whole, stream: whole) -> truth {
   if raw_load(r + 512) == 0 {
-    if not wk_is_aac(r, line) {
+    if not wk_is_ours(r, line) {
       return false
     }
   }
@@ -127,6 +132,10 @@ fn tn_run(r: whole, tools: whole, stream: whole, pool: whole, spare: whole) {
     }
     wk_do(r, 200, data, 0, got, spare)
     set held = tn_sort(r, tools, spare, got, pool, held)
+    if raw_load(tools + 248) > 0 and raw_load(r + 544) == 0 {
+      tn_title(r, tools + 1024, raw_load(tools + 248))
+      raw_store(tools + 248, 0)
+    }
     at = 0
     more = true
     while more and going and raw_load(r + 536) == 0 {
@@ -137,7 +146,7 @@ fn tn_run(r: whole, tools: whole, stream: whole, pool: whole, spare: whole) {
         set at = at + 1
         set lost = lost + 1
         // This isn't something we know.
-        if lost > 100000 {
+        if lost > 40000 {
           set going = false
         }
       } else {
@@ -179,6 +188,10 @@ fn tn_sort(r: whole, tools: whole, from: whole, got: whole, pool: whole, held_: 
       size = raw_byte(from + i) * 16
       set i = i + 1
       raw_store(tools + 224, 0)
+      if size > 0 {
+        // A newer title takes the place of one that's still waiting.
+        raw_store(tools + 248, 0)
+      }
       raw_store(tools + 208, 2)
       raw_store(tools + 216, size)
       if size == 0 {
@@ -194,7 +207,7 @@ fn tn_sort(r: whole, tools: whole, from: whole, got: whole, pool: whole, held_: 
       set i = i + n
       raw_store(tools + 216, left - n)
       if left == n {
-        tn_title(r, about, there + keep)
+        raw_store(tools + 248, there + keep)
         raw_store(tools + 208, 0)
         raw_store(tools + 216, gap)
       }
@@ -210,7 +223,7 @@ fn tn_title(r: whole, p: whole, size: whole) {
       set start = i + 13
     }
   }
-  if start < 0 or raw_load(r + 544) != 0 {
+  if start < 0 {
     return
   }
   end = start
@@ -510,7 +523,8 @@ fn tn_track(r: whole, tools: whole, rate: whole, sides: whole) -> truth {
     if made != 0 {
       if wk_call(r, 51, made, class, raw_addr("getState"), raw_addr("()I")) == 1 {
         if raw_load(r + 576) >= 31 {
-          wk_put(r, 0, rate * 3 / 2)
+          // It begins with this much of it, and the rest fills up while it plays.
+          wk_put(r, 0, rate * 7 / 10)
           wk_call(r, 51, made, class, raw_addr("setStartThresholdInFrames"), raw_addr("(I)I"))
           raw_store(r + 152, 0)
         }
@@ -548,7 +562,7 @@ fn tn_play(r: whole, tools: whole, sound: whole, size: whole) -> truth {
     set done = done + put
     raw_store(tools + 176, raw_load(tools + 176) + put)
   }
-  if raw_load(tools + 176) >= raw_load(tools + 160) * raw_load(tools + 168) * 2 and raw_load(r + 520) == 0 {
+  if raw_load(tools + 176) >= raw_load(tools + 160) * raw_load(tools + 168) * 7 / 5 and raw_load(r + 520) == 0 {
     raw_store(r + 520, 1)
   }
   return true

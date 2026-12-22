@@ -238,17 +238,11 @@ fn mu_radio(address: whole) {
   jv_begin()
   mu_let_go()
   // Always a new player, so that nothing from the last one can be mistaken for it.
+  mu_own_stop()
   mu_free()
-  mu_fresh()
+  mu_changes()
   ui_set(367, 1)
   ui_set(369, 0)
-  jv_put(0, jv_text(address))
-  method = jv_find(ui_get(106), raw_addr("setDataSource"), raw_addr("(Ljava/lang/String;)V"))
-  jv_do(63, ui_get(106), method, ui_get(85), 0)
-  well = jv_well()
-  if well {
-    set well = mu_soon()
-  }
   jv_end()
   nr_let_go(old)
   nr_let_go(ui_get(371))
@@ -259,13 +253,11 @@ fn mu_radio(address: whole) {
     mu_changed(-1, address, raw_addr(""))
   }
   ui_set(478, 0)
-  if not well {
-    // Perhaps ours can play it.
-    mu_free()
-  }
-  // Android's player says nothing for minutes if a station doesn't answer, and for some it never
-  // does. So visit the station ourselves too, which also tells what is on, and don't wait forever.
+  // Our own player is first, because it begins at once. Android's gets what ours doesn't know,
+  // and stations that don't answer us. It says nothing for minutes if there's no answer, so
+  // mu_too_late sees to it that this doesn't take forever.
   ui_set(473, cv_nanoseconds())
+  ui_set(480, 0)
   ui_set(475, 0)
   ui_set(477, 0)
   if ui_get(370) != 0 {
@@ -277,8 +269,29 @@ fn mu_radio(address: whole) {
   mu_visit(0)
 }
 
+// Let Android's player try. Slot 480 is since when.
+fn mu_theirs() {
+  if ui_get(480) != 0 {
+    return
+  }
+  ui_set(480, cv_nanoseconds())
+  jv_begin()
+  mu_player_new()
+  jv_put(0, jv_text(ui_get(368)))
+  method = jv_find(ui_get(106), raw_addr("setDataSource"), raw_addr("(Ljava/lang/String;)V"))
+  jv_do(63, ui_get(106), method, ui_get(85), 0)
+  well = jv_well()
+  if well {
+    set well = mu_soon()
+  }
+  jv_end()
+  if not well {
+    mu_free()
+  }
+}
+
 // Ask the station what's on. While it's being tuned in, this is also how our own player begins,
-// see tuner.peri: with AAC at once, and with everything we know if 'any' is 1.
+// see tuner.peri: with what says it is AAC or MP3, and with everything if 'any' is 1.
 fn mu_visit(any: whole) {
   r = os_map(4096)
   raw_store(r, 1)
@@ -328,7 +341,7 @@ fn mu_too_late() -> truth {
     return false
   }
   waited = (cv_nanoseconds() - ui_get(473)) / 1000000000
-  if waited < 5 and ui_get(106) != 0 {
+  if waited < 5 and (ui_get(106) != 0 or ui_get(480) == 0) {
     // Perhaps it only likes the player.
     return false
   }
@@ -336,6 +349,9 @@ fn mu_too_late() -> truth {
   code = ui_get(475)
   if code == 0 and ui_get(370) != 0 {
     set code = raw_load(ui_get(370) + 16)
+  }
+  if code == 0 {
+    mu_theirs()
   }
   if code == -1 or code == 0 and waited >= 60 {
     mu_give_up(raw_addr("the station doesn't answer"))
@@ -354,7 +370,7 @@ fn mu_too_late() -> truth {
     return true
   }
   if code > 0 and ui_get(370) == 0 {
-    if ui_get(477) == 0 and (waited >= 6 or ui_get(106) == 0) {
+    if ui_get(477) == 0 and (cv_nanoseconds() - ui_get(480) >= 6000000000 or ui_get(106) == 0) {
       // Android's player doesn't get anywhere, so try ours.
       ui_set(477, 1)
       mu_visit(1)
@@ -466,6 +482,11 @@ fn mu_heard() -> truth {
       if raw_load(r + 16) == 0 {
         ui_set(475, -1)
       }
+      if raw_load(r + 512) == 2 {
+        // Ours has tried, and can't.
+        ui_set(477, 1)
+      }
+      mu_theirs()
     }
     if size > 0 and raw_load(r + 160) == 2 and ui_get(367) != 0 {
       set title = mu_said(came, size)

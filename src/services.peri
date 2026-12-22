@@ -821,6 +821,10 @@ fn mu_fresh() {
     }
   }
   ui_set(367, 0)
+  mu_player_new()
+}
+
+fn mu_player_new() {
   if ui_get(106) == 0 {
     ui_set(106, jv_keep(jv_new(raw_addr("android/media/MediaPlayer"), raw_addr("()V"))))
   }

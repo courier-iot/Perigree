@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.31.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- Android: MP3 stations are played by Perigree's own player from the start too, so changing between AAC and MP3 is as
+  quick as between two of the same. Android's player gets the other kinds, and is the reserve
+- Stations begin after less waiting: 0.7 seconds of music instead of 1.5
+- When a station sends two titles quickly, the newer one isn't lost
+
 ## v0.31.0
 
 **Added**
