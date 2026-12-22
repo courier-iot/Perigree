@@ -93,7 +93,7 @@ fn tm_patience() -> whole {
   if alone >= 0 and (left < 0 or left > alone) {
     set left = alone
   }
-  if mu_watched() or wb_running() or pk_waiting() or ui_get(332) > 0 {
+  if mu_watched() or wb_running() or pk_waiting() or ui_get(332) > 0 or ui_get(473) != 0 or ui_get(474) != 0 {
     if left < 0 or left > 50 {
       set left = 50
     }

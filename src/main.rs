@@ -294,6 +294,7 @@ fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
         ("phone.asked", "phone.asked"),
         ("ph_old_settings", "phone.old_settings"),
         ("ph_old_secret", "phone.old_secret"),
+        ("ph_last_end", "phone.last_end"),
         ("ph_small", "phone.small"),
         ("ph_preview", "phone.preview"),
         ("sd_play", "sound.play"),

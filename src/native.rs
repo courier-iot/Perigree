@@ -32,7 +32,7 @@ const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  retu
 const ALONE: &str = "fn ot_first() { }\nfn ot_told(what: whole, thing: whole) {\n  if thing != 0 {\n    jv_do(22, thing, 0, 0, 0)\n  }\n}\nfn ot_more_state(maker: whole) { }\nfn ot_more_note(maker: whole) { }\nfn ot_pressed(n: whole) { }\n";
 
 /// The same for computers, which have nothing like it.
-const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_buttons(parts: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\nfn pg_open(address: whole) {\n  ph_open(address)\n}\nfn pg_close() { }\nfn pg_cookies(address: whole) -> whole {\n  return rt_text(0, 0)\n}\nfn pg_forget() { }\nfn ph_small(width: real, height: real) { }\nfn ph_old_secret(key: whole, path: whole) -> whole {\n  return rt_text(0, 0)\n}\n";
+const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_buttons(parts: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\nfn pg_open(address: whole) {\n  ph_open(address)\n}\nfn pg_close() { }\nfn pg_cookies(address: whole) -> whole {\n  return rt_text(0, 0)\n}\nfn pg_forget() { }\nfn ph_small(width: real, height: real) { }\nfn ph_old_secret(key: whole, path: whole) -> whole {\n  return rt_text(0, 0)\n}\nfn ph_last_end() -> whole {\n  return rt_text(0, 0)\n}\n";
 
 /// What music without even loudness and levels has instead of ears.peri.
 const DEAF: &str = "fn er_mixed(p: whole, count: whole) { }\nfn er_heard(p: whole, count: whole) { }\nfn er_off() { }\n";
@@ -208,7 +208,7 @@ fn attempt(
             os.push(if has(&["mu_ready", "mu_background"]) { include_str!("art.peri") } else { "fn bg_art(r: whole) { }\nfn ar_image(song: whole) -> whole {\n  return 0\n}\n" });
         }
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
-        let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
+        let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_last_end", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
             || ["widget", "page"].iter().any(|d| program.phone.contains(d));
         let safe = has(&["vl_keep", "vl_kept", "vl_drop"]);
         let ears = has(&["fx_even", "fx_listen", "fx_levels"]);
@@ -982,7 +982,7 @@ set i = i + 2
             entry("wk_main");
             entry("ui_tell");
         }
-        for name in ["wk_art", "wk_song", "ui_beat", "ui_wake"] {
+        for name in ["wk_art", "wk_song", "wk_free", "ui_beat", "ui_wake"] {
             if runtime.fns.iter().any(|f| f.name == name) {
                 entry(name);
             }

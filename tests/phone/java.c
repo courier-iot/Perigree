@@ -99,7 +99,10 @@ static J call(void*e,obj*o,mid*m,J*v){
  static const char*makers[]={"android/app/Notification$Builder","android/media/session/PlaybackState$Builder","android/media/MediaMetadata$Builder","android/app/Notification$MediaStyle","android/app/Notification$Action$Builder","android/content/Intent",0};
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
  #define ACT "android/app/NativeActivity"
- if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":"?");}
+ if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":!strcmp(s,"activity")?"android/app/ActivityManager":"?");}
+ else if(IS("android/app/ActivityManager","getHistoricalProcessExitReasons")){obj*k=make("java/util/List");k->n=getenv("ENDED")?1:0;k->data=getenv("ENDED");r=(J)k;}
+ else if(!strcmp(c,"android/app/ApplicationExitInfo")){if(!strcmp(n,"getReason"))r=HI(atoi(getenv("ENDED")));else if(!strcmp(n,"getDescription"))r=text(strchr(getenv("ENDED"),32)+1);else DIE("%s",n);}
+ else if(IS("java/util/List","get")&&o->data)r=(J)make("android/app/ApplicationExitInfo");
  else if(IS("android/net/wifi/WifiManager","createMulticastLock")){ok((obj*)v[0],n);r=(J)make("android/net/wifi/WifiManager$MulticastLock");}
  else if(IS("android/net/wifi/WifiManager$MulticastLock","acquire")||IS("android/net/wifi/WifiManager$MulticastLock","release"))printf("hearing everyone: %s\n",n);
  else if(IS(ACT,"getAssets"))r=(J)make("android/content/res/AssetManager");

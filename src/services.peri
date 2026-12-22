@@ -816,8 +816,7 @@ fn mu_fresh() {
       ui_set(106, 0)
     } else if ui_get(367) != 0 {
       // Something from a radio may still come in, so begin with a new one.
-      mu_release(ui_get(106))
-      ui_set(106, 0)
+      mu_free()
     }
   }
   ui_set(367, 0)
@@ -829,6 +828,19 @@ fn mu_fresh() {
   mu_player(raw_addr("setAudioSessionId"), raw_addr("(I)V"))
   jv_put(0, 3)
   mu_player(raw_addr("setAudioStreamType"), raw_addr("(I)V"))
+}
+
+// The same on another thread: a player that still tries to reach a station can take a minute.
+fn mu_free() {
+  player = ui_get(106)
+  if player == 0 {
+    return
+  }
+  ui_set(106, 0)
+  r = os_map(4096)
+  raw_store(r + 64, os_map(131072))
+  raw_store(r + 24, player)
+  ndk_pthread_create(raw_global(205), 0, entry_wk_free(), r)
 }
 
 fn mu_release(player: whole) {

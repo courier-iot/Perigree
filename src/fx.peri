@@ -238,10 +238,7 @@ fn mu_radio(address: whole) {
   jv_begin()
   mu_let_go()
   // Always a new player, so that nothing from the last one can be mistaken for it.
-  if ui_get(106) != 0 {
-    mu_release(ui_get(106))
-    ui_set(106, 0)
-  }
+  mu_free()
   mu_fresh()
   ui_set(367, 1)
   ui_set(369, 0)
@@ -261,12 +258,113 @@ fn mu_radio(address: whole) {
   mu_changed(-1, address, raw_addr(""))
   if not well {
     ui_set(107, 3)
-    mu_no_radio()
+    mu_no_radio(raw_addr("this station can't be played right now"))
+    return
   }
+  // Android's player says nothing for minutes if a station doesn't answer, and for some it never
+  // does. So visit the station ourselves too, which also tells what is on, and don't wait forever.
+  ui_set(473, cv_nanoseconds())
+  ui_set(475, 0)
+  if ui_get(370) != 0 {
+    // One from the last station is still under way. It's put away when it's back.
+    raw_store(ui_get(370) + 248, ui_get(474))
+    ui_set(474, ui_get(370))
+    ui_set(370, 0)
+  }
+  mu_visit()
 }
 
-fn mu_no_radio() {
-  cv_emit30(0, tl_kept(raw_addr("this station can't be played right now")), ui_get(230))
+fn mu_visit() {
+  r = os_map(4096)
+  raw_store(r, 1)
+  raw_store(r + 160, 1)
+  ui_set(370, r)
+  ui_set(369, cv_nanoseconds() + 20000000000)
+  os_web_start(r, raw_addr("GET"), ui_get(368), 0, 0, 0)
+}
+
+fn mu_no_radio(why: whole) {
+  cv_emit30(0, tl_kept(why), ui_get(230))
+}
+
+// See mu_free.
+fn wk_free(r: whole) {
+  java = ui_get(82)
+  raw_call(raw_load(raw_load(java) + 32), java, r + 128, 0)
+  wk_do(r, 19, 16, 0, 0, 0)
+  wk_call(r, 63, raw_load(r + 24), raw_addr("android/media/MediaPlayer"), raw_addr("release"), raw_addr("()V"))
+  wk_do(r, 22, raw_load(r + 24), 0, 0, 0)
+  wk_do(r, 20, 0, 0, 0, 0)
+  raw_call(raw_load(raw_load(java) + 40), java)
+  os_unmap(raw_load(r + 64), 131072)
+  os_unmap(r, 4096)
+}
+
+// Give up on a station that doesn't begin.
+fn mu_give_up(why: whole) {
+  mu_free()
+  ui_set(107, 3)
+  mu_tell()
+  mu_no_radio(why)
+}
+
+// While a station is tuned in: whether it's time to stop waiting.
+fn mu_too_late() -> truth {
+  if ui_get(367) == 0 or ui_get(107) != 4 {
+    ui_set(473, 0)
+    return false
+  }
+  waited = (cv_nanoseconds() - ui_get(473)) / 1000000000
+  if waited < 5 {
+    // Perhaps it only likes the player.
+    return false
+  }
+  // Slot 475 has what the visit found: 0 nothing yet, -1 nobody there, or what it said.
+  code = ui_get(475)
+  if code == 0 and ui_get(370) != 0 {
+    set code = raw_load(ui_get(370) + 16)
+  }
+  if code == -1 or code == 0 and waited >= 60 {
+    mu_give_up(raw_addr("the station doesn't answer"))
+    return true
+  }
+  if code == 404 or code == 410 {
+    mu_give_up(raw_addr("the station isn't there anymore"))
+    return true
+  }
+  if code >= 400 {
+    mu_give_up(raw_addr("the station doesn't let anyone in"))
+    return true
+  }
+  if waited >= 100 {
+    mu_give_up(raw_addr("the station answers, but the player can't begin"))
+    return true
+  }
+  return false
+}
+
+// Put away visits to stations that nobody listens to anymore.
+fn mu_old_visits() {
+  before = 0
+  r = ui_get(474)
+  while r != 0 {
+    next = raw_load(r + 248)
+    if os_web_look(r) {
+      if raw_load(r + 40) > 0 {
+        os_unmap(raw_load(r + 24), raw_load(r + 40))
+      }
+      nr_let_go(raw_load(r + 48))
+      if before == 0 {
+        ui_set(474, next)
+      } else {
+        raw_store(before + 248, next)
+      }
+      os_unmap(r, 4096)
+    } else {
+      set before = r
+    }
+    set r = next
+  }
 }
 
 // Android says how it went, for the player 'who'.
@@ -300,12 +398,20 @@ fn mu_tuned(well: truth, who: whole) {
   } else if not well and ui_get(107) != 3 {
     ui_set(107, 3)
     mu_tell()
-    mu_no_radio()
+    mu_no_radio(raw_addr("this station can't be played right now"))
   }
 }
 
 // Now and then, ask the station what is on. fetch.peri takes the title out.
 fn mu_heard() -> truth {
+  if ui_get(474) != 0 {
+    mu_old_visits()
+  }
+  if ui_get(473) != 0 {
+    if mu_too_late() {
+      return true
+    }
+  }
   if ui_get(367) == 0 and ui_get(370) == 0 {
     return false
   }
@@ -317,6 +423,12 @@ fn mu_heard() -> truth {
     came = raw_load(r + 24)
     size = raw_load(r + 32)
     title = 0
+    if ui_get(473) != 0 {
+      ui_set(475, raw_load(r + 16))
+      if raw_load(r + 16) == 0 {
+        ui_set(475, -1)
+      }
+    }
     if size > 0 and raw_load(r + 160) == 2 and ui_get(367) != 0 {
       if rt_is_text(came, came + size) {
         set title = rt_text(came, size)
@@ -359,12 +471,7 @@ fn mu_heard() -> truth {
   now = cv_nanoseconds()
   if ui_get(107) == 1 and now > ui_get(369) {
     if cv_linked(31) {
-      ui_set(369, now + 20000000000)
-      set r = os_map(4096)
-      raw_store(r, 1)
-      raw_store(r + 160, 1)
-      ui_set(370, r)
-      os_web_start(r, raw_addr("GET"), ui_get(368), 0, 0, 0)
+      mu_visit()
     }
   }
   return false

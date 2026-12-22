@@ -614,6 +614,10 @@ When you rebuild a Java or Kotlin app in Perigree with the same id and key, it f
 Truths are `"true"` or `"false"`, and sets have one item per line. Copy what you need, because the old settings stay as
 they were.
 
+`phone.last_end()` says why Android ended your app last time, for example `it didn't react anymore (6, ...)`, with
+Android's own number and words, or `""` if it ended as it should. Android 11 and newer know that. It helps to find out
+why an app closes by itself.
+
 If the old app locked a file with a key in Android's `AndroidKeyStore`, `phone.old_secret(key, path)` unlocks it. `key` is
 the key's alias, and the file must have the usual form for AES-GCM: one byte with the size of the start value (IV), that
 value, and the rest. It gives an empty text if that doesn't work.
@@ -1113,7 +1117,7 @@ The preview runs in a process of its own, so if it stops, the app goes on. Its `
 the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
 permissions, and can use the web and the clipboard. A preview can't use the `music`, `fx`, `photos`,
 `videos`, `camera`, `widget`, `page`, `tools` and `portal` docks,
-`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install`, `phone.asked`, `phone.old_settings`, `phone.old_secret`, `phone.small` and `phone.preview`; building one
+`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install`, `phone.asked`, `phone.old_settings`, `phone.old_secret`, `phone.last_end`, `phone.small` and `phone.preview`; building one
 that does gives the exit code 4.
 
 ### Open and sealed builds

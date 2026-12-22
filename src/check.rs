@@ -21,7 +21,7 @@ const DOCKS: &[(&str, &str)] = &[
         "music",
         "ask, allowed, songs, title, artist, album, seconds, cover, ready, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
     ),
-    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, small, install, preview and close"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, last_end, small, install, preview and close"),
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
@@ -172,6 +172,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // Words and numbers: tables of text to text, and of text to whole.
         ("ph_tell", "phone", "tell", &[Text, Text, Nothing, Nothing], Truth),
         ("ph_old_settings", "phone", "old_settings", &[Text], Nothing), // really a table
+        ("ph_last_end", "phone", "last_end", &[], Text),
         ("ph_old_secret", "phone", "old_secret", &[Text, Text], Text),
         ("ph_small", "phone", "small", &[Real, Real], Nothing),
         ("pg_open", "page", "open", &[Text], Nothing),
@@ -447,6 +448,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("entry_wk_main", Type::Whole, 0, Type::Whole),
     ("entry_wk_art", Type::Whole, 0, Type::Whole),
     ("entry_wk_song", Type::Whole, 0, Type::Whole),
+    ("entry_wk_free", Type::Whole, 0, Type::Whole),
     ("entry_ui_beat", Type::Whole, 0, Type::Whole),
     ("entry_ui_resume", Type::Whole, 0, Type::Whole),
 ];

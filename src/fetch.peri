@@ -294,6 +294,10 @@ fn wk_ask(r: whole) {
   if raw_load(r + 160) == 1 {
     if stream != 0 and raw_load(r + 152) == 0 {
       wk_title(r, line, stream)
+      // It would send music for as long as the line is open.
+      raw_store(r + 152, 0)
+      wk_call(r, 63, line, way, raw_addr("disconnect"), raw_addr("()V"))
+      raw_store(r + 152, 0)
     }
   } else if stream != 0 and raw_load(r + 152) == 0 {
     wk_take(r, stream, code)

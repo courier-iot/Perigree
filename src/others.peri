@@ -1117,3 +1117,54 @@ fn lv_square(byte: whole) -> real {
   }
   return n * n
 }
+
+// Why Android ended the app last time, or "" if it ended as it should. Android 11 and newer know.
+fn ph_last_end() -> whole {
+  if ui_get(115) < 30 {
+    return rt_text(0, 0)
+  }
+  jv_begin()
+  jv_put(0, jv_text(raw_addr("activity")))
+  boss = jv_call(36, ui_get(84), raw_addr("getSystemService"), raw_addr("(Ljava/lang/String;)Ljava/lang/Object;"))
+  jv_put(0, 0)
+  jv_put(1, 0)
+  jv_put(2, 8)
+  ends = jv_call(36, boss, raw_addr("getHistoricalProcessExitReasons"), raw_addr("(Ljava/lang/String;II)Ljava/util/List;"))
+  count = ui_low(jv_call(51, ends, raw_addr("size"), raw_addr("()I")))
+  jv_put(0, 0)
+  end = 0
+  if count > 0 {
+    set end = jv_call(36, ends, raw_addr("get"), raw_addr("(I)Ljava/lang/Object;"))
+  }
+  if end == 0 {
+    jv_end()
+    return rt_text(0, 0)
+  }
+  reason = ui_low(jv_call(51, end, raw_addr("getReason"), raw_addr("()I")))
+  why = jv_call(36, end, raw_addr("getDescription"), raw_addr("()Ljava/lang/String;"))
+  words = jv_read(why)
+  jv_end()
+  mark = raw_load(raw_global(3))
+  if reason >= 2 and reason <= 9 and reason != 8 {
+    if reason == 2 {
+      rt_put(raw_addr("the phone stopped it"))
+    } else if reason == 3 {
+      rt_put(raw_addr("the phone ran out of memory"))
+    } else if reason == 6 {
+      rt_put(raw_addr("it didn't react anymore"))
+    } else if reason == 9 {
+      rt_put(raw_addr("it used too much power"))
+    } else {
+      rt_put(raw_addr("it crashed"))
+    }
+    rt_put(raw_addr(" ("))
+    rt_put_whole(reason)
+    if raw_load(words + 8) > 0 {
+      rt_put(raw_addr(", "))
+      rt_put(words)
+    }
+    rt_put(raw_addr(")"))
+  }
+  nr_let_go(words)
+  return rt_take(mark)
+}

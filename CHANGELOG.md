@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.30.0
+
+**Added**
+- `phone.last_end`: why Android ended the app last time
+
+**Removed**
+- Nothing
+
+**Changed**
+- A radio station that can't be reached says so, and why: before, Android's player could keep the app waiting for good
+- Tuning in to another station doesn't hold up the app anymore while the last one still tries to connect
+- After asking a station for its title, the line is closed again
+
 ## v0.29.0
 
 **Added**

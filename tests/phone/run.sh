@@ -28,6 +28,7 @@
 # songs take that many milliseconds to get ready.
 # With WOKEN="app.perigree.PART|do=3" the app begins without a screen, because someone touched a
 # button of the widget, and wakes=... is the same while it may run; then opened gives it a screen.
+# ENDED="6 why" is how the app ended last time, in Android's numbers.
 # WIDGET=<width>,<height> is its size. With GRANTED it was allowed to see the music and to notify before.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
 # this is the app's other process, which shows previews.
