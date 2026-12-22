@@ -21,7 +21,7 @@
 // sight, 8 back in sight, 9 back from a question, 10 the back button, 11 please
 // show the picture again, 12 a key went down and 13 came up, with its name,
 // 14 the wheel turned, with how far, 16 a letter was typed, 17 backspace (1) or
-// enter (2) on a phone, 18 something from background.peri.
+// enter (2) on a phone, 18 something from background.peri, 19 a cover from art.peri.
 
 fn ui_get(n: whole) -> whole {
   return raw_load(raw_global(16640) + n * 8)
@@ -109,6 +109,8 @@ fn cv_handle(p: whole) -> whole {
     bg_answered()
   } else if kind == 18 {
     bg_told(raw_load(p + 8), raw_load(p + 16))
+  } else if kind == 19 {
+    bg_art(raw_load(p + 8))
   } else if kind == 10 {
     cv_emit9(ui_get(209))
   } else if kind == 11 {
@@ -203,9 +205,29 @@ fn cv_run() {
   ot_first()
   while true {
     rt_deliver()
-    // A busy program should still feel a finger.
-    if os_next(ui_get(75), 0) {
-      cv_handle(ui_get(75))
+    // A busy program should still feel a finger. Take all that has come in the meantime,
+    // because a finger can move faster than pictures are drawn: only where it is now counts.
+    p = ui_get(75)
+    moved = false
+    left = 100
+    while left > 0 and os_next(p, 0) {
+      set left = left - 1
+      if raw_load(p) == 2 {
+        set moved = true
+        raw_store(p + 264, raw_load(p + 8))
+        raw_store(p + 272, raw_load(p + 16))
+      } else {
+        if moved {
+          set moved = false
+          raw_store(p + 256, 2)
+          cv_handle(p + 256)
+        }
+        cv_handle(p)
+      }
+    }
+    if moved {
+      raw_store(p + 256, 2)
+      cv_handle(p + 256)
     }
     tm_busy()
     ui_set(93, 0)
@@ -612,24 +634,16 @@ fn cv_glow(x: real, y: real, radius: real, color: whole) {
 }
 
 fn cv_glow_row(start: whole, count: whole, color: whole, from: whole, step: whole, bend: whole) {
-  table = ui_get(80)
-  sides = raw_and(color, 16711935)
-  middle = raw_and(color, 65280)
-  p = start
-  stop_at = start + count * 4
-  away = from
-  move = step
-  while p < stop_at {
-    much = raw_load(table + raw_shr(away, 32) * 8)
-    rest = 256 - much
-    under = raw_four(p)
-    one = raw_and(raw_shr(sides * much + raw_and(under, 16711935) * rest, 8), 16711935)
-    two = raw_and(raw_shr(middle * much + raw_and(under, 65280) * rest, 8), 65280)
-    raw_set_four(p, 4278190080 + one + two)
-    set p = p + 4
-    set away = away + move
-    set move = move + bend
-  }
+  a = ui_get(80) + 2048
+  raw_store(a, 2)
+  raw_store(a + 8, start)
+  raw_store(a + 16, count)
+  raw_store(a + 24, color)
+  raw_store(a + 32, ui_get(80))
+  raw_store(a + 40, from)
+  raw_store(a + 48, step)
+  raw_store(a + 56, bend)
+  raw_quick(a)
 }
 
 // ---- letters ----
@@ -688,8 +702,6 @@ fn cv_write(t: whole, x: real, y: real, size: real, color: whole) {
 }
 
 fn cv_letter(picture_number: whole, x: real, y: real, step: real, color: whole) {
-  picture = ui_get(64)
-  plain = cv_face() + picture_number * 1248
   much = cv_strength(color)
   left = cv_floor(x + 0.5)
   top = cv_floor(y + 0.5)
@@ -697,31 +709,79 @@ fn cv_letter(picture_number: whole, x: real, y: real, step: real, color: whole) 
   high = max(1, raw_trunc(step * 13.0 / 6.0 + 0.5))
   first = max(0, ui_get(173) - left)
   last = min(wide, ui_get(175) - left) - 1
-  for row in max(0, ui_get(174) - top) to min(high, ui_get(176) - top) - 1 {
+  above = max(0, ui_get(174) - top)
+  rows = min(high, ui_get(176) - top) - above
+  if first > last or rows < 1 {
+    return
+  }
+  bits = cv_fitted(picture_number, wide, high) + above * wide * 2
+  if color > 4294967295 {
+    for row in 0 to rows - 1 {
+      p = cv_line_at(top + above + row) + left * 4
+      for column in first to last {
+        ink = raw_and(raw_four(bits + (row * wide + column) * 2), 65535)
+        if ink > 0 {
+          gd_dot(p + column * 4, left + column, top + above + row, color, ink / 15)
+        }
+      }
+    }
+    return
+  }
+  a = ui_get(80) + 2048
+  raw_store(a, 5)
+  raw_store(a + 8, cv_line_at(top + above) + left * 4)
+  raw_store(a + 16, cv_line_at(1) - cv_line_at(0))
+  raw_store(a + 24, bits)
+  raw_store(a + 32, wide)
+  raw_store(a + 40, first)
+  raw_store(a + 48, last)
+  raw_store(a + 56, rows)
+  raw_store(a + 64, color)
+  raw_store(a + 72, much)
+  raw_quick(a)
+}
+
+// A built-in letter in this size, two bytes for each dot, from 0 to 3840. Slot 438 has 1024
+// places for those, with 3 numbers each: the letter, its size, and where it is.
+fn cv_fitted(picture_number: whole, wide: whole, high: whole) -> whole {
+  if ui_get(438) == 0 {
+    ui_set(438, os_map(24576))
+  }
+  plain = cv_face() + picture_number * 1248
+  size = wide * 65536 + high
+  k = ui_get(438) + raw_and(plain / 1248 + wide * 331, 1023) * 24
+  if raw_load(k) == plain and raw_load(k + 8) == size {
+    return raw_load(k + 16)
+  }
+  if raw_load(k) != 0 {
+    old = raw_load(k + 8)
+    rt_free(raw_load(k + 16), raw_shr(old, 16) * raw_and(old, 65535) * 2 + 8)
+  }
+  bits = rt_alloc(wide * high * 2 + 8)
+  p = bits
+  for row in 0 to high - 1 {
     // Blend the four nearest dots of the original letter, in 256ths.
     down = max(0, (row * 2 + 1) * 6656 / high - 128)
     b = raw_and(down, 255)
     upper = plain + raw_shr(down, 8) * 24
     lower = plain + min(51, raw_shr(down, 8) + 1) * 24
-    p = cv_line_at(top + row) + (left + first) * 4
-    for column in first to last {
+    for column in 0 to wide - 1 {
       across = max(0, (column * 2 + 1) * 3072 / wide - 128)
       a = raw_and(across, 255)
       at = raw_shr(across, 8)
       next = min(23, at + 1)
       one = raw_byte(upper + at) * (256 - a) + raw_byte(upper + next) * a
       two = raw_byte(lower + at) * (256 - a) + raw_byte(lower + next) * a
-      ink = one * (256 - b) + two * b
-      if ink > 0 {
-        if color > 4294967295 {
-          gd_dot(p, left + column, top + row, color, raw_shr(ink, 8) / 15)
-        } else {
-          cv_dot(p, color, raw_shr(raw_shr(ink, 8) * much, 8) / 15)
-        }
-      }
-      set p = p + 4
+      ink = raw_shr(one * (256 - b) + two * b, 8)
+      raw_set_byte(p, raw_and(ink, 255))
+      raw_set_byte(p + 1, raw_shr(ink, 8))
+      set p = p + 2
     }
   }
+  raw_store(k, plain)
+  raw_store(k + 8, size)
+  raw_store(k + 16, bits)
+  return bits
 }
 
 fn ui_size(p: whole, end: whole) -> whole {

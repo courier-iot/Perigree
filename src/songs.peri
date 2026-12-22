@@ -83,7 +83,7 @@ fn sg_dotted(name: whole) -> truth {
 
 fn sg_add(k: whole, path: whole, name: whole) {
   count = raw_load(k + 200)
-  if count * 80 >= raw_load(k + 216) {
+  if (count + 1) * 80 > raw_load(k + 216) {
     room = max(65536, raw_load(k + 216) * 2)
     q = os_map(room)
     if raw_load(k + 216) > 0 {
@@ -328,6 +328,11 @@ fn mu_seconds(song: whole) -> real {
 }
 
 // The picture on a song's album, or 0 if it has none. The last 16 are kept.
+// Phones get covers in the meantime; computers are quick enough to do it right away.
+fn mu_ready(song: whole) -> truth {
+  return true
+}
+
 fn mu_cover(song: whole) -> whole {
   room = pc_room()
   for i in 0 to min(16, ui_get(112)) - 1 {

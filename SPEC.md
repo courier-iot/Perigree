@@ -441,7 +441,8 @@ mission {
 A drawing appears once every waiting signal has been handled, so half-finished ones are never
 seen. The program keeps running while a living body is linked to the canvas, and its window or
 screen stays until someone closes it. Link `frame` only
-when something moves by itself, because it keeps the phone busy.
+when something moves by itself, because it keeps the phone busy. A finger can move faster than pictures are
+drawn; `moved` then only comes with the newest place.
 
 ## Sound, music and the phone
 
@@ -462,6 +463,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.title(song)`, `artist`, `album` | `text`, empty if unknown; first use `songs()` |
 | `music.seconds(song)` | how long it is, as `real` |
 | `music.cover(song)` | its picture for the canvas, or 0; only the last 16 are kept |
+| `music.ready(song)` | whether `music.cover` can give it without waiting, as `truth`. If not, a phone begins to get it in the background, one at a time, so ask again in a later frame. Use this while something moves |
 | `music.file(song)` | its file with the folders it is in |
 | `music.added(song)` | when it came to the phone, in milliseconds since 1970; on a computer when the file last changed |
 | `music.track(song)` | which one it is on its album, as `whole`, or 0 |
@@ -523,7 +525,8 @@ while, unless they say why they go on:
 - **Music:** after `music.background(true)`, the song is in the notifications and on the locked
   screen, with buttons. Playing, pausing and moving through the song work by themselves, also from
   headphones. For the other buttons, link `music.next` and `music.previous`. Music pauses for calls
-  and when headphones are pulled out. `music.buttons(["heart", "shuffle on"])` adds buttons of your own, and
+  and when headphones are pulled out. It also goes on when someone swipes the app away while it plays;
+  opening the app then comes back to the same program. `music.buttons(["heart", "shuffle on"])` adds buttons of your own, and
   `music.pressed` says which was used; then set them again as they should look now. There are `"heart"`,
   `"heart on"`, `"shuffle"`, `"shuffle on"`, `"repeat"`, `"repeat on"` and `"repeat one"`; other names show nothing.
 - **Other work**, such as a long upload: use `phone.work("Uploading photos")` and `phone.rest()`.

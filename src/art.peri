@@ -1,0 +1,233 @@
+// Getting the covers of songs on Android without waiting for them. Opening a song file and
+// unpacking its picture takes a phone some time, so another thread does it. As in fetch.peri,
+// what runs there has names that begin with 'wk_', and never touches the program's memory.
+//
+// Slot 439 is the request, with these steps: 0 whether it is busy, 1 the song, 2 the dots,
+// 3 and 4 their width and height, 5 the picture for the notification, 8 room, 16 our way
+// into Java, 19 whether there was a problem, 24 to 26 the message that it's done. Slot 440 is
+// the picture of song 441 for the notification, and 442 says that one is still wanted.
+
+// Whether a cover is there already. If not, begin to get it, unless another one is on its way.
+fn mu_ready(song: whole) -> truth {
+  room = pc_room()
+  for i in 0 to min(16, ui_get(112)) - 1 {
+    if raw_load(room + i * 24 + 8) == song {
+      return true
+    }
+  }
+  ar_begin(song)
+  return false
+}
+
+fn ar_begin(song: whole) {
+  if ui_get(439) == 0 {
+    made = os_map(4096)
+    raw_store(made + 64, os_map(131072))
+    ui_set(439, made)
+  }
+  r = ui_get(439)
+  if raw_load(r) != 0 {
+    return
+  }
+  // The address is made here, because the thread can't make texts.
+  p = raw_load(r + 64) + 65536
+  start = raw_addr("content://media/external/audio/media/")
+  raw_copy(p, start + 16, raw_load(start + 8))
+  set p = p + raw_load(start + 8)
+  size = 1
+  while song / size >= 10 {
+    set size = size * 10
+  }
+  while size > 0 {
+    raw_set_byte(p, 48 + song / size mod 10)
+    set p = p + 1
+    set size = size / 10
+  }
+  raw_set_byte(p, 0)
+  raw_store(r, 1)
+  raw_store(r + 8, song)
+  raw_store(r + 16, 0)
+  raw_store(r + 40, 0)
+  raw_store(r + 152, 0)
+  ndk_pthread_create(raw_global(205), 0, entry_wk_art(), r)
+}
+
+fn wk_art(r: whole) {
+  java = ui_get(82)
+  raw_call(raw_load(raw_load(java) + 32), java, r + 128, 0)
+  wk_do(r, 19, 64, 0, 0, 0)
+  wk_cover(r)
+  wk_do(r, 20, 0, 0, 0, 0)
+  raw_call(raw_load(raw_load(java) + 40), java)
+  raw_store(r + 192, 19)
+  raw_store(r + 200, r)
+  raw_store(r + 208, 0)
+  raw_syscall(sys_write(), ui_get(32), r + 192, 24, 0, 0, 0)
+}
+
+fn wk_make(r: whole, name: whole) -> whole {
+  class = wk_class(r, name)
+  method = wk_do(r, 33, class, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("()V"), 2048), 0)
+  if wk_wrong(r) {
+    return 0
+  }
+  return wk_do(r, 30, class, method, raw_load(r + 64), 0)
+}
+
+fn wk_field(r: whole, name: whole, kind: whole) -> whole {
+  class = wk_class(r, raw_addr("android/graphics/BitmapFactory$Options"))
+  return wk_do(r, 94, class, wk_name(r, name, 1024), wk_name(r, kind, 2048), 0)
+}
+
+fn wk_unpack(r: whole, data: whole, size: whole, options: whole) -> whole {
+  wk_put(r, 0, data)
+  wk_put(r, 1, 0)
+  wk_put(r, 2, size)
+  wk_put(r, 3, options)
+  return wk_static(r, raw_addr("android/graphics/BitmapFactory"), raw_addr("decodeByteArray"), raw_addr("([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"))
+}
+
+fn wk_cover(r: whole) {
+  way = raw_addr("android/media/MediaMetadataRetriever")
+  reader = wk_make(r, way)
+  wk_put(r, 0, wk_text(r, raw_load(r + 64) + 65536))
+  place = wk_static(r, raw_addr("android/net/Uri"), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+  wk_put(r, 0, ui_get(84))
+  wk_put(r, 1, place)
+  wk_call(r, 63, reader, way, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
+  data = wk_call(r, 36, reader, way, raw_addr("getEmbeddedPicture"), raw_addr("()[B"))
+  wrong = raw_load(r + 152)
+  raw_store(r + 152, 0)
+  wk_call(r, 63, reader, way, raw_addr("release"), raw_addr("()V"))
+  if data == 0 or wrong != 0 {
+    return
+  }
+  raw_store(r + 152, 0)
+  size = raw_and(wk_do(r, 171, data, 0, 0, 0), 4294967295)
+  options = wk_make(r, raw_addr("android/graphics/BitmapFactory$Options"))
+  if options == 0 {
+    return
+  }
+  // First only ask how large it is.
+  only_size = wk_field(r, raw_addr("inJustDecodeBounds"), raw_addr("Z"))
+  wk_do(r, 105, options, only_size, 1, 0)
+  wk_unpack(r, data, size, options)
+  wide = raw_and(wk_do(r, 100, options, wk_field(r, raw_addr("outWidth"), raw_addr("I")), 0, 0), 4294967295)
+  high = raw_and(wk_do(r, 100, options, wk_field(r, raw_addr("outHeight"), raw_addr("I")), 0, 0), 4294967295)
+  if wide < 1 or high < 1 or wide > 100000 or high > 100000 {
+    return
+  }
+  part = 1
+  while max(wide, high) / part > 512 {
+    set part = part * 2
+  }
+  wk_do(r, 105, options, only_size, 0, 0)
+  wk_do(r, 109, options, wk_field(r, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
+  image = wk_unpack(r, data, size, options)
+  if image == 0 {
+    return
+  }
+  kind = raw_addr("android/graphics/Bitmap")
+  set wide = wk_call(r, 51, image, kind, raw_addr("getWidth"), raw_addr("()I"))
+  set high = wk_call(r, 51, image, kind, raw_addr("getHeight"), raw_addr("()I"))
+  if wide < 2 or high < 2 or wide * high > 4000000 {
+    return
+  }
+  numbers = wk_do(r, 179, wide * high, 0, 0, 0)
+  if wk_wrong(r) or numbers == 0 {
+    return
+  }
+  wk_put(r, 0, numbers)
+  wk_put(r, 1, 0)
+  wk_put(r, 2, wide)
+  wk_put(r, 3, 0)
+  wk_put(r, 4, 0)
+  wk_put(r, 5, wide)
+  wk_put(r, 6, high)
+  wk_call(r, 63, image, kind, raw_addr("getPixels"), raw_addr("([IIIIIII)V"))
+  if raw_load(r + 152) != 0 {
+    return
+  }
+  dots = os_map(wide * high * 4)
+  wk_do(r, 203, numbers, 0, wide * high, dots)
+  // Java puts red and blue the other way around.
+  p = dots
+  while p < dots + wide * high * 4 {
+    n = raw_four(p)
+    raw_set_four(p, raw_and(n, 4278255360) + raw_and(raw_shr(n, 16), 255) + raw_shl(raw_and(n, 255), 16))
+    set p = p + 4
+  }
+  raw_store(r + 16, dots)
+  raw_store(r + 24, wide)
+  raw_store(r + 32, high)
+  raw_store(r + 40, wk_do(r, 21, image, 0, 0, 0))
+}
+
+// The program's side again: the thread says that it's done.
+fn bg_art(r: whole) {
+  song = raw_load(r + 8)
+  room = pc_room()
+  there = false
+  for i in 0 to min(16, ui_get(112)) - 1 {
+    if raw_load(room + i * 24 + 8) == song {
+      set there = true
+    }
+  }
+  dots = raw_load(r + 16)
+  size = raw_load(r + 24) * raw_load(r + 32) * 4
+  if not there {
+    place = room + ui_get(112) mod 16 * 24
+    ui_set(112, ui_get(112) + 1)
+    pc_drop(raw_load(place + 16))
+    picture = 0
+    number = 0
+    if dots != 0 {
+      own = rt_alloc(size)
+      raw_copy(own, dots, size)
+      set picture = pc_sizes(own, raw_load(r + 24), raw_load(r + 32))
+      set number = 1000000 + ui_get(112)
+    }
+    raw_store(place, number)
+    raw_store(place + 8, song)
+    raw_store(place + 16, picture)
+  }
+  if dots != 0 {
+    os_unmap(dots, size)
+  }
+  image = raw_load(r + 40)
+  raw_store(r, 0)
+  if ui_get(442) != 0 and song == ui_get(194) {
+    ui_set(442, 0)
+    ar_forget(ui_get(440))
+    ui_set(440, image)
+    ui_set(441, song + 1)
+    if image != 0 {
+      ui_set(326, 1)
+      mu_tell()
+    }
+  } else {
+    ar_forget(image)
+    if ui_get(442) != 0 and ui_get(194) >= 0 {
+      ar_begin(ui_get(194))
+    }
+  }
+}
+
+fn ar_forget(image: whole) {
+  if image != 0 {
+    jv_begin()
+    jv_do(22, image, 0, 0, 0)
+    jv_end()
+  }
+}
+
+// The picture for the notification, or 0 if there's none or it isn't there yet. Then the
+// notification comes without it first.
+fn ar_image(song: whole) -> whole {
+  if ui_get(441) == song + 1 {
+    return ui_get(440)
+  }
+  ui_set(442, 1)
+  ar_begin(song)
+  return 0
+}

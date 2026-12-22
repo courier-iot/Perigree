@@ -362,6 +362,12 @@ fn fl_unpack(name: whole, path: whole) -> whole {
 // These never happen on a computer.
 fn bg_told(what: whole, value: whole) { }
 
+fn bg_art(r: whole) { }
+
+fn os_alone() -> whole {
+  return -1
+}
+
 fn bg_answered() { }
 
 // ---- keys by name ----

@@ -17,7 +17,7 @@ fn ot_first() {
   }
   ui_set(430, 1)
   bg_ready()
-  if cv_linked(48) {
+  if cv_linked(48) and ui_get(431) == 0 {
     pl_listen()
   }
   jv_begin()

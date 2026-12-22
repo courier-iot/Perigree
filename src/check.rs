@@ -19,7 +19,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("sound", "play, tone, slide and noise"),
     (
         "music",
-        "ask, allowed, songs, title, artist, album, seconds, cover, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
+        "ask, allowed, songs, title, artist, album, seconds, cover, ready, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
     ),
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, small, install, preview and close"),
     ("widget", "show, width and height"),
@@ -109,6 +109,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_album", "music", "album", &[Whole], Text),
         ("mu_seconds", "music", "seconds", &[Whole], Real),
         ("mu_cover", "music", "cover", &[Whole], Whole),
+        ("mu_ready", "music", "ready", &[Whole], Truth),
         ("mu_file", "music", "file", &[Whole], Text),
         ("mu_added", "music", "added", &[Whole], Whole),
         ("mu_track", "music", "track", &[Whole], Whole),
@@ -354,6 +355,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_set_byte", Type::Whole, 2, Type::Nothing),
     ("raw_copy", Type::Whole, 3, Type::Nothing),
     ("raw_blend", Type::Whole, 4, Type::Nothing),
+    ("raw_quick", Type::Whole, 1, Type::Nothing),
     ("raw_global", Type::Whole, 1, Type::Whole),
     ("raw_and", Type::Whole, 2, Type::Whole),
     ("raw_xor", Type::Whole, 2, Type::Whole),
@@ -438,6 +440,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("entry_ui_pause", Type::Whole, 0, Type::Whole),
     ("entry_ui_tell", Type::Whole, 0, Type::Whole),
     ("entry_wk_main", Type::Whole, 0, Type::Whole),
+    ("entry_wk_art", Type::Whole, 0, Type::Whole),
     ("entry_ui_resume", Type::Whole, 0, Type::Whole),
 ];
 

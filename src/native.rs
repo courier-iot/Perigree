@@ -19,6 +19,7 @@ use crate::error::{err_hint, err, location, Error, Pos, Res};
 use crate::inline::{improve, only_used};
 use crate::parser::parse;
 use crate::run::bad_roll;
+use crate::program::HEADERS;
 use crate::asm::*;
 use std::collections::HashMap;
 
@@ -202,6 +203,9 @@ fn attempt(
         }
     }
     if rich {
+        if system == System::Android {
+            os.push(if has(&["mu_ready", "mu_background"]) { include_str!("art.peri") } else { "fn bg_art(r: whole) { }\nfn ar_image(song: whole) -> whole {\n  return 0\n}\n" });
+        }
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
         let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
             || ["widget", "page"].iter().any(|d| program.phone.contains(d));
@@ -253,6 +257,9 @@ fn attempt(
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
     g.runtime(&improve(&runtime));
+    if let Some(l) = g.names.get("quick").copied() {
+        g.a.quick_code(l, if system.chip() == Chip::Arm64 { include_bytes!("quick.arm") } else { include_bytes!("quick.x64") }, if system == System::Windows { 0 } else { HEADERS });
+    }
     let mut created = None;
     if system == System::Android {
         created = Some(g.android_entries(&runtime));
@@ -969,6 +976,9 @@ set i = i + 2
         if web {
             entry("wk_main");
             entry("ui_tell");
+        }
+        if runtime.fns.iter().any(|f| f.name == "wk_art") {
+            entry("wk_art");
         }
         entry("ui_create")
     }
@@ -2640,6 +2650,10 @@ set i = i + 2
             "raw_trunc" => self.a.real_to_whole(),
             "raw_copy" => self.a.copy(),
             "raw_blend" => self.a.blend(),
+            "raw_quick" => {
+                let l = self.name("quick");
+                self.a.quick(l);
+            }
             "raw_run" => {
                 // Values: code, body, message. The body goes in SELF meanwhile.
                 self.a.pop(SECOND);

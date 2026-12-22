@@ -549,8 +549,8 @@ fn manifest(app: &App) -> Vec<u8> {
             &[
                 ("name", Is::Text("app.perigree.Keeper")),
                 ("exported", Is::Truth(false)),
-                // Swiping the app away ends it.
-                ("stopWithTask", Is::Truth(true)),
+                // Music goes on when the app is swiped away; see ui_goes_on in android.peri.
+                ("stopWithTask", Is::Truth(!has(Need::MusicGoesOn))),
                 ("foregroundServiceType", Is::Bits(kinds)),
             ],
         );

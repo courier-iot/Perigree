@@ -119,6 +119,10 @@ fn pc_fitting(picture: whole, wide: real, high: real) -> whole {
 // Draw a row of dots taken from a picture, blending the four nearest. Places
 // in the picture count 65536 for each dot.
 fn pc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole, much: whole) {
+  if much == 256 {
+    pc_quick(p, count, from, u * 256, v * 256, right * 256, down * 256)
+    return
+  }
   dots = raw_load(from)
   step = raw_load(from + 8) * 4
   at = p
@@ -239,28 +243,25 @@ fn cv_disc(number: whole, x: real, y: real, radius: real, degrees: real) {
 
 // Like pc_row, but counting 256 times finer, for long rows at an angle.
 fn pc_disc_row(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole) {
-  dots = raw_load(from)
-  step = raw_load(from + 8) * 4
-  at = p
-  stop_at = p + count * 4
-  across = u
-  along = v
-  while at < stop_at {
-    q = dots + raw_shr(along, 24) * step + raw_shr(across, 24) * 4
-    a = raw_and(raw_shr(across, 16), 255)
-    b = raw_and(raw_shr(along, 16), 255)
-    one = raw_and(raw_shr(pc_spread(raw_four(q)) * (256 - a) + pc_spread(raw_four(q + 4)) * a, 8), 71777214294589695)
-    two = raw_and(raw_shr(pc_spread(raw_four(q + step)) * (256 - a) + pc_spread(raw_four(q + step + 4)) * a, 8), 71777214294589695)
-    dot = pc_pack(raw_and(raw_shr(one * (256 - b) + two * b, 8), 71777214294589695))
-    if dot >= 4278190080 {
-      raw_set_four(at, dot)
-    } else {
-      cv_dot(at, dot, cv_strength(dot))
-    }
-    set at = at + 4
-    set across = across + right
-    set along = along + down
+  pc_quick(p, count, from, u, v, right, down)
+}
+
+// The same in quick.c, four numbers at a time.
+fn pc_quick(p: whole, count: whole, from: whole, u: whole, v: whole, right: whole, down: whole) {
+  if count <= 0 {
+    return
   }
+  a = ui_get(80) + 2048
+  raw_store(a, 1)
+  raw_store(a + 8, p)
+  raw_store(a + 16, count)
+  raw_store(a + 24, raw_load(from))
+  raw_store(a + 32, raw_load(from + 8) * 4)
+  raw_store(a + 40, u)
+  raw_store(a + 48, v)
+  raw_store(a + 56, right)
+  raw_store(a + 64, down)
+  raw_quick(a)
 }
 
 // ---- keeping pictures from files ----

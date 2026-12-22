@@ -8,7 +8,7 @@ const PAGE: u64 = 0x1000;
 /// ARM systems may use pages of up to 64 KB.
 const ARM_PAGE: u64 = 0x10000;
 /// ELF header plus three program headers.
-const HEADERS: usize = 64 + 3 * 56;
+pub const HEADERS: usize = 64 + 3 * 56;
 
 const SECTION_NAMES: &[u8] = b"\0.dynsym\0.dynstr\0.hash\0.rela.dyn\0.text\0.dynamic\0.shstrtab\0";
 

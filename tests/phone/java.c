@@ -19,7 +19,7 @@ typedef struct{char cls[80],name[64],sig[200];int stat;}mid;
 #define SMASH() __asm__ volatile("mov x1,#-1\nmov x2,#-1\nmov x3,#-1\nmov x4,#-1\nmov x5,#-1\nmov x6,#-1\nmov x7,#-1\nmov x8,#-1\nmov x9,#-1\nmov x10,#-1\nmov x11,#-1\nmov x12,#-1\nmov x13,#-1\nmov x14,#-1\nmov x15,#-1\nmov x16,#-1\nmov x17,#-1\n":::"x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17")
 #define DIE(...) {printf("JAVA: " __VA_ARGS__);puts("");fflush(stdout);abort();}
 #define HI(v) (0xdead00000000L|(uint32_t)(v))
-extern void*the_window; char apk_files[500]; static pthread_t main_thread; int sdk=34,answer=1; static int granted,may_notify,granted_photos,granted_camera; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
+extern void*the_window; char apk_files[500]; static pthread_t main_thread; int finishing; int sdk=34,answer=1; static int granted,may_notify,granted_photos,granted_camera; static __thread int pending,attached; static __thread char why[200]; static __thread void**mine;
 static __thread obj*locals[5000]; static __thread int nl,frames[100],nf; static int most,asked,threads; static int tones,effects,buzzes,songs,focus;
 static double now(){struct timespec t;clock_gettime(1,&t);return t.tv_sec+t.tv_nsec/1e9;}
 static void on(){if(!attached)DIE("wrong thread");}
@@ -317,6 +317,8 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(!strcmp(c,"android/os/PowerManager$WakeLock")){if(!strcmp(n,"acquire"))awake=1;else if(!strcmp(n,"release"))awake=0;else if(strcmp(n,"setReferenceCounted"))DIE("%s",n);}
  else if(IS(ACT,"startForegroundService")||IS(ACT,"startService")){if((sdk>=26)!=(strlen(n)>12))DIE("wrong way to start for this version");const char*w=ok((obj*)v[0],n)->data;if(!strstr(w,"putExtra(n,Notification"))DIE("no notification: %s",w);printf("goes on: %.300s\n",w);serves=1;r=(J)make("android/content/ComponentName");}
  else if(IS(ACT,"stopService")){puts("no longer goes on");serves=0;r=0x101;}
+ else if(IS(ACT,"isFinishing"))r=finishing;
+ else if(IS(ACT,"getApplicationContext"))r=(J)the_window;
  else if(IS(ACT,"moveTaskToBack")){puts("hides");r=0x101;}
  else if(IS(ACT,"registerReceiver")){if(strcmp(ok((obj*)v[0],n)->cls,"app/perigree/Bell"))DIE("receiver");ok((obj*)v[1],n);r=0;}
  else if(IS(ACT,"startActivityForResult")&&(int)v[1]==34)printf("page %s\n",(char*)ok((obj*)v[0],n)->data); else if(IS(ACT,"startActivityForResult")){printf("asks %d: %s\n",(int)v[1],(char*)ok((obj*)v[0],n)->data);}

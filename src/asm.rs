@@ -1320,6 +1320,41 @@ impl Asm {
         self.a64(0xFD000000 | (load as u32) << 22 | n << 10 | base << 5 | real as u32);
     }
 
+    /// Run one of the loops in quick.c. The address of its values is in VALUE.
+    pub fn quick(&mut self, l: Label) {
+        if self.x64() {
+            // It keeps to the rules of Windows on Linux too: those leave more registers alone.
+            KEPT_X64.into_iter().for_each(|r| self.push(r));
+            self.put(&[0x48, 0x89, 0xC1]); // mov rcx, rax
+            self.put(&[0x48, 0x89, 0xE0]); // mov rax, rsp
+            self.put(&[0x48, 0x83, 0xEC, 48]); // sub rsp, 48
+            self.put(&[0x48, 0x83, 0xE4, 0xF0]); // and rsp, -16
+            self.store(TOP, 32, VALUE);
+            self.call(l);
+            self.load(TOP, TOP, 32);
+            for (n, reg) in KEPT_X64.into_iter().rev().enumerate() {
+                self.load(reg, TOP, n as i32 * 8);
+            }
+            self.discard(4);
+        } else {
+            self.call(l);
+        }
+    }
+
+    /// The machine code of those loops. What it reads has to be lined up in memory.
+    pub fn quick_code(&mut self, l: Label, code: &[u8], headers: usize) {
+        if self.x64() {
+            while !(self.code.len() + headers).is_multiple_of(16) {
+                self.code.push(0xCC);
+            }
+        }
+        self.here(l);
+        self.code.extend(code);
+        while !self.code.len().is_multiple_of(4) {
+            self.code.push(0);
+        }
+    }
+
     /// Blend a color over dots, four at a time, exactly as cv_mix in canvas.peri does
     /// for one. How much, from 0 to 256, is in VALUE. On the stack are the first dot, how
     /// many, which is a multiple of 4 and not 0, and the color.

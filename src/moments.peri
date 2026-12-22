@@ -89,6 +89,10 @@ fn tm_left() -> whole {
 // How long we may wait for a message, in milliseconds, or -1 for as long as it takes.
 fn tm_patience() -> whole {
   left = tm_left()
+  alone = os_alone()
+  if alone >= 0 and (left < 0 or left > alone) {
+    set left = alone
+  }
   if mu_watched() or wb_running() or pk_waiting() or ui_get(332) > 0 {
     if left < 0 or left > 50 {
       set left = 50

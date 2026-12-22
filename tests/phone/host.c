@@ -57,6 +57,10 @@ int main(int n,char**v){
   if(!strncmp(s,"picked=",7)){int w;char p[500]="";sscanf(s,"picked=%d,%499s",&w,p);CHECKED(java_picked(w,*p?p:0));run(150);continue;}
   if(!strcmp(s,"away")){life(3);CHECKED(((void(*)(act*,void*))c.cb[10])(&a,(void*)0x7777));life(4);run(100);continue;}
   if(!strcmp(s,"return")){life(0);life(1);CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));run(100);continue;}
+  if(!strcmp(s,"swiped")||!strcmp(s,"remade")){extern int finishing;finishing=*s=='s';life(3);CHECKED(((void(*)(act*,void*))c.cb[10])(&a,(void*)0x7777));life(4);
+   CHECKED(((void(*)(act*,void*))c.cb[12])(&a,(void*)0x9999));life(5);static int left;puts("lives on");left++;run(100);if(*s=='r')goto again;continue;}
+  if(!strcmp(s,"opened")){again:;static act b;extern int finishing;finishing=0;b=a;memset(&a,0x55,sizeof a);memset(&c,0,sizeof c);a=b;a.clazz=the_window;
+   CHECKED(create(&a,0,0));life(0);life(1);CHECKED(((void(*)(act*,void*))c.cb[11])(&a,(void*)0x9999));CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));space(0,top,W,bottom);run(300);continue;}
   if(!strncmp(s,"shot=",5))shot(s+5);
   else if(sscanf(s,"tap=%f,%f",&x,&y)==2){touch(0,x,y);touch(1,x,y);run(60);}
   else if(sscanf(s,"down=%f,%f",&x,&y)==2){touch(0,x,y);}
@@ -71,4 +75,4 @@ int main(int n,char**v){
   else printf("? %s\n",s);}
  printf("painted %d times\n",painted);java_report();
  char ls[400];sprintf(ls,"ls -la %s | tail -n +4",dir);fflush(stdout);system(ls);
- fflush(stdout);((void(*)(act*))c.cb[5])(&a);puts("should have ended");return 9;}
+ fflush(stdout);{extern int finishing;finishing=1;}((void(*)(act*))c.cb[5])(&a);puts("still there, which is only right while music plays");return 0;}

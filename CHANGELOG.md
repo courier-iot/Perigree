@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.26.0
+
+**Added**
+- `music.ready`: phones get covers in the background, so that lists don't stop while they scroll
+- Music goes on when someone swipes the app away while it plays, and opening the app comes back to it. If it's
+  paused then, the app ends after ten minutes
+
+**Removed**
+- Nothing
+
+**Changed**
+- Drawing is much faster: soft light, gradients, turned and stretched pictures, big outlines and the built-in letters.
+  Everything looks exactly the same
+- A fast finger no longer piles up work: `canvas.moved` comes once for each picture, with the newest place
+- An app no longer closes when Android makes a new screen for it, for example after the wallpaper's colors changed
+- The picture for the notification comes a moment after the song, instead of holding it up
+- Computers with more than about 800 songs no longer crash
+
 ## v0.25.0
 
 **Added**

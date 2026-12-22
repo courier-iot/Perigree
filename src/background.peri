@@ -10,7 +10,8 @@
 // was closed, 27 the camera has a picture and 28 a photo, 29 a song may
 // be deleted, 30 another app wants something, 31 one of the program's own buttons
 // for music, and 40 to 46 the same in a notification, 32 news from the widget,
-// 33 a page is there, 34 it was closed, 35 something was plugged in.
+// 33 a page is there, 34 it was closed, 35 something was plugged in, 36 the app was
+// opened again while it went on without a screen.
 //
 // More numbers for ui_get and ui_set:
 //   188 finds our own classes, 189 what others see of our music, 190 hears the
@@ -442,9 +443,11 @@ fn mu_background(yes: truth) {
       name = jv_text(raw_addr("android.media.AUDIO_BECOMING_NOISY"))
       jv_put(0, name)
       only = jv_new(raw_addr("android/content/IntentFilter"), raw_addr("(Ljava/lang/String;)V"))
+      // For the whole app, so that it stays when the screen goes away.
+      app = jv_call(36, ui_get(84), raw_addr("getApplicationContext"), raw_addr("()Landroid/content/Context;"))
       jv_put(0, ear)
       jv_put(1, only)
-      jv_call(36, ui_get(84), raw_addr("registerReceiver"), raw_addr("(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"))
+      jv_call(36, app, raw_addr("registerReceiver"), raw_addr("(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"))
     }
     name = jv_text(raw_addr("music"))
     jv_put(0, ui_get(84))
@@ -538,7 +541,7 @@ fn mu_tell_more() {
     nt_set(maker, raw_addr("putLong"), raw_addr("(Ljava/lang/String;J)Landroid/media/MediaMetadata$Builder;"))
   }
   if ui_get(194) >= 0 {
-    image = mu_art(ui_get(194))
+    image = ar_image(ui_get(194))
     if image != 0 {
       key = jv_text(raw_addr("android.media.metadata.ALBUM_ART"))
       jv_put(0, key)
@@ -557,24 +560,6 @@ fn mu_tell_one(maker: whole, name: whole, words: whole) {
   jv_put(0, key)
   jv_put(1, value)
   nt_set(maker, raw_addr("putString"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Landroid/media/MediaMetadata$Builder;"))
-}
-
-// The picture of a song in Android's own form.
-fn mu_art(song: whole) -> whole {
-  data = mu_art_bytes(song)
-  if data == 0 {
-    return 0
-  }
-  size = ui_low(jv_do(171, data, 0, 0, 0))
-  options = jv_new(raw_addr("android/graphics/BitmapFactory$Options"), raw_addr("()V"))
-  class = jv_class(raw_addr("android/graphics/BitmapFactory$Options"))
-  part = 1
-  if size > 200000 {
-    // Large ones would only be made small again.
-    set part = 2
-  }
-  jv_do(109, options, pc_field(class, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
-  return pc_unpack(jv_class(raw_addr("android/graphics/BitmapFactory")), data, size, options)
 }
 
 fn mu_note(playing: truth, can: whole) -> whole {
@@ -659,6 +644,9 @@ fn bg_told(what: whole, value: whole) {
     in_told(value)
   } else if what == 20 or what == 21 {
     pk_answer(what, value)
+  } else if what == 36 {
+    ui_set(430, 0)
+    ot_first()
   } else if what == 24 or what == 25 {
     mu_tuned(what == 24, value)
   } else if what == 26 {

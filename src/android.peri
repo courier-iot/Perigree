@@ -151,12 +151,30 @@ fn ui_create(activity: whole) {
   raw_store(calls + 88, entry_ui_queue())
   raw_store(calls + 96, entry_ui_no_queue())
   raw_store(calls + 104, entry_ui_space())
+  // Android can take the screen away and give us another one later, while the program goes
+  // on: for a new wallpaper's colors, or when music plays and someone swipes the app away.
+  // What it told us about the old one is gone then, so keep a copy, and hold on to it.
+  copy = os_map(4096)
+  raw_copy(copy, activity, 80)
+  env = raw_load(activity + 16)
+  raw_store(copy + 24, raw_call(raw_load(raw_load(env) + 168), env, raw_load(activity + 24)))
+  ui_set(83, copy)
+  ui_set(84, raw_load(copy + 24))
+  ui_set(443, activity)
   if ui_get(5) != 0 {
+    // The keyboard's invisible helper belonged to the old one.
+    ui_set(334, 0)
+    if ui_get(446) != 0 {
+      ndk_ANativeActivity_setWindowFlags(activity, 128, 0)
+    }
+    if ui_get(448) != 0 {
+      // Someone opened the app again, maybe by sharing something with it.
+      ui_set(448, 0)
+      ui_message(18, 36, 0)
+    }
     return
   }
   ui_set(82, raw_load(activity + 8))
-  ui_set(83, activity)
-  ui_set(84, raw_load(activity + 24))
   ui_set(115, raw_four(activity + 48))
 
   // Files the program saves go in the app's own folder.
@@ -252,7 +270,55 @@ fn ui_sample(plain: whole, x: whole, y: whole, wide: whole, high: whole) -> whol
 // ---- what Android tells us ----
 
 fn ui_destroy(activity: whole) {
-  raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
+  if not ui_goes_on(activity) {
+    raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
+  }
+  // Another screen may be there already.
+  if ui_get(443) == activity {
+    ui_set(443, 0)
+    ui_set(0, 0)
+    ui_set(50, 0)
+  }
+}
+
+// Whether the program goes on without its screen: when Android only wants to make a new one,
+// or when someone swiped the app away while its music plays.
+fn ui_goes_on(activity: whole) -> truth {
+  if ui_get(62) == 0 or ui_get(447) != 0 {
+    return false
+  }
+  if ui_get(443) != activity {
+    return true
+  }
+  r = kb_begin(raw_load(activity + 16))
+  ending = wk_call(r, 39, ui_get(84), raw_addr("android/app/NativeActivity"), raw_addr("isFinishing"), raw_addr("()Z"))
+  kb_end(r)
+  if raw_and(ending, 255) == 0 {
+    return true
+  }
+  if raw_and(ui_get(192), 1) != 0 and ui_get(107) == 1 {
+    ui_set(448, 1)
+    return true
+  }
+  return false
+}
+
+// How long a program without a screen still waits when its music is paused, in milliseconds,
+// or -1. After ten minutes it ends.
+fn os_alone() -> whole {
+  if ui_get(443) != 0 or ui_get(62) == 0 or ui_get(107) == 1 or raw_and(ui_get(192), 2) != 0 {
+    ui_set(444, 0)
+    return -1
+  }
+  now = os_now()
+  if ui_get(444) == 0 {
+    ui_set(444, now)
+  }
+  left = 600000 - (now - ui_get(444))
+  if left <= 0 {
+    raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
+  }
+  return left
 }
 
 // The app came into sight.

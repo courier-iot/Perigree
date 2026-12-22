@@ -203,34 +203,28 @@ fn gd_row(y: whole, start: whole, end: whole, g: whole) {
     }
     t = (to_real(start) + 0.5 - tu_r(g, 2)) * tu_r(g, 4) + (to_real(y) + 0.5 - tu_r(g, 3)) * tu_r(g, 5)
     at = raw_trunc(max(-100000.0, min(100000.0, t)) * 16711680.0) + 32768
-    while p < stop_at {
-      dot_a = raw_load(colors + raw_shr(max(0, min(16711680, at)), 16) * 8)
-      covera = raw_shr(dot_a, 32)
-      if covera == 256 {
-        raw_set_four(p, dot_a)
-      } else if covera > 0 {
-        cv_dot(p, raw_and(dot_a, 4294967295), covera)
-      }
-      set at = at + step
-      set p = p + 4
-    }
+    a = ui_get(80) + 2048
+    raw_store(a, 3)
+    raw_store(a + 8, p)
+    raw_store(a + 16, end - start)
+    raw_store(a + 24, colors)
+    raw_store(a + 32, at)
+    raw_store(a + 40, step)
+    raw_quick(a)
   } else if raw_load(g + 8) == 2 {
     dy = to_real(y) + 0.5 - tu_r(g, 3)
     dx = to_real(start) + 0.5 - tu_r(g, 2)
     square = dy * dy
     scale = tu_r(g, 4) * 255.0
-    while p < stop_at {
-      far = min(255.0, sqrt(dx * dx + square) * scale + 0.5)
-      dot_b = raw_load(colors + raw_trunc(far) * 8)
-      coverb = raw_shr(dot_b, 32)
-      if coverb == 256 {
-        raw_set_four(p, dot_b)
-      } else if coverb > 0 {
-        cv_dot(p, raw_and(dot_b, 4294967295), coverb)
-      }
-      set dx = dx + 1.0
-      set p = p + 4
-    }
+    b = ui_get(80) + 2048
+    raw_store(b, 4)
+    raw_store(b + 8, p)
+    raw_store(b + 16, end - start)
+    raw_store(b + 24, colors)
+    raw_store(b + 32, raw_bits(dx))
+    raw_store(b + 40, raw_bits(square))
+    raw_store(b + 48, raw_bits(scale))
+    raw_quick(b)
   } else {
     x = to_real(start) + 0.5
     down = to_real(y) + 0.5
@@ -679,6 +673,7 @@ fn pa_rows(color: whole, bits: whole) {
     if active != 0 {
       low = wide
       high = -1
+      parts = 0
       floor_ = to_real(top + row + 1)
       last = 0
       set n = active
@@ -692,8 +687,11 @@ fn pa_rows(color: whole, bits: whole) {
         a = x - shift
         b = to_x - shift
         pa_cover(sums, a, b, (end - y) * tu_r(e2, 4), most)
-        set low = min(low, raw_trunc(max(0.0, min(most, min(a, b)))))
-        set high = max(high, raw_trunc(max(0.0, min(most, max(a, b)))) + 1)
+        begins = raw_trunc(max(0.0, min(most, min(a, b))))
+        ends_ = raw_trunc(max(0.0, min(most, max(a, b)))) + 1
+        set low = min(low, begins)
+        set high = max(high, ends_)
+        set parts = pa_part(f + 256, parts, begins, ends_)
         if tu_r(e2, 2) <= floor_ {
           // This one is done.
           if last == 0 {
@@ -711,7 +709,7 @@ fn pa_rows(color: whole, bits: whole) {
       if bits != 0 {
         pa_bits(sums, low, min(high, wide), bits + row * wide, wide)
       } else {
-        pa_ink(sums, low, high, wide, left, top + row, color, much, g)
+        pa_ink(sums, f + 256, parts, low, high, wide, left, top + row, color, much, g)
       }
     }
   }
@@ -728,31 +726,81 @@ fn pa_bits(sums: whole, low: whole, high: whole, into: whole, wide: whole) {
   }
 }
 
-fn pa_ink(sums: whole, low: whole, high: whole, wide: whole, left: whole, y: whole, color: whole, much: whole, g: whole) {
+// Remember where in a row an edge is, in order from the left. Between those places the
+// covering stays the same. For more than 24 of them it isn't worth it, and 'parts' becomes -1.
+fn pa_part(room: whole, parts: whole, begins: whole, ends_: whole) -> whole {
+  if parts < 0 or parts == 24 {
+    return -1
+  }
+  k = parts
+  while k > 0 and raw_load(room + k * 16 - 16) > begins {
+    raw_store(room + k * 16, raw_load(room + k * 16 - 16))
+    raw_store(room + k * 16 + 8, raw_load(room + k * 16 - 8))
+    set k = k - 1
+  }
+  raw_store(room + k * 16, begins)
+  raw_store(room + k * 16 + 8, ends_)
+  return parts + 1
+}
+
+fn pa_ink(sums: whole, room: whole, parts: whole, low: whole, high: whole, wide: whole, left: whole, y: whole, color: whole, much: whole, g: whole) {
   line = cv_line_at(y)
   cover = 0.0
   full = -1
-  for i in low to min(high, wide) {
-    set cover = cover + tu_r(sums, i)
-    raw_store(sums + i * 8, 0)
-    a = abs(cover)
-    if a > 0.998 {
-      if full < 0 {
-        set full = i
-      }
-    } else {
-      if full >= 0 {
-        pa_full(line, left + full, left + min(wide, i), y, color, much, g)
-        set full = -1
-      }
-      if a > 0.002 and i < wide {
-        p = line + (left + i) * 4
-        if g != 0 {
-          gd_put(p, gd_color(g, left + i, y), raw_trunc(a * 256.0))
-        } else {
-          cv_dot(p, color, raw_trunc(a * to_real(much)))
+  at = low
+  if parts < 0 {
+    raw_store(room, low)
+    raw_store(room + 8, high)
+  }
+  for part in 0 to max(1, parts) - 1 {
+    begins = min(raw_load(room + part * 16), wide)
+    if begins > at {
+      // Nothing changes until the next edge.
+      steady = abs(cover)
+      if steady > 0.998 {
+        if full < 0 {
+          set full = at
+        }
+      } else {
+        if full >= 0 {
+          pa_full(line, left + full, left + at, y, color, much, g)
+          set full = -1
+        }
+        if steady > 0.002 {
+          if g != 0 {
+            for k in at to begins - 1 {
+              gd_put(line + (left + k) * 4, gd_color(g, left + k, y), raw_trunc(steady * 256.0))
+            }
+          } else {
+            cv_row(line, left + at, left + begins, color, raw_trunc(steady * to_real(much)))
+          }
         }
       }
+      set at = begins
+    }
+    for i in at to min(raw_load(room + part * 16 + 8), wide) {
+      set cover = cover + tu_r(sums, i)
+      raw_store(sums + i * 8, 0)
+      a = abs(cover)
+      if a > 0.998 {
+        if full < 0 {
+          set full = i
+        }
+      } else {
+        if full >= 0 {
+          pa_full(line, left + full, left + min(wide, i), y, color, much, g)
+          set full = -1
+        }
+        if a > 0.002 and i < wide {
+          p = line + (left + i) * 4
+          if g != 0 {
+            gd_put(p, gd_color(g, left + i, y), raw_trunc(a * 256.0))
+          } else {
+            cv_dot(p, color, raw_trunc(a * to_real(much)))
+          }
+        }
+      }
+      set at = i + 1
     }
   }
   if full >= 0 or abs(cover) > 0.998 {

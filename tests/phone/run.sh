@@ -22,6 +22,8 @@
 # is something plugged in, 8 for Bluetooth; Android first tells what is there already.
 # radio=1 says that a station is ready and radio=0 that it isn't, sees=<PGM file> is
 # what the camera sees, snapped is a photo, and watched closes a video.
+# swiped closes the app like someone who swipes it away, opened opens it again in the same
+# process, and remade is Android making a new screen for it.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
 # this is the app's other process, which shows previews.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.

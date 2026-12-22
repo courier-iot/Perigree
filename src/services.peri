@@ -270,10 +270,12 @@ fn ph_buzz(seconds: real) {
 }
 
 fn ph_stay_awake(yes: truth) {
+  ui_set(446, 0)
   if yes {
-    ndk_ANativeActivity_setWindowFlags(ui_get(83), 128, 0)
-  } else {
-    ndk_ANativeActivity_setWindowFlags(ui_get(83), 0, 128)
+    ui_set(446, 1)
+  }
+  if ui_get(443) != 0 {
+    ndk_ANativeActivity_setWindowFlags(ui_get(443), ui_get(446) * 128, 128 - ui_get(446) * 128)
   }
 }
 
@@ -286,7 +288,11 @@ fn ph_hide() {
 }
 
 fn ph_close() {
-  ndk_ANativeActivity_finish(ui_get(83))
+  ui_set(447, 1)
+  if ui_get(443) == 0 {
+    raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
+  }
+  ndk_ANativeActivity_finish(ui_get(443))
 }
 
 // ---- the sound dock ----

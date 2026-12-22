@@ -1577,6 +1577,21 @@ mission {
     assert_eq!(out, include_str!("songs/want.txt"));
 }
 
+/// Large collections: the list of songs has to grow a few times.
+#[test]
+fn many_songs() {
+    let source = "dock screen, music\nmission {\n  music.folder(\"songs\")\n  all = music.songs()\n  screen.show(\"{length(all)} {music.title(all[1899])} {music.ready(all[0])}\")\n}\n";
+    let (code, out, errors) = with_files(source, &|folder| {
+        let songs = folder.join("songs");
+        std::fs::create_dir_all(&songs).unwrap();
+        for n in 0..1900 {
+            std::fs::write(songs.join(format!("{n:04}.wav")), include_bytes!("songs/d.wav")).unwrap();
+        }
+    });
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, "1900 1899 true\n");
+}
+
 /// The encryption gives the same as well known programs do, and refuses the rest.
 #[test]
 fn vault() {
