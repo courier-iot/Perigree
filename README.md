@@ -115,7 +115,8 @@ computers and `fetch.peri` on Android.
 
 `paths.peri` has gradients, curves, letters from font files and layers. Only programs that use those have it.
 
-`others.peri` deals with other apps, the widget and the settings of an app's older self, for programs that use that.
+`ears.peri` evens out loudness and measures tones on computers, `safe.peri` keeps secrets there, and `others.peri` does
+both on phones. It also deals with web pages, other apps, the widget and the settings of an app's older self, for programs that use that.
 `keyfile.rs` reads signing keys that were made for other tools.
 
 `background.peri` holds what apps do out of sight. Android only allows that through a few classes of
@@ -175,9 +176,7 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Now** what a rebuilt Stellar Disc still needs: downloads on the phone, a sign-in page inside the app, even
-  loudness and a picture of the sound
-- **Then** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
+- **Now** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Later** ESP32, a compiler written in Perigree, and an operating system
 
 [MISSION.md](MISSION.md) says where all of this is going.

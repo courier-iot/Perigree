@@ -21,16 +21,17 @@ const DOCKS: &[(&str, &str)] = &[
         "music",
         "ask, allowed, songs, title, artist, album, seconds, cover, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
     ),
-    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, install, preview and close"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, small, install, preview and close"),
     ("widget", "show, width and height"),
+    ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
-    ("portal", "open, say, finish, close, running, internet, folder, limit, mend, wall, offer and reach"),
+    ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
-    ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade and off"),
+    ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
     ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, keep and open"),
     ("camera", "ask, allowed, open, close, picture, snap and light"),
-    ("vault", "lock, unlock, lock_file, unlock_file, key, hash and hash_file"),
+    ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
     ("near", "code, host, address, search, join, say, tell and leave"),
 ];
@@ -144,6 +145,8 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ph_install", "phone", "install", &[Text], Nothing),
         ("ph_preview", "phone", "preview", &[Text], Nothing),
         ("fl_packed", "files", "packed", &[Text], Text),
+        ("fl_unpack", "files", "unpack", &[Text, Text], Whole),
+        ("fl_full", "files", "full", &[Text], Text),
         // The third is really a list of text.
         ("tl_run", "tools", "run", &[Text, Text, Nothing, Text], Nothing),
         ("tl_stop", "tools", "end", &[Text], Nothing),
@@ -158,6 +161,8 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("pt_limit", "portal", "limit", &[Text, Whole, Whole], Nothing),
         ("pt_mend", "portal", "mend", &[Text, Whole], Nothing),
         ("pt_wall", "portal", "wall", &[], Text),
+        ("pt_setting", "portal", "setting", &[Text, Text, Text], Nothing),
+        ("pt_tool", "portal", "tool", &[Text], Text),
         ("pt_offer", "portal", "offer", &[Text], Nothing),
         ("pt_reach", "portal", "reach", &[Text, Text], Nothing),
         ("ph_share", "phone", "share", &[Text], Nothing),
@@ -165,6 +170,18 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // Words and numbers: tables of text to text, and of text to whole.
         ("ph_tell", "phone", "tell", &[Text, Text, Nothing, Nothing], Truth),
         ("ph_old_settings", "phone", "old_settings", &[Text], Nothing), // really a table
+        ("ph_old_secret", "phone", "old_secret", &[Text, Text], Text),
+        ("ph_small", "phone", "small", &[Real, Real], Nothing),
+        ("pg_open", "page", "open", &[Text], Nothing),
+        ("pg_close", "page", "close", &[], Nothing),
+        ("pg_cookies", "page", "cookies", &[Text], Text),
+        ("pg_forget", "page", "forget", &[], Nothing),
+        ("vl_keep", "vault", "keep", &[Text, Text], Truth),
+        ("vl_kept", "vault", "kept", &[Text], Text),
+        ("vl_drop", "vault", "drop", &[Text], Nothing),
+        ("fx_even", "fx", "even", &[Truth], Nothing),
+        ("fx_listen", "fx", "listen", &[Truth], Nothing),
+        ("fx_levels", "fx", "levels", &[Whole], Nothing), // really a list of real
         ("mu_buttons", "music", "buttons", &[Nothing], Nothing),
         ("wg_show", "widget", "show", &[Whole, Whole, Whole], Nothing),
         ("wg_width", "widget", "width", &[], Real),
@@ -257,6 +274,7 @@ pub fn carries(signal: usize) -> Vec<Type> {
 pub fn phone_result(function: &str) -> Type {
     match function {
         "ph_old_settings" => words(Type::Text),
+        "fx_levels" => Type::List(Box::new(Type::Real)),
         "qr_rows" => Type::List(Box::new(Type::Text)),
         "mu_songs" | "ps_all" | "vd_all" | "fx_bands" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
@@ -264,7 +282,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
@@ -318,6 +336,9 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("music", "pressed", &[Type::Text]),
     ("widget", "changed", &[]),
     ("widget", "touched", &[Type::Whole, Type::Whole]),
+    ("page", "arrived", &[Type::Text]),
+    ("page", "closed", &[]),
+    ("music", "plugged", &[Type::Text, Type::Truth]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -371,6 +392,8 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_stat", Type::Whole, 0, Type::Whole),
     ("sys_prctl", Type::Whole, 0, Type::Whole),
     ("sys_prlimit", Type::Whole, 0, Type::Whole),
+    ("sys_symlinkat", Type::Whole, 0, Type::Whole),
+    ("sys_readlinkat", Type::Whole, 0, Type::Whole),
     ("sys_getcwd", Type::Whole, 0, Type::Whole),
     ("sys_folder", Type::Whole, 0, Type::Whole),
     ("sys_socket", Type::Whole, 0, Type::Whole),
@@ -436,7 +459,7 @@ const SYSTEM: &[&str] = &[
     "win_connect", "win_send", "win_recv", "win_sendto", "win_recvfrom", "win_setsockopt", "win_ioctlsocket",
     "win_closesocket", "win_getsockname",
     "win_CreateJobObjectW", "win_SetInformationJobObject", "win_AssignProcessToJobObject", "win_TerminateJobObject",
-    "win_ResumeThread", "win_GetProcessTimes", "win_GetFileAttributesExW", "win_SHFileOperationW", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SetNamedPipeHandleState",
+    "win_ResumeThread", "win_GetProcessTimes", "win_GetFileAttributesExW", "win_SHFileOperationW", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SearchPathW", "win_SetNamedPipeHandleState",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
@@ -912,7 +935,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget", "page"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1325,6 +1348,9 @@ impl Checker {
         let sends = &carries(sig);
         if (dock, signal) == ("phone", "asked") {
             self.uses.borrow_mut().insert("phone.asked");
+        }
+        if (dock, signal) == ("music", "plugged") {
+            self.uses.borrow_mut().insert("music.plugged");
         }
         if takes != sends {
             let show = |ts: &[Type]| ts.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ");

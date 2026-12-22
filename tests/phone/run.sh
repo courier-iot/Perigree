@@ -18,6 +18,8 @@
 # "asks=<action>|name=value|name=value" is another app that wants something, and with
 # the same in ASKED it opened the app. widget=0 says that the widget changed and
 # widget=<number> touches a part of it; press=<name> is a button for music.
+# page=<address> is a page that has come, and pagegone closes it. connects=<kind>
+# is something plugged in, 8 for Bluetooth; Android first tells what is there already.
 # radio=1 says that a station is ready and radio=0 that it isn't, sees=<PGM file> is
 # what the camera sees, snapped is a photo, and watched closes a video.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
@@ -38,7 +40,7 @@ for tool in "$work"/x/lib/arm64-v8a/lib*.so; do
   # This PC can't run the app's tools by itself.
   case "$tool" in */libmain.so | *'*'*) continue ;; esac
   mv "$tool" "$tool.arm"
-  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$qemu" "$tool.arm" > "$tool"
+  printf '#!/bin/sh\nl=$LD_LIBRARY_PATH\nunset LD_LIBRARY_PATH\nexec "%s" -E "LD_LIBRARY_PATH=$l" "%s" "$@"\n' "$qemu" "$tool.arm" > "$tool"
   chmod +x "$tool" "$tool.arm"
 done
 mkdir "$work/c"

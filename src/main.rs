@@ -287,7 +287,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What a program uses that needs an app of its own, if this is for a preview.
 fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
     how.app[7]?;
-    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("portal", "the portal dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock"), ("widget", "the widget dock")];
+    let docks = [("music", "the music dock"), ("tools", "the tools dock"), ("portal", "the portal dock"), ("photos", "the photos dock"), ("fx", "the fx dock"), ("videos", "the videos dock"), ("camera", "the camera dock"), ("widget", "the widget dock"), ("page", "the page dock")];
     let actions = [
         ("ph_notify", "phone.notify"),
         ("ph_remind", "phone.remind"),
@@ -295,6 +295,8 @@ fn preview_problem(program: &core::Program, how: &How) -> Option<&'static str> {
         ("ph_install", "phone.install"),
         ("phone.asked", "phone.asked"),
         ("ph_old_settings", "phone.old_settings"),
+        ("ph_old_secret", "phone.old_secret"),
+        ("ph_small", "phone.small"),
         ("ph_preview", "phone.preview"),
         ("sd_play", "sound.play"),
     ];
@@ -412,7 +414,7 @@ fn make_app(
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_buttons", "wg_show", "wg_width", "wg_height", "phone.asked", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_buttons", "wg_show", "wg_width", "wg_height", "phone.asked", "music.plugged", "pg_open", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
         (&["ph_install"], apk::Need::Install),
         (&["vd_watch", "vd_open"], apk::Need::Theater),
         (&["ph_preview"], apk::Need::Look),
@@ -420,6 +422,15 @@ fn make_app(
         if uses(names) {
             needs.push(need);
         }
+    }
+    if program.phone.contains(&"page") {
+        needs.extend([apk::Need::Pages, apk::Need::Web]);
+    }
+    if uses(&["fx_listen"]) {
+        needs.push(apk::Need::Ears);
+    }
+    if uses(&["ph_small"]) {
+        needs.push(apk::Need::Small);
     }
     if uses(&["mu_buttons"]) {
         needs.push(apk::Need::Buttons);

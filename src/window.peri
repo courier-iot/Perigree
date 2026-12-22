@@ -347,6 +347,18 @@ fn fl_packed(name: whole) -> whole {
   return rt_text(start, raw_load(file + 24))
 }
 
+// Put a packed file, of any kind, in a file of its own. Gives its size.
+fn fl_unpack(name: whole, path: whole) -> whole {
+  file = wn_packed(name)
+  if file == 0 {
+    return zp_wrong(raw_addr("that file wasn't packed in"))
+  }
+  if not zp_save(path, raw_packed() + raw_load(file + 16), raw_load(file + 24)) {
+    return zp_wrong(raw_addr("the file can't be saved there"))
+  }
+  return raw_load(file + 24)
+}
+
 // These never happen on a computer.
 fn bg_told(what: whole, value: whole) { }
 

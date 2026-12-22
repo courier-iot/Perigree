@@ -1,0 +1,95 @@
+// Secrets on computers: what is kept is locked with a key in a file that only this
+// person can read. That helps against copies and curious eyes, but not against
+// other programs of the same person. Phones have something better; see others.peri.
+
+fn sk_path(name: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("kept/"))
+  rt_put(name)
+  return rt_take(mark)
+}
+
+// A small file as a text, or nothing.
+fn sk_read(path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return rt_text(0, 0)
+  }
+  p = ui_get(185)
+  if not rt_is_text(p, p + size) {
+    set size = 0
+  }
+  t = rt_text(p, size)
+  os_unmap(p, ui_get(186))
+  return t
+}
+
+fn sk_key(make: truth) -> whole {
+  path = sk_path(raw_addr(".key"))
+  key = sk_read(path)
+  if raw_load(key + 8) == 0 and make {
+    os_make_folder(raw_addr("kept"))
+    os_only_us(raw_addr("kept"), 448)
+    rt_text_free(key)
+    set key = vl_new_key()
+    if key == 0 {
+      set key = rt_text(0, 0)
+    } else {
+      zp_save(path, rt_text(0, 0) + 16, 0)
+      os_only_us(path, 384)
+      if not zp_save(path, key + 16, raw_load(key + 8)) {
+        rt_text_free(key)
+        set key = rt_text(0, 0)
+      }
+    }
+  }
+  rt_text_free(path)
+  return key
+}
+
+fn vl_keep(name: whole, words: whole) -> truth {
+  if not pm_plain(name) {
+    return false
+  }
+  key = sk_key(true)
+  done = false
+  if raw_load(key + 8) > 0 {
+    locked = vl_lock(words, key)
+    if locked != 0 {
+      path = sk_path(name)
+      set done = zp_save(path, locked + 16, raw_load(locked + 8))
+      rt_text_free(path)
+      rt_text_free(locked)
+    }
+  }
+  rt_text_free(key)
+  return done
+}
+
+fn vl_kept(name: whole) -> whole {
+  if not pm_plain(name) {
+    return rt_text(0, 0)
+  }
+  path = sk_path(name)
+  locked = sk_read(path)
+  rt_text_free(path)
+  key = sk_key(false)
+  t = 0
+  if raw_load(key + 8) > 0 and raw_load(locked + 8) > 0 {
+    set t = vl_unlock(locked, key)
+  }
+  rt_text_free(key)
+  rt_text_free(locked)
+  if t == 0 {
+    return rt_text(0, 0)
+  }
+  return t
+}
+
+fn vl_drop(name: whole) {
+  if pm_plain(name) {
+    path = sk_path(name)
+    os_remove(path)
+    rt_text_free(path)
+  }
+}

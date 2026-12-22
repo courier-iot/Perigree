@@ -189,6 +189,9 @@ fn fx_fade(seconds: real) {
 
 fn fx_off() {
   jv_begin()
+  if ui_get(433) != 0 {
+    fx_switch(ui_get(433), false)
+  }
   for i in 0 to 4 {
     slot = 357 + i
     if i == 4 {

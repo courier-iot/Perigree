@@ -32,7 +32,7 @@ fn os_gate_open(g: whole) -> whole {
   rt_put(raw_load(g + 8))
   folder = rt_take(mark)
   os_make_folder(folder)
-  room = os_map(262144)
+  room = os_map(524288)
   os_set_unit(room + 8192 + os_widen(folder + 16, folder + 16 + raw_load(folder + 8), room + 8192) * 2, 0)
   rt_text_free(folder)
   win_GetFullPathNameW(room + 8192, 8000, room + 16384, 0)
@@ -69,7 +69,7 @@ fn os_gate_open(g: whole) -> whole {
   } else if os_low(win_SetInformationJobObject(job, 9, limits, 144)) == 0 {
     set why = raw_addr("the wall around it couldn't be built")
   } else {
-    p32_settings(room + 32768, room + 16384)
+    p32_settings(g, room + 32768, room + 16384)
     // It begins only when it is in the job.
     if os_low(win_CreateProcessW(0, line, 0, 0, 1, 134218756, room + 32768, room + 16384, about, room + 512)) == 0 {
       set why = raw_addr("this program isn't here")
@@ -99,17 +99,33 @@ fn os_gate_open(g: whole) -> whole {
     raw_store(g + 40, 0)
     os_gate_shut(g)
   }
-  os_unmap(room, 262144)
+  os_unmap(room, 524288)
   os_unmap(line, size)
   return why
 }
 
 // Settings can hold passwords and keys, so only a few go along: those that Windows
 // programs need, and a place for passing files that is its own folder.
-fn p32_settings(into: whole, folder: whole) {
+fn p32_settings(g: whole, into: whole, folder: whole) {
   names = raw_addr("SYSTEMROOT= SYSTEMDRIVE= WINDIR= PATH= PATHEXT= COMSPEC= USERPROFILE= HOMEDRIVE= HOMEPATH= APPDATA= LOCALAPPDATA= PROGRAMDATA= PROGRAMFILES= PROGRAMFILES(X86)= COMMONPROGRAMFILES= NUMBER_OF_PROCESSORS= PROCESSOR_ARCHITECTURE= OS= USERNAME= LANG= ")
   p = win_GetEnvironmentStringsW()
   q = into
+  // What the program chose with portal.setting.
+  for i in 0 to raw_load(g + 304) - 1 {
+    for k in 0 to 2 {
+      word = raw_addr("=")
+      if k == 0 {
+        set word = raw_load(g + 512 + i * 16)
+      } else if k == 2 {
+        set word = raw_load(g + 520 + i * 16)
+      }
+      if q < into + 400000 {
+        set q = q + os_widen(word + 16, word + 16 + raw_load(word + 8), q) * 2
+      }
+    }
+    os_set_unit(q, 0)
+    set q = q + 2
+  }
   while p32_unit(p) != 0 {
     long = 0
     while p32_unit(p + long * 2) != 0 {
@@ -129,7 +145,7 @@ fn p32_settings(into: whole, folder: whole) {
         }
         set size = size + 1
       }
-      if same and q + long * 2 < into + 200000 {
+      if same and q + long * 2 < into + 440000 and not pt_set_already(g, at, size) {
         raw_copy(q, p, long * 2 + 2)
         set q = q + long * 2 + 2
       }
@@ -137,23 +153,30 @@ fn p32_settings(into: whole, folder: whole) {
     }
     set p = p + long * 2 + 2
   }
-  for i in 0 to 1 {
+  for i in 0 to 2 {
     word = raw_addr("TEMP=")
     if i == 1 {
       set word = raw_addr("TMP=")
+    } else if i == 2 {
+      set word = raw_addr("PYTHONUNBUFFERED=")
     }
-    set q = q + os_widen(word + 16, word + 16 + raw_load(word + 8), q) * 2
-    from = folder
-    while p32_unit(from) != 0 {
-      os_set_unit(q, p32_unit(from))
+    if not pt_set_already(g, word + 16, raw_load(word + 8)) {
+      set q = q + os_widen(word + 16, word + 16 + raw_load(word + 8), q) * 2
+      if i == 2 {
+        os_set_unit(q, 49)
+        set q = q + 2
+      } else {
+        from = folder
+        while p32_unit(from) != 0 {
+          os_set_unit(q, p32_unit(from))
+          set q = q + 2
+          set from = from + 2
+        }
+      }
+      os_set_unit(q, 0)
       set q = q + 2
-      set from = from + 2
     }
-    os_set_unit(q, 0)
-    set q = q + 2
   }
-  word2 = raw_addr("PYTHONUNBUFFERED=1")
-  set q = q + os_widen(word2 + 16, word2 + 16 + raw_load(word2 + 8), q) * 2
   os_set_unit(q, 0)
   os_set_unit(q + 2, 0)
 }
@@ -255,4 +278,25 @@ fn os_gate_shut(g: whole) {
     win_CloseHandle(raw_load(g + 272))
     raw_store(g + 272, 0)
   }
+}
+
+// Find a program where Windows would. Its name goes to p, as our kind of text.
+fn os_find_tool(tool: whole, p: whole) -> truth {
+  room = os_map(131072)
+  os_set_unit(room + os_widen(tool + 16, tool + 16 + raw_load(tool + 8), room) * 2, 0)
+  end = raw_addr(".exe")
+  os_set_unit(room + 32768 + os_widen(end + 16, end + 20, room + 32768) * 2, 0)
+  found = os_low(win_SearchPathW(0, room, room + 32768, 16000, room + 65536, 0)) > 0
+  if found {
+    t = os_narrow_text(room + 65536)
+    raw_copy(p, t + 16, raw_load(t + 8))
+    raw_set_byte(p + raw_load(t + 8), 0)
+    rt_text_free(t)
+  }
+  os_unmap(room, 131072)
+  return found
+}
+
+fn os_find_own_tool(tool: whole, p: whole) -> truth {
+  return false
 }

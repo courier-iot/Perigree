@@ -4,7 +4,9 @@
 // that use any of that have this file.
 //
 // More numbers for ui_get and ui_set:
-//   428 the names of more buttons for music, 430 we looked at what opened the app
+//   428 the names of more buttons for music, 430 we looked at what opened the app,
+//   431 hears what is plugged in and 432 it told us once, 433 evens out loudness,
+//   434 someone wants to know levels, 435 what measures them, 436 asked about that
 
 // ---- what others ask ----
 
@@ -15,6 +17,9 @@ fn ot_first() {
   }
   ui_set(430, 1)
   bg_ready()
+  if cv_linked(48) {
+    pl_listen()
+  }
   jv_begin()
   wish = jv_call(36, ui_get(84), raw_addr("getIntent"), raw_addr("()Landroid/content/Intent;"))
   // Not again when someone comes back to the app through the list of apps.
@@ -34,6 +39,10 @@ fn ot_told(what: whole, thing: whole) {
   if what == 31 {
     name = jv_read(thing)
     cv_emit43(name, ui_get(243))
+  } else if what == 33 {
+    cv_emit46(jv_read(thing), ui_get(246))
+  } else if what == 35 {
+    pl_told(thing)
   } else {
     ot_wish(thing)
   }
@@ -610,4 +619,443 @@ fn ot_pressed(n: whole) {
   if n >= 0 and n <= 6 {
     cv_emit43(ot_text(ot_names(n)), ui_get(243))
   }
+}
+
+// ---- pages ----
+
+fn pg_open(address: whole) {
+  if not rt_starts(address, raw_addr("https://")) {
+    return
+  }
+  bg_ready()
+  jv_begin()
+  jv_put(0, jv_text(address))
+  place = jv_static(116, jv_class(raw_addr("android/net/Uri")), raw_addr("parse"), raw_addr("(Ljava/lang/String;)Landroid/net/Uri;"))
+  wish = bg_wish(raw_addr("app.perigree.Visit"))
+  jv_put(0, place)
+  jv_call(36, wish, raw_addr("setData"), raw_addr("(Landroid/net/Uri;)Landroid/content/Intent;"))
+  jv_put(0, wish)
+  jv_put(1, 34)
+  jv_call(63, ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
+  jv_end()
+}
+
+fn pg_close() {
+  jv_begin()
+  jv_put(0, 34)
+  jv_call(63, ui_get(84), raw_addr("finishActivity"), raw_addr("(I)V"))
+  jv_end()
+}
+
+fn pg_jar() -> whole {
+  return jv_static(116, jv_class(raw_addr("android/webkit/CookieManager")), raw_addr("getInstance"), raw_addr("()Landroid/webkit/CookieManager;"))
+}
+
+fn pg_cookies(address: whole) -> whole {
+  jv_begin()
+  jar = pg_jar()
+  jv_put(0, jv_text(address))
+  t = jv_read_some(jv_call(36, jar, raw_addr("getCookie"), raw_addr("(Ljava/lang/String;)Ljava/lang/String;")), 1000000)
+  jv_end()
+  return t
+}
+
+fn pg_forget() {
+  jv_begin()
+  jar = pg_jar()
+  jv_put(0, 0)
+  jv_call(63, jar, raw_addr("removeAllCookies"), raw_addr("(Landroid/webkit/ValueCallback;)V"))
+  jv_call(63, jar, raw_addr("flush"), raw_addr("()V"))
+  rest = jv_static(116, jv_class(raw_addr("android/webkit/WebStorage")), raw_addr("getInstance"), raw_addr("()Landroid/webkit/WebStorage;"))
+  jv_call(63, rest, raw_addr("deleteAllData"), raw_addr("()V"))
+  jv_end()
+}
+
+// ---- secrets ----
+//
+// The phone has a safe place for keys, often a chip of its own. A key made there
+// never comes out; we can only ask to have something locked or unlocked with it.
+// A locked file has the size of its start value, that value, and the rest.
+
+fn sk_key(name: whole, make: truth) -> whole {
+  safe = raw_addr("AndroidKeyStore")
+  jv_put(0, jv_text(safe))
+  store = jv_static(116, jv_class(raw_addr("java/security/KeyStore")), raw_addr("getInstance"), raw_addr("(Ljava/lang/String;)Ljava/security/KeyStore;"))
+  jv_put(0, 0)
+  jv_call(63, store, raw_addr("load"), raw_addr("(Ljava/security/KeyStore$LoadStoreParameter;)V"))
+  jv_put(0, jv_text(name))
+  jv_put(1, 0)
+  key = jv_call(36, store, raw_addr("getKey"), raw_addr("(Ljava/lang/String;[C)Ljava/security/Key;"))
+  if key != 0 or not make {
+    return key
+  }
+  jv_put(0, jv_text(raw_addr("AES")))
+  jv_put(1, jv_text(safe))
+  maker = jv_static(116, jv_class(raw_addr("javax/crypto/KeyGenerator")), raw_addr("getInstance"), raw_addr("(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;"))
+  jv_put(0, jv_text(name))
+  jv_put(1, 3)
+  about = jv_new(raw_addr("android/security/keystore/KeyGenParameterSpec$Builder"), raw_addr("(Ljava/lang/String;I)V"))
+  sk_way(about, raw_addr("setBlockModes"), raw_addr("GCM"))
+  sk_way(about, raw_addr("setEncryptionPaddings"), raw_addr("NoPadding"))
+  jv_put(0, 256)
+  jv_call(36, about, raw_addr("setKeySize"), raw_addr("(I)Landroid/security/keystore/KeyGenParameterSpec$Builder;"))
+  jv_put(0, jv_call(36, about, raw_addr("build"), raw_addr("()Landroid/security/keystore/KeyGenParameterSpec;")))
+  jv_call(63, maker, raw_addr("init"), raw_addr("(Ljava/security/spec/AlgorithmParameterSpec;)V"))
+  return jv_call(36, maker, raw_addr("generateKey"), raw_addr("()Ljavax/crypto/SecretKey;"))
+}
+
+fn sk_way(about: whole, name: whole, way: whole) {
+  jv_put(0, jv_do(172, 1, jv_class(raw_addr("java/lang/String")), jv_text(way), 0))
+  jv_call(36, about, name, raw_addr("([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;"))
+}
+
+fn sk_cipher() -> whole {
+  jv_put(0, jv_text(raw_addr("AES/GCM/NoPadding")))
+  return jv_static(116, jv_class(raw_addr("javax/crypto/Cipher")), raw_addr("getInstance"), raw_addr("(Ljava/lang/String;)Ljavax/crypto/Cipher;"))
+}
+
+fn sk_bytes(p: whole, count: whole) -> whole {
+  bytes = jv_checked(jv_do(176, count, 0, 0, 0))
+  if bytes != 0 {
+    jv_do(208, bytes, 0, count, p)
+  }
+  return bytes
+}
+
+fn sk_path(name: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("kept/"))
+  rt_put(name)
+  return rt_take(mark)
+}
+
+fn vl_keep(name: whole, words: whole) -> truth {
+  if not pm_plain(name) {
+    return false
+  }
+  jv_begin()
+  key = sk_key(raw_addr("perigree"), true)
+  done = false
+  if key != 0 {
+    cipher = sk_cipher()
+    jv_put(0, 1)
+    jv_put(1, key)
+    jv_call(63, cipher, raw_addr("init"), raw_addr("(ILjava/security/Key;)V"))
+    start = jv_call(36, cipher, raw_addr("getIV"), raw_addr("()[B"))
+    jv_put(0, sk_bytes(words + 16, raw_load(words + 8)))
+    locked = jv_call(36, cipher, raw_addr("doFinal"), raw_addr("([B)[B"))
+    if start != 0 and locked != 0 {
+      a = ui_low(jv_do(171, start, 0, 0, 0))
+      b = ui_low(jv_do(171, locked, 0, 0, 0))
+      p = rt_alloc(a + b + 1)
+      raw_set_byte(p, a)
+      jv_do(200, start, 0, a, p + 1)
+      jv_do(200, locked, 0, b, p + 1 + a)
+      if jv_well() {
+        os_make_folder(raw_addr("kept"))
+        path = sk_path(name)
+        set done = zp_save(path, p, a + b + 1)
+        rt_text_free(path)
+      }
+      rt_free(p, a + b + 1)
+    }
+  }
+  jv_end()
+  return done
+}
+
+// What such a file holds, or nothing.
+fn sk_open(key_name: whole, path: whole) -> whole {
+  size = pc_file(path)
+  if size < 0 {
+    return rt_text(0, 0)
+  }
+  p = ui_get(185)
+  room = ui_get(186)
+  jv_begin()
+  t = 0
+  key = sk_key(key_name, false)
+  if key != 0 and size > 1 {
+    a = raw_byte(p)
+    if size > a + 16 and a > 0 {
+      jv_put(0, 128)
+      jv_put(1, sk_bytes(p + 1, a))
+      how = jv_new(raw_addr("javax/crypto/spec/GCMParameterSpec"), raw_addr("(I[B)V"))
+      cipher = sk_cipher()
+      jv_put(0, 2)
+      jv_put(1, key)
+      jv_put(2, how)
+      jv_call(63, cipher, raw_addr("init"), raw_addr("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"))
+      jv_put(0, sk_bytes(p + 1 + a, size - a - 1))
+      open_ = jv_call(36, cipher, raw_addr("doFinal"), raw_addr("([B)[B"))
+      if open_ != 0 {
+        b = ui_low(jv_do(171, open_, 0, 0, 0))
+        q = rt_alloc(b + 8)
+        jv_do(200, open_, 0, b, q)
+        if jv_well() and rt_is_text(q, q + b) {
+          set t = rt_text(q, b)
+        }
+        vl_wipe(q, b)
+        rt_free(q, b + 8)
+      }
+    }
+  }
+  jv_end()
+  os_unmap(p, room)
+  if t == 0 {
+    return rt_text(0, 0)
+  }
+  return t
+}
+
+fn vl_kept(name: whole) -> whole {
+  if not pm_plain(name) {
+    return rt_text(0, 0)
+  }
+  path = sk_path(name)
+  t = sk_open(raw_addr("perigree"), path)
+  rt_text_free(path)
+  return t
+}
+
+fn vl_drop(name: whole) {
+  if pm_plain(name) {
+    path = sk_path(name)
+    os_remove(path)
+    rt_text_free(path)
+  }
+}
+
+fn ph_old_secret(key: whole, path: whole) -> whole {
+  return sk_open(key, path)
+}
+
+// ---- what is plugged in ----
+
+fn pl_listen() {
+  if ui_get(431) != 0 {
+    return
+  }
+  jv_begin()
+  ui_set(431, jv_keep(bg_new(raw_addr("app.perigree.Plug"))))
+  jv_put(0, jv_static(116, jv_class(raw_addr("android/os/Looper")), raw_addr("getMainLooper"), raw_addr("()Landroid/os/Looper;")))
+  way = jv_new(raw_addr("android/os/Handler"), raw_addr("(Landroid/os/Looper;)V"))
+  sound = jv_service(raw_addr("audio"))
+  jv_put(0, ui_get(431))
+  jv_put(1, way)
+  jv_call(63, sound, raw_addr("registerAudioDeviceCallback"), raw_addr("(Landroid/media/AudioDeviceCallback;Landroid/os/Handler;)V"))
+  jv_end()
+}
+
+// At first Android tells about everything that is there already.
+fn pl_told(all: whole) {
+  if ui_get(432) == 0 {
+    ui_set(432, 1)
+    return
+  }
+  for i in 0 to min(16, ui_low(jv_do(171, all, 0, 0, 0))) - 1 {
+    one = jv_checked(jv_do(173, all, i, 0, 0))
+    kind = jv_call(51, one, raw_addr("getType"), raw_addr("()I"))
+    out = jv_call(39, one, raw_addr("isSink"), raw_addr("()Z"))
+    // Bluetooth, and then things with a wire.
+    air = kind == 8 or kind == 26 or kind == 27
+    if out != 0 and (air or kind == 3 or kind == 4 or kind == 22) {
+      name = jv_call(36, one, raw_addr("getProductName"), raw_addr("()Ljava/lang/CharSequence;"))
+      if name != 0 {
+        set name = jv_call(36, name, raw_addr("toString"), raw_addr("()Ljava/lang/String;"))
+      }
+      cv_emit48(jv_read(name), pm_yes(air), ui_get(248))
+      return
+    }
+  }
+}
+
+// ---- a small window on top of other apps ----
+
+fn ph_small(width: real, height: real) {
+  jv_begin()
+  if ui_get(115) < 26 {
+    jv_call(63, ui_get(84), raw_addr("enterPictureInPictureMode"), raw_addr("()V"))
+  } else {
+    // Android refuses anything much longer than wide, or wider than long.
+    shape_ = max(0.42, min(2.38, max(1.0, width) / max(1.0, height)))
+    jv_put(0, raw_trunc(shape_ * 1000.0))
+    jv_put(1, 1000)
+    ratio = jv_new(raw_addr("android/util/Rational"), raw_addr("(II)V"))
+    maker = jv_new(raw_addr("android/app/PictureInPictureParams$Builder"), raw_addr("()V"))
+    jv_put(0, ratio)
+    jv_call(36, maker, raw_addr("setAspectRatio"), raw_addr("(Landroid/util/Rational;)Landroid/app/PictureInPictureParams$Builder;"))
+    jv_put(0, jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/app/PictureInPictureParams;")))
+    jv_call(39, ui_get(84), raw_addr("enterPictureInPictureMode"), raw_addr("(Landroid/app/PictureInPictureParams;)Z"))
+  }
+  jv_end()
+}
+
+// ---- even loudness ----
+
+// Any real as Java's kind of four bytes.
+fn ot_real(n: real) -> whole {
+  if n == 0.0 {
+    return 0
+  }
+  bits = raw_bits(abs(n))
+  small = (raw_shr(bits, 52) - 896) * 8388608 + raw_and(raw_shr(bits, 29), 8388607)
+  if n < 0.0 {
+    return small + 2147483648
+  }
+  return small
+}
+
+fn ot_tell_real(thing: whole, name: whole, n: real) {
+  jv_put(0, ot_real(n))
+  jv_call(63, thing, name, raw_addr("(F)V"))
+}
+
+// Quiet songs come up and loud ones are held back a bit, with the same numbers as
+// in ears.peri for computers. Android can do that since version 9.
+fn fx_even(yes: truth) {
+  if ui_get(115) < 28 {
+    return
+  }
+  jv_begin()
+  if yes and ui_get(433) == 0 {
+    // How it works, 2 sides, no first equalizer, one band to even out, no second
+    // equalizer, and a limit.
+    jv_put(0, 0)
+    jv_put(1, 2)
+    jv_put(2, 0)
+    jv_put(3, 0)
+    jv_put(4, 1)
+    jv_put(5, 1)
+    jv_put(6, 0)
+    jv_put(7, 0)
+    jv_put(8, 1)
+    maker = jv_new(raw_addr("android/media/audiofx/DynamicsProcessing$Config$Builder"), raw_addr("(IIZIZIZIZ)V"))
+    how = jv_call(36, maker, raw_addr("build"), raw_addr("()Landroid/media/audiofx/DynamicsProcessing$Config;"))
+    number = fx_session()
+    jv_put(0, 0)
+    jv_put(1, number)
+    jv_put(2, how)
+    effect = jv_new(raw_addr("android/media/audiofx/DynamicsProcessing"), raw_addr("(IILandroid/media/audiofx/DynamicsProcessing$Config;)V"))
+    if effect != 0 {
+      jv_put(0, 0)
+      jv_put(1, 0)
+      band = jv_call(36, effect, raw_addr("getMbcBandByChannelIndex"), raw_addr("(II)Landroid/media/audiofx/DynamicsProcessing$MbcBand;"))
+      jv_put(0, 1)
+      jv_call(63, band, raw_addr("setEnabled"), raw_addr("(Z)V"))
+      ot_tell_real(band, raw_addr("setCutoffFrequency"), 20000.0)
+      ot_tell_real(band, raw_addr("setAttackTime"), 15.0)
+      ot_tell_real(band, raw_addr("setReleaseTime"), 350.0)
+      ot_tell_real(band, raw_addr("setRatio"), 3.5)
+      ot_tell_real(band, raw_addr("setThreshold"), -28.0)
+      ot_tell_real(band, raw_addr("setKneeWidth"), 8.0)
+      ot_tell_real(band, raw_addr("setNoiseGateThreshold"), -90.0)
+      ot_tell_real(band, raw_addr("setExpanderRatio"), 1.0)
+      ot_tell_real(band, raw_addr("setPreGain"), 0.0)
+      ot_tell_real(band, raw_addr("setPostGain"), 9.0)
+      jv_put(0, 0)
+      jv_put(1, band)
+      jv_call(63, effect, raw_addr("setMbcBandAllChannelsTo"), raw_addr("(ILandroid/media/audiofx/DynamicsProcessing$MbcBand;)V"))
+      jv_put(0, 0)
+      top = jv_call(36, effect, raw_addr("getLimiterByChannelIndex"), raw_addr("(I)Landroid/media/audiofx/DynamicsProcessing$Limiter;"))
+      jv_put(0, 1)
+      jv_call(63, top, raw_addr("setEnabled"), raw_addr("(Z)V"))
+      ot_tell_real(top, raw_addr("setAttackTime"), 1.0)
+      ot_tell_real(top, raw_addr("setReleaseTime"), 60.0)
+      ot_tell_real(top, raw_addr("setRatio"), 10.0)
+      ot_tell_real(top, raw_addr("setThreshold"), -1.5)
+      ot_tell_real(top, raw_addr("setPostGain"), 0.0)
+      jv_put(0, top)
+      jv_call(63, effect, raw_addr("setLimiterAllChannelsTo"), raw_addr("(Landroid/media/audiofx/DynamicsProcessing$Limiter;)V"))
+      ui_set(433, jv_keep(effect))
+    }
+  }
+  if ui_get(433) != 0 {
+    fx_switch(ui_get(433), yes)
+  }
+  jv_end()
+}
+
+// ---- levels ----
+
+// Android sees listening to its own sound as recording, so it asks.
+fn fx_listen(yes: truth) {
+  jv_begin()
+  if yes {
+    ui_set(434, 1)
+    if not lv_allowed() and ui_get(436) == 0 {
+      ui_set(436, 1)
+      name = jv_text(raw_addr("android.permission.RECORD_AUDIO"))
+      jv_put(0, jv_do(172, 1, jv_class(raw_addr("java/lang/String")), name, 0))
+      jv_put(1, 5)
+      jv_call(63, ui_get(84), raw_addr("requestPermissions"), raw_addr("([Ljava/lang/String;I)V"))
+    }
+  } else {
+    ui_set(434, 0)
+    if ui_get(435) != 0 {
+      fx_switch(ui_get(435), false)
+      jv_call(63, ui_get(435), raw_addr("release"), raw_addr("()V"))
+      jv_do(22, ui_get(435), 0, 0, 0)
+      ui_set(435, 0)
+    }
+  }
+  jv_end()
+}
+
+fn lv_allowed() -> truth {
+  jv_put(0, jv_text(raw_addr("android.permission.RECORD_AUDIO")))
+  return jv_call(51, ui_get(84), raw_addr("checkSelfPermission"), raw_addr("(Ljava/lang/String;)I")) == 0
+}
+
+fn fx_levels(count: whole) -> whole {
+  if ui_get(434) == 0 or count < 1 or count > 256 {
+    return rt_list(0)
+  }
+  jv_begin()
+  if ui_get(435) == 0 and ui_get(436) < 50 {
+    if lv_allowed() {
+      jv_put(0, fx_session())
+      made = jv_new(raw_addr("android/media/audiofx/Visualizer"), raw_addr("(I)V"))
+      if made != 0 {
+        jv_put(0, 1024)
+        jv_call(51, made, raw_addr("setCaptureSize"), raw_addr("(I)I"))
+        fx_switch(made, true)
+        ui_set(435, jv_keep(made))
+      } else {
+        // Try a few more times, but not for ever.
+        ui_set(436, ui_get(436) + 1)
+      }
+    }
+  }
+  out = 0
+  if ui_get(435) != 0 {
+    room = jv_checked(jv_do(176, 1024, 0, 0, 0))
+    jv_put(0, room)
+    if jv_call(51, ui_get(435), raw_addr("getFft"), raw_addr("([B)I")) == 0 {
+      p = rt_alloc(1024)
+      parts = rt_alloc(4096)
+      jv_do(200, room, 0, 1024, p)
+      jv_well()
+      raw_store(parts, 0)
+      for i in 1 to 511 {
+        raw_store(parts + i * 8, raw_bits(sqrt(lv_square(raw_byte(p + i * 2)) + lv_square(raw_byte(p + i * 2 + 1)))))
+      }
+      set out = lv_bars(parts, count)
+      rt_free(p, 1024)
+      rt_free(parts, 4096)
+    }
+  }
+  jv_end()
+  if out == 0 {
+    return rt_list(0)
+  }
+  return out
+}
+
+fn lv_square(byte: whole) -> real {
+  n = to_real(byte)
+  if byte > 127 {
+    set n = n - 256.0
+  }
+  return n * n
 }

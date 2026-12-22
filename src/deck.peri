@@ -548,6 +548,7 @@ fn fx_fade(seconds: real) {
 }
 
 fn fx_off() {
+  er_off()
   k = dk()
   for i in 10 to 22 {
     tu_w(k, i, 0.0)
@@ -637,6 +638,8 @@ fn dk_mix(k: whole) -> truth {
   if raw_load(k + 184) == 1 {
     dk_effects(k, a, 1764)
   }
+  er_mixed(a, 1764)
+  er_heard(a, 1764)
   loud = 1.0
   if raw_load(k + 72) != 0 {
     set loud = tu_r(k, 9) - 1.0

@@ -1,0 +1,262 @@
+// Downloads the sound of a link with yt-dlp, which is written in Python and runs in a
+// portal, behind a wall. Only for what you may download.
+//
+// On a computer it uses the yt-dlp and FFmpeg that are installed there. For a phone,
+// tools/uplink_tools.sh gets them first; then build it like this:
+//   perigree build uplink.peri --for android --tools up/tools --with up/files --answers share
+dock canvas, phone, portal, files, page, vault, music
+
+body Uplink {
+  link_ = ""
+  news = "Starting the engine..."
+  lines = [] of text
+  part_ = 0.0
+  busy = false
+  ready = false
+  program = ""
+
+  on begin() {
+    set program = start_engine()
+    set ready = program != ""
+    if ready {
+      set news = "Copy a link, then press Paste"
+    } else {
+      set news = "yt-dlp isn't here"
+    }
+  }
+
+  on asked(what: text, about: table of text to text) {
+    if has(about, "text") {
+      send self.take(about["text"])
+    }
+  }
+
+  // Find a link in a text.
+  on take(words: text) {
+    for word in split(words, " ") {
+      clean = trim(word)
+      if starts(clean, "https://") or starts(clean, "http://") {
+        set link_ = clean
+        set news = "Ready to download"
+      }
+    }
+  }
+
+  on download() {
+    if busy or not ready or link_ == "" {
+      return
+    }
+    set busy = true
+    set part_ = 0.0
+    set lines = [] of text
+    set news = "Opening channel..."
+    values = [] of text
+    if program == "python" {
+      add files.full("engine/yt-dlp") to values
+      add "--ffmpeg-location" to values
+      add portal.tool("ffmpeg") to values
+      if portal.tool("qjs") != "" {
+        add "--js-runtimes" to values
+        add "quickjs:{portal.tool("qjs")}" to values
+      }
+    }
+    cookies = vault.kept("youtube")
+    if cookies != "" {
+      // yt-dlp can only read them from a file, so there is one for as long as it runs.
+      files.make_folder("portals") else problem { }
+      files.make_folder("portals/uplink") else problem { }
+      files.save("portals/uplink/cookies.txt", cookie_file(cookies)) else problem { }
+      add "--cookies" to values
+      add "cookies.txt" to values
+    }
+    for v in [
+      "--newline",
+      "--no-playlist",
+      "--no-mtime",
+      "-x",
+      "--audio-format",
+      "mp3",
+      "--embed-metadata",
+      "-o",
+      "done/%(title).100B.%(ext)s",
+      "--",
+      link_,
+    ] {
+      add v to values
+    }
+    portal.internet("uplink", true)
+    phone.work("Downloading")
+    portal.open("uplink", program, values)
+  }
+
+  on heard(name: text, line: text) {
+    send self.note(line)
+    at = find(line, "%")
+    if starts(line, "[download]") and at > 0 {
+      number = trim(part(line, 10, at - 10))
+      if is_number(number) {
+        set part_ = to_real(number) / 100.0
+        set news = "Downloading"
+      }
+    }
+  }
+
+  on note(line: text) {
+    add line to lines
+    if length(lines) > 9 {
+      remove lines[0]
+    }
+  }
+
+  on ended(name: text, result: whole, why: text) {
+    set busy = false
+    phone.rest()
+    files.remove("portals/uplink/cookies.txt") else problem { }
+    count = 0
+    for file in (files.list("portals/uplink/done") else [] of text) {
+      path = "portals/uplink/done/{file}"
+      if ends(file, ".mp3") and music.keep(path, file) {
+        files.remove(path) else problem { }
+        set count = count + 1
+      }
+    }
+    if count > 0 {
+      set part_ = 1.0
+      set news = "Saved in your Music folder"
+    } else {
+      set news = "That didn't work {why}"
+    }
+  }
+
+  on arrived(address: text) {
+    cookies = page.cookies("https://www.youtube.com")
+    if find(cookies, "SAPISID=") >= 0 {
+      vault.keep("youtube", cookies)
+      set news = "Signed in"
+      page.close()
+      page.forget()
+    }
+  }
+
+  on touched(x: real, y: real) {
+    w = canvas.width()
+    h = canvas.height()
+    if y > h - 150.0 and y < h - 90.0 {
+      if x < w / 2.0 {
+        send self.take(phone.paste())
+      } else {
+        send self.download()
+      }
+    } else if y > h - 80.0 and y < h - 20.0 {
+      if vault.kept("youtube") == "" {
+        page.open("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")
+      } else {
+        vault.drop("youtube")
+        set news = "Signed out"
+      }
+    }
+  }
+
+  on frame(seconds: real) {
+    w = canvas.width()
+    h = canvas.height()
+    white = canvas.color(235, 235, 255)
+    gray = canvas.color(140, 143, 181)
+    cyan = canvas.color(0, 230, 255)
+    canvas.clear(canvas.linear(0.0, 0.0, w, h, [canvas.color(8, 6, 26), canvas.color(36, 14, 74)]))
+    canvas.write("UPLINK", 20.0, 40.0, 30.0, canvas.linear(20.0, 0.0, 140.0, 0.0, [cyan, canvas.color(255, 60, 170)]))
+    canvas.write(news, 20.0, 90.0, 16.0, white)
+    canvas.write(shorter(link_, w - 40.0, 12.0), 20.0, 116.0, 12.0, gray)
+    canvas.round_box(20.0, 146.0, w - 40.0, 10.0, 5.0, canvas.color(40, 32, 84))
+    if part_ > 0.02 {
+      canvas.round_box(20.0, 146.0, (w - 40.0) * part_, 10.0, 5.0, cyan)
+    }
+    y = 176.0
+    for line in lines {
+      canvas.write(shorter(line, w - 40.0, 11.0), 20.0, y, 11.0, gray)
+      set y = y + 18.0
+    }
+    button("Paste", 20.0, h - 150.0, w / 2.0 - 30.0, not busy)
+    button("Download", w / 2.0 + 10.0, h - 150.0, w / 2.0 - 30.0, ready and link_ != "" and not busy)
+    signed = "Sign in to YouTube"
+    if files.exists("kept/youtube") {
+      set signed = "Sign out of YouTube"
+    }
+    button(signed, 20.0, h - 80.0, w - 40.0, true)
+  }
+}
+
+fn button(words: text, x: real, y: real, w: real, on_: truth) {
+  color = canvas.color(70, 60, 110)
+  if on_ {
+    set color = canvas.color(0, 190, 220)
+  }
+  canvas.round_box(x, y, w, 60.0, 16.0, color)
+  canvas.write(words, x + (w - canvas.text_width(words, 17.0)) / 2.0, y + 20.0, 17.0, canvas.color(8, 6, 26))
+}
+
+fn shorter(words: text, w: real, size: real) -> text {
+  most = to_whole(w / canvas.text_width("m", size))
+  if length(words) > most {
+    return part(words, 0, most)
+  }
+  return words
+}
+
+// Unpack Python and FFmpeg the first time, and say what to start.
+fn start_engine() -> text {
+  // Only an app brings Python along, together with these.
+  size = files.unpack("yt-dlp", "yt-dlp.new") else 0
+  if size == 0 {
+    if portal.tool("yt-dlp") != "" {
+      return "yt-dlp"
+    }
+    return ""
+  }
+  files.make_folder("engine") else problem { }
+  files.move("yt-dlp.new", "engine/yt-dlp") else problem { }
+  if not files.exists("engine/ready") {
+    for name in ["python", "ffmpeg"] {
+      got = files.unpack("{name}.zip", "engine/{name}.zip") else 0
+      count = files.unzip("engine/{name}.zip", "engine/{name}") else 0
+      if got == 0 or count == 0 {
+        return ""
+      }
+      files.remove("engine/{name}.zip") else problem { }
+    }
+    files.save("engine/ready", "yes") else problem { }
+  }
+  root = files.full("engine/python/usr")
+  portal.setting("uplink", "PYTHONHOME", root)
+  portal.setting("uplink", "SSL_CERT_FILE", "{root}/etc/tls/cert.pem")
+  portal.setting("uplink", "LD_LIBRARY_PATH", "{root}/lib:{files.full("engine/ffmpeg/usr/lib")}")
+  return "python"
+}
+
+// What a browser says, in the form that yt-dlp reads.
+fn cookie_file(cookies: text) -> text {
+  all = ["# Netscape HTTP Cookie File"]
+  // Some time in the year 2100.
+  later = 4102444800
+  for one in split(cookies, ";") {
+    at = find(one, "=")
+    if at > 0 {
+      name = trim(part(one, 0, at))
+      value = trim(part(one, at + 1, length(one)))
+      add ".youtube.com\tTRUE\t/\tTRUE\t{later}\t{name}\t{value}" to all
+    }
+  }
+  return "{join(all, "\n")}\n"
+}
+
+mission {
+  uplink = launch Uplink
+  link canvas.frame -> uplink.frame
+  link canvas.touched -> uplink.touched
+  link phone.asked -> uplink.asked
+  link portal.heard -> uplink.heard
+  link portal.noted -> uplink.heard
+  link portal.ended -> uplink.ended
+  link page.arrived -> uplink.arrived
+  send uplink.begin()
+}

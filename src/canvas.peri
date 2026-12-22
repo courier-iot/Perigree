@@ -189,7 +189,7 @@ fn cv_present() {
 }
 
 fn cv_any_linked() -> truth {
-  for n in 0 to 45 {
+  for n in 0 to 48 {
     if cv_linked(n) {
       return true
     }

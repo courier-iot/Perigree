@@ -323,6 +323,36 @@ fn fl_packed(name: whole) -> whole {
   return t
 }
 
+// Put a packed file, of any kind, in a file of its own. Gives its size.
+fn fl_unpack(name: whole, path: whole) -> whole {
+  if raw_load(raw_fence() + 8) > 0 {
+    inside = wn_packed(name)
+    if inside != 0 {
+      if zp_save(path, raw_packed() + raw_load(inside + 16), raw_load(inside + 24)) {
+        return raw_load(inside + 24)
+      }
+      return zp_wrong(raw_addr("the file can't be saved there"))
+    }
+    return zp_wrong(raw_addr("that file wasn't packed in"))
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("files/"))
+  rt_put(name)
+  rt_put_byte(0)
+  raw_store(raw_global(3), mark)
+  file = ndk_AAssetManager_open(raw_load(ui_get(83) + 64), raw_load(raw_global(2)) + mark, 3)
+  if file == 0 {
+    return zp_wrong(raw_addr("that file wasn't packed in"))
+  }
+  size = ndk_AAsset_getLength(file)
+  well = zp_save(path, ndk_AAsset_getBuffer(file), size)
+  ndk_AAsset_close(file)
+  if not well {
+    return zp_wrong(raw_addr("the file can't be saved there"))
+  }
+  return size
+}
+
 // A tool that was packed into the app. Android puts those in a folder of its own.
 fn os_find_tool(tool: whole, p: whole) -> truth {
   jv_begin()

@@ -23,6 +23,10 @@ const LENS: &str = "Landroid/hardware/Camera;";
 const KEEPER: &str = "Lapp/perigree/Keeper;";
 const BUTTONS: &str = "Lapp/perigree/Buttons;";
 const BELL: &str = "Lapp/perigree/Bell;";
+const VISIT: &str = "Lapp/perigree/Visit;";
+const GUIDE: &str = "Lapp/perigree/Guide;";
+const PLUG: &str = "Lapp/perigree/Plug;";
+const WEB: &str = "Landroid/webkit/WebView;";
 const FACE: &str = "Lapp/perigree/Face;";
 const ANSWER: &str = "Lapp/perigree/Answer;";
 const TYPIST: &str = "Lapp/perigree/Typist;";
@@ -116,6 +120,9 @@ fn classes() -> Vec<Class> {
     const CONTEXT: &str = "Landroid/content/Context;";
     const VIEW: &str = "Landroid/view/View;";
     const BASE: &str = "Landroid/view/inputmethod/BaseInputConnection;";
+    const SETTINGS: &str = "Landroid/webkit/WebSettings;";
+    const JAR: &str = "Landroid/webkit/CookieManager;";
+    const CLIENT: &str = "Landroid/webkit/WebViewClient;";
     const CLASS: &str = "Ljava/lang/Class;";
     const VIEWS: &str = "Landroid/widget/RemoteViews;";
     const FILE: &str = "Ljava/io/File;";
@@ -226,6 +233,8 @@ fn classes() -> Vec<Class> {
                         Return,
                     ],
                 ),
+                // Leaving with the home button keeps the video in a small window.
+                on((THEATER, "onUserLeaveHint", &[], "V"), 1, vec![Call(VIRTUAL, (THEATER, "enterPictureInPictureMode", &[], "V"), &[0]), Return]),
                 on((THEATER, "onCompletion", &[PLAYER], "V"), 2, vec![Call(VIRTUAL, (THEATER, "finish", &[], "V"), &[0]), Return]),
             ],
         },
@@ -330,6 +339,103 @@ fn classes() -> Vec<Class> {
                         Call(STATIC, SAY, &[0, 1, 2, 3]),
                         Return,
                     ],
+                ),
+            ],
+        },
+        // Shows a web page, with its address above it.
+        Class {
+            name: VISIT,
+            parent: SCREEN,
+            also: &[],
+            methods: vec![
+                begin(VISIT, SCREEN),
+                on(
+                    (VISIT, "onCreate", &["Landroid/os/Bundle;"], "V"),
+                    7,
+                    vec![
+                        Call(SUPER, (SCREEN, "onCreate", &["Landroid/os/Bundle;"], "V"), &[5, 6]),
+                        New(0, WEB),
+                        Call(DIRECT, (WEB, "<init>", &[CONTEXT], "V"), &[0, 5]),
+                        Small(1, 1),
+                        Call(VIRTUAL, (WEB, "setId", &["I"], "V"), &[0, 1]),
+                        Call(VIRTUAL, (WEB, "getSettings", &[], SETTINGS), &[0]),
+                        ResultThing(2),
+                        Call(VIRTUAL, (SETTINGS, "setJavaScriptEnabled", &["Z"], "V"), &[2, 1]),
+                        Call(VIRTUAL, (SETTINGS, "setDomStorageEnabled", &["Z"], "V"), &[2, 1]),
+                        // It is for the web only, not for the phone's files.
+                        Small(3, 0),
+                        Call(VIRTUAL, (SETTINGS, "setAllowFileAccess", &["Z"], "V"), &[2, 3]),
+                        Call(VIRTUAL, (SETTINGS, "setAllowContentAccess", &["Z"], "V"), &[2, 3]),
+                        Call(STATIC, (JAR, "getInstance", &[], JAR), &[]),
+                        ResultThing(2),
+                        Call(VIRTUAL, (JAR, "setAcceptThirdPartyCookies", &[WEB, "Z"], "V"), &[2, 0, 1]),
+                        New(2, GUIDE),
+                        Call(DIRECT, (GUIDE, "<init>", &[], "V"), &[2]),
+                        Call(VIRTUAL, (WEB, "setWebViewClient", &[CLIENT], "V"), &[0, 2]),
+                        Call(VIRTUAL, (VISIT, "setContentView", &[VIEW], "V"), &[5, 0]),
+                        Call(VIRTUAL, (VISIT, "getIntent", &[], INTENT), &[5]),
+                        ResultThing(1),
+                        Call(VIRTUAL, (INTENT, "getDataString", &[], STRING), &[1]),
+                        ResultThing(1),
+                        Call(VIRTUAL, (VISIT, "setTitle", &[LETTERS], "V"), &[5, 1]),
+                        Call(VIRTUAL, (WEB, "loadUrl", &[STRING], "V"), &[0, 1]),
+                        Return,
+                    ],
+                ),
+                // Back to the page before, if there is one.
+                on(
+                    (VISIT, "onBackPressed", &[], "V"),
+                    4,
+                    vec![
+                        Small(0, 1),
+                        Call(VIRTUAL, (VISIT, "findViewById", &["I"], VIEW), &[3, 0]),
+                        ResultThing(0),
+                        Cast(0, WEB),
+                        Call(VIRTUAL, (WEB, "canGoBack", &[], "Z"), &[0]),
+                        Result(1),
+                        IfZero(1, 6),
+                        Call(VIRTUAL, (WEB, "goBack", &[], "V"), &[0]),
+                        Return,
+                        Call(VIRTUAL, (VISIT, "finish", &[], "V"), &[3]),
+                        Return,
+                    ],
+                ),
+            ],
+        },
+        // Says which page it is, to the person and to the program.
+        Class {
+            name: GUIDE,
+            parent: CLIENT,
+            also: &[],
+            methods: vec![
+                begin(GUIDE, CLIENT),
+                on(
+                    (GUIDE, "onPageFinished", &[WEB, STRING], "V"),
+                    6,
+                    vec![
+                        Call(VIRTUAL, (WEB, "getContext", &[], CONTEXT), &[4]),
+                        ResultThing(0),
+                        Cast(0, SCREEN),
+                        Call(VIRTUAL, (SCREEN, "setTitle", &[LETTERS], "V"), &[0, 5]),
+                        Large(0, 33),
+                        Long(1, -1),
+                        Call(STATIC, SAY, &[0, 1, 2, 5]),
+                        Return,
+                    ],
+                ),
+            ],
+        },
+        // Hears when headphones, speakers or a car are connected.
+        Class {
+            name: PLUG,
+            parent: "Landroid/media/AudioDeviceCallback;",
+            also: &[],
+            methods: vec![
+                begin(PLUG, "Landroid/media/AudioDeviceCallback;"),
+                on(
+                    (PLUG, "onAudioDevicesAdded", &["[Landroid/media/AudioDeviceInfo;"], "V"),
+                    5,
+                    vec![Large(0, 35), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Return],
                 ),
             ],
         },
@@ -796,7 +902,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 12);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 15);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();

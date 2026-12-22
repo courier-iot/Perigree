@@ -113,6 +113,28 @@ jobs:
           name: perigree-linux-arm64
           path: out/perigree-linux-arm64
 
+  # A trial app that downloads with yt-dlp, to try on a real phone. It isn't part of the
+  # release, and nothing waits for it: other websites may be out of reach for a moment.
+  uplink:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: perigree-linux-x64
+          path: .
+      - run: bash tools/uplink_tools.sh up
+      - run: |
+          chmod +x perigree-linux-x64
+          ./perigree-linux-x64 build examples/uplink.peri --for android --name "Uplink trial" \
+            --tools up/tools --with up/files --answers share --key "$RUNNER_TEMP/trial.key" -o uplink-trial.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: uplink-trial
+          path: uplink-trial.apk
+
   release:
     needs: [build, arm]
     runs-on: ubuntu-latest
@@ -123,6 +145,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
+          pattern: perigree-*
           path: out
           merge-multiple: true
       - name: Publish the release if this version is new

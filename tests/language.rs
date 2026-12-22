@@ -760,7 +760,7 @@ fn canvas_programs() {
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
     fails("dock canvas\nmission { canvas.clear(canvas.linear(0.0, 0.0, 1.0, 1.0, [1.0])) }", "list of whole");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -991,6 +991,73 @@ fn borrowed_keys() {
     for f in [path, &key, &out] {
         let _ = std::fs::remove_file(f);
     }
+}
+
+/// Settings for portals, unpacking, links in zips, and secrets.
+#[test]
+fn packed_programs() {
+    if !can_build() {
+        return;
+    }
+    // Two zips: one with a file, a link to it and a program, and one whose link leads outside.
+    let zip = |items: &[(&str, &str, u32)]| {
+        let (mut out, mut list) = (vec![], vec![]);
+        for (name, text, mode) in items {
+            let sum = text.bytes().fold(!0u32, |c, b| (0..8).fold(c ^ b as u32, |c, _| c >> 1 ^ if c & 1 == 1 { 0xEDB88320 } else { 0 }));
+            let mut about = [20u16, 0, 0, 0, 0x21].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+            for n in [!sum, text.len() as u32, text.len() as u32] {
+                about.extend(n.to_le_bytes());
+            }
+            about.extend([name.len() as u8, 0, 0, 0]);
+            let at = out.len() as u32;
+            out.extend([&b"PK\x03\x04"[..], &about, name.as_bytes(), text.as_bytes()].concat());
+            list.extend([&b"PK\x01\x02\x14\x03"[..], &about, &[0; 6], &(mode << 16).to_le_bytes(), &at.to_le_bytes(), name.as_bytes()].concat());
+        }
+        let count = items.len() as u8;
+        let end = [&b"PK\x05\x06\0\0\0\0"[..], &[count, 0, count, 0], &(list.len() as u32).to_le_bytes(), &(out.len() as u32).to_le_bytes(), &[0, 0]].concat();
+        [out, list, end].concat()
+    };
+    let folder = temp("").with_extension("with");
+    let work = temp("").with_extension("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(folder.join("good.zip"), zip(&[("lib/z.1", "here", 0o100644), ("lib/z", "z.1", 0o120777), ("bin/go", "#!/bin/sh\n", 0o100755)])).unwrap();
+    std::fs::write(folder.join("bad.zip"), zip(&[("lib/up", "../../out", 0o120777)])).unwrap();
+    let p = temp("dock screen, files, vault, portal
+body B {
+  on heard(name: text, line: text) { screen.show(\"{name}: {line}\") }
+}
+mission {
+  screen.show(files.unpack(\"good.zip\", \"g.zip\") > 100)
+  files.unpack(\"bad.zip\", \"b.zip\")
+  screen.show(files.unzip(\"g.zip\", \"g\"))
+  screen.show(files.read(\"g/lib/z\"))
+  screen.show(files.unzip(\"b.zip\", \"b\") else -1)
+  n = files.unpack(\"good.zip\", \"no/where\") else -1
+  screen.show(n)
+  screen.show(ends(files.full(\"g\"), \"g\") and length(files.full(\"g\")) > 3)
+  screen.show(portal.tool(\"surely not here\") == \"\")
+  screen.show(vault.kept(\"a\") == \"\")
+  screen.show(vault.keep(\"a\", \"secret é\") and not vault.keep(\"../a\", \"x\"))
+  locked = files.read(\"kept/a\")
+  screen.show(\"{vault.kept(\"a\")} {has(locked, \"secret\")}\")
+  vault.drop(\"a\")
+  screen.show(vault.kept(\"a\") == \"\")
+}
+");
+    let source = std::fs::read_to_string(&p).unwrap().replace("  files.unpack(\"bad.zip\", \"b.zip\")\n", "  m = files.unpack(\"bad.zip\", \"b.zip\")\n  screen.show(m > 100)\n");
+    std::fs::write(&p, source).unwrap();
+    let program = work.join("it.exe").to_str().unwrap().to_string();
+    let (code, _, errors) =
+        perigree(&["build", "--for", system(), p.to_str().unwrap(), "--with", folder.to_str().unwrap(), "-o", &program], "");
+    assert_eq!(code, 0, "{errors}");
+    let ran = built_command(&program).current_dir(&work).output().unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+    let link = if system() == "windows" { "z.1" } else { "here" };
+    assert_eq!(out, format!("true\ntrue\n3\n{link}\n-1\n-1\ntrue\ntrue\ntrue\ntrue\nsecret é false\ntrue\n"));
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::remove_dir_all(&work).unwrap();
+    std::fs::remove_file(&p).unwrap();
 }
 
 /// What other apps may ask has to be said twice: in the program and when building.
@@ -1397,7 +1464,7 @@ fn previews() {
     assert_eq!((code, errors.as_str()), (0, ""));
     let made = std::fs::read(&out).unwrap();
     assert!(made.starts_with(b"\x7fELF") && made.windows(12).any(|w| w == b"try/this one"));
-    for (steps, what) in [("music.pause()", "the music dock"), ("camera.close()", "the camera dock"), ("fx.off()", "the fx dock"), ("videos.ask()", "the videos dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install"), ("screen_text = phone.old_settings(\"x\")", "phone.old_settings")] {
+    for (steps, what) in [("music.pause()", "the music dock"), ("camera.close()", "the camera dock"), ("fx.off()", "the fx dock"), ("videos.ask()", "the videos dock"), ("phone.work(\"x\")", "phone.work"), ("phone.install(\"x\")", "phone.install"), ("screen_text = phone.old_settings(\"x\")", "phone.old_settings"), ("phone.small(1.0, 1.0)", "phone.small")] {
         let (code, _, errors) = build(steps, "try");
         assert!(code == 4 && errors.contains(&format!("uses {what}, which a preview can't do")), "{code} {errors}");
     }

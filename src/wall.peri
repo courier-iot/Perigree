@@ -40,6 +40,16 @@ fn os_gate_wall() -> whole {
 
 // ---- opening ----
 
+// Programs that were installed for one person only.
+fn os_find_own_tool(tool: whole, p: whole) -> truth {
+  home = os_setting(raw_addr("HOME="))
+  if home == 0 {
+    return false
+  }
+  os_join_text(os_join_text(os_join(p, home), raw_addr("/.local/bin/")), tool)
+  return raw_syscall(sys_faccessat(), -100, p, 1, 0, 0, 0) == 0
+}
+
 fn os_gate_open(g: whole) -> whole {
   tool = raw_load(g + 16)
   room = os_map(65536)
@@ -67,14 +77,7 @@ fn os_gate_open(g: whole) -> whole {
       raw_syscall(sys_fchmodat(), -100, room, 320, 0, 0, 0)
     }
   } else {
-    set own = os_find_tool(tool, room)
-    if not own {
-      home = os_setting(raw_addr("HOME="))
-      if home != 0 {
-        os_join_text(os_join_text(os_join(room, home), raw_addr("/.local/bin/")), tool)
-        set own = raw_syscall(sys_faccessat(), -100, room, 1, 0, 0, 0) == 0
-      }
-    }
+    set own = os_find_tool(tool, room) or os_find_own_tool(tool, room)
   }
   if not own {
     os_unmap(room, 65536)
@@ -157,7 +160,7 @@ fn gt_child(g: whole, room: whole) {
   raw_syscall(sys_dup3(), raw_load(room + 40960), 0, 0, 0, 0, 0)
   raw_syscall(sys_dup3(), raw_load(room + 40984), 1, 0, 0, 0, 0)
   raw_syscall(sys_dup3(), raw_load(room + 41000), 2, 0, 0, 0, 0)
-  settings = gt_settings(room)
+  settings = gt_settings(g, room)
   tool = raw_load(g + 16)
   values = raw_load(g + 24)
   count = raw_load(values + 8)
@@ -214,11 +217,19 @@ fn gt_child(g: whole, room: whole) {
   gt_fail(room, 2)
 }
 
-// Settings can hold passwords and keys, so only a few go along.
-fn gt_settings(room: whole) -> whole {
+// Settings can hold passwords and keys, so only a few go along, and what the
+// program chose with portal.setting.
+fn gt_settings(g: whole, room: whole) -> whole {
   os_setting(raw_addr("?"))
-  all = os_map(65536)
+  all = os_map(262144)
   n = 0
+  q = all + 16384
+  for i in 0 to raw_load(g + 304) - 1 {
+    raw_store(all + n * 8, q)
+    set n = n + 1
+    set q = os_join_text(os_join_text(q, raw_load(g + 512 + i * 16)), raw_addr("="))
+    set q = os_join_text(q, raw_load(g + 520 + i * 16)) + 1
+  }
   names = raw_addr("PATH= LANG= LANGUAGE= LC_ALL= LC_CTYPE= TERM= TZ= USER= LOGNAME= SSL_CERT_FILE= SSL_CERT_DIR= ANDROID_ROOT= ANDROID_DATA= ")
   p = ui_get(169)
   while raw_byte(p) != 0 {
@@ -228,7 +239,7 @@ fn gt_settings(room: whole) -> whole {
       while raw_byte(at + long) != 32 {
         set long = long + 1
       }
-      if rt_same_bytes(p, at, long) and n < 1000 {
+      if rt_same_bytes(p, at, long) and n < 1000 and not pt_set_already(g, p, long) {
         raw_store(all + n * 8, p)
         set n = n + 1
       }
@@ -239,18 +250,29 @@ fn gt_settings(room: whole) -> whole {
     }
     set p = p + 1
   }
-  q = all + 16384
-  raw_store(all + n * 8, q)
-  set q = os_join(os_join_text(q, raw_addr("HOME=")), room + 24576) + 1
-  raw_store(all + n * 8 + 8, q)
-  set q = os_join(os_join_text(q, raw_addr("TMPDIR=")), room + 24576) + 1
-  // Python keeps what it says for itself unless it is asked not to.
-  raw_store(all + n * 8 + 16, q)
-  set q = os_join_text(q, raw_addr("PYTHONUNBUFFERED=1")) + 1
   home = os_setting(raw_addr("HOME="))
-  if home != 0 {
-    raw_store(all + n * 8 + 24, q)
-    set q = os_join_text(os_join(os_join_text(q, raw_addr("PYTHONUSERBASE=")), home), raw_addr("/.local")) + 1
+  for i in 0 to 3 {
+    word = raw_addr("HOME=")
+    if i == 1 {
+      set word = raw_addr("TMPDIR=")
+    } else if i == 2 {
+      // Python keeps what it says for itself unless it is asked not to.
+      set word = raw_addr("PYTHONUNBUFFERED=")
+    } else if i == 3 {
+      set word = raw_addr("PYTHONUSERBASE=")
+    }
+    if not pt_set_already(g, word + 16, raw_load(word + 8)) and (i < 3 or home != 0) {
+      raw_store(all + n * 8, q)
+      set n = n + 1
+      set q = os_join_text(q, word)
+      if i < 2 {
+        set q = os_join(q, room + 24576) + 1
+      } else if i == 2 {
+        set q = os_join_text(q, raw_addr("1")) + 1
+      } else {
+        set q = os_join_text(os_join(q, home), raw_addr("/.local")) + 1
+      }
+    }
   }
   return all
 }

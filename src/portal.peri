@@ -12,7 +12,8 @@
 // said (where, how much, room, how far we looked, just after a return), 27 to 31
 // the same for its problems, 32 close its input after that, 33 it was stuck,
 // 34 its job on Windows, 35 how it ended, 36 which other device it is on, 37 how
-// many folders it may use, 40 to 55 their paths and whether it may change them.
+// many folders it may use, 40 to 55 their paths and whether it may change them, 38
+// how many settings it gets, 64 to 127 their names and values.
 //
 // wall.peri and portal32.peri have the os_gate functions. Between devices, what is
 // sent through near.peri begins with a kind: 3 may I reach this, 4 a line for it,
@@ -97,6 +98,78 @@ fn pt_folder(name: whole, path: whole, change: truth) {
     // A rule that can't be kept must not go unnoticed.
     pt_tell(g, 1, 0, tl_kept(raw_addr("a portal can have at most 8 folders")))
   }
+}
+
+// A setting for the program: an environment variable.
+fn pt_setting(name: whole, key: whole, value: whole) {
+  g = pt_find(name, true)
+  if g == 0 {
+    return
+  }
+  good = raw_load(key + 8) > 0 and raw_load(key + 8) < 100 and raw_load(value + 8) < 4000
+  for i in 0 to raw_load(key + 8) - 1 {
+    byte = raw_byte(key + 16 + i)
+    letter_ = byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122 or byte == 95
+    if not letter_ and not (i > 0 and byte >= 48 and byte <= 57) {
+      set good = false
+    }
+  }
+  for i in 0 to raw_load(value + 8) - 1 {
+    if raw_byte(value + 16 + i) == 0 {
+      set good = false
+    }
+  }
+  n = raw_load(g + 304)
+  at = n
+  for i in 0 to n - 1 {
+    if rt_text_same(raw_load(g + 512 + i * 16), key) {
+      set at = i
+    }
+  }
+  if not good or at >= 32 {
+    pt_tell(g, 1, 0, tl_kept(raw_addr("that setting can't be used: its name has letters, digits and _, its value less than 4000 letters, and there are at most 32")))
+    return
+  }
+  if at == n {
+    raw_store(g + 512 + at * 16, tl_kept(key))
+    raw_store(g + 304, n + 1)
+  } else {
+    nr_let_go(raw_load(g + 520 + at * 16))
+  }
+  raw_store(g + 520 + at * 16, tl_kept(value))
+}
+
+// Whether we were asked to set this one. It ends with '='.
+fn pt_set_already(g: whole, p: whole, size: whole) -> truth {
+  for i in 0 to raw_load(g + 304) - 1 {
+    key = raw_load(g + 512 + i * 16)
+    if raw_load(key + 8) == size - 1 and rt_same_bytes(p, key + 16, size - 1) {
+      return true
+    }
+  }
+  return false
+}
+
+// Where a program is, with all folders, or nothing.
+fn pt_tool(tool: whole) -> whole {
+  room = os_map(65536)
+  size = 0
+  if raw_load(tool + 8) > 0 and raw_load(tool + 8) < 4000 {
+    if os_find_tool(tool, room) or os_find_own_tool(tool, room) {
+      while raw_byte(room + size) != 0 {
+        set size = size + 1
+      }
+    }
+  }
+  t = rt_text(room, size)
+  os_unmap(room, 65536)
+  if size == 0 {
+    return t
+  }
+  // This may be the same text.
+  full = fl_full(t)
+  nr_let_go(t)
+  return full
 }
 
 fn pt_offer(name: whole) {

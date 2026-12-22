@@ -55,6 +55,12 @@ pub enum Need {
     Look,
     /// What it saves goes into the phone's backup.
     Backup,
+    /// Web pages inside the app.
+    Pages,
+    /// Hears its own sound.
+    Ears,
+    /// Can be a small window on top of others.
+    Small,
     /// Something on the home screen.
     Widget,
     /// Small pictures for buttons in notifications.
@@ -261,6 +267,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("pathData", 0x01010405),
     ("extractNativeLibs", 0x010104EA),
     ("usesCleartextTraffic", 0x010104EC),
+    ("supportsPictureInPicture", 0x010104F7),
     ("foregroundServiceType", 0x01010599),
 ];
 
@@ -387,6 +394,9 @@ fn manifest(app: &App) -> Vec<u8> {
     if app.needs.contains(&Need::Fx) {
         permission("MODIFY_AUDIO_SETTINGS", None);
     }
+    if app.needs.contains(&Need::Ears) {
+        permission("RECORD_AUDIO", None);
+    }
     if [Need::Music, Need::Photos, Need::Videos].iter().any(|n| app.needs.contains(n)) {
         permission("READ_EXTERNAL_STORAGE", Some(32));
     }
@@ -458,6 +468,7 @@ fn manifest(app: &App) -> Vec<u8> {
             ("launchMode", Is::Number(2)),
             // Turning the phone and the like only redraws the app, never restarts it.
             ("configChanges", Is::Bits(0x5000FFFF)),
+            ("supportsPictureInPicture", Is::Truth(has(Need::Small))),
         ],
     );
     x.open("meta-data", &[("name", Is::Text("android.app.lib_name")), ("value", Is::Text("main"))]);
@@ -512,6 +523,20 @@ fn manifest(app: &App) -> Vec<u8> {
                 ("name", Is::Text("app.perigree.Theater")),
                 ("exported", Is::Truth(false)),
                 ("screenOrientation", Is::Number(4)), // as the phone is held
+                ("configChanges", Is::Bits(0x5000FFFF)),
+                ("supportsPictureInPicture", Is::Truth(true)),
+            ],
+        );
+        x.close("activity");
+    }
+    if has(Need::Pages) {
+        x.open(
+            "activity",
+            &[
+                ("theme", Is::Built(0x01030128)), // Theme.DeviceDefault, which shows a title
+                ("label", Is::Text(app.name)),
+                ("name", Is::Text("app.perigree.Visit")),
+                ("exported", Is::Truth(false)),
                 ("configChanges", Is::Bits(0x5000FFFF)),
             ],
         );

@@ -243,6 +243,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
 | `widget` | see Other apps and the home screen |
+| `page` | see Web pages in the app |
 | `fx`, `photos`, `videos`, `camera`, `codes` | see the parts with those names; `codes` is with the camera |
 | `web` | see The web |
 | `tools` | see Running other programs |
@@ -279,6 +280,8 @@ mission {
 | `files.list(path)` | gives the names in a folder, sorted, as `list of text` |
 | `files.make_folder(path)` | makes a folder |
 | `files.packed(name)` | gives the text in a file from the folder given to `--with` |
+| `files.unpack(name, path)` | saves any file from the folder given to `--with` as a file of its own, and gives its size |
+| `files.full(path)` | gives the path with all folders in front, for other programs |
 | `files.read_base64(path)` | gives any file as a text of letters and digits, as many websites want it |
 | `files.save_base64(path, letters)` | the other way around: saves such a text as the file it stands for, and gives its size |
 | `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
@@ -291,7 +294,8 @@ follows; see When something goes wrong.
 
 `files.unzip` never puts anything outside the folder, whatever the zip says. It makes that folder if
 needed, and replaces files with the same names. Zips can have up to 5000 files and 500 MB. If a zip turns
-out to be damaged halfway, some files may be there already.
+out to be damaged halfway, some files may be there already. Links inside the folder are made as links, except on
+Windows, where they become small files with the path in them.
 
 ## The canvas
 
@@ -477,6 +481,7 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
 | `phone.stay_awake(truth)` | keeps the screen on while the app is open |
 | `phone.open(address)` | shows a page in the browser; also works on computers |
+| `phone.small(width, height)` | makes the app a small window on top of others, in this shape; `canvas.sized` says when. Videos do this by themselves when someone leaves them |
 | `phone.hide()` | goes out of sight without closing, like the home button |
 | `phone.close()` | closes the app |
 | `phone.notify(name, title, text)` | shows a notification; another with the same name replaces it |
@@ -509,6 +514,7 @@ Programs that also use the canvas can link these signals:
 | `phone.exported(done: truth)` | after `phone.export` |
 | `phone.installed(done: truth, problem: text)` | after `phone.install` |
 | `phone.previewed(worked: truth)` | a preview was closed; `false` if the phone couldn't show it |
+| `music.plugged(name: text, wireless: truth)` | headphones, a speaker or a car was connected to the phone while the app runs |
 | `phone.back()` | the back button, which closes an app without this link, or Escape |
 
 No frames are sent while the app is out of sight. Android stops apps that nobody sees after a
@@ -592,6 +598,26 @@ When you rebuild a Java or Kotlin app in Perigree with the same id and key, it f
 Truths are `"true"` or `"false"`, and sets have one item per line. Copy what you need, because the old settings stay as
 they were.
 
+If the old app locked a file with a key in Android's `AndroidKeyStore`, `phone.old_secret(key, path)` unlocks it. `key` is
+the key's alias, and the file must have the usual form for AES-GCM: one byte with the size of the start value (IV), that
+value, and the rest. It gives an empty text if that doesn't work.
+
+## Web pages in the app
+
+`dock page` shows a web page inside an app, mostly so that people can sign in somewhere. It has the page's address
+above it, so that they can see where they are. Your program never sees what they type.
+
+| Page action | What it does |
+|---|---|
+| `page.open(address)` | shows a page; the address must begin with `https://` |
+| `page.close()` | closes it |
+| `page.cookies(address)` | gives what this site keeps in the app's browser, like `name=value; other=value` |
+| `page.forget()` | deletes all of that, for every site |
+
+`page.arrived(address: text)` says that a page has come, and `page.closed()` that it is gone. Cookies can be as good
+as a password: keep them with `vault.keep`, and never send them to anyone else. On computers, `page.open` uses the
+ordinary browser, and the rest does nothing.
+
 ## Sound effects
 
 `dock fx` changes how the `music` dock sounds. What you set stays for all songs after it. Phones without one
@@ -607,10 +633,16 @@ of these effects leave it out; computers have them all.
 | `fx.speed(times)`, `fx.pitch(times)` | faster or higher, from 0.25 to 4.0; not for radios |
 | `fx.balance(lean)` | from -1.0, only left, to 1.0, only right |
 | `fx.fade(seconds)` | when a song starts while another plays, one fades into the other; 0.0 for not |
+| `fx.even(truth)` | evens out loudness: quiet songs come up and loud ones are held back; on phones from Android 9 on |
 | `fx.off()` | takes back all of these |
+| `fx.listen(truth)` | gets ready to measure what is heard. Android sees that as recording, so it asks the person |
+| `fx.levels(count)` | how loud the low to high tones are right now, as that many `real` from 0.0 to 1.0, up to 256; empty while nothing plays or it isn't allowed |
 
 To fade at the end of a song, start the next one when `music.length() - music.position()` gets
 smaller than the time to fade.
+
+To draw the sound, call `fx.listen(true)` once and `fx.levels` in each frame. It looks calmer if a bar falls slowly:
+`set bar = max(level, bar * 0.85)`.
 
 ## Photos
 
@@ -648,6 +680,7 @@ without any permission, use `phone.pick` and `canvas.open`. `examples/photo_wall
 
 Both of these pause the music. `videos.allowed(yes: truth)` and `videos.closed()` are signals, and need the
 canvas dock too. A video closes when it ends or with the back button. `videos.open` needs no permission.
+When someone leaves a video with the home button, it goes on in a small window.
 
 ## The camera and QR codes
 
@@ -728,6 +761,12 @@ a room, and up to 16 others join it with a code. It works between all systems.
 | `vault.unlock_file(from, to, password)` | and back |
 | `vault.key()` | gives a new password that can't be guessed, for programs rather than people |
 | `vault.hash(text)`, `vault.hash_file(path)` | the SHA-256 of something, as 64 letters and digits: the same for the same bytes |
+| `vault.keep(name, text)` | keeps a secret, such as a sign-in, and gives `truth`: did it work? |
+| `vault.kept(name)`, `vault.drop(name)` | gives it, or an empty text; and deletes it |
+
+`vault.keep` needs no password. On phones it locks the secret with a key in the phone's own safe place, which
+never gives the key out: a copy of the file is worth nothing. On computers the key is in a file that only you can read, in
+the folder `kept`. That helps against curious eyes, but not against other programs that you start.
 
 The first time with a password takes up to a second or two on a phone, on purpose: it makes trying many
 passwords slow. After that the program remembers it until it ends. Keys from `vault.key()` are quick at once.
@@ -849,6 +888,7 @@ mission {
 | `portal.finish(name)` | says that no more lines will come, so that it can end by itself |
 | `portal.close(name)` | ends it now, and everything it started, without a signal |
 | `portal.running(name)` | gives `truth`: is it open, or waiting to be started again? |
+| `portal.tool(tool)` | gives where a program is, with all folders, or an empty text if it isn't here |
 | `portal.wall()` | gives what the wall holds back on this system, like `files, internet, memory, time` |
 
 Rules for the wall count from the next `portal.open`:
@@ -858,6 +898,7 @@ Rules for the wall count from the next `portal.open`:
 | `portal.internet(name, truth)` | lets it use the internet; at first it can't |
 | `portal.folder(name, path, change)` | lets it read this folder or file, and also change it if the last value is `true`; up to 8 |
 | `portal.limit(name, megabytes, seconds)` | how much memory each of its processes may use, and how long it may calculate; 0 for no limit |
+| `portal.setting(name, setting, value)` | gives it a setting (an environment variable), instead of the one it would get; up to 32 |
 | `portal.mend(name, times)` | starts it again when it fails, up to this many times in a row |
 
 | Signal | When |
@@ -889,6 +930,16 @@ What the wall can do depends on the system, so ask `portal.wall()` if it matters
 On Linux it can still read what belongs to the system, such as `/usr` and `/etc`, and before Linux 6.12 it can stop
 other programs of yours. With `portal.internet`, it can also reach your own network. No wall is perfect, so
 don't run what you know to be harmful.
+
+### Python and other large programs on phones
+
+Programs that need files of their own, like Python, work in apps too. Put the program in the `--tools` folder and
+a zip with its files in the `--with` folder. The first time, unpack that with `files.unpack` and `files.unzip`, and tell
+the program where it is with `portal.setting`, usually as `PYTHONHOME` and `LD_LIBRARY_PATH`. They must have been
+built for Android; ordinary Linux programs only work if they are linked statically.
+
+`examples/uplink.peri` does this with Python, FFmpeg and yt-dlp, which `tools/uplink_tools.sh` gets. It is a whole
+download app in 250 lines. Only download what you may, and keep to the rules of the site.
 
 ### Portals on other devices
 
@@ -1041,8 +1092,8 @@ perigree build --for android --preview try/game game.peri -o game.so
 The preview runs in a process of its own, so if it stops, the app goes on. Its `files` dock only reaches
 the folder you gave, inside the app's private folder. Everything else is as in the app: it has the app's
 permissions, and can use the web and the clipboard. A preview can't use the `music`, `fx`, `photos`,
-`videos`, `camera`, `widget`, `tools` and `portal` docks,
-`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install`, `phone.asked`, `phone.old_settings` and `phone.preview`; building one
+`videos`, `camera`, `widget`, `page`, `tools` and `portal` docks,
+`sound.play`, `phone.notify`, `phone.remind`, `phone.work`, `phone.install`, `phone.asked`, `phone.old_settings`, `phone.old_secret`, `phone.small` and `phone.preview`; building one
 that does gives the exit code 4.
 
 ### Open and sealed builds

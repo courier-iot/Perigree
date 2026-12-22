@@ -390,3 +390,57 @@ fn os_tool_look(r: whole) -> truth {
 fn os_tool_stop(r: whole) {
   raw_syscall(sys_kill(), raw_load(r + 64), 9, 0, 0, 0, 0)
 }
+
+// A path with all folders in front.
+fn fl_full(path: whole) -> whole {
+  if raw_load(path + 8) > 0 {
+    if raw_byte(path + 16) == 47 {
+      rt_keep(path)
+      return path
+    }
+  }
+  room = os_map(8192)
+  raw_syscall(sys_getcwd(), room, 8192, 0, 0, 0, 0)
+  size = 0
+  while raw_byte(room + size) != 0 {
+    set size = size + 1
+  }
+  mark = raw_load(raw_global(3))
+  rt_put_bytes(room, size)
+  rt_put_byte(47)
+  rt_put(path)
+  os_unmap(room, 8192)
+  return rt_take(mark)
+}
+
+// ---- links in folders ----
+
+fn os_is_link(path: whole) -> truth {
+  room = rt_alloc(8)
+  result = os_with_path(sys_readlinkat(), path, room, 8)
+  rt_free(room, 8)
+  return result >= 0
+}
+
+fn os_link(path: whole, p: whole, count: whole) -> truth {
+  target = rt_alloc(count + 1)
+  raw_copy(target, p, count)
+  raw_set_byte(target + count, 0)
+  q = os_path(path)
+  result = -1
+  if q >= 0 {
+    raw_syscall(sys_unlinkat(), -100, q, 0, 0, 0, 0)
+    set result = raw_syscall(sys_symlinkat(), target, -100, q, 0, 0, 0)
+    rt_free(q, raw_load(path + 8) + 1)
+  }
+  rt_free(target, count + 1)
+  return result >= 0
+}
+
+fn os_allow_running(path: whole) {
+  os_with_path(sys_fchmodat(), path, 493, 0)
+}
+
+fn os_only_us(path: whole, rights: whole) {
+  os_with_path(sys_fchmodat(), path, rights, 0)
+}

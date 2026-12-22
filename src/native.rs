@@ -31,7 +31,10 @@ const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  retu
 const ALONE: &str = "fn ot_first() { }\nfn ot_told(what: whole, thing: whole) {\n  if thing != 0 {\n    jv_do(22, thing, 0, 0, 0)\n  }\n}\nfn ot_more_state(maker: whole) { }\nfn ot_more_note(maker: whole) { }\nfn ot_pressed(n: whole) { }\n";
 
 /// The same for computers, which have nothing like it.
-const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\n";
+const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\nfn pg_open(address: whole) {\n  ph_open(address)\n}\nfn pg_close() { }\nfn pg_cookies(address: whole) -> whole {\n  return rt_text(0, 0)\n}\nfn pg_forget() { }\nfn ph_small(width: real, height: real) { }\nfn ph_old_secret(key: whole, path: whole) -> whole {\n  return rt_text(0, 0)\n}\n";
+
+/// What music without even loudness and levels has instead of ears.peri.
+const DEAF: &str = "fn er_mixed(p: whole, count: whole) { }\nfn er_heard(p: whole, count: whole) { }\nfn er_off() { }\n";
 
 /// What a program without portals has instead of portal.peri.
 const NO_PORTAL: &str = "fn pt_look() -> truth {\n  return false\n}\nfn pt_any() -> truth {\n  return false\n}\nfn pt_near(q: whole, kind: whole, p: whole, count: whole) { }\nfn pt_gone(q: whole) { }\n";
@@ -200,14 +203,26 @@ fn attempt(
     }
     if rich {
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
-        let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "mu_buttons", "phone.asked"]) || program.phone.contains(&"widget");
+        let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
+            || ["widget", "page"].iter().any(|d| program.phone.contains(d));
+        let safe = has(&["vl_keep", "vl_kept", "vl_drop"]);
+        let ears = has(&["fx_even", "fx_listen", "fx_levels"]);
+        let others = others || system == System::Android && (safe || ears);
         os.push(match (system, others) {
-            (System::Android, true) => include_str!("others.peri"),
+            (System::Android, true) => concat!(include_str!("others.peri"), include_str!("bars.peri")),
             (System::Android, false) => ALONE,
             _ => "fn ot_first() { }\n",
         });
-        if others && system != System::Android {
-            os.push(NO_OTHERS);
+        if system != System::Android {
+            if others {
+                os.push(NO_OTHERS);
+            }
+            if safe {
+                os.push(include_str!("safe.peri"));
+            }
+            if music {
+                os.push(if ears { concat!(include_str!("ears.peri"), include_str!("bars.peri")) } else { DEAF });
+            }
         }
         if program.phone.contains(&"portal") {
             os.push(include_str!("portal.peri"));
@@ -363,6 +378,8 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_stat" => (262, 79),
         "sys_prctl" => (157, 167),
         "sys_prlimit" => (302, 261),
+        "sys_symlinkat" => (266, 36),
+        "sys_readlinkat" => (267, 78),
         "sys_getcwd" => (79, 17),
         "sys_wait4" => (61, 260),
         "sys_pipe" => (293, 59),

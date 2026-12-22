@@ -679,3 +679,35 @@ fn os_throw_away(path: whole) -> truth {
   os_unmap(room, 131072)
   return done
 }
+
+// A path with all folders in front.
+fn fl_full(path: whole) -> whole {
+  room = os_map(131072)
+  t = 0
+  if raw_load(path + 8) < 8000 {
+    os_set_unit(room + 65536 + os_widen(path + 16, path + 16 + raw_load(path + 8), room + 65536) * 2, 0)
+    if win_GetFullPathNameW(room + 65536, 16000, room, 0) > 0 {
+      set t = os_narrow_text(room)
+    }
+  }
+  os_unmap(room, 131072)
+  if t == 0 {
+    rt_keep(path)
+    return path
+  }
+  return t
+}
+
+// Windows only makes links for administrators, so a zip's links become small files.
+fn os_is_link(path: whole) -> truth {
+  return false
+}
+
+fn os_link(path: whole, p: whole, count: whole) -> truth {
+  return zp_save(path, p, count)
+}
+
+fn os_allow_running(path: whole) { }
+
+// On Windows, a person's own folders are closed to others already.
+fn os_only_us(path: whole, rights: whole) { }

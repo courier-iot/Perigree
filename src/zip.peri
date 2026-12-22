@@ -61,7 +61,8 @@ fn fl_unzip(path: whole, folder: whole) -> whole {
 }
 
 // Gives what went wrong, or 0. The first round only looks, so that a zip with
-// something wrong in its list leaves nothing behind.
+// something wrong in its list leaves nothing behind. The second makes files, and the
+// last one links between them, so that nothing is ever written through a new link.
 fn zp_all(start: whole, size: whole, folder: whole, table: whole) -> whole {
   // The end of the list is near the end of the file, before a note of any size.
   at = size - 22
@@ -77,7 +78,7 @@ fn zp_all(start: whole, size: whole, folder: whole, table: whole) -> whole {
     return raw_addr("this zip has more than 5000 files")
   }
   made = 0
-  for round in 0 to 1 {
+  for round in 0 to 2 {
     total = 0
     p = first
     for i in 1 to count {
@@ -115,11 +116,30 @@ fn zp_all(start: whole, size: whole, folder: whole, table: whole) -> whole {
         set from = from + 30 + zp_two(start + from + 26) + zp_two(start + from + 28)
         if from + packed > size or kind == 0 and packed != full {
           set why = raw_addr("this isn't a zip, or it is damaged")
-        } else if round == 1 {
-          zp_folders(name, raw_load(folder + 8) + 1)
-          if raw_byte(name + 15 + raw_load(name + 8)) != 47 {
-            set why = zp_one(start + from, packed, full, kind, raw_four(q + 16), name, table)
-            set made = made + 1
+        } else {
+          // Zips made on Linux say what kind of file each one is.
+          mode = 0
+          if raw_byte(q + 5) == 3 {
+            set mode = zp_two(q + 40)
+          }
+          link_ = raw_and(mode, 61440) == 40960
+          if round == 1 and not link_ or round == 2 and link_ {
+            if zp_through_link(name, raw_load(folder + 8) + 1) {
+              set why = raw_addr("this zip has a file that wants to be outside its folder")
+            } else {
+              zp_folders(name, raw_load(folder + 8) + 1)
+              if raw_byte(name + 15 + raw_load(name + 8)) != 47 {
+                inside = 0
+                if link_ {
+                  set inside = raw_load(folder + 8) + 1
+                }
+                set why = zp_one(start + from, packed, full, kind, raw_four(q + 16), name, table, inside)
+                set made = made + 1
+                if why == 0 and raw_and(mode, 64) != 0 and not link_ {
+                  os_allow_running(name)
+                }
+              }
+            }
           }
         }
       }
@@ -183,6 +203,59 @@ fn zp_name(folder: whole, p: whole, count: whole) -> whole {
   return name
 }
 
+// Whether a folder on the way to a file is really a link to somewhere else.
+fn zp_through_link(name: whole, from: whole) -> truth {
+  for i in from to raw_load(name + 8) - 1 {
+    if raw_byte(name + 16 + i) == 47 {
+      part = rt_text(name + 16, i)
+      found = os_is_link(part)
+      rt_text_free(part)
+      if found {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// Whether a link stays in the folder: it may only go up at its beginning, and no
+// further than where the folder begins. 'from' is where the name goes on after that.
+fn zp_link_fits(name: whole, from: whole, p: whole, count: whole) -> truth {
+  if count < 1 or count > 1000 {
+    return false
+  }
+  if raw_byte(p) == 47 {
+    return false
+  }
+  deep = 0
+  for i in from to raw_load(name + 8) - 1 {
+    if raw_byte(name + 16 + i) == 47 {
+      set deep = deep + 1
+    }
+  }
+  i = 0
+  down = false
+  while i < count {
+    size = 0
+    while i + size < count and raw_byte(p + min(i + size, count - 1)) != 47 {
+      if raw_byte(p + i + size) == 0 {
+        return false
+      }
+      set size = size + 1
+    }
+    if size == 2 and rt_same_bytes(p + i, raw_addr("..") + 16, 2) {
+      set deep = deep - 1
+      if down or deep < 0 {
+        return false
+      }
+    } else if size > 0 and not (size == 1 and raw_byte(p + i) == 46) {
+      set down = true
+    }
+    set i = i + size + 1
+  }
+  return true
+}
+
 // Make the folders on the way to a file.
 fn zp_folders(name: whole, from: whole) {
   for i in from - 1 to raw_load(name + 8) - 1 {
@@ -194,7 +267,8 @@ fn zp_folders(name: whole, from: whole) {
   }
 }
 
-fn zp_one(p: whole, packed: whole, full: whole, kind: whole, sum: whole, name: whole, table: whole) -> whole {
+// 'inside' is 0 for a file, and for a link where its name goes on after the folder.
+fn zp_one(p: whole, packed: whole, full: whole, kind: whole, sum: whole, name: whole, table: whole, inside: whole) -> whole {
   data = p
   if kind == 8 {
     set data = os_map(full + 8)
@@ -217,13 +291,27 @@ fn zp_one(p: whole, packed: whole, full: whole, kind: whole, sum: whole, name: w
   why = 0
   if zp_check(table, data, full) != sum {
     set why = raw_addr("a file in this zip is damaged")
-  } else if not zp_save(name, data, full) {
+  } else if inside > 0 {
+    if not zp_link_fits(name, inside, data, full) {
+      set why = raw_addr("this zip has a file that wants to be outside its folder")
+    } else if not os_link(name, data, full) {
+      set why = raw_addr("a file from this zip can't be saved")
+    }
+  } else if not zp_new(name, data, full) {
     set why = raw_addr("a file from this zip can't be saved")
   }
   if kind == 8 {
     os_unmap(data, full + 8)
   }
   return why
+}
+
+fn zp_new(path: whole, p: whole, count: whole) -> truth {
+  if os_is_link(path) {
+    // Replace the link and not what it leads to.
+    os_remove(path)
+  }
+  return zp_save(path, p, count)
 }
 
 fn zp_save(path: whole, p: whole, count: whole) -> truth {

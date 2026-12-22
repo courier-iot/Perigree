@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.25.0
+
+**Added**
+- `portal.setting` and `portal.tool`, `files.unpack` and `files.full`: large programs like Python with all their files
+  now run inside an app, behind the wall
+- `examples/uplink.peri` downloads with yt-dlp on phones and computers, and `tools/uplink_tools.sh` gets what it needs.
+  GitHub makes a trial app of it, called `uplink-trial`
+- `dock page`: web pages inside an app, for signing in, with `page.cookies`
+- `vault.keep`, `vault.kept` and `vault.drop`: secrets locked by the phone's own safe place for keys
+- `phone.old_secret`, so that a rebuilt app can open what its older self had locked
+- `fx.even` for even loudness, and `fx.listen` and `fx.levels` to draw the sound
+- `music.plugged`: headphones, a speaker or a car was connected
+- `phone.small`, and videos go on in a small window when someone leaves them
+- `files.unzip` makes the links that are in a zip, if they stay inside the folder, and lets programs in it run
+
+**Removed**
+- Nothing
+
+**Changed**
+- `portal.open` and `portal.tool` look in the same places
+
 ## v0.24.0
 
 **Added**

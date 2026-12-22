@@ -1,0 +1,45 @@
+// From 512 sizes of tones to a few levels from 0 to 1. Ears hear steps in tone and
+// loudness as equal when they are equal times as much, so both are drawn that way.
+fn lv_bars(parts: whole, count: whole) -> whole {
+  out = rt_list(count)
+  step = lv_root(count)
+  edge = 1.0
+  from = 1
+  for i in 0 to count - 1 {
+    set edge = edge * step
+    until = max(from + 1, min(512, raw_trunc(edge + 0.5)))
+    top = 0.0
+    for k in from to min(511, until - 1) {
+      set top = max(top, raw_real(raw_load(parts + k * 8)))
+    }
+    raw_store(out + 24 + i * 8, raw_bits(min(1.0, lv_log(1.0 + top) / 7.516)))
+    set from = min(511, until)
+  }
+  return out
+}
+
+// What to multiply by, count times, to get from 1 to 512.
+fn lv_root(count: whole) -> real {
+  low = 1.0
+  high = 512.0
+  for i in 0 to 50 {
+    middle = (low + high) / 2.0
+    all = 1.0
+    for k in 1 to count {
+      set all = min(1000000.0, all * middle)
+    }
+    if all > 512.0 {
+      set high = middle
+    } else {
+      set low = middle
+    }
+  }
+  return low
+}
+
+// The logarithm to base 2, nearly.
+fn lv_log(x: real) -> real {
+  bits = raw_bits(x)
+  m = raw_real(raw_and(bits, 4503599627370495) + 4607182418800017408)
+  return to_real(raw_shr(bits, 52) - 1023) + -2.154501 + m * (3.044524 + m * (-1.046409 + m * 0.156386))
+}
