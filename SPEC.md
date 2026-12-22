@@ -542,6 +542,8 @@ when the phone restarts, and can come some minutes late.
 On Linux, choosing files uses `zenity` or `kdialog`, and notifications `notify-send`; most desktops
 have them.
 
+On Android, AAC streams are played by Perigree itself, and MP3 streams too if Android's player doesn't begin soon.
+
 Playlists (`.m3u`, `.pls`) aren't stations: get them with the web dock and give `music.radio` an address
 from inside. `examples/deep_radio.peri` is a whole radio.
 

@@ -80,13 +80,13 @@ static int is_in(const char*c,const char**list){for(;*list;list++)if(!strcmp(c,*
 #include <netinet/in.h>
 #include <sys/socket.h>
 static int cam,cam_wants,cam_w,cam_h;
-typedef struct{long headn;char url[1000],method[20],headers[9000];char*out;long outn;int done,code;char*in;long inn,at,want;}net;
+typedef struct{long headn;char url[1000],method[20],headers[9000];char*out;long outn;int done,code;char*in;long inn,at,want;int live;}net;
 static int visit(net*w){ // 0 if the site can't be reached
  if(w->done)return 1;
  for(int hop=0;hop<5;hop++){int port=80;char path[900]="/",host[100];if(sscanf(w->url,"http://%99[^:/]:%d%899s",host,&port,path)<2)return 0;
  struct sockaddr_in a={AF_INET,htons(port)};a.sin_addr.s_addr=inet_addr(host);int f=socket(AF_INET,SOCK_STREAM,0);if(connect(f,(void*)&a,sizeof a))return 0;
  char*q=malloc(10000+w->outn);int n=sprintf(q,"%s %s HTTP/1.0\r\nHost: x\r\n%sContent-Length: %ld\r\n\r\n",w->method,path,w->headers,w->outn);memcpy(q+n,w->out,w->outn);n+=w->outn;for(int k=0;k<n;){int g=write(f,q+k,n-k);if(g<=0)return 0;k+=g;}
- long cap=1<<20,have=0,g;char*b=malloc(cap+1);while((g=read(f,b+have,cap-have))>0){have+=g;if(have==cap)b=realloc(b,(cap*=2)+1);}close(f);b[have]=0;
+ long cap=1<<20,have=0,g;char*b=malloc(cap+1);while((g=read(f,b+have,cap-have))>0){have+=g;b[have]=0;if(strstr(b,"\r\n\r\n")&&strcasestr(b,"icy-name:")){w->live=f+1;break;}if(have==cap)b=realloc(b,(cap*=2)+1);}if(!w->live)close(f);b[have]=0;
  char*end=strstr(b,"\r\n\r\n");if(!end)return 0;w->code=atoi(b+9);w->in=end+4;w->headn=w->in-b;w->inn=have-(w->in-b);char*l=strcasestr(b,"content-length: ");w->want=l&&l<end?atol(l+16):w->inn;
  l=strcasestr(b,"location: ");if(w->code/100==3&&l&&l<end){sscanf(l+10,"%899s",path);if(path[0]=='/')sprintf(w->url,"http://%s:%d%s",host,port,path);else strcpy(w->url,path);continue;}
  w->done=1;return 1;}return 0;}
@@ -211,6 +211,21 @@ static J call(void*e,obj*o,mid*m,J*v){
   else if(!strcmp(n,"getDuration"))r=HI(o->a>=3?o->n:-1);
   else DIE("MediaPlayer.%s",n);}
  else if(!strcmp(c,"android/media/AudioTrack")){
+  if(o->c){ // music that comes as it plays: c bytes a second, d how many came, a 1 playing 2 paused
+   if(!strcmp(n,"write")){obj*b=ok((obj*)v[0],n);int k=(int)v[2];if(k>b->n)DIE("write size");
+    FILE*w=fopen("/tmp/live.raw","ab");fwrite(b->data,1,k,w);fclose(w);int put=0;
+    while(put<k){double played=0;if(o->a==3)DIE("write to a released track");if(o->a==2)break;if(o->a==1&&!o->t0&&o->d>=(o->b?o->b:o->n))o->t0=now();
+     played=o->t0?(now()-o->t0)*o->c:0;if(o->t0&&played>o->d){printf("ran dry\n");o->t0=0;played=0;o->d=0;}long room=o->n-(o->d-(long)played);if(room<=0){usleep(5000);continue;}int g=k-put<room?k-put:room;put+=g;o->d+=g;}
+    r=HI(put);}
+   else if(!strcmp(n,"getState"))r=HI(1);
+   else if(!strcmp(n,"setStartThresholdInFrames")){if(sdk<31)DIE("too old");o->b=(int)v[0]*(int)o->pos;r=HI(v[0]);}
+   else if(!strcmp(n,"play")){o->a=1;puts("live play");}
+   else if(!strcmp(n,"pause")){o->a=2;puts("live pause");}
+   else if(!strcmp(n,"flush"))o->d=0,o->t0=0;
+   else if(!strcmp(n,"release")){o->a=3;puts("live release");}
+   else if(!strcmp(n,"setStereoVolume")){printf("live volume %g %g\n",F(v[0]),F(v[1]));if(!(F(v[0])>=0&&F(v[0])<=1&&F(v[1])>=0&&F(v[1])<=1))DIE("volume");r=HI(0);}
+   else DIE("live AudioTrack.%s",n);
+   SMASH();return r;}
   if(!strcmp(n,"write")){obj*d=ok((obj*)v[0],n);if((int)v[2]*2!=o->n)DIE("write size");char f[99];sprintf(f,"/tmp/tone%d.raw",tones);FILE*w=fopen(f,"wb");fwrite(d->data,2,d->n,w);fclose(w);o->a=1;r=HI(d->n);}
   else if(!strcmp(n,"play")){if(!o->a)throw_("IllegalState");else tones++;}
   else if(!strcmp(n,"stop")||!strcmp(n,"reloadStaticData")||!strcmp(n,"release"));
@@ -355,14 +370,14 @@ static J call(void*e,obj*o,mid*m,J*v){
   else DIE("HttpURLConnection.%s",n);}
  else if(IS("java/io/OutputStream","write")){net*w=o->data;obj*d=ok((obj*)v[0],n);w->out=realloc(w->out,w->outn+d->n+1);memcpy(w->out+w->outn,d->data,d->n);w->outn+=d->n;}
  else if(IS("java/io/OutputStream","close"));
- else if(IS("java/io/InputStream","read")){net*w=o->data;obj*d=ok((obj*)v[0],n);long k=w->inn-w->at;if(k>d->n)k=d->n;if(k>7000)k=7000;if(k==0){if(w->inn<w->want)throw_("unexpected end of stream");else r=HI(-1);}else{memcpy(d->data,w->in+w->at,k);w->at+=k;r=HI(k);}}
+ else if(IS("java/io/InputStream","read")){net*w=o->data;obj*d=ok((obj*)v[0],n);long k=w->inn-w->at;if(k>d->n)k=d->n;if(k>7000)k=7000;if(k==0&&w->live){static __thread char t[20000];k=read(w->live-1,t,d->n<20000?d->n:20000);if(k<=0){close(w->live-1);w->live=0;r=HI(-1);}else{memcpy(d->data,t,k);r=HI(k);}}else if(k==0){if(w->inn<w->want)throw_("unexpected end of stream");else r=HI(-1);}else{memcpy(d->data,w->in+w->at,k);w->at+=k;r=HI(k);}}
  else if(IS("java/util/TimeZone","getDefault"))r=(J)make("java/util/TimeZone");
  else if(IS("java/util/TimeZone","getOffset")){if(v[0]<1700000000000)DIE("time");r=HI(-3600000*5-1800000);}
  else if(IS(ACT,"startActivity"))printf("opens %s\n",(char*)ok((obj*)v[0],n)->data);
  else DIE("no %s.%s %s here",c,n,m->sig);
  SMASH();return r;}
 static J NewObject(void*e,obj*c,mid*m,J*v){calm("new");if(strcmp(ok(c,"new")->data,m->cls)||strcmp(m->name,"<init>"))DIE("new");obj*o=make(m->cls);
- if(!strcmp(m->cls,"android/media/AudioTrack")){if((int)v[0]!=3||(int)v[1]!=44100||(int)v[2]!=4||(int)v[3]!=2||(int)v[5])DIE("AudioTrack");o->n=(int)v[4];}
+ if(!strcmp(m->cls,"android/media/AudioTrack")){if(!strcmp(m->sig,"(IIIIIII)V")){if((int)v[0]!=3||(int)v[3]!=2||(int)v[5]!=1||(int)v[6]!=77)DIE("live AudioTrack");o->c=(int)v[1]*((int)v[2]==12?4:2);o->pos=(int)v[2]==12?4:2;o->n=(int)v[4];printf("live sound: %d a second, %d bytes\n",(int)v[1],(int)v[4]);}else{if((int)v[0]!=3||(int)v[1]!=44100||(int)v[2]!=4||(int)v[3]!=2||(int)v[5])DIE("AudioTrack");o->n=(int)v[4];}}
  if(!strncmp(m->cls,"android/media/audiofx/",22)){int k=!strcmp(m->cls+22,"LoudnessEnhancer")||!strcmp(m->cls+22,"Visualizer")?0:1;if(strstr(m->cls,"Builder")?memcmp((int[]){v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8]},(int[]){0,2,0,0,1,1,0,0,1},36):(int)v[k]!=77)DIE("session");if(getenv("NOFX")){throw_("no such effect");return 0;}}
  if(!strcmp(m->cls,"java/io/File")){char t[900];sprintf(t,"%s/%s",(char*)ok((obj*)v[0],"File")->data,(char*)ok((obj*)v[1],"File")->data);o->data=strdup(t);}
  if(!strcmp(m->cls,"java/io/FileOutputStream"))o->data=ok((obj*)v[0],"out")->data;

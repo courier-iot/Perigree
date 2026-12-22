@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.31.0
+
+**Added**
+- Android: Perigree's own radio player. It plays AAC and MP3 streams that Android's player doesn't get to play
+
+**Removed**
+- Nothing
+
+**Changed**
+- An AAC station begins as soon as it sends music. An MP3 station that Android's player hasn't started within a few
+  seconds is played by ours
+- If a station hangs up while it plays, it's tuned in again by itself
+- A station that refuses says with which code, like 403
+
 ## v0.30.0
 
 **Added**

@@ -293,7 +293,13 @@ fn wk_ask(r: whole) {
   stream = wk_call(r, 36, line, way, from, raw_addr("()Ljava/io/InputStream;"))
   if raw_load(r + 160) == 1 {
     if stream != 0 and raw_load(r + 152) == 0 {
-      wk_title(r, line, stream)
+      mine_ = false
+      if raw_load(r + 560) != 0 and code < 300 {
+        set mine_ = wk_radio(r, line, stream)
+      }
+      if not mine_ {
+        wk_title(r, line, stream)
+      }
       // It would send music for as long as the line is open.
       raw_store(r + 152, 0)
       wk_call(r, 63, line, way, raw_addr("disconnect"), raw_addr("()V"))
@@ -356,16 +362,11 @@ fn wk_take(r: whole, stream: whole, code: whole) {
   os_unmap(spare, 65536)
 }
 
-// Find the title that a radio station is playing. It comes after every so many
-// bytes of music: how long it is, divided by 16, and then StreamTitle='...';
-fn wk_title(r: whole, line: whole, stream: whole) {
-  name = raw_load(r + 64) + 3072
-  raw_copy(name, raw_addr("icy-metaint") + 16, 11)
-  raw_set_byte(name + 11, 0)
-  wk_put(r, 0, wk_text(r, name))
-  t = wk_call(r, 36, line, raw_addr("java/net/URLConnection"), raw_addr("getHeaderField"), raw_addr("(Ljava/lang/String;)Ljava/lang/String;"))
+// How much music is between the titles, or 0 if there are none.
+fn wk_gap(r: whole, line: whole) -> whole {
+  t = wk_header(r, line, raw_addr("icy-metaint"))
   if t == 0 {
-    return
+    return 0
   }
   gap = 0
   p = raw_load(r + 64) + 4096
@@ -374,11 +375,21 @@ fn wk_title(r: whole, line: whole, stream: whole) {
   for i in 0 to count - 1 {
     digit = raw_byte(p + i * 2) - 48
     if digit < 0 or digit > 9 {
-      return
+      return 0
     }
     set gap = gap * 10 + digit
   }
-  if gap < 1 or gap > 10000000 {
+  if gap > 10000000 {
+    return 0
+  }
+  return gap
+}
+
+// Find the title that a radio station is playing. It comes after every so many
+// bytes of music: how long it is, divided by 16, and then StreamTitle='...';
+fn wk_title(r: whole, line: whole, stream: whole) {
+  gap = wk_gap(r, line)
+  if gap == 0 {
     return
   }
   data = wk_do(r, 176, 65536, 0, 0, 0)

@@ -26,6 +26,7 @@
 # process, and remade is Android making a new screen for it.
 # gap says how long the longest time without a new picture was since the last gap. With SLOW
 # songs take that many milliseconds to get ready.
+# What came out of a live stream is in /tmp/tuned.aac or /tmp/tuned.mp3, to be played or compared.
 # With WOKEN="app.perigree.PART|do=3" the app begins without a screen, because someone touched a
 # button of the widget, and wakes=... is the same while it may run; then opened gives it a screen.
 # ENDED="6 why" is how the app ended last time, in Android's numbers.
@@ -51,6 +52,7 @@ for tool in "$work"/x/lib/arm64-v8a/lib*.so; do
   printf '#!/bin/sh\nl=$LD_LIBRARY_PATH\nunset LD_LIBRARY_PATH\nexec "%s" -E "LD_LIBRARY_PATH=$l" "%s" "$@"\n' "$qemu" "$tool.arm" > "$tool"
   chmod +x "$tool" "$tool.arm"
 done
+$cc -w -O1 -shared -fPIC "$here/media.c" -o "$work/libmediandk.so"
 mkdir "$work/c"
 $cc -shared -o "$work/c/libc.so" -x c /dev/null -Wl,-soname,libc.so -Wl,--no-as-needed -lc
 $cc -shared -o "$work/c/libdl.so" -x c /dev/null -Wl,-soname,libdl.so -Wl,--no-as-needed -lc

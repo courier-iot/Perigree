@@ -809,6 +809,7 @@ fn ar_address(room: whole, song: whole) {
 }
 
 fn mu_fresh() {
+  mu_own_stop()
   if ui_get(106) != 0 {
     if raw_real(ui_get(361)) > 0.0 and ui_get(107) == 1 and ui_get(367) == 0 {
       mu_let_go()
@@ -865,6 +866,14 @@ fn mu_level(player: whole, share: real) {
     set loud = raw_real(ui_get(364)) - 1.0
   }
   lean = raw_real(ui_get(365))
+  if player == 0 {
+    if ui_get(476) != 0 {
+      jv_put(0, jv_part(min(1.0, loud * share * min(1.0, 1.0 - lean))))
+      jv_put(1, jv_part(min(1.0, loud * share * min(1.0, 1.0 + lean))))
+      jv_call(51, raw_load(ui_get(476) + 528), raw_addr("setStereoVolume"), raw_addr("(FF)I"))
+    }
+    return
+  }
   jv_put(0, jv_part(loud * share * min(1.0, 1.0 - lean)))
   jv_put(1, jv_part(loud * share * min(1.0, 1.0 + lean)))
   jv_call(63, player, raw_addr("setVolume"), raw_addr("(FF)V"))
@@ -973,10 +982,14 @@ fn mu_pause() {
     ui_set(450, 1)
   } else if ui_get(107) == 4 {
     // A radio that isn't on yet.
-    jv_begin()
-    mu_player(raw_addr("reset"), raw_addr("()V"))
-    jv_end()
+    mu_own_stop()
+    mu_free()
     ui_set(107, 3)
+  } else if ui_get(107) == 1 and ui_get(476) != 0 {
+    mu_own_stop()
+    mu_changes()
+    ui_set(107, 2)
+    mu_tell()
   } else if ui_get(107) == 1 {
     jv_begin()
     if ui_get(362) != 0 {
@@ -995,7 +1008,8 @@ fn mu_resume() {
   if ui_get(107) == 4 and ui_get(367) == 0 {
     ui_set(450, 0)
   } else if ui_get(367) != 0 and ui_get(107) != 1 and ui_get(107) != 4 {
-    // A radio has gone on in the meantime, so tune in again.
+    // A radio has gone on in the meantime, so tune in again. It keeps its name.
+    ui_set(478, 1)
     mu_radio(ui_get(368))
   } else if ui_get(107) == 2 or ui_get(107) == 3 {
     jv_begin()
@@ -1088,6 +1102,9 @@ fn mu_playing() -> truth {
   if ui_get(107) != 1 or ui_get(457) != 0 {
     return false
   }
+  if ui_get(476) != 0 {
+    return true
+  }
   now = cv_nanoseconds()
   if ui_get(461) != 0 and now - ui_get(461) < 190000000 {
     return true
@@ -1109,7 +1126,7 @@ fn mu_volume(amount: real) {
 }
 
 fn mu_level_now() {
-  if ui_get(107) != 0 and ui_get(363) == 0 and ui_get(106) != 0 {
+  if ui_get(107) != 0 and ui_get(363) == 0 and (ui_get(106) != 0 or ui_get(476) != 0) {
     jv_begin()
     mu_level(ui_get(106), 1.0)
     jv_end()

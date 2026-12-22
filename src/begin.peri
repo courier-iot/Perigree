@@ -10,6 +10,7 @@
 // paused. If another song is wanted by then, only that one is started.
 
 fn mu_play(song: whole) {
+  mu_own_stop()
   jv_begin()
   bg_ready()
   if ui_get(374) == 0 {
