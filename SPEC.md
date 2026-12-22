@@ -589,13 +589,22 @@ A program with `dock widget` can be put on the home screen. The widget is a pict
 |---|---|
 | `widget.width()`, `widget.height()` | how large it is there, as `real`, or 0 if nobody put it there |
 | `widget.show(picture, columns, rows)` | shows a picture, and splits it into that many parts to touch, up to 12 by 8 |
+| `widget.buttons(parts)` | which parts are buttons, as a list of `whole`: counted from 0, row by row |
 
 The signal `widget.changed()` says that it was put there or has another size, and
 `widget.touched(column: whole, row: whole)` that a part was touched, counted from 0. `--widget 4x2` is how many places it
 takes at first; without it, that is 4x1. People can always change that. The corners are made round.
 
 Show it again only when something changed. If the app isn't running, the widget keeps its last picture, and touching
-it opens the app, which then gets `widget.touched`. A program that has nothing to show then can use `phone.hide()`.
+it opens the app, which then gets `widget.touched`.
+
+Call `widget.buttons` before `widget.show` if some parts should work without opening the app, like play and pause. Then
+every other part opens it, even if it's running already. If someone touches a button while the app isn't running, your
+program begins without a screen and gets `phone.hidden` and then `widget.touched`; `canvas.width` and `canvas.height` say
+what the phone has. It ends after ten minutes if no music plays. If the app gets opened, it goes on with a screen, and
+`phone.shown` says so. After the phone was restarted, it begins the same way and gets `widget.changed`, so that the
+buttons work again. A program that has nothing to show then can use `phone.hide()`.
+
 All widgets of an app show the same. `examples/beacon_board.peri` has a widget and takes what others share.
 
 ### Settings from before

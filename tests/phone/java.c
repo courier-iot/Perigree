@@ -37,7 +37,11 @@ static J NewGlobalRef(void*e,obj*o){calm("Global");ok(o,"Global")->local=2;o->re
 static J DeleteGlobalRef(void*e,obj*o){if(ok(o,"DeleteGlobal")->local!=2)DIE("not global");if(--o->refs<1)o->magic=0xDEAD;SMASH();return 0;}
 static J DeleteLocalRef(void*e,obj*o){ok(o,"DeleteLocal");for(int i=nl-1;i>=0;i--)if(locals[i]==o){if(o->local==1)o->magic=0xDEAD;for(;i<nl-1;i++)locals[i]=locals[i+1];nl--;SMASH();return 0;}DIE("not a local thing");}
 static J GetObjectClass(void*e,obj*o){calm("GetObjectClass");ok(o,"GetObjectClass");return FindClass(e,o->cls);}
-static J getid(obj*c,const char*n,const char*s,int st){calm("GetMethodID");mid*m=calloc(1,sizeof*m);strcpy(m->cls,ok(c,"GetMethodID")->data);strcpy(m->name,n);strcpy(m->sig,s);m->stat=st;const char*l=getenv("JAVA_LOG");if(l&&*l){FILE*f=fopen(l,"a");fprintf(f,"%s %s %s %d\n",m->cls,n,s,st);fclose(f);}SMASH();return(J)m;}
+int woken; char woken_in[300];
+static J getid(obj*c,const char*n,const char*s,int st){calm("GetMethodID");
+ // Without a screen, there is an app but no activity.
+ if(woken&&!st&&!strcmp(ok(c,n)->data,"android/app/NativeActivity")){for(const char**p=(const char*[]){"getIntent","startActivityForResult","startIntentSenderForResult","moveTaskToBack","isFinishing","finish","getWindow","setResult","requestPermissions","runOnUiThread","isInMultiWindowMode",0};*p;p++)if(!strcmp(n,*p)){printf("(no screen for %s)\n",n);throw_("no such method");SMASH();return 0;}}
+mid*m=calloc(1,sizeof*m);strcpy(m->cls,strcmp(ok(c,"GetMethodID")->data,"android/content/Context")?ok(c,"GetMethodID")->data:"android/app/NativeActivity");strcpy(m->name,n);strcpy(m->sig,s);m->stat=st;const char*l=getenv("JAVA_LOG");if(l&&*l){FILE*f=fopen(l,"a");fprintf(f,"%s %s %s %d\n",m->cls,n,s,st);fclose(f);}SMASH();return(J)m;}
 static J GetMethodID(void*e,obj*c,const char*n,const char*s){return getid(c,n,s,0);}
 static J GetStaticMethodID(void*e,obj*c,const char*n,const char*s){return getid(c,n,s,1);}
 static J GetFieldID(void*e,obj*c,const char*n,const char*s){return getid(c,n,s,2);}
@@ -147,7 +151,7 @@ static J call(void*e,obj*o,mid*m,J*v){
   else if(!strcmp(k,"PresetReverb")&&!strcmp(n,"setPreset"))printf("%s %d\n",k,(short)v[0]);
   else DIE("no %s.%s",c,n);}
  else if(!strcmp(c,"android/media/PlaybackParams")){if(!strcmp(n,"setSpeed"))o->t0=F(v[0]);else o->pos=F(v[0]);r=(J)o;}
- else if(IS(ACT,"getFilesDir")){obj*k=make("java/io/File");k->data=strdup("/files");r=(J)k;}
+ else if(IS(ACT,"getFilesDir")){obj*k=make("java/io/File");k->data=strdup(woken?woken_in:"/files");r=(J)k;}
  else if(IS("java/util/ArrayList","add")){o->data=strdup(ok((obj*)v[0],n)->data);r=1;}
  else if(IS("android/provider/MediaStore","createDeleteRequest")){if(sdk<30)DIE("createDeleteRequest");ok((obj*)v[0],n);obj*k=make("android/app/PendingIntent");k->data=strdup(ok((obj*)v[1],n)->data);r=(J)k;}
  else if(IS(ACT,"startIntentSenderForResult")){if((int)v[1]!=29||v[2]||v[3]||v[4]||v[5])DIE("sender");printf("asks to delete %s\n",(char*)ok((obj*)v[0],n)->data);}
@@ -293,13 +297,15 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/appwidget/AppWidgetManager","getInstance")){if(v[0]!=(J)the_window)DIE("widgets");r=(J)make("android/appwidget/AppWidgetManager");}
  else if(IS("android/appwidget/AppWidgetManager","getAppWidgetIds")){ok((obj*)v[0],n);int k=getenv("NOWIDGET")?0:1;obj*x=(obj*)arr("[I",k,4);*(int*)x->data=31;r=(J)x;}
  else if(IS("android/appwidget/AppWidgetManager","getAppWidgetOptions")){if((int)v[0]!=31)DIE("widget number");r=(J)make("android/os/Bundle");}
- else if(IS("android/os/Bundle","getInt"))r=HI(strstr(ok((obj*)v[0],n)->data,"Width")?300:110);
+ else if(IS("android/os/Bundle","getInt")){int w=300,h=110;if(getenv("WIDGET"))sscanf(getenv("WIDGET"),"%d,%d",&w,&h);r=HI(strstr(ok((obj*)v[0],n)->data,"Width")?w:h);}
  else if(IS("android/appwidget/AppWidgetManager","updateAppWidget")){obj*k=ok((obj*)v[1],n);ok((obj*)v[0],n);printf("widget of %ld parts, touching the last: %s\n",k->n,(char*)k->data);obj*i=(obj*)k->a;FILE*f=fopen("/tmp/widget.pam","wb");fprintf(f,"P7\nWIDTH %ld\nHEIGHT %ld\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",i->a,i->b);for(int q=0;q<i->a*i->b;q++){uint32_t z=((uint32_t*)i->data)[q];fputc(z>>16,f);fputc(z>>8,f);fputc(z,f);fputc(z>>24,f);}fclose(f);}
  else if(!strcmp(c,"android/widget/RemoteViews")){
   if(!strcmp(n,"setImageViewBitmap")){if((int)v[0]!=0x01020006||o->b!=0x7f030000)DIE("widget picture");o->a=(J)ok((obj*)v[1],n);}
   else if(!strcmp(n,"setOnClickPendingIntent")){if((int)v[0]!=0x01020002||o->b!=0x7f030002)DIE("widget part");o->n=1;o->data=ok((obj*)v[1],n)->data;}
   else if(!strcmp(n,"addView")){obj*k=ok((obj*)v[1],n);if((int)v[0]!=0x01020002||k->b!=o->b+1)DIE("widget nesting");o->n+=k->n;o->data=k->data;}
   else DIE("RemoteViews.%s",n);}
+ else if(IS("java/io/File","getPath"))r=text(o->data);
+ else if(IS("java/io/File","createNewFile")){fclose(fopen(o->data,"ab"));printf("makes %s\n",(char*)o->data);r=1;}
  else if(IS(ACT,"getNoBackupFilesDir")){obj*k=make("java/io/File");k->data=strdup("/tmp");r=(J)k;}
  else if(IS("android/graphics/Bitmap","compress")){ok((obj*)v[0],n);printf("keeps the picture in %s\n",(char*)ok((obj*)v[2],n)->data);r=1;}
  else if(IS("java/io/FileOutputStream","close"));
@@ -372,15 +378,19 @@ static J GetObjectField(void*e,obj*o,mid*m){calm("object field");if(strcmp(ok(o,
 static J SetStaticBoolean(void*e,obj*c,mid*m,int v){calm("ready");if(strcmp(m->name,"ready")||strcmp(m->cls,"app/perigree/Main"))DIE("ready");ready=v&255;SMASH();return 0;}
 static J RegisterNatives(void*e,obj*c,void**t,int n){calm("natives");if(n!=1||strcmp(ok(c,"natives")->data,"app/perigree/Main")||strcmp(t[0],"tell")||strcmp(t[1],"(IJLjava/lang/Object;)V"))DIE("natives");tellfn=(J)t[2];SMASH();return HI(0);}
 static J GetObjectArrayElement(void*e,obj*a,int i){calm("item");if(i>=ok(a,"item")->n)DIE("index");J r=((J*)a->data)[i];SMASH();return r;}
+static J GetStaticInt(void*e,obj*c,mid*m){calm("static number");if(strcmp(m->cls,"android/os/Build$VERSION")||strcmp(m->name,"SDK_INT")||strcmp(m->sig,"I"))DIE("static number");SMASH();return HI(sdk);}
+static J ReleaseChars(void*e,obj*s,void*p){on();if(p!=ok(s,"chars")->data)DIE("chars");SMASH();return 0;}
+static J GetVM(void*e,void**to);
 static J none(){DIE("a Java function this test doesn't have");}
 static void*env[240]; static void*vm[8]; static void**vmp=vm; void*the_vm=&vmp; static obj win={LIVE,"android/app/NativeActivity",2}; void*the_window=&win;
 // What Android would do with one of the app's own classes; see dex.rs.
 void java_tell(int what,J value,void*thing){if(!ready){puts("(nobody listens)");return;}((J(*)(void*,void*,J,J,void*))tellfn)(&mine,&main_class,HI(what),value,thing);}
 
+static J GetVM(void*e,void**to){on();*to=the_vm;SMASH();return HI(0);}
 static J Attach(void*v,void**e,void*x){if(v!=&vmp||attached)DIE("attach");attached=1;__sync_fetch_and_add(&threads,1);mine=env;*e=&mine;SMASH();return HI(0);}
 static J Detach(void*v){on();if(nf||pending)DIE("left something behind");attached=0;__sync_fetch_and_add(&threads,-1);SMASH();return 0;}
-__attribute__((constructor))static void fill(){for(int i=0;i<240;i++)env[i]=none;for(int i=0;i<8;i++)vm[i]=none;vm[4]=Attach;vm[5]=Detach;env[15]=ExceptionOccurred;
- env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=env[144]=GetFieldID;env[145]=GetStaticObjectField;env[95]=GetObjectField;env[155]=SetStaticBoolean;env[215]=RegisterNatives;env[211]=put;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[169]=GetStringUTFChars;env[24]=IsSameObject;env[143]=env[131]=env[116];env[48]=env[51];env[171]=GetArrayLength;env[172]=NewObjectArray;env[173]=GetObjectArrayElement;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[202]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
+__attribute__((constructor))static void fill(){if(getenv("GRANTED"))granted=may_notify=1;for(int i=0;i<240;i++)env[i]=none;for(int i=0;i<8;i++)vm[i]=none;vm[4]=Attach;vm[5]=Detach;env[15]=ExceptionOccurred;
+ env[150]=GetStaticInt;env[170]=ReleaseChars;env[219]=GetVM;env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=env[144]=GetFieldID;env[145]=GetStaticObjectField;env[95]=GetObjectField;env[155]=SetStaticBoolean;env[215]=RegisterNatives;env[211]=put;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[169]=GetStringUTFChars;env[24]=IsSameObject;env[143]=env[131]=env[116];env[48]=env[51];env[171]=GetArrayLength;env[172]=NewObjectArray;env[173]=GetObjectArrayElement;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[202]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
 void java_report(){printf("songs %d, tones %d, effects %d, buzzes %d, most things %d, threads %d, web %d, notes %d, awake %d, goes on %d\n",songs,tones,effects,buzzes,most,threads,asked,notes,awake,serves);}
 void*java_env(){attached=1;mine=env;main_thread=pthread_self();return&mine;}
 // The phone's keyboard types: 10 a text, 11 a word that isn't finished yet, 13 takes
@@ -396,6 +406,8 @@ void java_snapped(){attached=1;mine=env;nf=1;obj*o=(obj*)arr("[B",1000,1);memset
 void java_plugs(int kind){attached=1;mine=env;nf=1;obj*o=make("[Landroid/media/AudioDeviceInfo;");o->n=2;o->data=calloc(2,8);obj*a=make("android/media/AudioDeviceInfo"),*b=make("android/media/AudioDeviceInfo");a->a=15;b->a=kind;((obj**)o->data)[0]=a;((obj**)o->data)[1]=b;a->local=b->local=2;java_tell(35,-1,o);}
 // Another app wants something: 30, or 32 the widget. 31 is a button for music.
 void java_asks(int what,const char*t){attached=1;mine=env;nf=1;obj*o=what!=30&&what!=32?(obj*)text(t):make("android/content/Intent");if(what==30||what==32)o->data=strdup(t);java_tell(what,-1,o);}
+// Android calls the class Face, and that calls the program: without a screen, and maybe before it runs.
+void java_wakes(void*f,const char*t){attached=1;mine=env;nf=1;obj*o=make("android/content/Intent");o->data=strdup(t);((void(*)(void*,void*,void*,void*))f)(&mine,&main_class,the_window,o);}
 void java_looked(int r){java_tell(23,r,0);}
 void java_picked(int what,const char*path){attached=1;mine=env;nf=1;obj*o=0;if(path){o=make("android/content/Intent");o->data=strdup(path);}java_tell(what,path?-1:0,o);if(o&&o->local==1)DIE("the picked file wasn't kept");}
 // ---- packed files, and the app's window, for native code ----

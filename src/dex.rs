@@ -53,6 +53,9 @@ const TELL: Method = (MAIN, "tell", &["I", "J", OBJECT], "V");
 const EXTRA: Method = (INTENT, "getParcelableExtra", &[STRING], PARCEL);
 const NUMBER: Method = (INTENT, "getIntExtra", &[STRING, "I"], "I");
 
+const WAKE: Method = (FACE, "wake", &["Landroid/content/Context;", INTENT], "V");
+const RISE: Method = (FACE, "rise", &["Landroid/content/Context;", INTENT], "V");
+
 /// One instruction. The numbers are registers, unless they have a name.
 enum Op {
     Return,
@@ -447,6 +450,19 @@ fn classes() -> Vec<Class> {
             also: &[],
             methods: vec![
                 begin(FACE, RECEIVER),
+                // Begins the program without a screen; see wake.peri.
+                Code { method: WAKE, access: 0x109, registers: 0, ops: vec![] },
+                Code {
+                    method: RISE,
+                    access: 9,
+                    registers: 3,
+                    ops: vec![
+                        Text(0, "main"),
+                        Call(STATIC, ("Ljava/lang/System;", "loadLibrary", &[STRING], "V"), &[0]),
+                        Call(STATIC, WAKE, &[1, 2]),
+                        Return,
+                    ],
+                },
                 on(
                     (FACE, "onReceive", &[CONTEXT, INTENT], "V"),
                     11,
@@ -456,6 +472,14 @@ fn classes() -> Vec<Class> {
                         Large(0, 32),
                         Long(1, -1),
                         Call(STATIC, SAY, &[0, 1, 2, 10]),
+                        Return,
+                        // A button works without opening the app.
+                        Text(0, "quiet"),
+                        Small(1, 0),
+                        Call(VIRTUAL, NUMBER, &[10, 0, 1]),
+                        Result(0),
+                        IfZero(0, 6),
+                        Call(STATIC, RISE, &[9, 10]),
                         Return,
                         Kind(7, MAIN),
                         Text(0, "do"),
@@ -499,6 +523,16 @@ fn classes() -> Vec<Class> {
                         Kind(3, FACE),
                         Call(DIRECT, (NAME, "<init>", &[CONTEXT, CLASS], "V"), &[2, 9, 3]),
                         Call(VIRTUAL, (WIDGETS, "updateAppWidget", &[NAME, VIEWS], "V"), &[1, 2, 0]),
+                        // If it has buttons, they should work again after a restart.
+                        New(1, FILE),
+                        Call(VIRTUAL, (CONTEXT, "getNoBackupFilesDir", &[], FILE), &[9]),
+                        ResultThing(2),
+                        Text(3, "widget.quiet"),
+                        Call(DIRECT, (FILE, "<init>", &[FILE, STRING], "V"), &[1, 2, 3]),
+                        Call(VIRTUAL, (FILE, "exists", &[], "Z"), &[1]),
+                        Result(1),
+                        IfZero(1, 5),
+                        Call(STATIC, RISE, &[9, 10]),
                         Return,
                     ],
                 ),

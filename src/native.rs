@@ -32,7 +32,7 @@ const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  retu
 const ALONE: &str = "fn ot_first() { }\nfn ot_told(what: whole, thing: whole) {\n  if thing != 0 {\n    jv_do(22, thing, 0, 0, 0)\n  }\n}\nfn ot_more_state(maker: whole) { }\nfn ot_more_note(maker: whole) { }\nfn ot_pressed(n: whole) { }\n";
 
 /// The same for computers, which have nothing like it.
-const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\nfn pg_open(address: whole) {\n  ph_open(address)\n}\nfn pg_close() { }\nfn pg_cookies(address: whole) -> whole {\n  return rt_text(0, 0)\n}\nfn pg_forget() { }\nfn ph_small(width: real, height: real) { }\nfn ph_old_secret(key: whole, path: whole) -> whole {\n  return rt_text(0, 0)\n}\n";
+const NO_OTHERS: &str = "fn ph_share(words: whole) {\n  ph_copy(words)\n}\nfn ph_has(app: whole) -> truth {\n  return false\n}\nfn ph_tell(app: whole, action: whole, words: whole, numbers: whole) -> truth {\n  return false\n}\nfn ph_old_settings(name: whole) -> whole {\n  return rt_table()\n}\nfn mu_buttons(names: whole) { }\nfn wg_show(number: whole, columns: whole, rows: whole) { }\nfn wg_buttons(parts: whole) { }\nfn wg_width() -> real {\n  return 0.0\n}\nfn wg_height() -> real {\n  return 0.0\n}\nfn pg_open(address: whole) {\n  ph_open(address)\n}\nfn pg_close() { }\nfn pg_cookies(address: whole) -> whole {\n  return rt_text(0, 0)\n}\nfn pg_forget() { }\nfn ph_small(width: real, height: real) { }\nfn ph_old_secret(key: whole, path: whole) -> whole {\n  return rt_text(0, 0)\n}\n";
 
 /// What music without even loudness and levels has instead of ears.peri.
 const DEAF: &str = "fn er_mixed(p: whole, count: whole) { }\nfn er_heard(p: whole, count: whole) { }\nfn er_off() { }\n";
@@ -218,6 +218,9 @@ fn attempt(
             (System::Android, false) => ALONE,
             _ => "fn ot_first() { }\n",
         });
+        if system == System::Android && program.phone.contains(&"widget") {
+            os.push(include_str!("wake.peri"));
+        }
         if system != System::Android {
             if others {
                 os.push(NO_OTHERS);
@@ -261,15 +264,16 @@ fn attempt(
     if let Some(l) = g.names.get("quick").copied() {
         g.a.quick_code(l, if system.chip() == Chip::Arm64 { include_bytes!("quick.arm") } else { include_bytes!("quick.x64") }, if system == System::Windows { 0 } else { HEADERS });
     }
-    let mut created = None;
+    let (mut created, mut wake) = (None, None);
     if system == System::Android {
         created = Some(g.android_entries(&runtime));
+        wake = g.names.get("entry_ui_wake").copied();
     }
     let Gen { a, .. } = g;
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
-        System::Android => a.android_library(created.unwrap(), GLOBAL_BYTES),
+        System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
     }
 }
 
@@ -978,7 +982,7 @@ set i = i + 2
             entry("wk_main");
             entry("ui_tell");
         }
-        for name in ["wk_art", "wk_song", "ui_beat"] {
+        for name in ["wk_art", "wk_song", "ui_beat", "ui_wake"] {
             if runtime.fns.iter().any(|f| f.name == name) {
                 entry(name);
             }

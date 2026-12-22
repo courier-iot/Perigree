@@ -174,13 +174,19 @@ fn ui_create(activity: whole) {
     }
     return
   }
+  if not ui_begin(activity) {
+    ndk_ANativeActivity_finish(activity)
+  }
+}
+
+// Get everything ready, and start the program.
+fn ui_begin(activity: whole) -> truth {
   ui_set(82, raw_load(activity + 8))
   ui_set(115, raw_four(activity + 48))
 
   // Files the program saves go in the app's own folder.
   if not ui_home(raw_load(activity + 32)) {
-    ndk_ANativeActivity_finish(activity)
-    return
+    return false
   }
 
   settings = ndk_AConfiguration_new()
@@ -216,6 +222,7 @@ fn ui_create(activity: whole) {
   ui_set(28, ndk_ALooper_forThread())
   ndk_ALooper_addFd(ui_get(28), ui_get(29), -2, 1, entry_ui_output(), 0)
   ndk_pthread_create(raw_global(16692), 0, entry_program(), 0)
+  return true
 }
 
 // Unpack the font and fit every character to this screen.

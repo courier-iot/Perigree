@@ -22,7 +22,7 @@ const DOCKS: &[(&str, &str)] = &[
         "ask, allowed, songs, title, artist, album, seconds, cover, ready, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
     ),
     ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, small, install, preview and close"),
-    ("widget", "show, width and height"),
+    ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
     ("tools", "run and end"),
@@ -186,6 +186,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("fx_levels", "fx", "levels", &[Whole], Nothing), // really a list of real
         ("mu_buttons", "music", "buttons", &[Nothing], Nothing),
         ("wg_show", "widget", "show", &[Whole, Whole, Whole], Nothing),
+        ("wg_buttons", "widget", "buttons", &[Nothing], Nothing), // really a list of whole
         ("wg_width", "widget", "width", &[], Real),
         ("wg_height", "widget", "height", &[], Real),
         ("ph_hide", "phone", "hide", &[], Nothing),
@@ -454,11 +455,12 @@ const RAW: &[(&str, Type, usize, Type)] = &[
 /// 'ndk_' and the name, or 'ndkf_' if the result is a real of 4 bytes. The
 /// first value of 'raw_call' is the address of the function to call.
 const SYSTEM: &[&str] = &[
-    "raw_call", "ndk_AAssetManager_open", "ndk_AAsset_close", "ndk_AAsset_getBuffer",
+    "raw_call", "ndk_AAssetManager_open", "ndk_AAssetManager_fromJava", "ndk_AAsset_close", "ndk_AAsset_getBuffer",
     "ndk_AAsset_getLength", "ndk_AKeyEvent_getMetaState", "ndk_AKeyEvent_getAction", "ndk_AKeyEvent_getKeyCode",
     "ndk_ANativeActivity_finish", "ndk_ANativeActivity_setWindowFlags",
     "ndk_AConfiguration_new", "ndk_AConfiguration_delete", "ndk_AConfiguration_fromAssetManager",
-    "ndk_AConfiguration_getDensity", "ndk_AInputEvent_getType", "ndk_AInputQueue_attachLooper",
+    "ndk_AConfiguration_getDensity", "ndk_AConfiguration_getScreenWidthDp",
+    "ndk_AConfiguration_getScreenHeightDp", "ndk_AInputEvent_getType", "ndk_AInputQueue_attachLooper",
     "ndk_AInputQueue_detachLooper", "ndk_AInputQueue_finishEvent", "ndk_AInputQueue_getEvent",
     "ndk_AInputQueue_preDispatchEvent", "ndk_ALooper_addFd", "ndk_ALooper_forThread",
     "ndk_AMotionEvent_getAction", "ndkf_AMotionEvent_getX", "ndkf_AMotionEvent_getY",
@@ -1836,7 +1838,9 @@ impl Checker {
                 let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
                 let mut takes = takes.to_vec();
                 for (n, t) in takes.iter_mut().enumerate().filter(|(_, t)| **t == Type::Nothing) {
-                    *t = if *function == "ph_tell" && n == 3 {
+                    *t = if *function == "wg_buttons" {
+                        Type::List(Box::new(Type::Whole))
+                    } else if *function == "ph_tell" && n == 3 {
                         words(Type::Whole)
                     } else if ["tools", "portal", "music"].contains(&dock) {
                         Type::List(Box::new(Type::Text))

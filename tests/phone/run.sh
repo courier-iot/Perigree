@@ -26,6 +26,9 @@
 # process, and remade is Android making a new screen for it.
 # gap says how long the longest time without a new picture was since the last gap. With SLOW
 # songs take that many milliseconds to get ready.
+# With WOKEN="app.perigree.PART|do=3" the app begins without a screen, because someone touched a
+# button of the widget, and wakes=... is the same while it may run; then opened gives it a screen.
+# WIDGET=<width>,<height> is its size. With GRANTED it was allowed to see the music and to notify before.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
 # this is the app's other process, which shows previews.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.

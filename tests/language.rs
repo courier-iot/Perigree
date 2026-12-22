@@ -1176,6 +1176,14 @@ fn other_apps() {
         let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert!(app.windows(wide.len()).any(|w| w == wide), "{name}");
     }
+    // Android finds this by its name, to begin the program without a screen.
+    let wakes = |app: &[u8]| app.windows(27).any(|w| w == b"Java_app_perigree_Face_wake");
+    assert!(wakes(&app));
+    std::fs::write(path, "dock canvas, phone\nmission { phone.buzz(0.1) }\n").unwrap();
+    let (code, errors) = build(&[]);
+    assert_eq!(code, 0, "{errors}");
+    assert!(!wakes(&std::fs::read(&out).unwrap()));
+    fails("dock canvas, widget\nmission { widget.buttons([\"a\"]) }", "list of whole");
     fails("dock canvas, phone\nbody B {\non asked(what: text) { }\n}\nmission {\nb = launch B\nlink phone.asked -> b.asked\n}", "table of text to text");
     fails("dock phone\nmission { phone.tell(\"a\", \"b\", [\"c\" to 1], [\"d\" to 2]) }", "table of text to text");
     for f in [path, &key, &out] {

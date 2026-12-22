@@ -408,6 +408,46 @@ fn wg_views(layout: whole) -> whole {
   return jv_new(raw_addr("android/widget/RemoteViews"), raw_addr("(Ljava/lang/String;I)V"))
 }
 
+// Which parts are buttons; slot 471 has the list.
+fn wg_buttons(parts: whole) {
+  rt_keep(parts)
+  old = ui_get(471)
+  ui_set(471, parts)
+  if old != 0 {
+    raw_store(old, raw_load(old) - 1)
+    if raw_load(old) == 0 {
+      rt_list_free(old)
+    }
+  }
+}
+
+// What a part does: 0 what it always did, 1 it's a button, 2 it opens the app.
+fn wg_way(part: whole) -> whole {
+  parts = ui_get(471)
+  if parts == 0 {
+    return 0
+  }
+  for i in 0 to raw_load(parts + 8) - 1 {
+    if raw_load(parts + 24 + i * 8) == part {
+      return 1
+    }
+  }
+  return 2
+}
+
+// A file tells the class Face that there are buttons, for when the phone was restarted.
+fn wg_note() {
+  if ui_get(471) == 0 or ui_get(472) != 0 {
+    return
+  }
+  ui_set(472, 1)
+  folder = jv_call(36, ui_get(84), raw_addr("getNoBackupFilesDir"), raw_addr("()Ljava/io/File;"))
+  jv_put(0, folder)
+  jv_put(1, jv_text(raw_addr("widget.quiet")))
+  file = jv_new(raw_addr("java/io/File"), raw_addr("(Ljava/io/File;Ljava/lang/String;)V"))
+  jv_call(39, file, raw_addr("createNewFile"), raw_addr("()Z"))
+}
+
 fn wg_show(number: whole, columns: whole, rows: whole) {
   picture = pc_find(number)
   if picture == 0 {
@@ -418,6 +458,7 @@ fn wg_show(number: whole, columns: whole, rows: whole) {
   }
   bg_ready()
   jv_begin()
+  wg_note()
   views = wg_views(2130903040)
   image = wg_image(picture)
   jv_put(0, 16908294)
@@ -431,12 +472,29 @@ fn wg_show(number: whole, columns: whole, rows: whole) {
     line = wg_views(2130903041)
     for column in 0 to across - 1 {
       cell = wg_views(2130903042)
-      wish = bg_wish(raw_addr("app.perigree.Face"))
+      // Buttons go to our class, which can begin the program quietly. If there are buttons,
+      // everything else opens the app.
+      way = wg_way(row * across + column)
+      name = raw_addr("app.perigree.Face")
+      if way == 2 {
+        set name = raw_addr("app.perigree.Main")
+      }
+      wish = bg_wish(name)
       jv_put(0, jv_text(raw_addr("app.perigree.PART")))
       jv_call(36, wish, raw_addr("setAction"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
       part = row * 100 + column + 1
       bg_with(wish, 0, part)
-      later = bg_later(raw_addr("getBroadcast"), 5000 + part, wish)
+      kind = raw_addr("getBroadcast")
+      if way == 1 {
+        jv_put(0, jv_text(raw_addr("quiet")))
+        jv_put(1, 1)
+        jv_call(36, wish, raw_addr("putExtra"), raw_addr("(Ljava/lang/String;I)Landroid/content/Intent;"))
+      } else if way == 2 {
+        jv_put(0, 268435456)
+        jv_call(36, wish, raw_addr("setFlags"), raw_addr("(I)Landroid/content/Intent;"))
+        set kind = raw_addr("getActivity")
+      }
+      later = bg_later(kind, 5000 + part, wish)
       jv_put(0, 16908290)
       jv_put(1, later)
       jv_call(63, cell, raw_addr("setOnClickPendingIntent"), raw_addr("(ILandroid/app/PendingIntent;)V"))

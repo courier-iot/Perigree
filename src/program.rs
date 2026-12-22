@@ -194,7 +194,7 @@ impl Asm {
     /// Put everything together as a library that Android loads into an app, or
     /// nothing if it needs far jumps. Unlike a program it can go at any
     /// address, and Android fills in the addresses of the functions it uses.
-    pub fn android_library(mut self, created: Label, global_bytes: usize) -> Option<Vec<u8>> {
+    pub fn android_library(mut self, created: Label, wake: Option<Label>, global_bytes: usize) -> Option<Vec<u8>> {
         const PARTS: usize = 4;
         const STEP: usize = ARM_PAGE as usize;
         self.data.resize(self.data.len().next_multiple_of(16), 0);
@@ -212,9 +212,11 @@ impl Asm {
         let libraries = [name("libandroid.so"), name("libc.so"), if more { name("libdl.so") } else { 0 }];
         let own_name = name("libmain.so");
         let imports: Vec<u32> = self.imports.iter().map(|i| name(i)).collect();
-        let export = name("ANativeActivity_onCreate");
+        // What Android looks for: by itself, and for the class Face in dex.rs.
+        let mut exports = vec![(name("ANativeActivity_onCreate"), created)];
+        exports.extend(wake.map(|l| (name("Java_app_perigree_Face_wake"), l)));
         let count = imports.len();
-        let symbols = count + 2;
+        let symbols = count + 1 + exports.len();
 
         // The part that never changes: headers, symbols, names, a table for
         // finding names, places to fill in, then the code.
@@ -264,17 +266,19 @@ impl Asm {
         part(2, 6, loader_file, loader_at, loader_size, loader_size, 8);
         part(0x6474E551, 6, 0, 0, 0, 0, 16);
 
-        // Symbols: an empty one, those we use, and the one Android looks for.
+        // Symbols: an empty one, those we use, and those Android looks for.
         f.extend([0; 24]);
         for i in &imports {
             four(&mut f, *i as usize);
             f.extend([0x12, 0, 0, 0]);
             f.extend([0; 16]);
         }
-        four(&mut f, export as usize);
-        f.extend([0x12, 0, 5, 0]);
-        eight(&mut f, code_at + self.place_of(created));
-        eight(&mut f, 4);
+        for (export, label) in exports {
+            four(&mut f, export as usize);
+            f.extend([0x12, 0, 5, 0]);
+            eight(&mut f, code_at + self.place_of(label));
+            eight(&mut f, 4);
+        }
         f.extend(&names);
         f.resize(finder_at, 0);
         // One chain through all the symbols: last to first.

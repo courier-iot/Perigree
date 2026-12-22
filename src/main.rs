@@ -412,7 +412,7 @@ fn make_app(
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_buttons", "wg_show", "wg_width", "wg_height", "phone.asked", "music.plugged", "pg_open", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_buttons", "wg_show", "wg_buttons", "wg_width", "wg_height", "phone.asked", "music.plugged", "pg_open", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
         (&["ph_install"], apk::Need::Install),
         (&["vd_watch", "vd_open"], apk::Need::Theater),
         (&["ph_preview"], apk::Need::Look),

@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 struct cb{int fd;int(*f)(int,int,void*);void*d;}; extern struct cb cbs[]; extern int ncb,qn,W,H,STRIDE,DENS,painted;
-typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); void*java_env(); void java_types(int,const char*); void java_news(int); void java_looked(int); void java_asks(int,const char*); void java_plugs(int); void java_radio(int); void java_sees(const char*); void java_snapped(); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
+typedef struct{int action;float x,y;int key;}ev; int handled; extern char apk_files[]; extern int sdk,answer; extern void*the_vm,*the_window; void java_report(); void java_tell(int,long,void*); void java_picked(int,const char*); void*java_env(); void java_types(int,const char*); void java_news(int); void java_looked(int); void java_asks(int,const char*); void java_plugs(int); void java_radio(int); void java_sees(const char*); void java_wakes(void*,const char*); void java_snapped(); extern ev q[]; extern int (*qf)(int,int,void*); void shot(const char*);
 typedef struct{void*cb[16];}calls;
 typedef struct{calls*c;void*vm,*env,*clazz;const char*in,*ex;int32_t sdk;void*inst,*assets;const char*obb;}act;
 static calls c; static act a; static int32_t rect[4];
@@ -21,16 +21,18 @@ static void touch(int act_,float x,float y){q[qn++]=(ev){act_,x,y,0};CHECKED(qf(
 static void space(int l,int t,int r,int b){rect[0]=l;rect[1]=t;rect[2]=r;rect[3]=b;CHECKED(((void(*)(act*,int32_t*))c.cb[13])(&a,rect));}
 static void life(int k){CHECKED(((void(*)(act*))c.cb[k])(&a));}
 int main(int n,char**v){
- setvbuf(stdout,0,_IONBF,0); char dir[300]="/tmp/appXXXXXX";if(getenv("APPDIR"))strcpy(dir,getenv("APPDIR"));else mkdtemp(dir);
+ setvbuf(stdout,0,_IONBF,0); int top,bottom; char dir[300]="/tmp/appXXXXXX";if(getenv("APPDIR"))strcpy(dir,getenv("APPDIR"));else mkdtemp(dir);
  void*h=dlopen(v[1],RTLD_NOW);if(!h){puts(dlerror());return 1;}
  void(*create)(act*,void*,size_t)=dlsym(h,"ANativeActivity_onCreate");
  for(int i=3;i<n;i++)if(sscanf(v[i],"android=%d",&sdk)==1||sscanf(v[i],"answer=%d",&answer)==1);else if(!strncmp(v[i],"size=",5)){sscanf(v[i],"size=%d,%d,%d",&W,&H,&DENS);STRIDE=W+8;}
+ top=H/27,bottom=H-H/50;
  a.c=&c;a.in=dir;a.vm=the_vm;a.clazz=the_window;a.sdk=sdk;a.env=java_env();strcpy(apk_files,v[2]);a.assets=(void*)0x1234;
+ void(*wake)(void*,void*,void*,void*)=dlsym(h,"Java_app_perigree_Face_wake");
+ char*first=getenv("WOKEN");if(first){extern int woken;extern char woken_in[];woken=1;strcpy(woken_in,dir);if(!wake){puts("can't be woken");return 9;}CHECKED(java_wakes(wake,first));run(300);goto steps;}
  CHECKED(create(&a,0,0));if(!c.cb[11]){puts("nothing to show");((void(*)(act*))c.cb[5])(&a);return 9;}life(0);life(1);run(100);
- int top=H/27,bottom=H-H/50;
  CHECKED(((void(*)(act*,void*))c.cb[11])(&a,(void*)0x9999));
  CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));space(0,top,W,bottom);run(300);
- for(int i=3;i<n;i++){char*s=v[i];float x,y,x2,y2;
+ steps:for(int i=3;i<n;i++){char*s=v[i];float x,y,x2,y2;
   if(!strncmp(s,"size=",5)||!strncmp(s,"android=",8)||!strncmp(s,"answer=",7))continue;
   if(!strcmp(s,"back")){q[qn++]=(ev){0,0,0,4};CHECKED(qf(0,1,0));q[qn++]=(ev){1,0,0,4};CHECKED(qf(0,1,0));printf("back %s\n",handled?"handled":"closes the app");run(60);continue;}
   if(!strcmp(s,"question")){life(3);run(50);life(1);run(60);continue;}
@@ -45,6 +47,7 @@ int main(int n,char**v){
   if(!strncmp(s,"deleted=",8)){CHECKED(java_tell(29,atoi(s+8)?-1:0,0));run(100);continue;}
   if(!strncmp(s,"asks=",5)){CHECKED(java_asks(30,s+5));run(100);continue;}
   if(!strncmp(s,"widget=",7)){char t[99]="android.appwidget.action.APPWIDGET_UPDATE";if(atoi(s+7))sprintf(t,"app.perigree.PART|do=%d",atoi(s+7));CHECKED(java_asks(32,t));run(100);continue;}
+  if(!strncmp(s,"wakes=",6)){CHECKED(java_wakes(wake,s+6));run(100);continue;}
   if(!strncmp(s,"page=",5)){CHECKED(java_asks(33,s+5));run(100);continue;}
   if(!strcmp(s,"pagegone")){CHECKED(java_tell(34,0,0));run(100);continue;}
   if(!strncmp(s,"connects=",9)){CHECKED(java_plugs(atoi(s+9)));run(100);continue;}
@@ -60,7 +63,7 @@ int main(int n,char**v){
   if(!strcmp(s,"return")){life(0);life(1);CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));run(100);continue;}
   if(!strcmp(s,"swiped")||!strcmp(s,"remade")){extern int finishing;finishing=*s=='s';life(3);CHECKED(((void(*)(act*,void*))c.cb[10])(&a,(void*)0x7777));life(4);
    CHECKED(((void(*)(act*,void*))c.cb[12])(&a,(void*)0x9999));life(5);static int left;puts("lives on");left++;run(100);if(*s=='r')goto again;continue;}
-  if(!strcmp(s,"opened")){again:;static act b;extern int finishing;finishing=0;b=a;memset(&a,0x55,sizeof a);memset(&c,0,sizeof c);a=b;a.clazz=the_window;
+  if(!strcmp(s,"opened")){again:;static act b;extern int finishing,woken;finishing=0;woken=0;b=a;memset(&a,0x55,sizeof a);memset(&c,0,sizeof c);a=b;a.clazz=the_window;
    CHECKED(create(&a,0,0));life(0);life(1);CHECKED(((void(*)(act*,void*))c.cb[11])(&a,(void*)0x9999));CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));space(0,top,W,bottom);run(300);continue;}
   if(!strcmp(s,"gap")){extern long paint_gap;printf("longest without a new picture: %ld ms\n",paint_gap);paint_gap=0;continue;}
   if(!strncmp(s,"shot=",5))shot(s+5);
@@ -77,4 +80,4 @@ int main(int n,char**v){
   else printf("? %s\n",s);}
  {extern int asked_player;extern long told_n,told_most;printf("painted %d times, asked the player %d times, longest picture %ld ms\n",painted,asked_player,told_most/1000000);}java_report();
  char ls[400];sprintf(ls,"ls -la %s | tail -n +4",dir);fflush(stdout);system(ls);
- fflush(stdout);{extern int finishing;finishing=1;}((void(*)(act*))c.cb[5])(&a);puts("still there, which is only right while music plays");return 0;}
+ fflush(stdout);{extern int finishing,woken;finishing=1;if(woken)return 0;}((void(*)(act*))c.cb[5])(&a);puts("still there, which is only right while music plays");return 0;}

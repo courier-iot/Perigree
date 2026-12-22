@@ -257,6 +257,8 @@ fn mu_radio(address: whole) {
   nr_let_go(ui_get(371))
   ui_set(371, 0)
   ui_set(107, 4)
+  // Until the program has a better name for it.
+  mu_changed(-1, address, raw_addr(""))
   if not well {
     ui_set(107, 3)
     mu_no_radio()
@@ -292,7 +294,8 @@ fn mu_tuned(well: truth, who: whole) {
     mu_start_level()
     mu_go()
     jv_end()
-    mu_changed(-1, ui_get(368), raw_addr(""))
+    ui_set(326, 1)
+    mu_tell()
     cv_emit30(1, rt_text(0, 0), ui_get(230))
   } else if not well and ui_get(107) != 3 {
     ui_set(107, 3)

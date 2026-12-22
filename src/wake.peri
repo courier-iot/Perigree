@@ -1,0 +1,74 @@
+// Beginning without a screen: when someone touches a button of the widget and the app isn't
+// running, or when the phone was restarted and the widget needs a new picture. Only programs
+// with a widget have this file. Android calls ui_wake through the class Face in dex.rs, on its
+// own thread, so nothing here touches the program's memory.
+//
+// It gets the app ready as if it had been swiped away while its music goes on. If someone
+// opens the app later, ui_create gives the program its screen.
+
+fn ui_wake(env: whole, class: whole, context: whole, wish: whole) {
+  if ui_get(5) == 0 {
+    if not ui_rise(env, context) {
+      return
+    }
+  }
+  held = raw_call(raw_load(raw_load(env) + 168), env, wish)
+  ui_message(18, 32, held)
+}
+
+fn ui_rise(env: whole, context: whole) -> truth {
+  // What Android tells an app that has a screen; see ANativeActivity.
+  us = os_map(4096)
+  raw_call(raw_load(raw_load(env) + 1752), env, us + 8)
+  raw_store(us + 16, env)
+  r = kb_begin(env)
+  about = raw_addr("android/content/Context")
+  app = wk_call(r, 36, context, about, raw_addr("getApplicationContext"), raw_addr("()Landroid/content/Context;"))
+  folder = wk_call(r, 36, app, about, raw_addr("getFilesDir"), raw_addr("()Ljava/io/File;"))
+  path = wk_call(r, 36, folder, raw_addr("java/io/File"), raw_addr("getPath"), raw_addr("()Ljava/lang/String;"))
+  assets = wk_call(r, 36, app, about, raw_addr("getAssets"), raw_addr("()Landroid/content/res/AssetManager;"))
+  version = 0
+  if app != 0 and path != 0 and assets != 0 {
+    kind = wk_class(r, raw_addr("android/os/Build$VERSION"))
+    field = wk_do(r, 144, kind, wk_name(r, raw_addr("SDK_INT"), 1024), wk_name(r, raw_addr("I"), 2048), 0)
+    set version = ui_low(wk_do(r, 150, kind, field, 0, 0))
+    raw_store(us + 24, wk_do(r, 21, app, 0, 0, 0))
+    letters = wk_do(r, 169, path, 0, 0, 0)
+    os_join(us + 1024, letters)
+    wk_do(r, 170, path, letters, 0, 0)
+    raw_store(us + 32, us + 1024)
+    raw_store(us + 64, ndk_AAssetManager_fromJava(env, wk_do(r, 21, assets, 0, 0, 0)))
+  }
+  kb_end(r)
+  if version == 0 {
+    return false
+  }
+  raw_set_four(us + 48, version)
+  ui_set(83, us)
+  ui_set(84, raw_load(us + 24))
+  ui_set(443, 0)
+  ui_set(448, 1)
+  ui_set(88, 1)
+  if not ui_begin(us) {
+    return false
+  }
+  // The program wants to know how large everything is, so tell it what this phone has. If
+  // it gets a screen, it hears how large that really is.
+  settings = ndk_AConfiguration_new()
+  ndk_AConfiguration_fromAssetManager(settings, raw_load(us + 64))
+  wide = ui_low(ndk_AConfiguration_getScreenWidthDp(settings))
+  high = ui_low(ndk_AConfiguration_getScreenHeightDp(settings))
+  ndk_AConfiguration_delete(settings)
+  if wide < 100 or wide > 5000 or high < 100 or high > 5000 {
+    set wide = 400
+    set high = 800
+  }
+  ui_set(17, 0)
+  ui_set(18, 0)
+  ui_set(19, wide * ui_get(60) / 160)
+  ui_set(20, high * ui_get(60) / 160)
+  ui_set(77, 1)
+  ui_tell_size()
+  ui_message(7, 0, 0)
+  return true
+}

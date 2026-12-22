@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.29.0
+
+**Added**
+- `widget.buttons`: parts of the widget that work without opening the app, even if it isn't running. The program then
+  begins without a screen, and gets one when someone opens the app
+
+**Removed**
+- Nothing
+
+**Changed**
+- A widget with buttons gets a new picture after the phone was restarted
+- What `music.label` says about a radio station stays when the station begins to play
+
 ## v0.28.0
 
 **Added**

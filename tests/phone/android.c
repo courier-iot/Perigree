@@ -16,7 +16,8 @@ extern int handled;
 long AConfiguration_new(){R(malloc(64))}
 void AConfiguration_delete(void*p){free(p);SMASH();}
 void AConfiguration_fromAssetManager(void*c,void*a){if(a!=(void*)0x1234){puts("bad assets");abort();}SMASH();}
-long AConfiguration_getDensity(void*c){R(HI(DENS))}
+long AConfiguration_getDensity(void*c){R(HI(DENS))} long AConfiguration_getScreenWidthDp(void*c){R(HI(W*160/DENS))} long AConfiguration_getScreenHeightDp(void*c){R(HI(H*160/DENS))}
+long AAssetManager_fromJava(void*e,void*o){if(!e||!o){puts("bad assets");abort();}R(0x1234)}
 long ALooper_forThread(){R(0x5555)}
 long ALooper_addFd(void*l,int fd,int id,int e,void*f,void*d){if(l!=(void*)0x5555||id!=-2||e!=1){puts("bad looper");abort();}cbs[ncb++]=(struct cb){fd,f,d};R(HI(1))}
 long ANativeWindow_setBuffersGeometry(void*w,int a,int b,int f){if(w!=(void*)0x7777||f!=1)abort();R(HI(0))}
