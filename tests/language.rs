@@ -1646,6 +1646,13 @@ fn camera_and_radio() {
     assert_eq!(has("music", "music.pause()"), [false; 5]);
     assert_eq!(has("music, videos", "music.play(videos.song(1))\ncanvas.picture(videos.picture(), 0.0, 0.0, 9.0, 9.0)"), [false, true, false, false, false]);
     assert_eq!(has("music, phone, files, screen", "if phone.metered() { phone.set_volume(phone.volume()) }\nscreen.show(\"{phone.country()} {files.room()} {music.words(1)} {music.genre(1)} {music.size(1)}\")\nmusic.remove_all([1, 2])")[4], true);
+    // The color behind it while it starts, and going back.
+    std::fs::write(path, "dock phone\nmission {\nphone.back_leaves(false)\nphone.dark_signs(true)\n}\n").unwrap();
+    let launch = |color: &str| perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key, "--launch", color], "");
+    assert_eq!(launch("05040D").0, 0);
+    let app = std::fs::read(&out).unwrap();
+    assert!(app.windows(8).any(|w| w == [8, 0, 0, 0x1C, 0x0D, 0x04, 0x05, 0xFF]));
+    assert!(launch("blue").2.contains("six digits"));
     for f in [path, &out, &key] {
         std::fs::remove_file(f).unwrap();
     }

@@ -129,7 +129,8 @@ other programs, also ones that arrived later. `portal.peri` keeps programs runni
 
 `vault.peri` has the encryption, `near.peri` connects devices with `net.peri` or `winsock.peri` below it, and
 `photos.peri` reaches the photos and videos on a phone, `stage.peri` shows videos, and
-`frames.peri` takes their pictures for the canvas. `words.peri` finds lyrics in files, and `state.peri` knows the phone's volume, internet and country. `camera.peri` runs its camera, `fx.peri` has the sound
+`frames.peri` takes their pictures for the canvas. `words.peri` finds lyrics in files, and `state.peri` knows the phone's volume, internet and country,
+and `manner.peri` is about going back and the signs at the edges. `camera.peri` runs its camera, `fx.peri` has the sound
 effects and radio, and `qr.peri` reads and makes QR codes, without any help from Android.
 
 On computers, `tunes.peri` takes songs apart (MP3, AAC, FLAC and WAV), `songs.peri` finds them and reads their

@@ -30,6 +30,8 @@ pub struct App<'a> {
     pub knows: &'a [&'a str],
     /// How many places wide and high its widget is at first.
     pub widget: (u32, u32),
+    /// The color behind it while it starts.
+    pub launch: Option<u32>,
 }
 
 /// Something an app may only do if its description says so.
@@ -38,6 +40,8 @@ pub enum Need {
     Music,
     Buzz,
     Web,
+    /// Says when going back leaves it.
+    Back,
     /// Asks what kind of internet there is.
     Network,
     /// Hears what goes to everyone on the Wi-Fi.
@@ -112,7 +116,7 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
             zip.add(name, data, 4);
         }
     }
-    zip.add("resources.arsc", &resources(&files), 4);
+    zip.add("resources.arsc", &resources(&files, app.launch), 4);
     zip.add("assets/font-license.txt", include_bytes!("../font/OFL.txt"), 4);
     for (name, data) in app.files {
         zip.add(&format!("assets/files/{name}"), data, 4);
@@ -271,6 +275,7 @@ const ATTRIBUTES: &[(&str, u32)] = &[
     ("usesCleartextTraffic", 0x010104EC),
     ("supportsPictureInPicture", 0x010104F7),
     ("foregroundServiceType", 0x01010599),
+    ("enableOnBackInvokedCallback", 0x0101066C),
 ];
 
 struct Xml {
@@ -462,10 +467,15 @@ fn manifest(app: &App) -> Vec<u8> {
             ("usesCleartextTraffic", Is::Truth(app.needs.contains(&Need::Web))),
         ],
     );
+    let theme = match app.launch {
+        Some(_) if has(Need::Widget) || has(Need::Buttons) => 0x7F050000,
+        Some(_) => 0x7F020000,
+        None => PLAIN_THEME,
+    };
     x.open(
         "activity",
         &[
-            ("theme", Is::Built(0x01030129)), // Theme.DeviceDefault.NoActionBar
+            ("theme", Is::Built(theme)),
             ("label", Is::Text(app.name)),
             ("name", Is::Text(if classes { "app.perigree.Main" } else { "android.app.NativeActivity" })),
             ("exported", Is::Truth(true)),
@@ -474,6 +484,7 @@ fn manifest(app: &App) -> Vec<u8> {
             // Turning the phone and the like only redraws the app, never restarts it.
             ("configChanges", Is::Bits(0x5000FFFF)),
             ("supportsPictureInPicture", Is::Truth(has(Need::Small))),
+            ("enableOnBackInvokedCallback", Is::Truth(has(Need::Back))),
         ],
     );
     x.open("meta-data", &[("name", Is::Text("android.app.lib_name")), ("value", Is::Text("main"))]);
@@ -590,6 +601,8 @@ fn manifest(app: &App) -> Vec<u8> {
 // ---- the icon ----
 
 /// How the app refers to its icon, and the icon to its picture.
+/// Theme.DeviceDefault.NoActionBar
+const PLAIN_THEME: u32 = 0x01030129;
 const ICON: u32 = 0x7F010000;
 const PICTURE: u32 = 0x7F010001;
 
@@ -708,7 +721,7 @@ fn extra_files(places: (u32, u32)) -> Vec<(&'static str, Vec<u8>)> {
 }
 
 /// The table that says which files the icon, the picture and others are.
-fn resources(more: &[(&str, Vec<u8>)]) -> Vec<u8> {
+fn resources(more: &[(&str, Vec<u8>)], launch: Option<u32>) -> Vec<u8> {
     let four = |n: usize| (n as u32).to_le_bytes();
     let chunk = |kind: u16, header: u16, body: &[u8]| {
         [&kind.to_le_bytes()[..], &header.to_le_bytes(), &four(body.len() + 8), body].concat()
@@ -723,6 +736,10 @@ fn resources(more: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut kinds = vec!["mipmap".to_string()];
     if !more.is_empty() {
         kinds.extend(["drawable", "layout", "xml"].map(String::from));
+    }
+    if launch.is_some() {
+        kinds.push("style".into());
+        called.push("launch".into());
     }
     let count = kinds.len();
     let kinds = text_pool(&kinds);
@@ -779,6 +796,24 @@ fn resources(more: &[(&str, Vec<u8>)]) -> Vec<u8> {
             package.extend(version(kind, if kind == 2 { 0xFFFE } else { 0 }, 0, &files));
             at += size;
         }
+    }
+    if let Some(color) = launch {
+        // A look of our own, which only says what is behind the app until it draws.
+        package.extend(differ(count as u8, &[0]));
+        let mut about = vec![0u8; 64];
+        about[0] = 64;
+        let mut entry = vec![16, 0, 1, 0];
+        entry.extend(four(called.len() - 1));
+        entry.extend(four(PLAIN_THEME as usize));
+        entry.extend(four(2));
+        // The window, and since Android 12 the screen with the icon.
+        for what in [0x01010054usize, 0x0101062C] {
+            entry.extend(four(what));
+            entry.extend([8, 0, 0, 0x1C]);
+            entry.extend(four(color as usize));
+        }
+        let body = [&[count as u8, 0, 0, 0][..], &four(1), &four(88), &about, &four(0), &entry].concat();
+        package.extend(chunk(0x0201, 84, &body));
     }
     chunk(2, 12, &[&four(1)[..], &files, &chunk(0x0200, 288, &package)].concat())
 }

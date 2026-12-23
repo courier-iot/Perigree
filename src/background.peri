@@ -4,7 +4,7 @@
 // Android tells apps about these through classes, which dex.rs makes. They call
 // ui_tell, on Android's thread, and that sends the program a message of kind 18:
 // 0 headphones pulled out, 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 move to
-// a place, 7 another app wants to make sounds, 10 to 14 typing, 22 news about
+// a place, 7 another app wants to make sounds, 10 to 14 typing, 15 going back, 22 news about
 // installing, 20 a file was picked and 21 a place to save one, and 23 a preview
 // was closed: 77 if it never came. 24 a radio is ready and 25 it isn't, 26 a video
 // was closed, 27 the camera has a picture and 28 a photo, 29 a song may
@@ -29,6 +29,13 @@ fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
   b = value
   if a >= 10 and a <= 14 {
     kb_told(env, a, value, thing)
+    return
+  }
+  if a == 15 {
+    // Going back, on phones that show where that leads.
+    if ui_get(62) != 0 {
+      ui_message(10, 0, 0)
+    }
     return
   }
   if a == 27 {

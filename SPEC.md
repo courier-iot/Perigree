@@ -498,6 +498,8 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `phone.volume()`, `phone.set_volume(loudness)` | how loud the phone plays music, from 0.0 to 1.0; -1.0 on computers |
 | `phone.metered()` | whether the internet costs by how much is used, like mobile data, as `truth`; also `true` without any |
 | `phone.country()` | the country in the phone's settings, like `CA`, or empty |
+| `phone.dark_signs(truth)` | whether the clock and signs at the edge of the screen are dark, for apps with a light page |
+| `phone.back_leaves(truth)` | whether going back leaves the app right now. From Android 14 on, a swipe then shows what is behind the app, and `phone.back` only comes after `false`, so say it at the start and whenever it changes. On older phones `phone.back` always comes |
 | `phone.open(address)` | shows a page in the browser; also works on computers |
 | `phone.small(width, height)` | makes the app a small window on top of others, in this shape; `canvas.sized` says when. Videos do this by themselves when someone leaves them |
 | `phone.hide()` | goes out of sight without closing, like the home button |
@@ -1114,6 +1116,7 @@ The `files` dock works in the app's private folder.
 | `--alias name` | which key, if the file has several | the only one |
 | `--answers share,play` | what other apps may ask; see What others ask | nothing |
 | `--knows com.example.other` | other apps that it deals with | none |
+| `--launch 05040D` | the color behind the app while it starts, with six digits | the phone's own |
 | `--widget 4x2` | how large its widget is at first | `4x1` |
 
 The key file is made the first time. Keep it private and keep a copy: an update must be signed

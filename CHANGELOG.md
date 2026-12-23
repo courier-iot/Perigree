@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.36.0
+
+**Added**
+- `phone.back_leaves`: when going back would leave the app, Android shows what is behind it while a finger still moves
+- `phone.dark_signs`: a dark clock and dark signs at the edges, for apps with a light page
+- `--launch`: the color behind an app while it starts
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing in programs that were there before
+
 ## v0.35.0
 
 **Added**

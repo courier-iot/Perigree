@@ -47,7 +47,7 @@ const NO_STAGE: &str = "fn st_told(env: whole, what: whole, value: whole, thing:
 const NO_FRAMES: &str = "fn vf_stop() { }\nfn vf_tick() { }\nfn vf_picture() -> whole {\n  return 0\n}\n";
 
 /// What computers have instead of frames.peri and state.peri.
-const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture() -> whole {\n  return 0\n}\nfn ph_volume() -> real {\n  return -1.0\n}\nfn ph_set_volume(share: real) { }\nfn ph_metered() -> truth {\n  return false\n}\nfn ph_country() -> whole {\n  return os_country()\n}\n";
+const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture() -> whole {\n  return 0\n}\nfn ph_volume() -> real {\n  return -1.0\n}\nfn ph_set_volume(share: real) { }\nfn ph_metered() -> truth {\n  return false\n}\nfn ph_country() -> whole {\n  return os_country()\n}\nfn ph_dark_signs(yes: truth) { }\nfn ph_back_leaves(yes: truth) { }\n";
 
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\nfn mu_picture(path: whole) { }\n";
@@ -221,6 +221,7 @@ fn attempt(
             os.push(if has(&shows) { include_str!("stage.peri") } else { NO_STAGE });
         }
         if system == System::Android {
+            os.push(if has(&["ph_dark_signs", "ph_back_leaves"]) { include_str!("manner.peri") } else { "fn mn_apply() { }\nfn mn_again() { }\n" });
             os.push(if has(&["vd_picture"]) { include_str!("frames.peri") } else { NO_FRAMES });
             os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { include_str!("state.peri") } else { "" });
         } else {

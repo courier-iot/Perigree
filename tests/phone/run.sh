@@ -6,6 +6,7 @@
 #
 # Steps: wait=<ms>, tap=x,y, down=x,y, drag=x,y,y2, type=<text> (| is OK and
 # < erases), turn, hide, showagain, shot=<full path of a picture to save>.
+# swipeback goes back with a finger, from Android 14 on.
 # back presses the back button, away leaves the app and return comes back, and
 # question is how Android asks about the music. Pictures must be PPM files here.
 # button=<number> is a button on headphones or a notification: 1 play, 2 pause,

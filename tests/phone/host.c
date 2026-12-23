@@ -34,6 +34,7 @@ int main(int n,char**v){
  CHECKED(((void(*)(act*,void*))c.cb[7])(&a,(void*)0x7777));space(0,top,W,bottom);run(300);
  steps:for(int i=3;i<n;i++){char*s=v[i];float x,y,x2,y2;
   if(!strncmp(s,"size=",5)||!strncmp(s,"android=",8)||!strncmp(s,"answer=",7))continue;
+  if(!strcmp(s,"swipeback")){extern int back_heard;if(back_heard){CHECKED(java_tell(15,0,0));}else puts("Android shows the home screen");run(60);continue;}
   if(!strcmp(s,"back")){q[qn++]=(ev){0,0,0,4};CHECKED(qf(0,1,0));q[qn++]=(ev){1,0,0,4};CHECKED(qf(0,1,0));printf("back %s\n",handled?"handled":"closes the app");run(60);continue;}
   if(!strcmp(s,"question")){life(3);run(50);life(1);run(60);continue;}
   if(!strncmp(s,"button=",7)){long w,x=0;sscanf(s,"button=%ld,%ld",&w,&x);CHECKED(java_tell(w,x,0));run(100);continue;}

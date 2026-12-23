@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 const MAIN: &str = "Lapp/perigree/Main;";
 const LOOK: &str = "Lapp/perigree/Look;";
+const BACK: &str = "Lapp/perigree/Back;";
 const EAR: &str = "Lapp/perigree/Ear;";
 const EYE: &str = "Lapp/perigree/Eye;";
 const THEATER: &str = "Lapp/perigree/Theater;";
@@ -178,6 +179,16 @@ fn classes() -> Vec<Class> {
         },
         // The same for a preview of another app.
         Class { name: LOOK, parent: MAIN, also: &[], methods: vec![begin(LOOK, MAIN)] },
+        // Going back, on phones that show where that leads. Older ones never look at this.
+        Class {
+            name: BACK,
+            parent: OBJECT,
+            also: &["Landroid/window/OnBackInvokedCallback;"],
+            methods: vec![
+                begin(BACK, OBJECT),
+                on((BACK, "onBackInvoked", &[], "V"), 5, vec![Large(0, 15), Long(1, 0), Small(3, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Return]),
+            ],
+        },
         // Hears when a radio is ready, or can't be played.
         Class {
             name: EAR,
@@ -988,7 +999,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 16);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 17);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();

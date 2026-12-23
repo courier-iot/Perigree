@@ -67,7 +67,8 @@ static float F(J v){float f;memcpy(&f,&v,4);return f;}
 static double at(obj*p){double v=p->pos+(p->a==4?now()-p->t0:0);double len=p->n/1000.0;if(p->c&&len>0)v=fmod(v,len);return v>len?len:v;}
 static const char*TITLES[]={"Blue Orbit","Café at Midnight","Dust & Starlight","東京 Drift 🚀","Echoes of a Very Long Song Title That Keeps Going","Falling Up","Gravity Well","Halo"};
 static J tellfn; static obj main_class={LIVE,"java/lang/Class",2,"app/perigree/Main"}; static int ready,notes,serves,awake,has_classes=-1; static obj*session,*pending_note;
-static const char*ours[]={"app.perigree.Main","app.perigree.Keeper","app.perigree.Buttons","app.perigree.Bell","app.perigree.Typist","app.perigree.Answer","app.perigree.Look","app.perigree.Ear","app.perigree.Eye","app.perigree.Theater","app.perigree.Stage","app.perigree.Face","app.perigree.Visit","app.perigree.Guide","app.perigree.Plug"};
+int back_heard;
+static const char*ours[]={"app.perigree.Main","app.perigree.Keeper","app.perigree.Buttons","app.perigree.Bell","app.perigree.Typist","app.perigree.Answer","app.perigree.Look","app.perigree.Ear","app.perigree.Eye","app.perigree.Theater","app.perigree.Stage","app.perigree.Face","app.perigree.Visit","app.perigree.Guide","app.perigree.Plug","app.perigree.Back"};
 // Any thing that is put together step by step keeps what it was told, as text.
 static void note_down(obj*o,const char*n,const char*sig,J*v){char*t=o->data?o->data:calloc(1,20000);o->data=t;if(strlen(t)>15000)return;t+=strlen(t);t+=sprintf(t,"%s(",n);
  for(const char*p=sig+1;*p!=')';p++,v++){if(*p=='L'||*p=='['){obj*x=(obj*)*v;while(*p=='[')p++;if(*p=='L')while(*p!=';')p++;if(!x)t+=sprintf(t,"null");else{ok(x,n);if(!strcmp(x->cls,"java/lang/String"))t+=sprintf(t,"%.300s",(char*)x->data);else if(!strcmp(x->cls,"android/app/PendingIntent")||!strcmp(x->cls,"android/app/Notification$Action"))t+=sprintf(t,"<%.600s>",(char*)x->data);else t+=sprintf(t,"%s",strrchr(x->cls,'/')?strrchr(x->cls,'/')+1:x->cls);}}
@@ -85,7 +86,8 @@ static int stage_call(obj*o,mid*m,J*v,J*r){const char*c=m->cls,*n=m->name;if(o==
  else if(ON("android/view/Window","getAttributes"))*r=(J)make("android/view/WindowManager$LayoutParams");
  else if(ON("android/view/Window","setAttributes"))ok((obj*)v[0],n);
  else if(ON("android/view/Window","getDecorView"))*r=(J)make("app/perigree/Stage");
- else if(ON("android/view/View","setSystemUiVisibility")||ON("android/view/View","setBackgroundColor")||ON("android/view/View","setKeepScreenOn"));
+ else if(ON("android/view/View","setSystemUiVisibility")){if((int)v[0]==8208)puts("signs dark");else if(!v[0])puts("signs light");}
+ else if(ON("android/view/View","setBackgroundColor")||ON("android/view/View","setKeepScreenOn"));
  else if(ON("android/view/ViewGroup","addView")){ok((obj*)v[0],n);ok((obj*)v[1],n);}
  else if(ON("android/content/Context","getClassLoader")){if(o!=theater)return 0;*r=(J)make("dalvik/system/PathClassLoader");}
  else if(ON("android/content/Context","getSystemService")&&o==theater)*r=(J)make("android/media/AudioManager");
@@ -323,8 +325,14 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(is_in(c,makers)&&strcmp(n,"build")&&strncmp(n,"get",3)){if(!strcmp(n,"putBitmap"))ok((obj*)v[1],n);note_down(o,n,strchr(m->sig,'('),v);r=(J)make(c);((obj*)r)->n=99;}
  else if(is_in(c,makers)&&!strcmp(n,"build")){char k[80];strcpy(k,c);*strrchr(k,'$')=0;obj*b=make(k);b->data=strdup(o->data);r=(J)b;}
  else if(IS(ACT,"getClassLoader"))r=(J)make("dalvik/system/PathClassLoader");
- else if(IS("dalvik/system/PathClassLoader","loadClass")){const char*w=ok((obj*)v[0],n)->data;if(has_classes<0){char p[800];sprintf(p,"%s/../classes.dex",apk_files);has_classes=!access(p,0);}int i=0;for(;i<15&&strcmp(w,ours[i]);i++);if(i==15||!has_classes)throw_("ClassNotFound");else{obj*k=make("java/lang/Class");char*q=k->data=strdup(w);for(;*q;q++)if(*q=='.')*q='/';r=(J)k;}}
+ else if(IS("dalvik/system/PathClassLoader","loadClass")){const char*w=ok((obj*)v[0],n)->data;if(has_classes<0){char p[800];sprintf(p,"%s/../classes.dex",apk_files);has_classes=!access(p,0);}int i=0;for(;i<16&&strcmp(w,ours[i]);i++);if(i==16||!has_classes)throw_("ClassNotFound");else{obj*k=make("java/lang/Class");char*q=k->data=strdup(w);for(;*q;q++)if(*q=='.')*q='/';r=(J)k;}}
  else if(IS(ACT,"addContentView")){if(!pthread_equal(pthread_self(),main_thread))DIE("a view on the wrong thread");ok((obj*)v[0],n);ok((obj*)v[1],n);}
+ // How the app gets along with the phone: dark signs at the edges, and going back.
+ else if(IS(ACT,"getWindow"))r=(J)make("android/view/Window");
+ else if(IS("android/view/Window","getDecorView"))r=(J)make("android/view/View");
+ else if(IS(ACT,"getOnBackInvokedDispatcher")){if(sdk<33)DIE("no way back");r=(J)make("android/window/OnBackInvokedDispatcher");}
+ else if(IS("android/window/OnBackInvokedDispatcher","registerOnBackInvokedCallback")){ok((obj*)v[1],n);if((int)v[0]||back_heard)DIE("back");back_heard=1;puts("hears back");}
+ else if(IS("android/window/OnBackInvokedDispatcher","unregisterOnBackInvokedCallback")){ok((obj*)v[0],n);if(!back_heard)DIE("back");back_heard=0;puts("leaves back to Android");}
  else if(IS("android/view/View","setFocusable")||IS("android/view/View","setFocusableInTouchMode"));
  else if(IS("android/view/View","requestFocus"))r=1; else if(IS("android/view/View","getWindowToken"))r=(J)make("android/os/BinderProxy");
  else if(IS("android/view/inputmethod/InputMethodManager","showSoftInput")){ok((obj*)v[0],n);kb_shown=1;puts("keyboard comes");r=1;}

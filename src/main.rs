@@ -39,6 +39,7 @@ Usage: perigree <command> <file.peri>
                           --version <1.2.3> its version
                           --key <file>      the key to sign it with
                           --icon <file>     its picture: a square PNG
+                          --launch <color>  what is behind it while it starts, like 05040D
                           --backup          let the phone back up what it saves, to Google
                           --tools <folder>  programs for ARM Linux that it can run
                           --preview <folder>  for phone.preview instead of installing;
@@ -80,12 +81,12 @@ struct How<'a> {
     out: Option<&'a str>,
     /// For apps: name, id, version, key file, icon, folder to pack in and
     /// folder with tools, and the folder that a preview stays in.
-    app: [Option<&'a str>; 12],
+    app: [Option<&'a str>; 13],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 12] };
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 13] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -104,7 +105,7 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview", "--alias", "--answers", "--knows", "--widget"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview", "--alias", "--answers", "--knows", "--widget", "--launch"].into_iter().enumerate() {
         // 'perigree --version' alone still shows Perigree's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         // The name and packed files also mean something for a window.
@@ -353,7 +354,7 @@ fn make_app(
     how: &How,
 ) -> Result<Vec<u8>, String> {
     let stem = name_of(file);
-    let [name, id, version, key, icon, _, tools_in, _, alias, answers, knows, widget] = how.app;
+    let [name, id, version, key, icon, _, tools_in, _, alias, answers, knows, widget, launch] = how.app;
     let mut tools = vec![];
     if let Some(folder) = tools_in {
         gather(Path::new(folder), "", &mut tools)?;
@@ -413,8 +414,9 @@ fn make_app(
         (&["mu_background"][..], apk::Need::MusicGoesOn),
         (&["ph_work"], apk::Need::WorkGoesOn),
         (&["ph_notify", "ph_remind"], apk::Need::Notify),
-        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_remove_all", "mu_buttons", "wg_show", "wg_buttons", "wg_width", "wg_height", "phone.asked", "music.plugged", "pg_open", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
+        (&["mu_background", "ph_work", "ph_notify", "ph_remind", "ph_forget", "ph_pick", "ph_export", "ph_keyboard", "ph_dark_signs", "ph_back_leaves", "ph_install", "ph_preview", "mu_radio", "mu_remove", "mu_remove_all", "mu_buttons", "wg_show", "wg_buttons", "wg_width", "wg_height", "phone.asked", "music.plugged", "pg_open", "vd_watch", "vd_open", "cm_open"], apk::Need::Classes),
         (&["ph_metered"], apk::Need::Network),
+        (&["ph_back_leaves"], apk::Need::Back),
         (&["ph_install"], apk::Need::Install),
         (&["vd_watch", "vd_open"], apk::Need::Theater),
         (&["ph_preview"], apk::Need::Look),
@@ -458,6 +460,13 @@ fn make_app(
     };
     let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
     let knows: Vec<&str> = knows.iter().map(String::as_str).collect();
+    let launch = match launch {
+        Some(c) => match u32::from_str_radix(c.trim_start_matches('#'), 16) {
+            Ok(n) if c.trim_start_matches('#').len() == 6 => Some(0xFF000000 | n),
+            _ => return Err(format!("--launch needs a color with six digits, like 05040D, not '{c}'")),
+        },
+        None => None,
+    };
     let key_path = match key {
         Some(k) => PathBuf::from(k),
         None => {
@@ -488,7 +497,7 @@ fn make_app(
     if how.backup {
         needs.push(apk::Need::Backup);
     }
-    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files, tools: &tools, answers: &answers, knows: &knows, widget };
+    let app = apk::App { name: name.unwrap_or(&stem), id: &id, version, icon: &icon, needs: &needs, files, tools: &tools, answers: &answers, knows: &knows, widget, launch };
     Ok(apk::make(&app, library, &key))
 }
 

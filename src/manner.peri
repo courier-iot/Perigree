@@ -1,0 +1,92 @@
+// How the app gets along with the phone around it: whether the clock and the signs at the
+// edges are dark, and whether going back leaves the app, so that Android can show the home
+// screen behind it while a finger still moves.
+//
+// More numbers for ui_get and ui_set: 489 is 1 for dark signs, 490 is 1 if the program goes
+// back by itself, 491 hears that from Android, and 492 is 1 while it's connected.
+
+// ---- on the program's thread ----
+
+fn ph_dark_signs(yes: truth) {
+  mn_change(489, yes)
+}
+
+fn ph_back_leaves(yes: truth) {
+  mn_change(490, not yes)
+}
+
+fn mn_change(slot: whole, on_: truth) {
+  bg_ready()
+  n = 0
+  if on_ {
+    set n = 1
+  }
+  if ui_get(slot) != n {
+    ui_set(slot, n)
+    // Android wants to hear about both on its own thread.
+    os_tell(245)
+  }
+}
+
+// ---- on Android's thread ----
+
+// A new screen of the same app knows nothing of the old one.
+fn mn_again() {
+  ui_set(491, 0)
+  ui_set(492, 0)
+  if ui_get(489) != 0 or ui_get(490) != 0 {
+    mn_apply()
+  }
+}
+
+fn mn_apply() {
+  r = kb_begin(raw_load(ui_get(83) + 16))
+  app = ui_get(84)
+  us = raw_addr("android/app/NativeActivity")
+  window = wk_call(r, 36, app, us, raw_addr("getWindow"), raw_addr("()Landroid/view/Window;"))
+  view = wk_call(r, 36, window, raw_addr("android/view/Window"), raw_addr("getDecorView"), raw_addr("()Landroid/view/View;"))
+  flags = 0
+  if ui_get(489) != 0 {
+    set flags = 8192
+    if ui_get(115) >= 26 {
+      set flags = 8208
+    }
+  }
+  wk_put(r, 0, flags)
+  wk_call(r, 63, view, raw_addr("android/view/View"), raw_addr("setSystemUiVisibility"), raw_addr("(I)V"))
+  if not wk_wrong(r) and ui_get(115) >= 34 and ui_get(490) != ui_get(492) {
+    mn_back(r, app, us)
+  }
+  kb_end(r)
+}
+
+// From Android 14 on, an app can choose by itself. While nobody listens, Android goes back.
+fn mn_back(r: whole, app: whole, us: whole) {
+  if ui_get(491) == 0 {
+    loader = wk_call(r, 36, app, us, raw_addr("getClassLoader"), raw_addr("()Ljava/lang/ClassLoader;"))
+    wk_put(r, 0, wk_text(r, wk_name(r, raw_addr("app.perigree.Back"), 1024)))
+    class = wk_call(r, 36, loader, raw_addr("java/lang/ClassLoader"), raw_addr("loadClass"), raw_addr("(Ljava/lang/String;)Ljava/lang/Class;"))
+    if class == 0 {
+      return
+    }
+    maker = wk_do(r, 33, class, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("()V"), 2048), 0)
+    ear = wk_do(r, 30, class, maker, raw_load(r + 64), 0)
+    if wk_wrong(r) or ear == 0 {
+      return
+    }
+    ui_set(491, wk_do(r, 21, ear, 0, 0, 0))
+  }
+  who = wk_call(r, 36, app, us, raw_addr("getOnBackInvokedDispatcher"), raw_addr("()Landroid/window/OnBackInvokedDispatcher;"))
+  ways = raw_addr("android/window/OnBackInvokedDispatcher")
+  if ui_get(490) != 0 {
+    wk_put(r, 0, 0)
+    wk_put(r, 1, ui_get(491))
+    wk_call(r, 63, who, ways, raw_addr("registerOnBackInvokedCallback"), raw_addr("(ILandroid/window/OnBackInvokedCallback;)V"))
+  } else {
+    wk_put(r, 0, ui_get(491))
+    wk_call(r, 63, who, ways, raw_addr("unregisterOnBackInvokedCallback"), raw_addr("(Landroid/window/OnBackInvokedCallback;)V"))
+  }
+  if not wk_wrong(r) {
+    ui_set(492, ui_get(490))
+  }
+}

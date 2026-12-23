@@ -164,6 +164,7 @@ fn ui_create(activity: whole) {
   if ui_get(5) != 0 {
     // The keyboard's invisible helper belonged to the old one.
     ui_set(334, 0)
+    mn_again()
     if ui_get(446) != 0 {
       ndk_ANativeActivity_setWindowFlags(activity, 128, 0)
     }
@@ -590,7 +591,7 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
   from = 0
   for i in 0 to got - 1 {
     byte = raw_byte(room + i)
-    if byte >= 246 {
+    if byte >= 245 {
       ui_add(room + from, i - from)
       set from = i + 1
       if byte == 255 {
@@ -607,6 +608,8 @@ fn ui_output(file: whole, events: whole, data: whole) -> whole {
         ui_set(63, 1)
       } else if byte == 246 {
         bt_ask()
+      } else if byte == 245 {
+        mn_apply()
       } else if byte <= 248 {
         // The phone's own keyboard comes or goes.
         kb_show(byte == 248)
