@@ -2143,6 +2143,7 @@ fn small_chips() {
     assert!(bytes[0xA0000..].starts_with(b"PERI") && bytes.len() < 800_000, "{}", bytes.len());
     let text = |t: &[u8]| bytes.windows(t.len()).any(|w| w == t);
     assert!(text(b"libpp") || text(b"wifi"), "the radio");
+    assert!(!text(b"Task stack range"), "the radio part must allow our own stack");
     assert!(!text(b"pretend"), "this radio.bin is the one for the emulator");
     for (file, system, want) in [
         ("house_light", "linux", "only a small chip has pins"),

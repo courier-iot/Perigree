@@ -118,6 +118,8 @@ pub fn strength() -> i32 {
 }
 
 pub fn begin() {
+    // SAFETY: only so that it is kept.
+    unsafe { (&raw mut FILLER).cast::<u8>().write_volatile(1) };
     net::task("air", keep_going, 2, 4096);
 }
 
@@ -139,3 +141,6 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
         }
     }
 }
+
+/// As much memory as the real radio part takes, so that the rest lies in the same places.
+pub static mut FILLER: [u8; 40 << 10] = [0; 40 << 10];

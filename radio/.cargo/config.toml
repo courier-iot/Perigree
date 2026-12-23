@@ -3,3 +3,6 @@ target = "riscv32imc-unknown-none-elf"
 rustflags = ["-Zpre-link-args=-Lld", "-C", "link-arg=-Tlinkall.x", "-C", "force-frame-pointers=no"]
 [unstable]
 build-std = ["core", "alloc"]
+[env]
+# The program written in Perigree has a stack of its own, and looks after it itself.
+ESP_RTOS_CONFIG_STACK_POINTER_RANGE_CHECK = "false"

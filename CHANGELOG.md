@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.41.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- Programs with Wi-Fi don't stop with "Stack overflow detected" on a real ESP32-C3 any more. The part for the radio took
+  the program's own stack for a mistake
+
 ## v0.41.0
 
 **Added**
