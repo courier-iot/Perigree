@@ -1,0 +1,143 @@
+// The cable of talk.peri on phones. There a chip is a USB device, see board.peri, and
+// what goes to it and comes from it are orders that Android's Linux carries out while we
+// go on: 8 that wait for something to come, at byte 1024 of slot 498, and one that sends.
+// Each has 64 bytes. What they carry is at 2048, 64 bytes each, and at 2560.
+
+fn os_wire_open(s: whole) -> whole {
+  t = tl_board()
+  usb = rt_starts(t, raw_addr("usb:"))
+  raw_store(t, raw_load(t) - 1)
+  if raw_load(t) == 0 {
+    rt_text_free(t)
+  }
+  if not usb {
+    return -1
+  }
+  file = cb_file()
+  for i in 0 to 1 {
+    // The phone's own part for such devices may have it.
+    raw_set_four(s + 600, i)
+    raw_store(s + 604, 0)
+    raw_syscall(29, file, 1090802952, s + 600, 0, 0, 0)
+    if raw_four(s + 604) == 1717728117 {
+      // Another app talks with it now, or puts a program on it. We wait until it is done.
+      tk_failed(s, 3, raw_addr("another app is using the chip"))
+      tk_let_go()
+      return -1
+    }
+    raw_set_four(s + 512, i)
+    raw_set_four(s + 516, 21782)
+    raw_store(s + 520, 0)
+    raw_syscall(29, file, 3222295826, s + 512, 0, 0, 0)
+    raw_set_four(s + 528, i)
+    answer = raw_syscall(29, file, 2147767567, s + 528, 0, 0, 0)
+    if answer == -25 {
+      // Not a USB device at all but a terminal, as in our tests.
+      raw_store(s + 72, 1)
+      raw_syscall(25, file, 4, 2050, 0, 0, 0)
+      return file
+    }
+    if answer < 0 {
+      tk_failed(s, 3, raw_addr("another app is using the chip"))
+      tk_let_go()
+      return -1
+    }
+  }
+  raw_store(s + 72, 2)
+  for i in 0 to 8 {
+    for n in 0 to 7 {
+      raw_store(s + 1024 + i * 64 + n * 8, 0)
+    }
+  }
+  for i in 0 to 7 {
+    if not tk_order(file, s + 1024 + i * 64, 129, s + 2048 + i * 64, 64) {
+      tk_let_go()
+      return -1
+    }
+  }
+  return file
+}
+
+fn tk_order(file: whole, order: whole, end: whole, p: whole, count: whole) -> truth {
+  raw_store(order, 3 + end * 256)
+  raw_store(order + 8, 0)
+  raw_store(order + 16, p)
+  raw_store(order + 24, count)
+  raw_store(order + 32, 0)
+  raw_store(order + 40, 0)
+  raw_store(order + 48, 0)
+  return raw_syscall(29, file, 2151175434, order, 0, 0, 0) >= 0
+}
+
+fn os_wire_get(s: whole, p: whole, room: whole) -> whole {
+  file = raw_load(s + 8) - 1
+  if raw_load(s + 72) == 1 {
+    got = raw_syscall(63, file, p, room, 0, 0, 0)
+    if got == -11 or got == -4 {
+      return 0
+    }
+    if got <= 0 {
+      return -1
+    }
+    return got
+  }
+  while true {
+    answer = raw_syscall(29, file, 1074287885, s + 536, 0, 0, 0)
+    if answer == -11 or answer == -4 {
+      return 0
+    }
+    if answer < 0 {
+      return -1
+    }
+    order = raw_load(s + 536)
+    if raw_shr(raw_load(order), 32) != 0 {
+      return -1
+    }
+    if order == s + 1536 {
+      // What we sent has arrived.
+      raw_store(order + 56, 0)
+    } else {
+      count = raw_four(order + 28)
+      raw_copy(p, raw_load(order + 16), count)
+      if not tk_order(file, order, 129, raw_load(order + 16), 64) {
+        return -1
+      }
+      if count > 0 {
+        return count
+      }
+    }
+  }
+  return 0
+}
+
+fn os_wire_put(s: whole, p: whole, count: whole) -> whole {
+  file = raw_load(s + 8) - 1
+  if raw_load(s + 72) == 1 {
+    n = raw_syscall(64, file, p, count, 0, 0, 0)
+    if n == -11 or n == -4 {
+      return 0
+    }
+    return max(-1, n)
+  }
+  if raw_load(s + 1536 + 56) != 0 {
+    return 0
+  }
+  size = min(count, 512)
+  raw_copy(s + 2560, p, size)
+  if not tk_order(file, s + 1536, 1, s + 2560, size) {
+    return -1
+  }
+  raw_store(s + 1536 + 56, 1)
+  return size
+}
+
+fn tk_let_go() {
+  jv_begin()
+  cb_drop()
+  jv_end()
+}
+
+// Android ends all orders when it closes the device.
+fn os_wire_close(s: whole) {
+  tk_let_go()
+}

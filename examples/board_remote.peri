@@ -1,0 +1,133 @@
+// A remote for an ESP32-C3 at the USB cable of this phone or Linux computer. The chip needs
+// board_talk.peri: put that on it first. Slide to set its light, and watch how warm it is.
+dock canvas, cable, phone
+
+body Remote {
+  share = 0.0
+  here = false
+  pressed = false
+  heats = [0.0]
+  news = "Plug in the board"
+  sent = -1
+
+  on joined() {
+    set here = true
+    set news = "The chip is there"
+    set sent = -1
+    set heats = [0.0]
+    send self.set_light()
+  }
+
+  on left() {
+    set here = false
+    set pressed = false
+    set news = "The chip is gone. Plug it in again"
+    send self.draw()
+  }
+
+  on failed(why: text) {
+    set news = why
+    send self.draw()
+  }
+
+  on heard(words: text) {
+    parts = split(words, " ")
+    if parts[0] == "heat" and length(parts) == 2 {
+      heat = to_real(parts[1]) else 0.0
+      if heats[0] == 0.0 {
+        set heats = [heat]
+      } else {
+        add heat to heats
+      }
+      if length(heats) > 60 {
+        remove heats[0]
+      }
+    } else if parts[0] == "button" {
+      set pressed = words == "button down"
+    } else {
+      set news = words
+    }
+    send self.draw()
+  }
+
+  on touched(x: real, y: real) {
+    send self.slide(x)
+  }
+
+  on slide(x: real) {
+    set share = max(0.0, min(1.0, (x - 30.0) / (canvas.width() - 60.0)))
+    send self.set_light()
+  }
+
+  on set_light() {
+    // Only tell it when there is something new.
+    now = round(share * 100.0)
+    if now != sent {
+      set sent = now
+      cable.tell("light {to_real(now) / 100.0}")
+    }
+    send self.draw()
+  }
+
+  on sized(w: real, h: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    crimson = canvas.color(243, 55, 75)
+    pale = canvas.color(240, 230, 232)
+    dim = canvas.color(140, 120, 126)
+    plate = canvas.color(28, 20, 23)
+    w = canvas.width()
+    canvas.clear(canvas.color(8, 6, 7))
+    canvas.write("BOARD REMOTE", 30.0, 60.0, 26.0, pale)
+    canvas.write(news, 30.0, 96.0, 15.0, dim)
+    canvas.box(0.0, 124.0, w, 2.0, crimson)
+
+    canvas.write("LIGHT {round(share * 100.0)}%", 30.0, 160.0, 15.0, dim)
+    canvas.box(30.0, 184.0, w - 60.0, 54.0, plate)
+    canvas.box(30.0, 184.0, (w - 60.0) * share, 54.0, crimson)
+
+    heat = heats[length(heats) - 1]
+    canvas.write("HEAT OF THE CHIP", 30.0, 284.0, 15.0, dim)
+    if here and heat != 0.0 {
+      canvas.write("{heat} °C", 30.0, 308.0, 34.0, pale)
+    }
+    canvas.box(30.0, 360.0, w - 60.0, 140.0, plate)
+    low = heat
+    high = heat
+    for one in heats {
+      set low = min(low, one)
+      set high = max(high, one)
+    }
+    // At least two degrees from bottom to top, so that small changes stay small.
+    size = max(2.0, high - low)
+    step = (w - 80.0) / 59.0
+    for i in 1 to length(heats) - 1 {
+      a = 490.0 - (heats[i - 1] - low) / size * 120.0
+      b = 490.0 - (heats[i] - low) / size * 120.0
+      canvas.line(40.0 + to_real(i - 1) * step, a, 40.0 + to_real(i) * step, b, 3.0, crimson)
+    }
+
+    color = plate
+    if pressed {
+      set color = crimson
+    }
+    canvas.box(30.0, 530.0, w - 60.0, 54.0, color)
+    canvas.write("BOOT BUTTON", 50.0, 548.0, 16.0, pale)
+  }
+}
+
+mission {
+  remote = launch Remote
+  link cable.joined -> remote.joined
+  link cable.left -> remote.left
+  link cable.heard -> remote.heard
+  link cable.failed -> remote.failed
+  link canvas.touched -> remote.touched
+  link canvas.moved -> remote.touched
+  link canvas.sized -> remote.sized
+  phone.stay_awake(true)
+  cable.open()
+  send remote.draw()
+}

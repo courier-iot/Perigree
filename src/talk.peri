@@ -1,0 +1,258 @@
+// The cable dock on phones and computers: a program that talks with one on a small chip.
+//
+// Whatever goes over the cable are lines. Those between programs begin with a byte 2 and
+// a letter: H is a greeting from us, h is the answer and also our sign of life every
+// second, and m is a message. Bytes that mean something on the way are sent as a 16 and
+// the byte plus 64. All other lines are what the chip shows with screen.show.
+//
+// Slot 498 has, in steps: 0 whether we want to talk, 1 the open file plus one, 2 when to
+// look for a chip again, 3 whether its program has answered, 4 when we last greeted, 5
+// how much of a line has come, 6 and 7 where what goes out begins and ends, 8 whether the
+// line is too long, 9 how we talk (1 like a terminal, 2 like a USB device), 10 what went
+// wrong last, 11 when its program answered. The line is at byte 4096 and what goes out at 36864. talk_linux.peri or
+// talk_phone.peri have os_wire_open, os_wire_get, os_wire_put and os_wire_close.
+
+fn tk_state() -> whole {
+  if ui_get(498) == 0 {
+    ui_set(498, os_map(102400))
+  }
+  return ui_get(498)
+}
+
+fn tk_on() -> truth {
+  if ui_get(498) == 0 {
+    return false
+  }
+  return raw_load(ui_get(498)) != 0
+}
+
+fn tk_open() {
+  s = tk_state()
+  if raw_load(s) == 0 {
+    raw_store(s, 1)
+    raw_store(s + 16, 0)
+    raw_store(s + 80, 0)
+  }
+}
+
+fn tk_close() {
+  s = tk_state()
+  if raw_load(s + 8) != 0 {
+    // Let the last words out first, but don't wait long for that.
+    for i in 1 to 50 {
+      if raw_load(s + 48) < raw_load(s + 56) {
+        if tk_push(s) {
+          os_sleep(2000000)
+        }
+      }
+    }
+    os_wire_close(s)
+  }
+  raw_store(s, 0)
+  tk_clear(s)
+}
+
+fn tk_clear(s: whole) {
+  raw_store(s + 8, 0)
+  raw_store(s + 24, 0)
+  raw_store(s + 32, 0)
+  raw_store(s + 40, 0)
+  raw_store(s + 48, 0)
+  raw_store(s + 56, 0)
+  raw_store(s + 64, 0)
+}
+
+fn tk_failed(s: whole, number: whole, why: whole) {
+  if raw_load(s + 80) != number {
+    raw_store(s + 80, number)
+    cv_emit56(tl_kept(why), ui_get(256))
+  }
+}
+
+fn tk_byte(s: whole, byte: whole) {
+  raw_set_byte(s + 36864 + raw_load(s + 56), byte)
+  raw_store(s + 56, raw_load(s + 56) + 1)
+}
+
+fn tk_send(s: whole, kind: whole, t: whole) {
+  if raw_load(s + 48) > 0 {
+    left = raw_load(s + 56) - raw_load(s + 48)
+    raw_copy(s + 36864, s + 36864 + raw_load(s + 48), left)
+    raw_store(s + 48, 0)
+    raw_store(s + 56, left)
+  }
+  count = 0
+  if t != 0 {
+    set count = raw_load(t + 8)
+  }
+  // Nobody has listened for a long time, so there is no use in more.
+  if raw_load(s + 56) + count * 2 + 8 > 65536 {
+    return
+  }
+  tk_byte(s, 2)
+  tk_byte(s, kind)
+  for i in 0 to count - 1 {
+    byte = raw_byte(t + 16 + i)
+    if byte == 2 or byte == 4 or byte == 10 or byte == 13 or byte == 16 {
+      tk_byte(s, 16)
+      set byte = byte + 64
+    }
+    tk_byte(s, byte)
+  }
+  tk_byte(s, 10)
+}
+
+fn tk_tell(t: whole) {
+  s = tk_state()
+  if raw_load(s + 8) != 0 {
+    tk_send(s, 109, t)
+    tk_push(s)
+  }
+}
+
+// Send what waits. Says whether the chip is still there.
+fn tk_push(s: whole) -> truth {
+  n = 1
+  while n > 0 and raw_load(s + 48) < raw_load(s + 56) {
+    set n = os_wire_put(s, s + 36864 + raw_load(s + 48), raw_load(s + 56) - raw_load(s + 48))
+    if n < 0 {
+      return false
+    }
+    raw_store(s + 48, raw_load(s + 48) + n)
+  }
+  return true
+}
+
+fn tk_line(s: whole) -> truth {
+  p = s + 4096
+  count = raw_load(s + 40)
+  raw_store(s + 40, 0)
+  if raw_load(s + 64) != 0 {
+    raw_store(s + 64, 0)
+    return false
+  }
+  if count > 0 and raw_byte(p + count - 1) == 13 {
+    set count = count - 1
+  }
+  if count == 0 {
+    return false
+  }
+  if raw_byte(p) != 2 {
+    if not rt_is_text(p, p + count) {
+      return false
+    }
+    cv_emit55(rt_text(p, count), ui_get(255))
+    return true
+  }
+  if count < 2 {
+    return false
+  }
+  if raw_byte(p + 1) == 104 {
+    // Its program is there, or it began again.
+    if raw_load(s + 24) != 0 and cv_nanoseconds() - raw_load(s + 88) < 2000000000 {
+      // It was slow, and answered two greetings.
+      return false
+    }
+    raw_store(s + 24, 1)
+    raw_store(s + 80, 0)
+    raw_store(s + 88, cv_nanoseconds())
+    cv_emit52(ui_get(252))
+    return true
+  }
+  if raw_byte(p + 1) != 109 {
+    return false
+  }
+  set count = tk_plain(p + 2, count - 2)
+  if not rt_is_text(p + 2, p + 2 + count) {
+    return false
+  }
+  cv_emit53(rt_text(p + 2, count), ui_get(253))
+  return true
+}
+
+// Undo what was done to the bytes on the way. Gives how many are left.
+fn tk_plain(p: whole, count: whole) -> whole {
+  into = 0
+  from = 0
+  while from < count {
+    byte = raw_byte(p + from)
+    if byte == 16 and from + 1 < count {
+      set from = from + 1
+      set byte = raw_and(raw_byte(p + from) - 64, 255)
+    }
+    raw_set_byte(p + into, byte)
+    set into = into + 1
+    set from = from + 1
+  }
+  return into
+}
+
+fn tk_look() -> truth {
+  if not tk_on() {
+    return false
+  }
+  s = ui_get(498)
+  now = cv_nanoseconds()
+  if raw_load(s + 8) == 0 {
+    if now < raw_load(s + 16) {
+      return false
+    }
+    raw_store(s + 16, now + 500000000)
+    file = os_wire_open(s)
+    if file < 0 {
+      return raw_load(s + 80) != 0
+    }
+    tk_clear(s)
+    raw_store(s + 8, file + 1)
+  }
+  if raw_load(s + 48) == raw_load(s + 56) and now - raw_load(s + 32) >= 1000000000 {
+    raw_store(s + 32, now)
+    kind = 72
+    if raw_load(s + 24) != 0 {
+      set kind = 104
+    }
+    tk_send(s, kind, 0)
+  }
+  here = tk_push(s)
+  found = false
+  room = s + 3072
+  rounds = 0
+  while here and rounds < 256 {
+    set rounds = rounds + 1
+    got = os_wire_get(s, room, 1024)
+    if got < 0 {
+      set here = false
+    } else if got == 0 {
+      set rounds = 256
+    }
+    for i in 0 to got - 1 {
+      byte = raw_byte(room + i)
+      if byte == 2 {
+        // This always begins something. What came before was cut off.
+        raw_store(s + 40, 0)
+        raw_store(s + 64, 0)
+      }
+      if byte == 10 {
+        if tk_line(s) {
+          set found = true
+        }
+      } else if raw_load(s + 40) < 32768 {
+        raw_set_byte(s + 4096 + raw_load(s + 40), byte)
+        raw_store(s + 40, raw_load(s + 40) + 1)
+      } else {
+        raw_store(s + 64, 1)
+      }
+    }
+  }
+  if not here {
+    was = raw_load(s + 24)
+    os_wire_close(s)
+    tk_clear(s)
+    raw_store(s + 16, now + 500000000)
+    if was != 0 {
+      cv_emit54(ui_get(254))
+      set found = true
+    }
+  }
+  return found
+}

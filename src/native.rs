@@ -51,7 +51,14 @@ const NO_FRAMES: &str = "fn vf_stop() { }\nfn vf_tick() { }\nfn vf_picture() -> 
 const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture() -> whole {\n  return 0\n}\nfn ph_volume() -> real {\n  return -1.0\n}\nfn ph_set_volume(share: real) { }\nfn ph_metered() -> truth {\n  return false\n}\nfn ph_country() -> whole {\n  return os_country()\n}\nfn ph_dark_signs(yes: truth) { }\nfn ph_back_leaves(yes: truth) { }\n";
 
 /// What programs have that don't look for a chip at a phone's USB cable.
-const NO_BOARD: &str = "fn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
+/// The cable on Windows, which says that it can't be used there.
+const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, raw_addr(\"Windows can't talk with a chip yet; Linux and phones can\"))\n  return -1\n}\nfn os_wire_get(s: whole, p: whole, room: whole) -> whole {\n  return -1\n}\nfn os_wire_put(s: whole, p: whole, count: whole) -> whole {\n  return -1\n}\nfn os_wire_close(s: whole) { }\n";
+const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -> truth {\n  return false\n}\n";
+/// What programs on a small chip have that don't use the sensors dock.
+const NO_SENSORS: &str = "fn sn_look() -> truth {\n  return false\n}\nfn sn_waits() -> truth {\n  return false\n}\n";
+/// And those without a memory card.
+const NO_CARD: &str = "fn os_open(path: whole, how: whole) -> whole {\n  return -2\n}\n\nfn os_get(file: whole, p: whole, size: whole) -> whole {\n  return -2\n}\n\nfn os_put(file: whole, p: whole, count: whole) -> whole {\n  return -2\n}\n\nfn os_close(file: whole) { }\n\nfn os_names(path: whole) -> whole {\n  return -2\n}\n";
+const NO_BOARD: &str = "fn cb_let_go() { }\nfn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
 
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\nfn mu_picture(path: whole) { }\n";
@@ -104,7 +111,7 @@ const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 512 * 8;
 const DOCK_LINKS: usize = 16640 + 200;
 /// The same on a small chip; see chip.peri.
 const CHIP_LINKS: usize = 512;
-const CHIP_GLOBAL_BYTES: usize = 690 * 8;
+const CHIP_GLOBAL_BYTES: usize = 760 * 8;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -211,7 +218,7 @@ fn attempt(
         g.body_helpers(b);
     }
     for n in 0..DOCK_SIGNALS.len() {
-        if rich || small && ["clock", "pins"].contains(&DOCK_SIGNALS[n].0) {
+        if rich || small && ["clock", "pins", "cable", "sensors"].contains(&DOCK_SIGNALS[n].0) {
             g.emitter(&format!("cv_emit{n}"), &carries(n), false);
         }
     }
@@ -221,7 +228,12 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
-        System::Esp32C3 => vec![include_str!("chip.peri")],
+        System::Esp32C3 => vec![
+            include_str!("chip.peri"),
+            if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
+            if program.docks.iter().any(|d| d == "sensors") { include_str!("sensors.peri") } else { NO_SENSORS },
+            if has(&["fl_card"]) { include_str!("card.peri") } else { NO_CARD },
+        ],
         System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri"), include_str!("camera.peri"), include_str!("fx.peri"), include_str!("tuner.peri")],
     };
     if rich {
@@ -241,13 +253,19 @@ fn attempt(
         }
         if system == System::Android {
             os.push(if has(&["ph_dark_signs", "ph_back_leaves"]) { include_str!("manner.peri") } else { "fn mn_apply() { }\nfn mn_again() { }\n" });
-            os.push(if has(&["tl_board"]) { include_str!("cable.peri") } else { NO_BOARD });
+            os.push(if has(&["tl_board", "tk_open"]) { include_str!("board.peri") } else { NO_BOARD });
             os.push(if has(&["vd_picture"]) { include_str!("frames.peri") } else { NO_FRAMES });
             os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { include_str!("state.peri") } else { "" });
         } else {
             os.push(NO_STATE);
             os.push(NO_BOARD);
         }
+        os.extend(match system {
+            _ if !program.phone.contains(&"cable") => [NO_CABLE, ""],
+            System::Android => [include_str!("talk.peri"), include_str!("talk_phone.peri")],
+            System::Windows => [include_str!("talk.peri"), NOT_YET],
+            _ => [include_str!("talk.peri"), include_str!("talk_linux.peri")],
+        });
         os.push(if has(&["mu_words"]) { include_str!("words.peri") } else { "" });
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
         let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_last_end", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
@@ -1006,7 +1024,7 @@ set i = i + 2
         self.call("rt_start", 0);
         if self.system == System::Esp32C3 {
             self.call("mission", 0);
-            if self.p.uses.contains("tm_ring") || self.p.uses.contains("pn_watch") {
+            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial"].iter().any(|n| self.p.uses.contains(n)) {
                 self.call("ch_run", 0);
             }
             self.call("rt_finish", 0);
@@ -1025,7 +1043,7 @@ set i = i + 2
                 self.call("wn_stay", 0);
             }
         }
-        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"portal") || self.p.phone.contains(&"near") || self.p.uses.contains("tm_ring")) {
+        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"portal") || self.p.phone.contains(&"near") || self.p.phone.contains(&"cable") || self.p.uses.contains("tm_ring")) {
             self.call("wb_run", 0);
         }
         if self.system != System::Android && !self.p.phone.is_empty() {

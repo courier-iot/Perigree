@@ -1,0 +1,1055 @@
+// Files on a memory card at a small chip: FAT16 and FAT32, as cards come from the shop.
+//
+// The card is asked one bit at a time over four wires. Files are read and written in
+// blocks of 512 bytes. One file is open at a time, which is all that runtime.peri needs.
+//
+// Globals: 710 whether there is a card, 711 to 714 the bits of its pins (choose, beat,
+// into it, out of it), 715 what a block's number is multiplied with, 716 a block and 717
+// which one it is, 718 a block of the table and 719 which, 720 where the table begins,
+// 721 how many tables, 722 how large each is, 723 where the first folder begins and 724
+// how many blocks it has (FAT16), 725 where the clusters begin, 726 blocks in one, 727 how
+// many clusters there are plus 2, 728 the first folder's cluster (FAT32), 729 whether it
+// is FAT32, 730 where to look for a free one.
+// The open file: 731 how it was opened plus one, 732 its cluster now, 733 how far we are.
+// Walking through a folder: 739 the cluster, 740 which block in it, 741 the block, 742 the
+// place in it, 743 whether that was the end. What was found there: 734 its first cluster,
+// 735 its size, 736 and 737 its block and place, 738 its kind, 744 to 746 where its long
+// name begins (cluster, block in it, place), 747 room for names, 748 how long this one is.
+// A path: 749 the folder's cluster, 750 and 751 the last name and its length.
+
+fn cd_swap(byte: whole) -> whole {
+  beat = raw_load(raw_global(712))
+  into = raw_load(raw_global(713))
+  out = raw_load(raw_global(714))
+  got = 0
+  for i in 0 to 7 {
+    if raw_and(byte, 128) != 0 {
+      raw_set_four(1610629128, into)
+    } else {
+      raw_set_four(1610629132, into)
+    }
+    set byte = byte * 2
+    raw_set_four(1610629128, beat)
+    set got = got * 2
+    if raw_and(raw_four(1610629180), out) != 0 {
+      set got = got + 1
+    }
+    raw_set_four(1610629132, beat)
+  }
+  return got
+}
+
+fn cd_choose(yes: truth) {
+  if yes {
+    raw_set_four(1610629132, raw_load(raw_global(711)))
+  } else {
+    raw_set_four(1610629128, raw_load(raw_global(711)))
+    cd_swap(255)
+  }
+}
+
+// Give an order and wait for the answer.
+fn cd_order(order: whole, value: whole, check: whole) -> whole {
+  cd_swap(255)
+  cd_swap(64 + order)
+  for i in 0 to 3 {
+    cd_swap(raw_and(raw_shr(value, 24 - i * 8), 255))
+  }
+  cd_swap(check)
+  for i in 1 to 20 {
+    answer = cd_swap(255)
+    if answer < 128 {
+      return answer
+    }
+  }
+  return 255
+}
+
+fn cd_ready() -> truth {
+  end = ch_steps() + 8000000
+  while ch_steps() < end {
+    if cd_swap(255) == 255 {
+      return true
+    }
+  }
+  return false
+}
+
+fn cd_get(block: whole, p: whole) -> truth {
+  cd_choose(true)
+  well = cd_ready()
+  if well {
+    set well = cd_order(17, block * raw_load(raw_global(715)), 255) == 0
+  }
+  if well {
+    end = ch_steps() + 4800000
+    token = 255
+    while token == 255 and ch_steps() < end {
+      set token = cd_swap(255)
+    }
+    set well = token == 254
+  }
+  if well {
+    for i in 0 to 511 {
+      raw_set_byte(p + i, cd_swap(255))
+    }
+    cd_swap(255)
+    cd_swap(255)
+  }
+  cd_choose(false)
+  return well
+}
+
+fn cd_put(block: whole, p: whole) -> truth {
+  cd_choose(true)
+  well = cd_ready()
+  if well {
+    set well = cd_order(24, block * raw_load(raw_global(715)), 255) == 0
+  }
+  if well {
+    cd_swap(255)
+    cd_swap(254)
+    for i in 0 to 511 {
+      cd_swap(raw_byte(p + i))
+    }
+    cd_swap(255)
+    cd_swap(255)
+    set well = raw_and(cd_swap(255), 31) == 5
+    if well {
+      set well = cd_ready()
+    }
+  }
+  cd_choose(false)
+  return well
+}
+
+fn cd_two(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256
+}
+
+fn cd_four(p: whole) -> whole {
+  return cd_two(p) + cd_two(p + 2) * 65536
+}
+
+fn cd_set_two(p: whole, n: whole) {
+  raw_set_byte(p, raw_and(n, 255))
+  raw_set_byte(p + 1, raw_and(raw_shr(n, 8), 255))
+}
+
+fn cd_set_four(p: whole, n: whole) {
+  cd_set_two(p, n)
+  cd_set_two(p + 2, raw_shr(n, 16))
+}
+
+fn cd_awake() -> truth {
+  raw_store(raw_global(715), 1)
+  for i in 1 to 10 {
+    cd_swap(255)
+  }
+  cd_choose(true)
+  answer = 255
+  for i in 1 to 10 {
+    if answer != 1 {
+      set answer = cd_order(0, 0, 149)
+    }
+  }
+  if answer != 1 {
+    cd_choose(false)
+    return false
+  }
+  large = 0
+  if cd_order(8, 426, 135) == 1 {
+    for i in 1 to 4 {
+      cd_swap(255)
+    }
+    set large = 1073741824
+  }
+  end = ch_steps() + 24000000
+  while answer != 0 and ch_steps() < end {
+    cd_order(55, 0, 255)
+    set answer = cd_order(41, large, 255)
+  }
+  if answer == 0 {
+    raw_store(raw_global(715), 512)
+    if large != 0 {
+      if cd_order(58, 0, 255) == 0 {
+        if raw_and(cd_swap(255), 64) != 0 {
+          raw_store(raw_global(715), 1)
+        }
+        for i in 1 to 3 {
+          cd_swap(255)
+        }
+      }
+    }
+    if raw_load(raw_global(715)) == 512 {
+      cd_order(16, 512, 255)
+    }
+  }
+  cd_choose(false)
+  return answer == 0
+}
+
+fn fl_card(choose: whole, beat: whole, into: whole, out: whole) {
+  raw_store(raw_global(710), 0)
+  raw_store(raw_global(731), 0)
+  pn_turn(choose, true)
+  pn_turn(beat, false)
+  pn_turn(into, true)
+  pn_read(out)
+  raw_store(raw_global(711), raw_shl(1, choose))
+  raw_store(raw_global(712), raw_shl(1, beat))
+  raw_store(raw_global(713), raw_shl(1, into))
+  raw_store(raw_global(714), raw_shl(1, out))
+  if raw_load(raw_global(716)) == 0 {
+    raw_store(raw_global(716), rt_alloc(512))
+    raw_store(raw_global(718), rt_alloc(512))
+    raw_store(raw_global(747), rt_alloc(1400))
+  }
+  raw_store(raw_global(717), -1)
+  raw_store(raw_global(719), -1)
+  ch_wait(16000)
+  if not cd_awake() {
+    rt_say(rt_kept(raw_addr("the card doesn't answer")))
+    return
+  }
+  if not cd_understand() {
+    rt_say(rt_kept(raw_addr("the card isn't FAT16 or FAT32; format it that way first")))
+    return
+  }
+  raw_store(raw_global(710), 1)
+}
+
+fn cd_understand() -> truth {
+  p = raw_load(raw_global(716))
+  if not cd_load(0) {
+    return false
+  }
+  start = 0
+  if not cd_is_first(p) {
+    // The first of its parts.
+    set start = cd_four(p + 454)
+    if start == 0 or cd_two(p + 510) != 43605 {
+      return false
+    }
+    if not cd_load(start) {
+      return false
+    }
+    if not cd_is_first(p) {
+      return false
+    }
+  }
+  per = raw_byte(p + 13)
+  tables = raw_byte(p + 16)
+  folder = (cd_two(p + 17) * 32 + 511) / 512
+  size = cd_two(p + 22)
+  if size == 0 {
+    set size = cd_four(p + 36)
+  }
+  all = cd_two(p + 19)
+  if all == 0 {
+    set all = cd_four(p + 32)
+  }
+  raw_store(raw_global(720), start + cd_two(p + 14))
+  raw_store(raw_global(721), tables)
+  raw_store(raw_global(722), size)
+  raw_store(raw_global(723), start + cd_two(p + 14) + tables * size)
+  raw_store(raw_global(724), folder)
+  raw_store(raw_global(725), raw_load(raw_global(723)) + folder)
+  raw_store(raw_global(726), per)
+  count = (all - (raw_load(raw_global(725)) - start)) / per
+  raw_store(raw_global(727), count + 2)
+  raw_store(raw_global(730), 2)
+  raw_store(raw_global(728), 0)
+  raw_store(raw_global(729), 0)
+  if count < 4085 {
+    return false
+  }
+  if count >= 65525 {
+    raw_store(raw_global(728), cd_four(p + 44))
+    raw_store(raw_global(729), 1)
+    // It has a note of how much is free. Say that nobody knows, because we don't keep it.
+    note = start + cd_two(p + 48)
+    if cd_load(note) and cd_four(p) == 1096897106 {
+      cd_set_four(p + 488, 4294967295)
+      cd_set_four(p + 492, 4294967295)
+      cd_put(note, p)
+    }
+  }
+  return true
+}
+
+fn cd_is_first(p: whole) -> truth {
+  per = raw_byte(p + 13)
+  return cd_two(p + 510) == 43605 and cd_two(p + 11) == 512 and per > 0 and raw_and(per, per - 1) == 0 and raw_byte(p + 16) >= 1 and raw_byte(p + 16) <= 2 and cd_two(p + 14) > 0
+}
+
+// Have this block at hand.
+fn cd_load(block: whole) -> truth {
+  if raw_load(raw_global(717)) == block {
+    return true
+  }
+  raw_store(raw_global(717), -1)
+  if not cd_get(block, raw_load(raw_global(716))) {
+    return false
+  }
+  raw_store(raw_global(717), block)
+  return true
+}
+
+fn cd_keep() -> truth {
+  return cd_put(raw_load(raw_global(717)), raw_load(raw_global(716)))
+}
+
+// ---- the table: which cluster comes after which ----
+
+fn ft_place(cluster: whole) -> whole {
+  each = 2 + raw_load(raw_global(729)) * 2
+  block = cluster * each / 512
+  if raw_load(raw_global(719)) != block {
+    raw_store(raw_global(719), -1)
+    if not cd_get(raw_load(raw_global(720)) + block, raw_load(raw_global(718))) {
+      return 0
+    }
+    raw_store(raw_global(719), block)
+  }
+  return raw_load(raw_global(718)) + cluster * each mod 512
+}
+
+// The one after this, or 0 if there is none.
+fn ft_next(cluster: whole) -> whole {
+  p = ft_place(cluster)
+  if p == 0 {
+    return 0
+  }
+  n = cd_two(p)
+  if raw_load(raw_global(729)) != 0 {
+    set n = raw_and(cd_four(p), 268435455)
+  }
+  if n < 2 or n >= raw_load(raw_global(727)) {
+    return 0
+  }
+  return n
+}
+
+fn ft_set(cluster: whole, n: whole) -> truth {
+  p = ft_place(cluster)
+  if p == 0 {
+    return false
+  }
+  if raw_load(raw_global(729)) != 0 {
+    cd_set_four(p, n)
+  } else {
+    cd_set_two(p, n)
+  }
+  well = true
+  for i in 0 to raw_load(raw_global(721)) - 1 {
+    if not cd_put(raw_load(raw_global(720)) + i * raw_load(raw_global(722)) + raw_load(raw_global(719)), raw_load(raw_global(718))) {
+      set well = false
+    }
+  }
+  return well
+}
+
+// Take a free cluster and put it after this one, if there is one. 0 if the card is full.
+fn ft_take(after_: whole) -> whole {
+  most = raw_load(raw_global(727))
+  n = raw_load(raw_global(730))
+  for i in 3 to most {
+    if n >= most {
+      set n = 2
+    }
+    p = ft_place(n)
+    if p == 0 {
+      return 0
+    }
+    free = cd_two(p)
+    if raw_load(raw_global(729)) != 0 {
+      set free = raw_and(cd_four(p), 268435455)
+    }
+    if free == 0 {
+      if not ft_set(n, 268435455) {
+        return 0
+      }
+      if after_ != 0 {
+        if not ft_set(after_, n) {
+          return 0
+        }
+      }
+      raw_store(raw_global(730), n + 1)
+      return n
+    }
+    set n = n + 1
+  }
+  return 0
+}
+
+fn ft_free(cluster: whole) {
+  n = cluster
+  while n != 0 {
+    next = ft_next(n)
+    ft_set(n, 0)
+    set n = next
+  }
+}
+
+fn ft_block(cluster: whole) -> whole {
+  return raw_load(raw_global(725)) + (cluster - 2) * raw_load(raw_global(726))
+}
+
+// ---- folders ----
+
+// Begin to walk through a folder. Cluster 0 is the first folder.
+fn fd_begin(cluster: whole) -> truth {
+  if cluster == 0 {
+    set cluster = raw_load(raw_global(728))
+  }
+  raw_store(raw_global(739), cluster)
+  raw_store(raw_global(740), 0)
+  raw_store(raw_global(742), -32)
+  raw_store(raw_global(743), 0)
+  return fd_block()
+}
+
+fn fd_block() -> truth {
+  if raw_load(raw_global(739)) == 0 {
+    raw_store(raw_global(741), raw_load(raw_global(723)) + raw_load(raw_global(740)))
+  } else {
+    raw_store(raw_global(741), ft_block(raw_load(raw_global(739))) + raw_load(raw_global(740)))
+  }
+  return cd_load(raw_load(raw_global(741)))
+}
+
+// Go on to the next place. With 'more', a folder that is full grows.
+fn fd_step(more: truth) -> truth {
+  raw_store(raw_global(742), raw_load(raw_global(742)) + 32)
+  if raw_load(raw_global(742)) < 512 {
+    return cd_load(raw_load(raw_global(741)))
+  }
+  raw_store(raw_global(742), 0)
+  cluster = raw_load(raw_global(739))
+  block = raw_load(raw_global(740)) + 1
+  if cluster == 0 {
+    if block >= raw_load(raw_global(724)) {
+      return false
+    }
+  } else if block >= raw_load(raw_global(726)) {
+    next = ft_next(cluster)
+    if next == 0 {
+      if not more {
+        return false
+      }
+      set next = ft_take(cluster)
+      if next == 0 or not fd_empty(next) {
+        return false
+      }
+    }
+    raw_store(raw_global(739), next)
+    set block = 0
+  }
+  raw_store(raw_global(740), block)
+  return fd_block()
+}
+
+fn fd_empty(cluster: whole) -> truth {
+  p = raw_load(raw_global(716))
+  raw_store(raw_global(717), -1)
+  for i in 0 to 511 {
+    raw_set_byte(p + i, 0)
+  }
+  for i in 0 to raw_load(raw_global(726)) - 1 {
+    if not cd_put(ft_block(cluster) + i, p) {
+      return false
+    }
+  }
+  return true
+}
+
+fn fd_here() -> whole {
+  return raw_load(raw_global(716)) + raw_load(raw_global(742))
+}
+
+fn fd_mark() {
+  raw_store(raw_global(744), raw_load(raw_global(739)))
+  raw_store(raw_global(745), raw_load(raw_global(740)))
+  raw_store(raw_global(746), raw_load(raw_global(742)))
+}
+
+fn fd_back() -> truth {
+  raw_store(raw_global(739), raw_load(raw_global(744)))
+  raw_store(raw_global(740), raw_load(raw_global(745)))
+  raw_store(raw_global(742), raw_load(raw_global(746)))
+  return fd_block()
+}
+
+// Go on to the next file or folder in it.
+fn fd_next() -> truth {
+  name = raw_load(raw_global(747))
+  wide = name + 860
+  letters_ = 0
+  while fd_step(false) {
+    p = fd_here()
+    first = raw_byte(p)
+    kind_ = raw_byte(p + 11)
+    if first == 0 {
+      return false
+    }
+    if first == 229 {
+      set letters_ = 0
+    } else if raw_and(kind_, 63) == 15 {
+      // 13 letters of a long name. The last ones come first.
+      n = raw_and(first, 31)
+      if raw_and(first, 64) != 0 {
+        fd_mark()
+        set letters_ = n * 13
+      }
+      if n >= 1 and n <= 20 and letters_ > 0 {
+        for i in 0 to 12 {
+          cd_set_two(wide + ((n - 1) * 13 + i) * 2, cd_two(p + fd_letter(i)))
+        }
+      }
+    } else if raw_and(kind_, 8) != 0 {
+      set letters_ = 0
+    } else {
+      if letters_ == 0 {
+        fd_mark()
+      }
+      raw_store(raw_global(734), cd_two(p + 26) + cd_two(p + 20) * 65536 * raw_load(raw_global(729)))
+      raw_store(raw_global(735), cd_four(p + 28))
+      raw_store(raw_global(736), raw_load(raw_global(741)))
+      raw_store(raw_global(737), raw_load(raw_global(742)))
+      raw_store(raw_global(738), kind_)
+      raw_store(raw_global(748), fd_name(p, letters_, name, wide))
+      return true
+    }
+  }
+  return false
+}
+
+fn fd_letter(i: whole) -> whole {
+  if i < 5 {
+    return 1 + i * 2
+  }
+  if i < 11 {
+    return 4 + i * 2
+  }
+  return 6 + i * 2
+}
+
+fn fd_name(p: whole, letters_: whole, name: whole, wide: whole) -> whole {
+  count = 0
+  if letters_ > 0 {
+    for i in 0 to letters_ - 1 {
+      code_ = cd_two(wide + i * 2)
+      if code_ == 0 {
+        return count
+      }
+      if code_ < 128 {
+        raw_set_byte(name + count, code_)
+        set count = count + 1
+      } else if code_ < 2048 {
+        raw_set_byte(name + count, 192 + raw_shr(code_, 6))
+        raw_set_byte(name + count + 1, 128 + raw_and(code_, 63))
+        set count = count + 2
+      } else {
+        raw_set_byte(name + count, 224 + raw_shr(code_, 12))
+        raw_set_byte(name + count + 1, 128 + raw_and(raw_shr(code_, 6), 63))
+        raw_set_byte(name + count + 2, 128 + raw_and(code_, 63))
+        set count = count + 3
+      }
+    }
+    return count
+  }
+  small = raw_byte(p + 12)
+  for i in 0 to 10 {
+    byte = raw_byte(p + i)
+    if byte != 32 {
+      if i == 8 {
+        raw_set_byte(name + count, 46)
+        set count = count + 1
+      }
+      // A note says whether these letters were small ones.
+      lower = raw_and(small, 8) != 0
+      if i >= 8 {
+        set lower = raw_and(small, 16) != 0
+      }
+      if lower and byte >= 65 and byte <= 90 {
+        set byte = byte + 32
+      }
+      if byte >= 128 {
+        // Which letter this is depends on the country.
+        set byte = 95
+      }
+      raw_set_byte(name + count, byte)
+      set count = count + 1
+    } else if i >= 8 {
+      return count
+    }
+  }
+  return count
+}
+
+fn fd_large(byte: whole) -> whole {
+  if byte >= 97 and byte <= 122 {
+    return byte - 32
+  }
+  return byte
+}
+
+fn fd_find(cluster: whole, name: whole, count: whole) -> truth {
+  if not fd_begin(cluster) {
+    return false
+  }
+  while fd_next() {
+    if raw_load(raw_global(748)) == count {
+      same = true
+      for i in 0 to count - 1 {
+        if fd_large(raw_byte(raw_load(raw_global(747)) + i)) != fd_large(raw_byte(name + i)) {
+          set same = false
+        }
+      }
+      if same {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// Follow a path up to its last name.
+fn fd_path(path: whole) -> whole {
+  if raw_load(raw_global(710)) == 0 {
+    return -1010
+  }
+  folder = 0
+  p = path + 16
+  end = p + raw_load(path + 8)
+  while true {
+    while p < end and (raw_byte(p) == 47 or raw_byte(p) == 46 and (p + 1 == end or raw_byte(min(p + 1, end - 1)) == 47)) {
+      set p = p + 1
+    }
+    q = p
+    while q < end and raw_byte(q) != 47 {
+      set q = q + 1
+    }
+    raw_store(raw_global(749), folder)
+    raw_store(raw_global(750), p)
+    raw_store(raw_global(751), q - p)
+    if q - p > 200 {
+      return -1001
+    }
+    rest = q
+    while rest < end and raw_byte(rest) == 47 {
+      set rest = rest + 1
+    }
+    if rest == end {
+      return 0
+    }
+    if not fd_find(folder, p, q - p) {
+      return -2
+    }
+    if raw_and(raw_load(raw_global(738)), 16) == 0 {
+      return -20
+    }
+    set folder = raw_load(raw_global(734))
+    set p = q
+  }
+  return 0
+}
+
+// Whether a short name can have this.
+fn fd_plain(byte: whole) -> truth {
+  return byte >= 48 and byte <= 57 or byte >= 65 and byte <= 90 or byte == 95 or byte == 45
+}
+
+// Write down something new in a folder. Its long name goes in front of it, in parts.
+fn fd_new(kind_: whole, cluster: whole) -> whole {
+  folder = raw_load(raw_global(749))
+  t = raw_load(raw_global(750))
+  size = raw_load(raw_global(751))
+  wide = raw_load(raw_global(747)) + 860
+  for i in 0 to 519 {
+    raw_set_byte(wide + i, 255)
+  }
+  count = 0
+  i = 0
+  mix = 5381
+  while i < size {
+    a = raw_byte(t + i)
+    set mix = raw_and(mix * 33 + a, 65535)
+    code_ = a
+    set i = i + 1
+    if a < 32 or a == 34 or a == 42 or a == 58 or a == 60 or a == 62 or a == 63 or a == 92 or a == 124 or a >= 240 {
+      return -1001
+    }
+    if a >= 224 {
+      set code_ = raw_and(a, 15) * 4096 + raw_and(raw_byte(t + i), 63) * 64 + raw_and(raw_byte(t + i + 1), 63)
+      set i = i + 2
+    } else if a >= 192 {
+      set code_ = raw_and(a, 31) * 64 + raw_and(raw_byte(t + i), 63)
+      set i = i + 1
+    }
+    cd_set_two(wide + count * 2, code_)
+    set count = count + 1
+  }
+  if count == 0 or raw_byte(t + size - 1) == 46 or raw_byte(t + size - 1) == 32 {
+    return -1001
+  }
+  parts = (count + 12) / 13
+  if count < parts * 13 {
+    cd_set_two(wide + count * 2, 0)
+  }
+  // The short name that old systems see: two letters, four signs that depend on all of
+  // the long one, and its ending.
+  short = raw_load(raw_global(747)) + 840
+  for n in 0 to 10 {
+    raw_set_byte(short + n, 32)
+  }
+  dot = -1
+  for n in 1 to size - 1 {
+    if raw_byte(t + n) == 46 {
+      set dot = n
+    }
+  }
+  put = 0
+  for n in 0 to size - 1 {
+    byte = fd_large(raw_byte(t + n))
+    if put < 2 and fd_plain(byte) and (dot < 0 or n < dot) {
+      raw_set_byte(short + put, byte)
+      set put = put + 1
+    }
+  }
+  for n in 0 to 3 {
+    digit = raw_and(raw_shr(mix, n * 4), 15) + 48
+    if digit > 57 {
+      set digit = digit + 7
+    }
+    raw_set_byte(short + put, digit)
+    set put = put + 1
+  }
+  raw_set_byte(short + put, 126)
+  raw_set_byte(short + put + 1, 49)
+  if dot > 0 {
+    set put = 8
+    for n in dot + 1 to size - 1 {
+      byte = fd_large(raw_byte(t + n))
+      if put < 11 and fd_plain(byte) {
+        raw_set_byte(short + put, byte)
+        set put = put + 1
+      }
+    }
+  }
+  sum = 0
+  for n in 0 to 10 {
+    set sum = raw_and(raw_shr(sum, 1) + raw_and(sum, 1) * 128 + raw_byte(short + n), 255)
+  }
+  // Find enough free places next to each other.
+  if not fd_begin(folder) {
+    return -5
+  }
+  free = 0
+  while free < parts + 1 {
+    if not fd_step(true) {
+      return -28
+    }
+    first = raw_byte(fd_here())
+    if first == 0 or first == 229 {
+      if free == 0 {
+        fd_mark()
+      }
+      set free = free + 1
+    } else {
+      set free = 0
+    }
+  }
+  if not fd_back() {
+    return -5
+  }
+  for n in 0 to parts {
+    p = fd_here()
+    for at in 0 to 31 {
+      raw_set_byte(p + at, 0)
+    }
+    if n < parts {
+      which = parts - n
+      mark = which
+      if n == 0 {
+        set mark = which + 64
+      }
+      raw_set_byte(p, mark)
+      raw_set_byte(p + 11, 15)
+      raw_set_byte(p + 13, sum)
+      for at in 0 to 12 {
+        cd_set_two(p + fd_letter(at), cd_two(wide + ((which - 1) * 13 + at) * 2))
+      }
+    } else {
+      raw_copy(p, short, 11)
+      raw_set_byte(p + 11, kind_)
+      cd_set_two(p + 16, 33)
+      cd_set_two(p + 18, 33)
+      cd_set_two(p + 24, 33)
+      cd_set_two(p + 20, raw_shr(cluster, 16))
+      cd_set_two(p + 26, raw_and(cluster, 65535))
+      raw_store(raw_global(736), raw_load(raw_global(741)))
+      raw_store(raw_global(737), raw_load(raw_global(742)))
+    }
+    if not cd_keep() {
+      return -5
+    }
+    if n < parts {
+      if not fd_step(false) {
+        return -5
+      }
+    }
+  }
+  raw_store(raw_global(734), cluster)
+  raw_store(raw_global(735), 0)
+  raw_store(raw_global(738), kind_)
+  return 0
+}
+
+// ---- what runtime.peri asks for; see linux.peri ----
+
+fn os_open(path: whole, how: whole) -> whole {
+  problem = fd_path(path)
+  if problem < 0 {
+    return problem
+  }
+  if raw_load(raw_global(751)) == 0 {
+    return -21
+  }
+  if fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751))) {
+    if raw_and(raw_load(raw_global(738)), 16) != 0 {
+      return -21
+    }
+    if how > 0 and raw_and(raw_load(raw_global(738)), 1) != 0 {
+      return -13
+    }
+    if how == 1 {
+      ft_free(raw_load(raw_global(734)))
+      raw_store(raw_global(734), 0)
+      raw_store(raw_global(735), 0)
+      if not fd_note() {
+        return -5
+      }
+    }
+  } else {
+    if how == 0 {
+      return -2
+    }
+    set problem = fd_new(32, 0)
+    if problem < 0 {
+      return problem
+    }
+  }
+  raw_store(raw_global(731), how + 1)
+  raw_store(raw_global(732), raw_load(raw_global(734)))
+  raw_store(raw_global(733), 0)
+  if how == 2 and raw_load(raw_global(735)) > 0 {
+    // To its end. At the end of a cluster stay in it, until there is a next one.
+    size = raw_load(raw_global(735))
+    each = raw_load(raw_global(726)) * 512
+    for i in 1 to (size - 1) / each {
+      raw_store(raw_global(732), ft_next(raw_load(raw_global(732))))
+      if raw_load(raw_global(732)) == 0 {
+        return -5
+      }
+    }
+    raw_store(raw_global(733), size)
+  }
+  return 1
+}
+
+// Keep the open file's size and beginning in its folder.
+fn fd_note() -> truth {
+  if not cd_load(raw_load(raw_global(736))) {
+    return false
+  }
+  p = raw_load(raw_global(716)) + raw_load(raw_global(737))
+  cd_set_two(p + 20, raw_shr(raw_load(raw_global(734)), 16))
+  cd_set_two(p + 26, raw_and(raw_load(raw_global(734)), 65535))
+  cd_set_four(p + 28, raw_load(raw_global(735)))
+  return cd_keep()
+}
+
+fn os_get(file: whole, p: whole, room: whole) -> whole {
+  at = raw_load(raw_global(733))
+  left = min(room, raw_load(raw_global(735)) - at)
+  if left <= 0 {
+    return 0
+  }
+  each = raw_load(raw_global(726)) * 512
+  if at > 0 and at mod each == 0 {
+    raw_store(raw_global(732), ft_next(raw_load(raw_global(732))))
+  }
+  if raw_load(raw_global(732)) == 0 {
+    return -5
+  }
+  if not cd_load(ft_block(raw_load(raw_global(732))) + at mod each / 512) {
+    return -5
+  }
+  count = min(left, 512 - at mod 512)
+  raw_copy(p, raw_load(raw_global(716)) + at mod 512, count)
+  raw_store(raw_global(733), at + count)
+  return count
+}
+
+fn os_put(file: whole, p: whole, count: whole) -> whole {
+  at = raw_load(raw_global(733))
+  each = raw_load(raw_global(726)) * 512
+  if at mod each == 0 {
+    cluster = ft_take(raw_load(raw_global(732)))
+    if cluster == 0 {
+      return -28
+    }
+    if raw_load(raw_global(734)) == 0 {
+      raw_store(raw_global(734), cluster)
+    }
+    raw_store(raw_global(732), cluster)
+  }
+  block = ft_block(raw_load(raw_global(732))) + at mod each / 512
+  if at mod 512 != 0 {
+    if not cd_load(block) {
+      return -5
+    }
+  } else {
+    raw_store(raw_global(717), block)
+  }
+  size = min(count, 512 - at mod 512)
+  raw_copy(raw_load(raw_global(716)) + at mod 512, p, size)
+  if not cd_keep() {
+    return -5
+  }
+  raw_store(raw_global(733), at + size)
+  raw_store(raw_global(735), at + size)
+  return size
+}
+
+fn os_close(file: whole) {
+  if raw_load(raw_global(731)) > 1 {
+    fd_note()
+  }
+  raw_store(raw_global(731), 0)
+}
+
+fn os_exists(path: whole) -> truth {
+  if fd_path(path) < 0 {
+    return false
+  }
+  return raw_load(raw_global(751)) == 0 or fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751)))
+}
+
+fn os_names(path: whole) -> whole {
+  problem = fd_path(path)
+  if problem < 0 {
+    return problem
+  }
+  folder = 0
+  if raw_load(raw_global(751)) > 0 {
+    if not fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751))) {
+      return -2
+    }
+    if raw_and(raw_load(raw_global(738)), 16) == 0 {
+      return -20
+    }
+    set folder = raw_load(raw_global(734))
+  }
+  if not fd_begin(folder) {
+    return -5
+  }
+  while fd_next() {
+    rt_add_name(raw_load(raw_global(747)), raw_load(raw_global(747)) + raw_load(raw_global(748)))
+  }
+  return 0
+}
+
+fn os_make_folder(path: whole) -> whole {
+  problem = fd_path(path)
+  if problem < 0 {
+    return problem
+  }
+  if raw_load(raw_global(751)) == 0 {
+    return -17
+  }
+  if fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751))) {
+    return -17
+  }
+  cluster = ft_take(0)
+  if cluster == 0 or not fd_empty(cluster) {
+    return -28
+  }
+  // Each folder begins with itself and the one above.
+  if not cd_load(ft_block(cluster)) {
+    return -5
+  }
+  p = raw_load(raw_global(716))
+  for i in 0 to 21 {
+    raw_set_byte(p + i mod 11 + i / 11 * 32, 32)
+  }
+  above = raw_load(raw_global(749))
+  for i in 0 to 1 {
+    q = p + i * 32
+    raw_set_byte(q, 46)
+    raw_set_byte(q + i, 46)
+    raw_set_byte(q + 11, 16)
+    cd_set_two(q + 16, 33)
+    cd_set_two(q + 18, 33)
+    cd_set_two(q + 24, 33)
+    n = cluster
+    if i == 1 {
+      set n = above
+    }
+    cd_set_two(q + 20, raw_shr(n, 16))
+    cd_set_two(q + 26, raw_and(n, 65535))
+  }
+  if not cd_keep() {
+    return -5
+  }
+  return fd_new(16, cluster)
+}
+
+fn os_remove(path: whole) -> whole {
+  problem = fd_path(path)
+  if problem < 0 {
+    return problem
+  }
+  if raw_load(raw_global(751)) == 0 {
+    return -13
+  }
+  if not fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751))) {
+    return -2
+  }
+  if raw_and(raw_load(raw_global(738)), 16) != 0 {
+    // A folder only goes away if nothing is in it.
+    fd_begin(raw_load(raw_global(734)))
+    while fd_next() {
+      name = raw_load(raw_global(747))
+      size = raw_load(raw_global(748))
+      dots = raw_byte(name) == 46 and (size == 1 or size == 2 and raw_byte(name + 1) == 46)
+      if not dots {
+        return -39
+      }
+    }
+    // Walking through it changed where we were.
+    fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751)))
+  }
+  cluster = raw_load(raw_global(734))
+  block = raw_load(raw_global(736))
+  place = raw_load(raw_global(737))
+  if not fd_back() {
+    return -5
+  }
+  while true {
+    raw_set_byte(fd_here(), 229)
+    if not cd_keep() {
+      return -5
+    }
+    if raw_load(raw_global(741)) == block and raw_load(raw_global(742)) == place {
+      stop
+    }
+    if not fd_step(false) {
+      return -5
+    }
+  }
+  ft_free(cluster)
+  return 0
+}

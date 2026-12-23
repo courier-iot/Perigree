@@ -358,7 +358,11 @@ fn w_start(r: whole, path: whole, line: whole, orders: whole, all: truth) -> tru
       }
       set done = done + max(0, n)
     }
-    win_CloseHandle(raw_load(room + 40))
+    if all and raw_load(r + 608) != 0 {
+      raw_store(r + 616, raw_load(room + 40) + 1)
+    } else {
+      win_CloseHandle(raw_load(room + 40))
+    }
   }
   os_unmap(room, 65536)
   return made != 0

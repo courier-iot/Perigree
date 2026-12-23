@@ -357,7 +357,7 @@ fn rt_file_read(path: whole) -> whole {
   mark = raw_load(raw_global(3))
   got = 1
   while got > 0 {
-    rt_make_room(65536)
+    rt_make_room(max(4096, min(65536, os_hold() * 8)))
     length = raw_load(raw_global(3))
     space = raw_load(raw_global(4)) - length
     set got = os_get(file, raw_load(raw_global(2)) + length, space)
@@ -530,6 +530,10 @@ fn rt_put_file_problem(path: whole, problem: whole, deed: whole) {
     rt_put(raw_addr("it isn't packed in; use --with and its folder"))
   } else if problem == -1005 {
     rt_put(raw_addr("only WAV sounds work on computers"))
+  } else if problem == -1010 {
+    rt_put(raw_addr("there is no card yet; begin with files.card"))
+  } else if problem == -5 {
+    rt_put(raw_addr("the disk or card didn't do it"))
   } else if problem == -1006 {
     rt_put(raw_addr("only PNG pictures work on computers, and not interlaced ones"))
   } else {

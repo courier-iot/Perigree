@@ -337,10 +337,18 @@ fn pn_pulse(pin: whole, high: truth, seconds: real) -> real {
   return to_real(ch_steps() - start) / 16000000.0
 }
 
-// ---- pins that glow ----
+fn rt_kept(t: whole) -> whole {
+  raw_store(t, raw_load(t) + 1)
+  return t
+}
 
-// The chip can switch six pins on and off 2000 times a second by itself.
-fn pn_glow(pin: whole, share: real) {
+// ---- pins that glow, and those that sound ----
+
+// The chip can switch six pins on and off by itself. All that glow share one beat of 2000
+// times a second. Up to three pins that sound have one of their own: 700 to 702 say which.
+
+// The channel of a pin; 673 to 678 say which pin each has.
+fn ch_channel(pin: whole) -> whole {
   ch_pin(pin)
   channel = -1
   for i in 0 to 5 {
@@ -348,16 +356,16 @@ fn pn_glow(pin: whole, share: real) {
       set channel = i
     }
   }
-  fresh = channel < 0
-  if fresh {
-    for i in 0 to 5 {
-      if channel < 0 and raw_load(raw_global(673) + i * 8) == 0 {
-        set channel = i
-      }
+  if channel >= 0 {
+    return channel
+  }
+  for i in 0 to 5 {
+    if channel < 0 and raw_load(raw_global(673) + i * 8) == 0 {
+      set channel = i
     }
-    if channel < 0 {
-      rt_stop_with(raw_addr("Problem: only 6 pins can glow at the same time\n"))
-    }
+  }
+  if channel < 0 {
+    rt_stop_with(raw_addr("Problem: only 6 pins can glow or sound at the same time\n"))
   }
   if raw_load(raw_global(672)) == 0 {
     raw_store(raw_global(672), 1)
@@ -365,22 +373,77 @@ fn pn_glow(pin: whole, share: real) {
     ch_bits(1611399192, 2048, 2048)
     ch_bits(1611399192, 0, 2048)
     raw_set_four(1610715344, 2147483651)
-    raw_set_four(1610715296, 41983052)
-    raw_set_four(1610715296, 33594444)
+    ch_beat(0, 12, 2500)
   }
+  ch_use(pin, 673)
+  raw_store(raw_global(673) + channel * 8, pin + 1)
+  return channel
+}
+
+// How often a beat comes: so many bits for each round, and the clock divided by this many
+// 256ths.
+fn ch_beat(timer: whole, bits: whole, part_: whole) {
+  place = 1610715296 + timer * 8
+  raw_set_four(place, bits + part_ * 16 + 8388608 + 33554432)
+  raw_set_four(place, bits + part_ * 16 + 33554432)
+}
+
+fn ch_glow(pin: whole, channel: whole, timer: whole, duty: whole) {
   place = 1610715136 + channel * 20
   raw_set_four(place + 4, 0)
-  raw_set_four(place + 8, raw_trunc(max(0.0, min(1.0, share)) * 4096.0 + 0.5) * 16)
-  raw_set_four(place, 4)
+  raw_set_four(place + 8, duty * 16)
+  raw_set_four(place, 4 + timer)
   raw_set_four(place + 12, 3222275072)
-  raw_set_four(place, 20)
-  if fresh {
-    ch_use(pin, 673)
-    raw_store(raw_global(673) + channel * 8, pin + 1)
+  raw_set_four(place, 20 + timer)
+  if raw_four(1610630484 + pin * 4) != 45 + channel {
     raw_set_four(1610630484 + pin * 4, 45 + channel)
     raw_set_four(1610649604 + pin * 4, 6656)
-    raw_set_four(1610629156, raw_shl(1, pin))
   }
+  raw_set_four(1610629156, raw_shl(1, pin))
+}
+
+fn pn_glow(pin: whole, share: real) {
+  ch_glow(pin, ch_channel(pin), 0, raw_trunc(max(0.0, min(1.0, share)) * 4096.0 + 0.5))
+}
+
+// Sound at a buzzer without a sound of its own. 0.0 is silence.
+fn pn_tone(pin: whole, hertz: real) {
+  if hertz < 5.0 {
+    pn_turn(pin, false)
+    return
+  }
+  channel = ch_channel(pin)
+  timer = 0
+  for i in 0 to 2 {
+    if raw_load(raw_global(700) + i * 8) == pin + 1 {
+      set timer = i + 1
+    }
+  }
+  if timer == 0 {
+    for i in 0 to 2 {
+      // One whose pin does something else by now is free.
+      busy = false
+      for n in 0 to 5 {
+        if raw_load(raw_global(700) + i * 8) != 0 and raw_load(raw_global(673) + n * 8) == raw_load(raw_global(700) + i * 8) {
+          set busy = true
+        }
+      }
+      if not busy and timer == 0 {
+        set timer = i + 1
+        raw_store(raw_global(700) + i * 8, pin + 1)
+      }
+    }
+  }
+  if timer == 0 {
+    rt_stop_with(raw_addr("Problem: only 3 pins can sound at the same time\n"))
+  }
+  bits = 10
+  if hertz < 100.0 {
+    set bits = 14
+  }
+  rounds = 80000000.0 / to_real(raw_shl(1, bits))
+  ch_beat(timer, bits, raw_trunc(rounds * 256.0 / min(20000.0, hertz) + 0.5))
+  ch_glow(pin, channel, timer, raw_shl(1, bits - 1))
 }
 
 // ---- measuring ----
@@ -531,8 +594,14 @@ fn tm_stop(name: whole) {
 // nothing will.
 fn ch_run() {
   rt_deliver()
-  while raw_load(raw_global(580)) > 0 or raw_load(raw_global(648)) != 0 {
+  while raw_load(raw_global(580)) > 0 or raw_load(raw_global(648)) != 0 or tk_on() or sn_waits() {
     if ch_watch() {
+      rt_deliver()
+    }
+    if tk_look() {
+      rt_deliver()
+    }
+    if sn_look() {
       rt_deliver()
     }
     first = 0
@@ -557,24 +626,4 @@ fn ch_run() {
       rt_deliver()
     }
   }
-}
-
-// ---- files, which there are none of ----
-
-fn os_open(path: whole, how: whole) -> whole {
-  return -2
-}
-
-fn os_get(file: whole, p: whole, size: whole) -> whole {
-  return -2
-}
-
-fn os_put(file: whole, p: whole, count: whole) -> whole {
-  return -2
-}
-
-fn os_close(file: whole) { }
-
-fn os_names(path: whole) -> whole {
-  return -2
 }

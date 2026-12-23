@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, wait, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip and packed"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip, packed and card"),
     ("dice", "roll"),
     (
         "canvas",
@@ -25,7 +25,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
-    ("tools", "run, end and board"),
+    ("tools", "run, open, say, end and board"),
     ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
@@ -34,7 +34,9 @@ const DOCKS: &[(&str, &str)] = &[
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
     ("near", "code, host, address, search, join, say, tell and leave"),
-    ("pins", "turn, read, watch, pulse, glow, volts and heat"),
+    ("pins", "turn, read, watch, pulse, glow, tone, volts and heat"),
+    ("cable", "open, tell and close"),
+    ("sensors", "air_heat, air_damp, probe_heat, distance, motion, time, set_time, remote and dial"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -145,6 +147,22 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("pn_watch", "pins", "watch", &[Whole], Nothing),
         ("pn_pulse", "pins", "pulse", &[Whole, Truth, Real], Real),
         ("pn_glow", "pins", "glow", &[Whole, Real], Nothing),
+        ("pn_tone", "pins", "tone", &[Whole, Real], Nothing),
+        ("tk_open", "cable", "open", &[], Nothing),
+        ("tk_tell", "cable", "tell", &[Text], Nothing),
+        ("tk_close", "cable", "close", &[], Nothing),
+        ("sn_air_heat", "sensors", "air_heat", &[Whole], Real),
+        ("sn_air_damp", "sensors", "air_damp", &[Whole], Real),
+        ("sn_probe_heat", "sensors", "probe_heat", &[Whole], Real),
+        ("sn_distance", "sensors", "distance", &[Whole, Whole], Real),
+        ("sn_motion", "sensors", "motion", &[Whole, Whole], Whole), // really a list of real
+        ("sn_time", "sensors", "time", &[Whole, Whole, Whole], Text),
+        ("sn_set_time", "sensors", "set_time", &[Whole, Whole, Whole, Text], Nothing),
+        ("sn_remote", "sensors", "remote", &[Whole], Nothing),
+        ("sn_dial", "sensors", "dial", &[Whole, Whole], Nothing),
+        ("fl_card", "files", "card", &[Whole, Whole, Whole, Whole], Nothing),
+        ("tl_open", "tools", "open", &[Text, Text, Nothing], Nothing),
+        ("tl_say", "tools", "say", &[Text, Text], Nothing),
         ("pn_volts", "pins", "volts", &[Whole], Real),
         ("pn_heat", "pins", "heat", &[], Real),
         ("ph_notify", "phone", "notify", &[Text, Text, Text], Nothing),
@@ -314,7 +332,7 @@ pub fn carries(signal: usize) -> Vec<Type> {
 pub fn phone_result(function: &str) -> Type {
     match function {
         "ph_old_settings" => words(Type::Text),
-        "fx_levels" => Type::List(Box::new(Type::Real)),
+        "fx_levels" | "sn_motion" => Type::List(Box::new(Type::Real)),
         "qr_rows" => Type::List(Box::new(Type::Text)),
         "mu_songs" | "ps_all" | "vd_all" | "fx_bands" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
@@ -322,7 +340,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "fl_card"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
@@ -382,6 +400,13 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("videos", "turned", &[Type::Whole]),
     ("tools", "wrote", &[Type::Text, Type::Text]),
     ("pins", "changed", &[Type::Whole, Type::Truth]),
+    ("cable", "joined", &[]),
+    ("cable", "heard", &[Type::Text]),
+    ("cable", "left", &[]),
+    ("cable", "said", &[Type::Text]),
+    ("cable", "failed", &[Type::Text]),
+    ("sensors", "pressed", &[Type::Whole, Type::Truth]),
+    ("sensors", "turned", &[Type::Whole, Type::Whole]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -986,7 +1011,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget", "page"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget", "page", "cable"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1386,7 +1411,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools", "portal", "near", "pins"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -1893,7 +1918,7 @@ impl Checker {
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 // Waiting needs nothing special, and pins mean another kind of program.
-                if *function != "tm_wait" && dock != "pins" {
+                if *function != "tm_wait" && dock != "pins" && dock != "sensors" && *function != "fl_card" {
                     self.native.set(true);
                 }
                 self.uses.borrow_mut().insert(*function);
@@ -1902,6 +1927,9 @@ impl Checker {
             ("files", _) if FILES.iter().any(|f| f.0 == name) => {
                 let (_, kind, count, ret) = FILES.iter().find(|f| f.0 == name).unwrap();
                 self.uses.borrow_mut().insert("files");
+                if *kind == Dock::FilesMove {
+                    self.uses.borrow_mut().insert("files.move");
+                }
                 let args = self.args(ctx, pos, &format!("files.{name}"), &vec![Type::Text; *count], args)?;
                 let ret = if *kind == Dock::FilesList { Type::List(Box::new(Type::Text)) } else { ret.clone() };
                 Ok((Ex::Dock(*kind, args, pos), ret))

@@ -2120,7 +2120,7 @@ fn small_chips() {
         std::fs::remove_file(out).unwrap();
         (done, bytes)
     };
-    for name in ["hello", "blink", "sense", "probe", "survey"] {
+    for name in ["hello", "blink", "sense", "board_talk", "heat_card", "probe", "survey"] {
         let ((code, _, errors), bytes) = build(&folder.join(format!("{name}.peri")), "esp32-c3");
         assert_eq!(code, 0, "{errors}");
         assert_eq!(bytes[..4], [0xE9, 2, 2, 0x20], "{name}");
@@ -2138,8 +2138,9 @@ fn small_chips() {
     }
     for (file, system, want) in [
         ("blink", "linux", "only a small chip has pins"),
+        ("heat_card", "linux", "only a small chip has pins"),
         ("star_catch", "esp32-c3", "a small chip has no canvas dock"),
-        ("log_book", "esp32-c3", "a small chip has no files dock"),
+        ("log_book", "esp32-c3", "a small chip only has files on a memory card"),
     ] {
         let ((code, _, errors), _) = build(&folder.join(format!("{file}.peri")), system);
         assert_eq!(code, 4);
@@ -2177,4 +2178,98 @@ fn tools_tell_while_running() {
     let source = "dock screen, tools\n\nbody Log {\n  n = 0\n\n  on wrote(name: text, words: text) {\n    set n = n + 1\n    screen.write(\"<{n} {words}>\")\n  }\n\n  on done(name: text, result: whole, output: text) {\n    screen.show(\"{result} {length(output)}\")\n  }\n}\n\nmission {\n  log = launch Log\n  link tools.wrote -> log.wrote\n  link tools.done -> log.done\n  tools.run(\"x\", \"sh\", [\"-c\", \"printf 'caf\\\\303'; sleep 0.5; printf '\\\\251 ok'\"], \"\")\n}\n";
     let (code, out, errors) = perigree(&["run", temp(source).to_str().unwrap()], "");
     assert_eq!((code, out.as_str()), (0, "<1 caf><2 é ok>0 7\n"), "{errors}");
+}
+
+/// Tell a tool more while it runs.
+#[test]
+fn talking_to_tools() {
+    if system() != "linux" && system() != "linux-arm" {
+        return; // 'cat' isn't there
+    }
+    let source = "dock screen, tools
+body B {
+  on wrote(name: text, words: text) {
+    screen.show(\"wrote {trim(words)}\")
+    if has(words, \"one\") {
+      tools.say(\"cat\", \"two\")
+    } else {
+      tools.end(\"cat\")
+    }
+  }
+  on done(name: text, result: whole, output: text) {
+    screen.show(\"done {result} {split(output, \"\\n\")}\")
+  }
+}
+mission {
+  b = launch B
+  link tools.wrote -> b.wrote
+  link tools.done -> b.done
+  tools.open(\"cat\", \"cat\", [] of text)
+  tools.say(\"cat\", \"one\")
+  tools.say(\"nobody\", \"lost\")
+}
+";
+    let (code, out, errors) = with_files(source, &|_| {});
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, "wrote one\nwrote two\ndone 137 [\"one\", \"two\", \"\"]\n");
+}
+
+/// The cable dock, with a pipe in place of a chip: all that goes in comes out again.
+#[test]
+fn cable() {
+    if system() != "linux" || !cfg!(target_os = "linux") {
+        return;
+    }
+    let source = temp("dock screen, cable, clock
+body B {
+  count = 0
+  on rang(name: text) {
+    cable.tell(\"a \\n b ✓\")
+  }
+  on heard(words: text) {
+    screen.show(\"heard {to_json(words)}\")
+    set count = count + 1
+    if count == 1 {
+      cable.tell(\"\")
+    } else {
+      cable.close()
+    }
+  }
+}
+mission {
+  b = launch B
+  link clock.rang -> b.rang
+  link cable.heard -> b.heard
+  clock.ring(\"later\", 0.5)
+  cable.open()
+}
+");
+    let (pipe, out) = (temp(""), temp(""));
+    std::fs::remove_file(&pipe).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (code, _, errors) = perigree(&["build", "--for", "linux", source.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+    assert_eq!(code, 0, "{errors}");
+    let done = std::process::Command::new(&out).env("PERIGREE_BOARD", &pipe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&done.stdout), "heard \"a \\n b ✓\"\nheard \"\"\n");
+    for file in [source, pipe, out] {
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
+#[test]
+fn chips_and_their_parts() {
+    for (source, want) in [
+        ("dock sensors, screen\nmission {\nscreen.show(\"{sensors.air_heat(4) else 0.0} {sensors.motion(4, 5) else [0.0]}\")\n}\n", ""),
+        ("dock cable\nmission {\ncable.open()\ncable.tell(\"hi\")\n}\n", ""),
+        ("dock files\nmission {\nfiles.save(\"a\", \"b\")\n}\n", "begin with files.card"),
+        ("dock files\nmission {\nfiles.card(7, 4, 5, 6)\nfiles.move(\"a\", \"b\")\n}\n", "the files dock only has card"),
+        ("dock sensors\nmission {\nsensors.dial(1)\n}\n", "2"),
+    ] {
+        let file = temp(source);
+        let out = temp("");
+        let (code, _, errors) = perigree(&["build", "--for", "esp32-c3", file.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+        assert_eq!(code == 0, want.is_empty(), "{source}{errors}");
+        assert!(errors.contains(want), "{errors}");
+        let _ = (std::fs::remove_file(file), std::fs::remove_file(out));
+    }
 }

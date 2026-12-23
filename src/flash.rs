@@ -296,6 +296,48 @@ impl Chip {
     }
 }
 
+/// Programs send lines to each other that begin with a byte 2; see talk.peri. Show those that
+/// say something with a sign in front, and leave out the greetings.
+#[derive(Default)]
+struct Words {
+    line: Vec<u8>,
+    between: bool,
+    inside: bool,
+}
+
+impl Words {
+    fn shown(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut out = vec![];
+        for b in bytes {
+            if *b == 2 {
+                // This always begins something. What came before was cut off.
+                if self.inside && !self.between {
+                    out.push(b'\n');
+                }
+                (self.between, self.inside) = (true, false);
+                self.line.clear();
+            } else if self.between {
+                self.line.push(*b);
+                if *b == b'\n' {
+                    self.between = false;
+                    let line = std::mem::take(&mut self.line);
+                    if line[0] == b'm' {
+                        out.extend("» ".bytes());
+                        let mut rest = line[1..].iter();
+                        while let Some(b) = rest.next() {
+                            out.push(if *b == 16 { rest.next().map_or(16, |b| b.wrapping_sub(64)) } else { *b });
+                        }
+                    }
+                }
+            } else {
+                self.inside = *b != b'\n';
+                out.push(*b);
+            }
+        }
+        out
+    }
+}
+
 /// Show what the program on the chip says, and send it what is typed.
 pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
     let mut line = line.map_or_else(|| line::Line::open(port), Ok)?;
@@ -310,6 +352,7 @@ pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
         }
     });
     let mut lost = false;
+    let mut words = Words::default();
     loop {
         let mut room = [0; 4096];
         match line.read(&mut room) {
@@ -320,7 +363,7 @@ pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
             }
             Ok(n) if n > 0 => {
                 let mut out = std::io::stdout();
-                if out.write_all(&room[..n]).and_then(|_| out.flush()).is_err() {
+                if out.write_all(&words.shown(&room[..n])).and_then(|_| out.flush()).is_err() {
                     return Ok(()); // nobody reads this any more
                 }
             }

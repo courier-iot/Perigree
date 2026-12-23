@@ -2,10 +2,46 @@
 // --tools; on a computer they are the ones that are installed.
 //
 // Slot 331 has 16 places, laid out like requests in web.peri, with the result at
-// step 10, and at step 75 how much tools.wrote has told. Slot 332 says how many are running. child.peri and user32.peri have
+// step 10, at step 75 how much tools.wrote has told, at 76 whether we go on writing to
+// it, and at 77 where that goes, plus one. Slot 332 says how many are running. child.peri and user32.peri have
 // os_tool, os_tool_look and os_tool_stop.
 
 fn tl_run(name: whole, tool: whole, values: whole, input: whole) {
+  tl_begin(name, tool, values, input, 0)
+}
+
+// One that can be told more while it runs.
+fn tl_open(name: whole, tool: whole, values: whole) {
+  tl_begin(name, tool, values, raw_addr(""), 1)
+}
+
+fn tl_say(name: whole, line: whole) {
+  if ui_get(332) > 0 {
+    for i in 0 to 15 {
+      r = ui_get(331) + i * 1024
+      if raw_load(r) == 1 and raw_load(r + 616) != 0 {
+        if rt_text_same(raw_load(r + 8), name) {
+          mark = raw_load(raw_global(3))
+          rt_put(line)
+          rt_put_byte(10)
+          t = rt_take(mark)
+          done = 0
+          while done < raw_load(t + 8) {
+            n = os_put(raw_load(r + 616) - 1, t + 16 + done, raw_load(t + 8) - done)
+            if n <= 0 {
+              // It doesn't listen any more.
+              set done = raw_load(t + 8)
+            }
+            set done = done + max(0, n)
+          }
+          rt_text_free(t)
+        }
+      }
+    }
+  }
+}
+
+fn tl_begin(name: whole, tool: whole, values: whole, input: whole, more: whole) {
   if ui_get(331) == 0 {
     ui_set(331, os_map(16384))
   }
@@ -23,6 +59,7 @@ fn tl_run(name: whole, tool: whole, values: whole, input: whole) {
   raw_store(r, 1)
   raw_store(r + 8, tl_kept(name))
   raw_store(r + 80, -1)
+  raw_store(r + 608, more)
   ui_set(332, ui_get(332) + 1)
   os_tool(r, tool, values, input)
 }
@@ -112,6 +149,10 @@ fn tl_look() -> truth {
           if raw_load(r + 40) > 0 {
             os_unmap(raw_load(r + 24), raw_load(r + 40))
           }
+          if raw_load(r + 616) != 0 {
+            os_close(raw_load(r + 616) - 1)
+          }
+          cb_let_go()
           raw_store(r, 0)
           ui_set(332, ui_get(332) - 1)
           cv_emit21(name, result, answer, ui_get(221))

@@ -1,0 +1,675 @@
+// The sensors dock: parts that speak to a small chip in a way of their own.
+//
+// Globals: 687 pins with a remote control's receiver, 688 the last button, 689 how many
+// dials there are, 690 which pin's air was measured last (plus one), 691 when, 692 its
+// warmth and 693 its dampness, 694 on: up to 4 dials of 4 globals: the bits of both pins,
+// how they were, and how far it has turned.
+
+// Use a pin for a wire that both sides pull down and nobody pushes up.
+fn sn_wire(pin: whole) -> whole {
+  ch_pin(pin)
+  bit = raw_shl(1, pin)
+  ch_use(pin, 0)
+  raw_set_four(1610629160, bit)
+  raw_set_four(1610629132, bit)
+  raw_set_four(1610630484 + pin * 4, 128)
+  raw_set_four(1610649604 + pin * 4, 6912)
+  return bit
+}
+
+fn sn_down(bit: whole) {
+  raw_set_four(1610629156, bit)
+}
+
+fn sn_let_go(bit: whole) {
+  raw_set_four(1610629160, bit)
+}
+
+fn sn_high(bit: whole) -> truth {
+  return raw_and(raw_four(1610629180), bit) != 0
+}
+
+// Wait until a pin is high, or low. How many steps that took, or -1 if it took too long.
+fn sn_until(bit: whole, high: truth, most: whole) -> whole {
+  want = 0
+  if high {
+    set want = bit
+  }
+  start = ch_steps()
+  while raw_and(raw_four(1610629180), bit) != want {
+    if ch_steps() - start > most {
+      return -1
+    }
+  }
+  return ch_steps() - start
+}
+
+fn sn_silent(what: whole, pin: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(what)
+  rt_put(raw_addr(" at pin "))
+  rt_put_whole(pin)
+  rt_put(raw_addr(" doesn't answer"))
+  rt_say(rt_take(mark))
+}
+
+// ---- warmth and dampness of the air: DHT11 and DHT22 ----
+
+fn sn_air(pin: whole) -> truth {
+  now = ch_steps()
+  if raw_load(raw_global(690)) == pin + 1 and now - raw_load(raw_global(691)) < 24000000 {
+    return true
+  }
+  bit = sn_wire(pin)
+  sn_down(bit)
+  ch_wait(320000)
+  sn_let_go(bit)
+  // It pulls the wire down and lets go once, to say that it is there. Then come 40 bits:
+  // down for a moment, and up for a short or a long one.
+  well = sn_until(bit, false, 3200) >= 0
+  if well {
+    set well = sn_until(bit, true, 3200) >= 0
+  }
+  if well {
+    set well = sn_until(bit, false, 3200) >= 0
+  }
+  all = 0
+  for i in 1 to 40 {
+    if well {
+      set well = sn_until(bit, true, 3200) >= 0
+    }
+    if well {
+      time = sn_until(bit, false, 3200)
+      set well = time >= 0
+      set all = all * 2
+      if time > 768 {
+        set all = all + 1
+      }
+    }
+  }
+  a = raw_and(raw_shr(all, 32), 255)
+  b = raw_and(raw_shr(all, 24), 255)
+  c = raw_and(raw_shr(all, 16), 255)
+  d = raw_and(raw_shr(all, 8), 255)
+  if not well or raw_and(a + b + c + d, 255) != raw_and(all, 255) or all == 0 {
+    sn_silent(raw_addr("the air sensor"), pin)
+    return false
+  }
+  damp = 0.0
+  heat = 0.0
+  if a <= 3 {
+    // The larger one counts in tenths.
+    set damp = to_real(a * 256 + b) / 10.0
+    set heat = to_real(raw_and(c, 127) * 256 + d) / 10.0
+    if c >= 128 {
+      set heat = 0.0 - heat
+    }
+  } else {
+    set damp = to_real(a) + to_real(b) / 10.0
+    set heat = to_real(c) + to_real(raw_and(d, 127)) / 10.0
+    if d >= 128 {
+      set heat = 0.0 - heat
+    }
+  }
+  raw_store(raw_global(690), pin + 1)
+  raw_store(raw_global(691), ch_steps())
+  raw_store(raw_global(692), raw_bits(heat))
+  raw_store(raw_global(693), raw_bits(damp))
+  return true
+}
+
+fn sn_air_heat(pin: whole) -> real {
+  if not sn_air(pin) {
+    return 0.0
+  }
+  return raw_real(raw_load(raw_global(692)))
+}
+
+fn sn_air_damp(pin: whole) -> real {
+  if not sn_air(pin) {
+    return 0.0
+  }
+  return raw_real(raw_load(raw_global(693)))
+}
+
+// ---- a thermometer on one wire: DS18B20 ----
+
+fn sn_greet(bit: whole) -> truth {
+  sn_down(bit)
+  ch_wait(8000)
+  sn_let_go(bit)
+  ch_wait(160)
+  here = sn_until(bit, false, 3200) >= 0
+  ch_wait(8000)
+  return here and sn_high(bit)
+}
+
+fn sn_write(bit: whole, byte: whole) {
+  for i in 0 to 7 {
+    if raw_and(raw_shr(byte, i), 1) != 0 {
+      sn_down(bit)
+      sn_let_go(bit)
+      ch_wait(1040)
+    } else {
+      sn_down(bit)
+      ch_wait(1040)
+      sn_let_go(bit)
+      ch_wait(80)
+    }
+  }
+}
+
+// It holds the wire down for a 0, for at least 15 millionths of a second. After a 1 the
+// wire goes up as soon as we let go.
+fn sn_bit(bit: whole) -> whole {
+  start = ch_steps()
+  sn_down(bit)
+  sn_let_go(bit)
+  while raw_and(raw_four(1610629180), bit) == 0 and ch_steps() - start < 960 { }
+  time = ch_steps() - start
+  ch_wait(1120 - min(1000, time))
+  if time < 232 {
+    return 1
+  }
+  return 0
+}
+
+fn sn_probe_heat(pin: whole) -> real {
+  bit = sn_wire(pin)
+  ch_wait(160)
+  if not sn_greet(bit) {
+    sn_silent(raw_addr("the thermometer"), pin)
+    return 0.0
+  }
+  sn_write(bit, 204)
+  sn_write(bit, 68)
+  // It measures now, and gives only zeros until it is done.
+  start = ch_steps()
+  while sn_bit(bit) == 0 and ch_steps() - start < 16000000 { }
+  sn_greet(bit)
+  sn_write(bit, 204)
+  sn_write(bit, 190)
+  number = 0
+  sum = 0
+  for i in 0 to 71 {
+    one = sn_bit(bit)
+    if i < 16 {
+      set number = number + raw_shl(one, i)
+    }
+    // Their way to notice mistakes: it is 0 after all 9 bytes.
+    odd = raw_xor(raw_and(sum, 1), one)
+    set sum = raw_shr(sum, 1)
+    if odd != 0 {
+      set sum = raw_xor(sum, 140)
+    }
+  }
+  if sum != 0 {
+    sn_silent(raw_addr("the thermometer"), pin)
+    return 0.0
+  }
+  if number >= 32768 {
+    set number = number - 65536
+  }
+  return to_real(number) / 16.0
+}
+
+// ---- how far something is: HC-SR04 ----
+
+fn sn_distance(ping: whole, echo: whole) -> real {
+  pn_read(echo)
+  pn_turn(ping, false)
+  ch_wait(64)
+  pn_turn(ping, true)
+  ch_wait(240)
+  pn_turn(ping, false)
+  time = pn_pulse(echo, true, 0.06)
+  if time <= 0.0 or time > 0.03 {
+    rt_say(rt_kept(raw_addr("nothing is close enough")))
+    return 0.0
+  }
+  // Sound goes there and back.
+  return time * 17150.0
+}
+
+// ---- two wires for many parts: I2C ----
+
+fn sn_i2c_rest() {
+  ch_wait(48)
+}
+
+fn sn_i2c_up(beat: whole) {
+  sn_let_go(beat)
+  // A slow part may hold it down for a while.
+  sn_until(beat, true, 32000)
+  sn_i2c_rest()
+}
+
+fn sn_i2c_start(data: whole, beat: whole) {
+  sn_let_go(data)
+  sn_i2c_up(beat)
+  sn_down(data)
+  sn_i2c_rest()
+  sn_down(beat)
+}
+
+fn sn_i2c_stop(data: whole, beat: whole) {
+  sn_down(data)
+  sn_i2c_rest()
+  sn_i2c_up(beat)
+  sn_let_go(data)
+  sn_i2c_rest()
+}
+
+// Whether the other side has taken it.
+fn sn_i2c_write(data: whole, beat: whole, byte: whole) -> truth {
+  for i in 0 to 7 {
+    if raw_and(raw_shr(byte, 7 - i), 1) != 0 {
+      sn_let_go(data)
+    } else {
+      sn_down(data)
+    }
+    sn_i2c_rest()
+    sn_i2c_up(beat)
+    sn_down(beat)
+  }
+  sn_let_go(data)
+  sn_i2c_rest()
+  sn_i2c_up(beat)
+  taken = not sn_high(data)
+  sn_down(beat)
+  return taken
+}
+
+fn sn_i2c_read(data: whole, beat: whole, more: truth) -> whole {
+  byte = 0
+  sn_let_go(data)
+  for i in 0 to 7 {
+    sn_i2c_rest()
+    sn_i2c_up(beat)
+    set byte = byte * 2
+    if sn_high(data) {
+      set byte = byte + 1
+    }
+    sn_down(beat)
+  }
+  if more {
+    sn_down(data)
+  }
+  sn_i2c_rest()
+  sn_i2c_up(beat)
+  sn_down(beat)
+  sn_let_go(data)
+  return byte
+}
+
+// Point at a place in a part. Whether the part is there.
+fn sn_i2c_at(data: whole, beat: whole, part_: whole, place: whole) -> truth {
+  sn_i2c_start(data, beat)
+  here = sn_i2c_write(data, beat, part_ * 2)
+  if here {
+    set here = sn_i2c_write(data, beat, place)
+  }
+  return here
+}
+
+// Read bytes from there on, into p.
+fn sn_i2c_get(data: whole, beat: whole, part_: whole, place: whole, p: whole, count: whole) -> truth {
+  here = sn_i2c_at(data, beat, part_, place)
+  if here {
+    sn_i2c_start(data, beat)
+    set here = sn_i2c_write(data, beat, part_ * 2 + 1)
+  }
+  if here {
+    for i in 0 to count - 1 {
+      raw_set_byte(p + i, sn_i2c_read(data, beat, i < count - 1))
+    }
+  }
+  sn_i2c_stop(data, beat)
+  return here
+}
+
+// How something moves and turns: MPU6050. Three numbers in g, and three in degrees a second.
+fn sn_motion(data_pin: whole, beat_pin: whole) -> whole {
+  data = sn_wire(data_pin)
+  beat = sn_wire(beat_pin)
+  ch_wait(160)
+  room = rt_alloc(16)
+  here = sn_i2c_get(data, beat, 104, 107, room, 1)
+  if here and raw_and(raw_byte(room), 64) != 0 {
+    // It sleeps at first.
+    sn_i2c_at(data, beat, 104, 107)
+    sn_i2c_write(data, beat, 0)
+    sn_i2c_stop(data, beat)
+    ch_wait(1600000)
+  }
+  if here {
+    set here = sn_i2c_get(data, beat, 104, 59, room, 14)
+  }
+  if not here {
+    rt_free(room, 16)
+    sn_silent(raw_addr("the motion sensor"), data_pin)
+    return 0
+  }
+  out = rt_list(6)
+  for i in 0 to 5 {
+    from = room + i * 2
+    unit = 16384.0
+    if i >= 3 {
+      set from = from + 2
+      set unit = 131.0
+    }
+    number = raw_byte(from) * 256 + raw_byte(from + 1)
+    if number >= 32768 {
+      set number = number - 65536
+    }
+    raw_store(out + 24 + i * 8, raw_bits(to_real(number) / unit))
+  }
+  rt_free(room, 16)
+  return out
+}
+
+// ---- clocks with a battery: DS3231, DS1307, and with a third wire DS1302 ----
+
+fn sn_three_write(data: whole, beat: whole, byte: whole) {
+  raw_set_four(1610629156, data)
+  for i in 0 to 7 {
+    if raw_and(raw_shr(byte, i), 1) != 0 {
+      raw_set_four(1610629128, data)
+    } else {
+      raw_set_four(1610629132, data)
+    }
+    ch_wait(32)
+    raw_set_four(1610629128, beat)
+    ch_wait(32)
+    raw_set_four(1610629132, beat)
+  }
+}
+
+fn sn_three_read(data: whole, beat: whole) -> whole {
+  raw_set_four(1610629160, data)
+  byte = 0
+  for i in 0 to 7 {
+    ch_wait(32)
+    if sn_high(data) {
+      set byte = byte + raw_shl(1, i)
+    }
+    raw_set_four(1610629128, beat)
+    ch_wait(32)
+    raw_set_four(1610629132, beat)
+  }
+  return byte
+}
+
+// Begin to talk with a DS1302, after this order.
+fn sn_three_begin(data_pin: whole, beat_pin: whole, rest_pin: whole, order: whole) {
+  pn_turn(rest_pin, false)
+  pn_turn(beat_pin, false)
+  pn_turn(data_pin, false)
+  // The data wire has to be heard too.
+  raw_set_four(1610649604 + data_pin * 4, 6656)
+  ch_wait(64)
+  pn_turn(rest_pin, true)
+  ch_wait(64)
+  sn_three_write(raw_shl(1, data_pin), raw_shl(1, beat_pin), order)
+}
+
+fn sn_two(n: whole) {
+  if n < 10 {
+    rt_put_byte(48)
+  }
+  rt_put_whole(n)
+}
+
+fn sn_tens(byte: whole) -> whole {
+  return raw_shr(byte, 4) * 10 + raw_and(byte, 15)
+}
+
+fn sn_time(data_pin: whole, beat_pin: whole, rest_pin: whole) -> whole {
+  room = rt_alloc(16)
+  // In the end: seconds, minutes, hours, day, month, year.
+  if rest_pin >= 0 {
+    sn_three_begin(data_pin, beat_pin, rest_pin, 191)
+    for i in 0 to 7 {
+      raw_set_byte(room + i, sn_three_read(raw_shl(1, data_pin), raw_shl(1, beat_pin)))
+    }
+    pn_turn(rest_pin, false)
+    raw_set_byte(room + 5, raw_byte(room + 6))
+  } else {
+    data = sn_wire(data_pin)
+    beat = sn_wire(beat_pin)
+    ch_wait(160)
+    if not sn_i2c_get(data, beat, 104, 0, room, 7) {
+      rt_free(room, 16)
+      sn_silent(raw_addr("the clock"), data_pin)
+      return 0
+    }
+    raw_set_byte(room + 3, raw_byte(room + 4))
+    raw_set_byte(room + 4, raw_byte(room + 5))
+    raw_set_byte(room + 5, raw_byte(room + 6))
+  }
+  second = sn_tens(raw_and(raw_byte(room), 127))
+  minute = sn_tens(raw_byte(room + 1))
+  hour = sn_tens(raw_and(raw_byte(room + 2), 63))
+  day = sn_tens(raw_and(raw_byte(room + 3), 63))
+  month = sn_tens(raw_and(raw_byte(room + 4), 31))
+  year = sn_tens(raw_byte(room + 5))
+  stands = raw_byte(room) >= 128
+  rt_free(room, 16)
+  if stands or second > 59 or minute > 59 or hour > 23 or day < 1 or day > 31 or month < 1 or month > 12 or year > 99 {
+    rt_say(rt_kept(raw_addr("the clock doesn't know the time yet, or isn't there")))
+    return 0
+  }
+  mark = raw_load(raw_global(3))
+  rt_put_whole(2000 + year)
+  rt_put_byte(45)
+  sn_two(month)
+  rt_put_byte(45)
+  sn_two(day)
+  rt_put_byte(32)
+  sn_two(hour)
+  rt_put_byte(58)
+  sn_two(minute)
+  rt_put_byte(58)
+  sn_two(second)
+  return rt_take(mark)
+}
+
+// Two digits of a text like "2026-12-23 11:04:05", the way these clocks keep them, or -1.
+fn sn_digits(t: whole, at: whole, low: whole, high: whole) -> whole {
+  a = raw_byte(t + 16 + at) - 48
+  b = raw_byte(t + 17 + at) - 48
+  if a < 0 or a > 9 or b < 0 or b > 9 or a * 10 + b < low or a * 10 + b > high {
+    return -1
+  }
+  return a * 16 + b
+}
+
+fn sn_set_time(data_pin: whole, beat_pin: whole, rest_pin: whole, t: whole) {
+  second = -1
+  minute = -1
+  hour = -1
+  day = -1
+  month = -1
+  year = -1
+  if raw_load(t + 8) == 19 {
+    set second = sn_digits(t, 17, 0, 59)
+    set minute = sn_digits(t, 14, 0, 59)
+    set hour = sn_digits(t, 11, 0, 23)
+    set day = sn_digits(t, 8, 1, 31)
+    set month = sn_digits(t, 5, 1, 12)
+    set year = sn_digits(t, 2, 0, 99)
+  }
+  if second < 0 or minute < 0 or hour < 0 or day < 0 or month < 0 or year < 0 {
+    rt_say(rt_kept(raw_addr("a time looks like 2026-12-23 11:04:05")))
+    return
+  }
+  if rest_pin >= 0 {
+    data = raw_shl(1, data_pin)
+    beat = raw_shl(1, beat_pin)
+    sn_three_begin(data_pin, beat_pin, rest_pin, 142)
+    sn_three_write(data, beat, 0)
+    sn_three_begin(data_pin, beat_pin, rest_pin, 190)
+    sn_three_write(data, beat, second)
+    sn_three_write(data, beat, minute)
+    sn_three_write(data, beat, hour)
+    sn_three_write(data, beat, day)
+    sn_three_write(data, beat, month)
+    sn_three_write(data, beat, 1)
+    sn_three_write(data, beat, year)
+    sn_three_write(data, beat, 0)
+    pn_turn(rest_pin, false)
+    return
+  }
+  data_wire = sn_wire(data_pin)
+  beat_wire = sn_wire(beat_pin)
+  ch_wait(160)
+  here = sn_i2c_at(data_wire, beat_wire, 104, 0)
+  if here {
+    sn_i2c_write(data_wire, beat_wire, second)
+    sn_i2c_write(data_wire, beat_wire, minute)
+    sn_i2c_write(data_wire, beat_wire, hour)
+    sn_i2c_write(data_wire, beat_wire, 1)
+    sn_i2c_write(data_wire, beat_wire, day)
+    sn_i2c_write(data_wire, beat_wire, month)
+    sn_i2c_write(data_wire, beat_wire, year)
+  }
+  sn_i2c_stop(data_wire, beat_wire)
+  if not here {
+    sn_silent(raw_addr("the clock"), data_pin)
+  }
+}
+
+// ---- remote controls ----
+
+fn sn_remote(pin: whole) {
+  pn_read(pin)
+  bit = raw_shl(1, pin)
+  if raw_and(raw_load(raw_global(687)), bit) == 0 {
+    raw_store(raw_global(687), raw_load(raw_global(687)) + bit)
+  }
+}
+
+// The receiver is low while there is light. A button begins with 9 thousandths of a
+// second of light and 4.5 without. Then come 32 bits: light, and a short or a long pause.
+// While the button is held, there is only the beginning again, with half the pause.
+fn sn_button(pin: whole) -> truth {
+  bit = raw_shl(1, pin)
+  if sn_until(bit, true, 192000) < 48000 {
+    return false
+  }
+  pause = sn_until(bit, false, 96000)
+  if pause < 28000 {
+    return false
+  }
+  if pause < 48000 {
+    if raw_load(raw_global(688)) == 0 {
+      return false
+    }
+    cv_emit57(raw_load(raw_global(688)) - 1, 1, raw_load(raw_global(569)))
+    return true
+  }
+  code_ = 0
+  for i in 0 to 31 {
+    if sn_until(bit, true, 24000) < 0 {
+      return false
+    }
+    time = sn_until(bit, false, 48000)
+    if time < 0 {
+      return false
+    }
+    if time > 17600 {
+      set code_ = code_ + raw_shl(1, i)
+    }
+  }
+  sn_until(bit, true, 24000)
+  button = raw_and(raw_shr(code_, 16), 255)
+  if button + raw_shr(code_, 24) != 255 {
+    // Some don't repeat it the other way round, so give all of it.
+    set button = raw_shr(code_, 16)
+  }
+  raw_store(raw_global(688), button + 1)
+  cv_emit57(button, 0, raw_load(raw_global(569)))
+  return true
+}
+
+// ---- dials ----
+
+fn sn_dial(a: whole, b: whole) {
+  count = raw_load(raw_global(689))
+  first = pn_read(a)
+  second = pn_read(b)
+  if count == 4 {
+    rt_stop_with(raw_addr("Problem: there can be 4 dials at most\n"))
+  }
+  p = raw_global(694) + count * 32
+  raw_store(p, a)
+  raw_store(p + 8, b)
+  now = 0
+  if first {
+    set now = 2
+  }
+  if second {
+    set now = now + 1
+  }
+  raw_store(p + 16, now)
+  raw_store(p + 24, 0)
+  raw_store(raw_global(689), count + 1)
+}
+
+// Both pins of a dial go down and up again, one a little before the other.
+fn sn_turning(p: whole) -> truth {
+  all = raw_four(1610629180)
+  now = raw_and(raw_shr(all, raw_load(p)), 1) * 2 + raw_and(raw_shr(all, raw_load(p + 8)), 1)
+  was = raw_load(p + 16)
+  if now == was {
+    return false
+  }
+  raw_store(p + 16, now)
+  far = raw_load(p + 24)
+  // The way round is 3, 1, 0, 2.
+  if was == 3 and now == 1 or was == 1 and now == 0 or was == 0 and now == 2 or was == 2 and now == 3 {
+    set far = far + 1
+  } else if was == 3 and now == 2 or was == 2 and now == 0 or was == 0 and now == 1 or was == 1 and now == 3 {
+    set far = far - 1
+  }
+  if now != 3 {
+    raw_store(p + 24, far)
+    return false
+  }
+  raw_store(p + 24, 0)
+  if abs(far) < 2 {
+    return false
+  }
+  way = 1
+  if far < 0 {
+    set way = -1
+  }
+  cv_emit58(raw_load(p), way, raw_load(raw_global(570)))
+  return true
+}
+
+fn sn_waits() -> truth {
+  return raw_load(raw_global(687)) != 0 or raw_load(raw_global(689)) != 0
+}
+
+fn sn_look() -> truth {
+  found = false
+  for i in 0 to raw_load(raw_global(689)) - 1 {
+    if sn_turning(raw_global(694) + i * 32) {
+      set found = true
+    }
+  }
+  if raw_load(raw_global(687)) != 0 {
+    lit = raw_and(raw_load(raw_global(687)), raw_xor(raw_four(1610629180), 4294967295))
+    if lit != 0 {
+      for pin in 0 to 21 {
+        if raw_and(raw_shr(lit, pin), 1) != 0 {
+          if sn_button(pin) {
+            set found = true
+          }
+        }
+      }
+    }
+  }
+  return found
+}

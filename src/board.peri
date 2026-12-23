@@ -22,6 +22,16 @@ fn cb_drop() {
   }
 }
 
+// A tool that used the chip is done, so let other apps have it.
+fn cb_let_go() {
+  if ui_get(494) != 0 and not tk_on() {
+    for i in 0 to 1 {
+      raw_set_four(raw_global(16692), i)
+      raw_syscall(29, cb_file(), 2147767568, raw_global(16692), 0, 0, 0)
+    }
+  }
+}
+
 // Many phones give a chip that comes back the same name again. So ask the open file what
 // it can do: one whose chip was taken out only answers that there is no device (19), or
 // that nothing goes through it (5).

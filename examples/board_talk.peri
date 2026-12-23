@@ -1,0 +1,59 @@
+// This chip talks with an app over the USB cable. The app is board_remote.peri on a phone,
+// or perigree run examples/board_remote.peri. To put this on a board:
+//   perigree flash examples/board_talk.peri
+//
+// It takes "light 0.5" and says "heat 24.8", and "button down" or "button up".
+dock cable, pins, clock, screen
+
+body Board {
+  light = 8
+
+  on joined() {
+    screen.show("An app is there")
+    cable.tell("hello from the chip")
+  }
+
+  on heard(words: text) {
+    parts = split(words, " ")
+    if parts[0] == "light" and length(parts) == 2 {
+      share = to_real(parts[1]) else 0.0
+      // This light shines while its pin is low, so it gets what is left.
+      pins.glow(light, 1.0 - share)
+    } else {
+      cable.tell("I don't know {words}")
+    }
+  }
+
+  on left() {
+    screen.show("The app is gone")
+    pins.glow(light, 1.0)
+  }
+
+  on changed(pin: whole, high: truth) {
+    if high {
+      cable.tell("button up")
+    } else {
+      cable.tell("button down")
+    }
+  }
+
+  on rang(name: text) {
+    tenths = round(pins.heat() * 10.0)
+    cable.tell("heat {to_real(tenths) / 10.0}")
+    clock.ring("measure", 0.5)
+  }
+}
+
+mission {
+  board = launch Board
+  link cable.joined -> board.joined
+  link cable.heard -> board.heard
+  link cable.left -> board.left
+  link pins.changed -> board.changed
+  link clock.rang -> board.rang
+  pins.glow(8, 1.0)
+  pins.watch(9)
+  cable.open()
+  clock.ring("measure", 0.5)
+  screen.show("Waiting for an app")
+}

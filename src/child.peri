@@ -364,7 +364,11 @@ fn os_tool(r: whole, tool: whole, values: whole, input: whole) {
     wb_wrong(r, raw_addr("the system wouldn't run this tool"))
   } else {
     os_put_all(raw_load(room + 4104), input + 16, raw_load(input + 8))
-    os_close(raw_load(room + 4104))
+    if raw_load(r + 608) != 0 {
+      raw_store(r + 616, raw_load(room + 4104) + 1)
+    } else {
+      os_close(raw_load(room + 4104))
+    }
     raw_store(r + 64, child)
     raw_store(r + 72, raw_load(room + 4112))
   }

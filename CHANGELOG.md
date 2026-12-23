@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.40.0
+
+**Added**
+- The `cable` dock: a chip and an app on a phone or a Linux computer send each other texts over the USB cable
+- The `sensors` dock for small chips: DHT11 and DHT22, DS18B20, HC-SR04, MPU6050, the clocks DS1302, DS3231 and DS1307,
+  infrared remote controls, and rotary encoders
+- `pins.tone` for a passive buzzer
+- `files.card`: the `files` dock works on a small chip, with a FAT16 or FAT32 memory card
+- `tools.open` and `tools.say`: tell a tool more while it runs
+- The examples `board_talk.peri`, `board_remote.peri` and `heat_card.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- `perigree listen` and `flash` show the messages of a chip to an app with a » in front
+- After a tool has used a chip, an app lets go of it, so that others can use it
+
 ## v0.39.1
 
 **Added**

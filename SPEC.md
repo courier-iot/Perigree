@@ -248,7 +248,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `web` | see The web |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
-| `pins` | see Small chips |
+| `pins`, `sensors`, `cable` | see Small chips |
 
 `clock.wait(seconds)` does nothing for that long. The whole program waits, also its canvas and its signals. To let
 the rest go on, use `clock.ring`.
@@ -915,6 +915,9 @@ A name with a `/` in it, like `"tools/perigree"`, is a file of the program's own
 `web.save` got. This also works in apps, for the same kind of programs. Only run what you trust: a tool
 can do everything that your program can.
 
+`tools.open(name, tool, values)` starts one that can be told more while it runs: `tools.say(name, line)` writes a line to
+it. It ends by itself, or with `tools.end`. What comes back is as with `tools.run`.
+
 ## Portals
 
 A portal runs another program, in any language, next to yours and behind a wall. You send it lines and it
@@ -1046,6 +1049,7 @@ at address 0 with another tool, or use Stellar Forge IDE on a phone. The program
 | `pins.read(pin)` | gives `truth`: is this pin high? A pin that nothing is connected to is high, so a button goes between a pin and G (ground), and gives `false` while it is pressed |
 | `pins.watch(pin)` | from now on, `pins.changed` arrives whenever this pin becomes high or low |
 | `pins.glow(pin, share)` | makes a light at the pin shine with a share from `0.0` to `1.0`. The chip switches the pin 2000 times a second by itself. Up to six pins can do this at a time; `pins.turn` ends it |
+| `pins.tone(pin, hertz)` | plays a sound on a passive buzzer, until `0.0` or `pins.turn`. Up to three pins can sound at a time, and they count among the six that glow |
 | `pins.volts(pin)` | measures how many volts are at a pin, from 0 to about 2.5. Only pins 0 to 4 can do that |
 | `pins.pulse(pin, high, seconds)` | waits for the next time the pin is high (or low, with `false`), and gives how many seconds that lasted. `0.0` if it wasn't over soon enough |
 | `pins.heat()` | how warm the chip itself is, in degrees Celsius. That is some degrees more than the air around it |
@@ -1080,6 +1084,66 @@ The mission has to end first, as with everything that arrives. Buttons shake a l
 has changed is left alone for 20 thousandths of a second, so that one press doesn't count twice. While the program
 waits in `clock.wait` or works, nothing arrives, and a press that is over by then is missed.
 
+### Talking with an app
+
+A chip and a program on a phone or a Linux computer can send each other texts over the USB cable. Both use the `cable`
+dock, in the same way:
+
+| Action or signal | What it does |
+|---|---|
+| `cable.open()` | begins. An app looks for a board until there is one, also after it was unplugged |
+| `cable.tell(words)` | sends a text. Without anyone at the other end it is lost |
+| `cable.close()` | ends it |
+| `cable.joined()` | a program at the other end answers. It comes again when that program starts anew |
+| `cable.heard(words: text)` | a text has come |
+| `cable.left()` | the other end is gone. A chip notices that after about 3 seconds |
+| `cable.said(line: text)` | only in apps: a line that the chip shows with `screen.show`, or that it says when it starts |
+| `cable.failed(why: text)` | only in apps: why it can't use the board, for example because another app does. It goes on trying |
+
+```
+dock cable, pins
+
+body Light {
+  on heard(words: text) {
+    pins.turn(8, words != "on")
+  }
+}
+
+mission {
+  light = launch Light
+  link cable.heard -> light.heard
+  cable.open()
+}
+```
+
+A chip takes texts of up to 2000 bytes. It reads them while its signals wait, so not during `clock.wait`. What someone
+types in `perigree listen` or in Stellar Forge arrives as `cable.heard` too. On a chip, don't use `keyboard.ask` and
+`cable` together, because both read the same line. An app with the setting `PERIGREE_BOARD=/dev/ttyUSB0` in its
+environment uses that port instead of looking for one. On Windows, `cable` only says that it can't work there yet.
+
+### Sensors and other parts
+
+The `sensors` dock knows parts that speak in a way of their own. Most of these can fail, because a wire can come loose.
+
+| Action | What it does |
+|---|---|
+| `sensors.air_heat(pin)`, `sensors.air_damp(pin)` | degrees Celsius and percent from a DHT11 or DHT22; can fail. They measure every 2 seconds at most, so asking more often gives the same again |
+| `sensors.probe_heat(pin)` | degrees Celsius from a DS18B20, which takes 0.75 seconds; can fail. One per pin |
+| `sensors.distance(ping, echo)` | centimeters from an HC-SR04, up to about 4 meters; can fail. **Its Echo pin gives 5 volts: put 1 kilo-ohm between it and the pin, and 2 kilo-ohms between the pin and ground** |
+| `sensors.motion(data, beat)` | six numbers from an MPU6050: the pull in three directions in g, and how fast it turns around them in degrees a second; can fail. `data` is SDA, `beat` is SCL |
+| `sensors.time(data, beat, rest)` | the time from a clock with a battery, as `"2026-12-23 11:04:05"`; can fail. For a DS1302 the pins are DAT, CLK and RST. For a DS3231 or DS1307 they are SDA and SCL, with `-1` for `rest` |
+| `sensors.set_time(data, beat, rest, time)` | sets it, from a text like that; can fail |
+| `sensors.remote(pin)` | listens to a remote control with an infrared receiver. Then `sensors.pressed(button: whole, again: truth)` says which button; `again` is true while it is held. It knows the NEC way, which most small remotes use |
+| `sensors.dial(a, b)` | watches a rotary encoder, up to four of them. Then `sensors.turned(pin: whole, way: whole)` gives `a`, and `1` or `-1` for each step |
+
+Parts not named here usually need only `pins`: a button, relay or anything with one digital wire uses `pins.watch`,
+`pins.read` and `pins.turn`, and what gives a voltage uses `pins.volts`.
+
+`files.card(choose, beat, into, out)` makes a memory card the place for the `files` dock; it can fail. The pins are CS, SCK,
+MOSI and MISO of the reader. The card has to be FAT16 or FAT32, which those of up to 32 GB are when they are new. After that `read`,
+`save`, `append`, `exists`, `list`, `remove` and `make_folder` work as everywhere, and a computer can read the card. Nothing
+else of the `files` dock is there. Files that the chip writes have no date.
+
 An app for phones can do the same, if `perigree` is among its tools. `tools.board()` looks for a chip at the phone's USB
 cable. It gives `""` if there is none, `"?"` while the phone asks its owner, and then a port, for
 `tools.run("write", "perigree", ["flash", "out.bin", "--port", port, "--steps"], "")`. Call it again every half second until
@@ -1087,11 +1151,11 @@ there is a port. On computers it always gives `""`.
 
 What is different on a chip:
 
-- It has `screen`, `keyboard`, `clock`, `dice` and `pins`. `screen` and `keyboard` go over the USB cable, or over pins 20
+- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors` and, with a memory card, `files`. `screen` and `keyboard` go over the USB cable, or over pins 20
   and 21 at 115200 baud if no computer is there
 - `clock.now()` gives the milliseconds since it started, because it doesn't know the date. There is no `clock.local`
 - There are about 350 KB for the program and all its values together, so lists of many thousands don't fit
-- When the mission has ended, no `clock.ring` waits and no pin is watched, the chip rests until it is restarted. After a
+- When the mission has ended, no `clock.ring` waits, no pin, dial or remote is watched and no cable is open, the chip rests until it is restarted. After a
   problem it rests too
 - Up to 32 names can wait for `clock.ring` at a time
 - `dice` is good for games, and not for secrets, like everywhere

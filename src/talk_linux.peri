@@ -1,0 +1,80 @@
+// The cable of talk.peri on Linux, where a chip is a file such as /dev/ttyACM0.
+
+// PERIGREE_BOARD can say which one it is. Otherwise look for one with a USB part of
+// Espressif's own.
+fn os_wire_open(s: whole) -> whole {
+  room = os_map(4096)
+  own = os_setting(raw_addr("PERIGREE_BOARD="))
+  if own != 0 {
+    file = tk_port(s, own)
+    os_unmap(room, 4096)
+    return file
+  }
+  for i in 0 to 9 {
+    mark = raw_load(raw_global(3))
+    rt_put(raw_addr("/sys/class/tty/ttyACM"))
+    rt_put_whole(i)
+    rt_put(raw_addr("/device/../idVendor"))
+    rt_put_byte(0)
+    t = rt_take(mark)
+    size = os_slurp(t + 16, room, 64)
+    rt_text_free(t)
+    if size >= 4 and rt_same_bytes(room, raw_addr("303a") + 16, 4) {
+      again = raw_load(raw_global(3))
+      rt_put(raw_addr("/dev/ttyACM"))
+      rt_put_whole(i)
+      rt_put_byte(0)
+      name = rt_take(again)
+      file = tk_port(s, name + 16)
+      rt_text_free(name)
+      os_unmap(room, 4096)
+      return file
+    }
+  }
+  os_unmap(room, 4096)
+  return -1
+}
+
+fn tk_port(s: whole, path: whole) -> whole {
+  file = raw_syscall(sys_openat(), -100, path, 526594, 0, 0, 0)
+  if file == -13 {
+    tk_failed(s, 1, raw_addr("this user may not use the chip's port; add yourself to the group dialout, then log in again"))
+  } else if file == -16 {
+    tk_failed(s, 2, raw_addr("another program is using the chip"))
+  }
+  if file < 0 {
+    return -1
+  }
+  // Every byte as it is: nothing added, nothing changed, nothing sent back.
+  look = s + 512
+  for i in 0 to 9 {
+    raw_store(look + i * 8, 0)
+  }
+  raw_set_four(look + 8, 6322)
+  raw_set_byte(look + 23, 1)
+  raw_syscall(sys_ioctl(), file, 21506, look, 0, 0, 0)
+  return file
+}
+
+fn os_wire_get(s: whole, p: whole, room: whole) -> whole {
+  got = raw_syscall(sys_read(), raw_load(s + 8) - 1, p, room, 0, 0, 0)
+  if got == -11 or got == -4 {
+    return 0
+  }
+  if got <= 0 {
+    return -1
+  }
+  return got
+}
+
+fn os_wire_put(s: whole, p: whole, count: whole) -> whole {
+  n = raw_syscall(sys_write(), raw_load(s + 8) - 1, p, count, 0, 0, 0)
+  if n == -11 or n == -4 {
+    return 0
+  }
+  return max(-1, n)
+}
+
+fn os_wire_close(s: whole) {
+  os_close(raw_load(s + 8) - 1)
+}

@@ -13,7 +13,7 @@ Each one counts when it has been shown to work, not when the code is written.
   Shown in December 2026.
 - [ ] **2. Orbit.** Perigree runs on a small chip, an ESP32, with no operating system below it. It reads sensors and
   controls something real. (Since December 2026 programs run on a real ESP32-C3, written to it from a phone.
-  Next: talking over Wi-Fi, and the older ESP32.)
+  It senses, and it talks with apps over the cable. Next: Wi-Fi, and the older ESP32.)
 - [ ] **3. Constellation.** A phone, a PC, a server and several small chips work as one, and go on when one of them drops out.
 - [ ] **4. Doctor Moon.** A guardian runs apart from the system it watches. It notices damage and crashes, repairs
   them from a copy known to be good, and writes down what it did. We test it by breaking things on purpose.

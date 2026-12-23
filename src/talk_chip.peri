@@ -1,0 +1,138 @@
+// The cable dock on a small chip; see talk.peri for what goes over the cable.
+//
+// Globals: 681 whether we talk, 682 whether a program answers at the other end, 683 when
+// we last heard it, 684 room for a line of 2048 bytes, 685 how much of it has come, 686
+// whether it is too long.
+
+fn tk_open() {
+  if raw_load(raw_global(684)) == 0 {
+    raw_store(raw_global(684), rt_alloc(2064))
+  }
+  raw_store(raw_global(681), 1)
+}
+
+fn tk_close() {
+  raw_store(raw_global(681), 0)
+  raw_store(raw_global(682), 0)
+  raw_store(raw_global(685), 0)
+}
+
+fn tk_tell(t: whole) {
+  tk_send(109, t)
+}
+
+fn tk_send(kind: whole, t: whole) {
+  rt_flush()
+  mark = raw_load(raw_global(3))
+  rt_put_byte(2)
+  rt_put_byte(kind)
+  if t != 0 {
+    for i in 0 to raw_load(t + 8) - 1 {
+      byte = raw_byte(t + 16 + i)
+      if byte == 2 or byte == 4 or byte == 10 or byte == 13 or byte == 16 {
+        rt_put_byte(16)
+        set byte = byte + 64
+      }
+      rt_put_byte(byte)
+    }
+  }
+  rt_put_byte(10)
+  os_say(1, raw_load(raw_global(2)) + mark, raw_load(raw_global(3)) - mark)
+  raw_store(raw_global(3), mark)
+}
+
+fn tk_joined() {
+  raw_store(raw_global(682), 1)
+  tk_send(104, 0)
+  cv_emit52(raw_load(raw_global(564)))
+}
+
+fn tk_line() -> truth {
+  p = raw_load(raw_global(684))
+  count = raw_load(raw_global(685))
+  raw_store(raw_global(685), 0)
+  if raw_load(raw_global(686)) != 0 {
+    raw_store(raw_global(686), 0)
+    return false
+  }
+  if count > 0 and raw_byte(p + count - 1) == 13 {
+    set count = count - 1
+  }
+  if count == 0 {
+    return false
+  }
+  if raw_byte(p) != 2 {
+    // Someone types, for example in Stellar Forge.
+    if rt_is_text(p, p + count) {
+      cv_emit53(rt_text(p, count), raw_load(raw_global(565)))
+    }
+    return true
+  }
+  raw_store(raw_global(683), ch_steps())
+  if count == 2 and (raw_byte(p + 1) == 72 or raw_byte(p + 1) == 104) {
+    if raw_byte(p + 1) == 72 or raw_load(raw_global(682)) == 0 {
+      tk_joined()
+      return true
+    }
+    return false
+  }
+  if count < 2 or raw_byte(p + 1) != 109 {
+    return false
+  }
+  into = p
+  from = p + 2
+  while from < p + count {
+    byte = raw_byte(from)
+    if byte == 16 and from + 1 < p + count {
+      set from = from + 1
+      set byte = raw_and(raw_byte(from) - 64, 255)
+    }
+    raw_set_byte(into, byte)
+    set into = into + 1
+    set from = from + 1
+  }
+  if rt_is_text(p, into) {
+    cv_emit53(rt_text(p, into - p), raw_load(raw_global(565)))
+  }
+  return true
+}
+
+fn tk_on() -> truth {
+  return raw_load(raw_global(681)) != 0
+}
+
+// Take in what has come, up to one whole line. Says whether something happened.
+fn tk_look() -> truth {
+  if raw_load(raw_global(681)) == 0 {
+    return false
+  }
+  p = raw_load(raw_global(684))
+  for i in 1 to 2048 {
+    byte = ch_heard()
+    if byte < 0 {
+      stop
+    }
+    if byte == 2 {
+      // This always begins something. What came before was cut off.
+      raw_store(raw_global(685), 0)
+      raw_store(raw_global(686), 0)
+    }
+    if byte == 10 {
+      if tk_line() {
+        return true
+      }
+    } else if raw_load(raw_global(685)) < 2048 {
+      raw_set_byte(p + raw_load(raw_global(685)), byte)
+      raw_store(raw_global(685), raw_load(raw_global(685)) + 1)
+    } else {
+      raw_store(raw_global(686), 1)
+    }
+  }
+  // The other side gives a sign of life every second.
+  if raw_load(raw_global(682)) != 0 and ch_steps() - raw_load(raw_global(683)) > 56000000 {
+    raw_store(raw_global(682), 0)
+    cv_emit54(raw_load(raw_global(566)))
+    return true
+  }
+  return false
+}

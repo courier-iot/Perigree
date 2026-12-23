@@ -1,0 +1,21 @@
+// Write down how warm it is, on a memory card. Later, a computer opens heat.csv like any
+// table. The card reader's CS goes to pin 7, SCK to pin 4, MOSI to pin 5, MISO to pin 6
+// and GND to G. A reader with a 3.3 pin gets 3.3 there; one with only VCC needs 5V.
+// The card has to be FAT32, as cards up to 32 GB are when they are new.
+dock files, pins, clock, screen
+
+mission {
+  files.card(7, 4, 5, 6)
+  if not files.exists("heat.csv") {
+    files.save("heat.csv", "second,degrees\n")
+  }
+  screen.show("On the card: {join(files.list("."), ", ")}")
+  for i in 1 to 10 {
+    line = "{clock.now() / 1000},{pins.heat()}"
+    files.append("heat.csv", "{line}\n")
+    screen.show("Wrote {line}")
+    clock.wait(2.0)
+  }
+  screen.show("All of it:")
+  screen.show(files.read("heat.csv"))
+}
