@@ -67,6 +67,31 @@ fn wk_unpack(r: whole, data: whole, size: whole, options: whole) -> whole {
   return wk_static(r, raw_addr("android/graphics/BitmapFactory"), raw_addr("decodeByteArray"), raw_addr("([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"))
 }
 
+// Unpack a picture, but no larger than we need it.
+fn wk_small(r: whole, data: whole) -> whole {
+  size = raw_and(wk_do(r, 171, data, 0, 0, 0), 4294967295)
+  options = wk_new(r, raw_addr("android/graphics/BitmapFactory$Options"))
+  if options == 0 {
+    return 0
+  }
+  // First only ask how large it is.
+  only_size = wk_field(r, raw_addr("inJustDecodeBounds"), raw_addr("Z"))
+  wk_do(r, 105, options, only_size, 1, 0)
+  wk_unpack(r, data, size, options)
+  wide = raw_and(wk_do(r, 100, options, wk_field(r, raw_addr("outWidth"), raw_addr("I")), 0, 0), 4294967295)
+  high = raw_and(wk_do(r, 100, options, wk_field(r, raw_addr("outHeight"), raw_addr("I")), 0, 0), 4294967295)
+  if wide < 1 or high < 1 or wide > 100000 or high > 100000 {
+    return 0
+  }
+  part = 1
+  while max(wide, high) / part > 512 {
+    set part = part * 2
+  }
+  wk_do(r, 105, options, only_size, 0, 0)
+  wk_do(r, 109, options, wk_field(r, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
+  return wk_unpack(r, data, size, options)
+}
+
 fn wk_cover(r: whole) {
   way = raw_addr("android/media/MediaMetadataRetriever")
   reader = wk_new(r, way)
@@ -76,40 +101,35 @@ fn wk_cover(r: whole) {
   wk_put(r, 1, place)
   wk_call(r, 63, reader, way, raw_addr("setDataSource"), raw_addr("(Landroid/content/Context;Landroid/net/Uri;)V"))
   data = wk_call(r, 36, reader, way, raw_addr("getEmbeddedPicture"), raw_addr("()[B"))
+  image = 0
+  if data == 0 and raw_load(r + 8) >= 1125899906842624 and raw_load(r + 152) == 0 {
+    // A video without a picture of its own: take one from the video.
+    wk_put(r, 0, -1)
+    wk_put(r, 1, 2)
+    wk_put(r, 2, 512)
+    wk_put(r, 3, 512)
+    if ui_get(115) >= 27 {
+      set image = wk_call(r, 36, reader, way, raw_addr("getScaledFrameAtTime"), raw_addr("(JIII)Landroid/graphics/Bitmap;"))
+    } else {
+      set image = wk_call(r, 36, reader, way, raw_addr("getFrameAtTime"), raw_addr("()Landroid/graphics/Bitmap;"))
+    }
+  }
   wrong = raw_load(r + 152)
   raw_store(r + 152, 0)
   wk_call(r, 63, reader, way, raw_addr("release"), raw_addr("()V"))
-  if data == 0 or wrong != 0 {
-    return
-  }
   raw_store(r + 152, 0)
-  size = raw_and(wk_do(r, 171, data, 0, 0, 0), 4294967295)
-  options = wk_new(r, raw_addr("android/graphics/BitmapFactory$Options"))
-  if options == 0 {
+  if wrong != 0 {
     return
   }
-  // First only ask how large it is.
-  only_size = wk_field(r, raw_addr("inJustDecodeBounds"), raw_addr("Z"))
-  wk_do(r, 105, options, only_size, 1, 0)
-  wk_unpack(r, data, size, options)
-  wide = raw_and(wk_do(r, 100, options, wk_field(r, raw_addr("outWidth"), raw_addr("I")), 0, 0), 4294967295)
-  high = raw_and(wk_do(r, 100, options, wk_field(r, raw_addr("outHeight"), raw_addr("I")), 0, 0), 4294967295)
-  if wide < 1 or high < 1 or wide > 100000 or high > 100000 {
-    return
+  if image == 0 and data != 0 {
+    set image = wk_small(r, data)
   }
-  part = 1
-  while max(wide, high) / part > 512 {
-    set part = part * 2
-  }
-  wk_do(r, 105, options, only_size, 0, 0)
-  wk_do(r, 109, options, wk_field(r, raw_addr("inSampleSize"), raw_addr("I")), part, 0)
-  image = wk_unpack(r, data, size, options)
   if image == 0 {
     return
   }
   kind = raw_addr("android/graphics/Bitmap")
-  set wide = wk_call(r, 51, image, kind, raw_addr("getWidth"), raw_addr("()I"))
-  set high = wk_call(r, 51, image, kind, raw_addr("getHeight"), raw_addr("()I"))
+  wide = wk_call(r, 51, image, kind, raw_addr("getWidth"), raw_addr("()I"))
+  high = wk_call(r, 51, image, kind, raw_addr("getHeight"), raw_addr("()I"))
   if wide < 2 or high < 2 or wide * high > 4000000 {
     return
   }

@@ -40,6 +40,9 @@ const DEAF: &str = "fn er_mixed(p: whole, count: whole) { }\nfn er_heard(p: whol
 /// What a program without portals has instead of portal.peri.
 const NO_PORTAL: &str = "fn pt_look() -> truth {\n  return false\n}\nfn pt_any() -> truth {\n  return false\n}\nfn pt_near(q: whole, kind: whole, p: whole, count: whole) { }\nfn pt_gone(q: whole) { }\n";
 
+/// What an app that shows no videos has instead of stage.peri.
+const NO_STAGE: &str = "fn st_told(env: whole, what: whole, value: whole, thing: whole) { }\nfn st_over() { }\nfn vd_show(place: whole) { }\n";
+
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\nfn mu_picture(path: whole) { }\n";
 
@@ -206,6 +209,10 @@ fn attempt(
         if system == System::Android {
             os.push(if has(&["mu_play"]) { include_str!("begin.peri") } else { "fn bg_song(r: whole) { }\nfn mu_over() { }\n" });
             os.push(if has(&["mu_ready", "mu_background"]) { include_str!("art.peri") } else { "fn bg_art(r: whole) { }\nfn ar_image(song: whole) -> whole {\n  return 0\n}\n" });
+        }
+        if system == System::Android {
+            let shows = ["vd_watch", "vd_open", "vd_close", "vd_title", "vd_colors", "vd_neighbors", "vd_begin_at", "vd_place", "vd_playing", "vd_subtitles"];
+            os.push(if has(&shows) { include_str!("stage.peri") } else { NO_STAGE });
         }
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
         let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_last_end", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])

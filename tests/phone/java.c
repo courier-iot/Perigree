@@ -60,19 +60,73 @@ static J arr(const char*c,int n,int size){calm("arr");if(n<0)DIE("size");obj*o=m
 static J NewByteArray(void*e,int n){return arr("[B",n,1);} static J NewShortArray(void*e,int n){return arr("[S",n,2);} static J NewIntArray(void*e,int n){return arr("[I",n,4);}
 static J put(void*e,obj*a,int s,int n,void*b){calm("put");if(s+n>ok(a,"put")->n)DIE("range");memcpy((char*)a->data+s*a->a,b,n*a->a);SMASH();return 0;}
 static J get(void*e,obj*a,int s,int n,void*b){calm("get");if(s+n>ok(a,"get")->n)DIE("range");memcpy(b,(char*)a->data+s*a->a,n*a->a);SMASH();return 0;}
-static J*field(obj*o,mid*m){ok(o,"field");if(strcmp(o->cls,m->cls)||m->stat!=2)DIE("field of another class");const char*n=m->name;if(!strcmp(n,"inJustDecodeBounds"))return&o->a;if(!strcmp(n,"inSampleSize"))return&o->b;if(!strcmp(n,"outWidth"))return&o->c;if(!strcmp(n,"outHeight"))return&o->d;if(!strcmp(n,"facing"))return&o->a;if(!strcmp(n,"orientation"))return&o->b;if(!strcmp(n,"width"))return&o->c;if(!strcmp(n,"height"))return&o->d;DIE("no field %s",n);}
+static J*field(obj*o,mid*m){ok(o,"field");if(strcmp(o->cls,m->cls)||m->stat!=2)DIE("field of another class");const char*n=m->name;if(!strcmp(n,"inJustDecodeBounds"))return&o->a;if(!strcmp(n,"inSampleSize"))return&o->b;if(!strcmp(n,"outWidth"))return&o->c;if(!strcmp(n,"outHeight"))return&o->d;if(!strcmp(n,"facing"))return&o->a;if(!strcmp(n,"orientation"))return&o->b;if(!strcmp(n,"width")||!strcmp(n,"layoutInDisplayCutoutMode"))return&o->c;if(!strcmp(n,"height"))return&o->d;DIE("no field %s",n);}
 static J GetIntField(void*e,obj*o,mid*m){calm("field");J v=*field(o,m);SMASH();return HI(v);}
 static J SetField(void*e,obj*o,mid*m,int v){calm("field");*field(o,m)=v;SMASH();return 0;}
 static float F(J v){float f;memcpy(&f,&v,4);return f;}
 static double at(obj*p){double v=p->pos+(p->a==4?now()-p->t0:0);double len=p->n/1000.0;if(p->c&&len>0)v=fmod(v,len);return v>len?len:v;}
 static const char*TITLES[]={"Blue Orbit","Café at Midnight","Dust & Starlight","東京 Drift 🚀","Echoes of a Very Long Song Title That Keeps Going","Falling Up","Gravity Well","Halo"};
 static J tellfn; static obj main_class={LIVE,"java/lang/Class",2,"app/perigree/Main"}; static int ready,notes,serves,awake,has_classes=-1; static obj*session,*pending_note;
-static const char*ours[]={"app.perigree.Main","app.perigree.Keeper","app.perigree.Buttons","app.perigree.Bell","app.perigree.Typist","app.perigree.Answer","app.perigree.Look","app.perigree.Ear","app.perigree.Eye","app.perigree.Theater","app.perigree.Face","app.perigree.Visit","app.perigree.Guide","app.perigree.Plug"};
+static const char*ours[]={"app.perigree.Main","app.perigree.Keeper","app.perigree.Buttons","app.perigree.Bell","app.perigree.Typist","app.perigree.Answer","app.perigree.Look","app.perigree.Ear","app.perigree.Eye","app.perigree.Theater","app.perigree.Stage","app.perigree.Face","app.perigree.Visit","app.perigree.Guide","app.perigree.Plug"};
 // Any thing that is put together step by step keeps what it was told, as text.
 static void note_down(obj*o,const char*n,const char*sig,J*v){char*t=o->data?o->data:calloc(1,20000);o->data=t;if(strlen(t)>15000)return;t+=strlen(t);t+=sprintf(t,"%s(",n);
  for(const char*p=sig+1;*p!=')';p++,v++){if(*p=='L'||*p=='['){obj*x=(obj*)*v;while(*p=='[')p++;if(*p=='L')while(*p!=';')p++;if(!x)t+=sprintf(t,"null");else{ok(x,n);if(!strcmp(x->cls,"java/lang/String"))t+=sprintf(t,"%.300s",(char*)x->data);else if(!strcmp(x->cls,"android/app/PendingIntent")||!strcmp(x->cls,"android/app/Notification$Action"))t+=sprintf(t,"<%.600s>",(char*)x->data);else t+=sprintf(t,"%s",strrchr(x->cls,'/')?strrchr(x->cls,'/')+1:x->cls);}}
   else if(*p=='J')t+=sprintf(t,"%ld",*v);else if(*p=='F')t+=sprintf(t,"%g",F(*v));else t+=sprintf(t,"%d",(int)*v);if(p[1]!=')')t+=sprintf(t,",");}sprintf(t,") ");}
-static int is_a(const char*c,const char*of){return !strcmp(c,of)||(!strcmp(of,"java/net/URLConnection")&&!strcmp(c,"java/net/HttpURLConnection"))||(!strcmp(of,"java/lang/ClassLoader")&&strstr(c,"ClassLoader"))||(!strcmp(of,"android/view/View")&&!strcmp(c,"app/perigree/Typist"))||(!strcmp(of,"java/lang/CharSequence")&&!strcmp(c,"java/lang/String"));}
+// ---- a video on the whole screen ----
+// What is drawn on it is written down, for stage.py to make a picture of.
+static int stage_w=2400,stage_h=1080,stage_open,video_ready,video_on,video_len,loud=8,filled; static double video_from,video_at; static FILE*drawn; static obj*theater,*stage_;
+static double video_now(){double t=video_from+(video_on&&video_ready?now()-video_at:0);return video_len&&t>video_len/1000.0?video_len/1000.0:t;}
+static int stage_is(const char*c,const char*of){
+ static const char*pairs[][2]={{"app/perigree/Theater","android/app/Activity"},{"app/perigree/Theater","android/app/NativeActivity"},{"app/perigree/Stage","android/view/View"},{"android/widget/VideoView","android/view/View"},{"android/widget/FrameLayout","android/view/View"},{"android/widget/FrameLayout","android/view/ViewGroup"},{"android/text/TextPaint","android/graphics/Paint"},{"android/text/StaticLayout","android/text/Layout"},{0}};
+ for(int i=0;pairs[i][0];i++)if(!strcmp(c,pairs[i][0])&&!strcmp(of,pairs[i][1]))return 1;return 0;}
+static int stage_call(obj*o,mid*m,J*v,J*r){const char*c=m->cls,*n=m->name;if(o==theater&&!strcmp(c,"android/app/NativeActivity"))c="android/content/Context";if(!strcmp(c,"app/perigree/Stage"))c="android/view/View";
+#define ON(k,f) (!strcmp(c,k)&&!strcmp(n,f))
+ if(ON("android/app/Activity","getWindow"))*r=(J)make("android/view/Window");
+ else if(ON("android/view/Window","getAttributes"))*r=(J)make("android/view/WindowManager$LayoutParams");
+ else if(ON("android/view/Window","setAttributes"))ok((obj*)v[0],n);
+ else if(ON("android/view/Window","getDecorView"))*r=(J)make("app/perigree/Stage");
+ else if(ON("android/view/View","setSystemUiVisibility")||ON("android/view/View","setBackgroundColor")||ON("android/view/View","setKeepScreenOn"));
+ else if(ON("android/view/ViewGroup","addView")){ok((obj*)v[0],n);ok((obj*)v[1],n);}
+ else if(ON("android/content/Context","getClassLoader")){if(o!=theater)return 0;*r=(J)make("dalvik/system/PathClassLoader");}
+ else if(ON("android/content/Context","getSystemService")&&o==theater)*r=(J)make("android/media/AudioManager");
+ else if(ON("android/content/Context","getContentResolver")&&o==theater)*r=(J)make("android/content/ContentResolver");
+ else if(ON("android/media/AudioManager","getStreamMaxVolume"))*r=HI(25);
+ else if(ON("android/media/AudioManager","getStreamVolume"))*r=HI(loud);
+ else if(ON("android/media/AudioManager","setStreamVolume")){loud=v[1];if(loud<0||loud>25)DIE("volume");printf("volume %d\n",loud);}
+ else if(ON("android/app/Activity","setContentView"))ok((obj*)v[0],n);
+ else if(ON("android/app/Activity","setRequestedOrientation"))printf("turned %s\n",(int)v[0]==6?"wide":(int)v[0]==7?"tall":"?");
+ else if(ON("android/app/Activity","finish"))puts("video screen closes");
+ else if(ON("android/app/Activity","enterPictureInPictureMode")){puts("video in a small window");*r=0xab01;}
+ else if(!strcmp(c,"android/widget/VideoView")){
+  if(!strncmp(n,"setOn",5))ok((obj*)v[0],n);
+  else if(!strcmp(n,"setVideoURI")){printf("shows %s\n",(char*)ok((obj*)v[0],n)->data);video_ready=0;video_from=0;video_on=0;}
+  else if(!strcmp(n,"start")){if(!video_on){video_on=1;video_at=now();puts("video plays");}}
+  else if(!strcmp(n,"pause")){video_from=video_now();if(video_on)puts("video pauses");video_on=0;}
+  else if(!strcmp(n,"seekTo")){video_from=(int)v[0]/1000.0;video_at=now();printf("video moves to %.0f\n",video_from);}
+  else if(!strcmp(n,"getCurrentPosition"))*r=HI((int)(video_now()*1000));
+  else if(!strcmp(n,"getDuration"))*r=HI(video_len?video_len:-1);
+  else DIE("VideoView.%s",n);}
+ else if(ON("android/view/View","setLayoutParams")){obj*p=ok((obj*)v[0],n);printf("video is %ldx%ld\n",(long)p->a,(long)p->b);}
+ else if(ON("android/view/View","getWidth"))*r=HI(stage_w);
+ else if(ON("android/view/View","getHeight"))*r=HI(stage_h);
+ else if(ON("android/view/View","postInvalidateDelayed"))stage_open=1;
+ else if(ON("android/media/MediaPlayer","getVideoWidth"))*r=HI(o->a);
+ else if(ON("android/media/MediaPlayer","getVideoHeight"))*r=HI(o->b);
+ else if(ON("android/view/MotionEvent","getActionMasked"))*r=HI(o->a);
+ else if(ON("android/text/TextUtils","ellipsize")){ok((obj*)v[1],n);*r=text(ok((obj*)v[0],n)->data);}
+ else if(ON("java/lang/CharSequence","toString")&&!strcmp(o->cls,"java/lang/String"))*r=text(o->data);
+ else if(ON("android/text/Layout","getHeight"))*r=HI(60);
+ else if(ON("android/text/Layout","draw")){ok((obj*)v[0],n);if(drawn){fprintf(drawn,"words ");for(char*p=o->data;*p;p++)fputc(*p==10?'|':*p,drawn);fputc(10,drawn);}}
+ else if(ON("java/lang/Class","getField")){obj*f=make("java/lang/reflect/Field");if(strcmp(ok((obj*)v[0],n)->data,"screenBrightness"))DIE("field");*r=(J)f;}
+ else if(ON("java/lang/reflect/Field","setFloat")){ok((obj*)v[0],n);printf("brightness %.2f\n",F(v[1]));}
+ else if(ON("android/provider/Settings$System","getInt"))*r=HI(128);
+ else if(!strcmp(c,"android/graphics/Canvas")||!strcmp(c,"android/graphics/Paint")||!strcmp(c,"android/graphics/Path")){
+  if(drawn){fprintf(drawn,"%s",n);for(const char*p=m->sig+1;*p!=')';p++,v++){if(*p=='L'){obj*x=(obj*)*v;while(*p!=';')p++;if(!x)fprintf(drawn,"\t-");else fprintf(drawn,"\t%s",!strcmp(ok(x,n)->cls,"java/lang/String")?(char*)x->data:x->data&&!strcmp(x->cls,"android/graphics/Paint$Align")?(char*)x->data:"+");}else if(*p=='F')fprintf(drawn,"\t%g",F(*v));else fprintf(drawn,"\t%u",(unsigned)*v);}fputc(10,drawn);}
+  else for(const char*p=m->sig+1;*p!=')';p++,v++)if(*p=='L'){if(*v)ok((obj*)*v,n);while(*p!=';')p++;}
+  if(!strcmp(n,"save"))*r=HI(1);else if(!strcmp(n,"setShader"))*r=v[-1];}
+ else return 0;
+ return 1;}
+static int is_a(const char*c,const char*of){return !strcmp(c,of)||(!strcmp(of,"java/net/URLConnection")&&!strcmp(c,"java/net/HttpURLConnection"))||(!strcmp(of,"java/lang/ClassLoader")&&strstr(c,"ClassLoader"))||(!strcmp(of,"android/view/View")&&!strcmp(c,"app/perigree/Typist"))||stage_is(c,of)||(!strcmp(of,"java/lang/CharSequence")&&!strcmp(c,"java/lang/String"));}
 static char clip[100000]; static int kb_shown; static long installs;
 static int is_in(const char*c,const char**list){for(;*list;list++)if(!strcmp(c,*list))return 1;return 0;}
 // ---- the web ----
@@ -95,7 +149,8 @@ static J call(void*e,obj*o,mid*m,J*v){
  if(e!=&mine)DIE("another thread's way into Java");
  calm(m->name);ok(o,m->name);J r=0;const char*n=m->name,*c=m->stat==1?m->cls:o->cls;
  if(m->stat==0&&!is_a(o->cls,m->cls))DIE("%s of another class",n);
- if(!strcmp(m->cls,"android/view/View"))c=m->cls;
+ if(!strcmp(m->cls,"android/view/View")&&!strcmp(o->cls,"app/perigree/Typist"))c=m->cls;
+ if(stage_call(o,m,v,&r)){SMASH();return r;}
  static const char*makers[]={"android/app/Notification$Builder","android/media/session/PlaybackState$Builder","android/media/MediaMetadata$Builder","android/app/Notification$MediaStyle","android/app/Notification$Action$Builder","android/content/Intent",0};
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
  #define ACT "android/app/NativeActivity"
@@ -125,11 +180,11 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/content/res/AssetFileDescriptor","getFileDescriptor"))r=(J)make("java/io/FileDescriptor");
  else if(IS("android/content/res/AssetFileDescriptor","close"));
  else if(IS("android/net/Uri","parse")){obj*u=make("android/net/Uri");u->data=strdup(ok((obj*)v[0],n)->data);r=(J)u;}
- else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"video/media")){if(ok((obj*)v[1],n)->n!=6)DIE("video columns");obj*k=make("android/database/Cursor");k->n=9;k->a=-1;k->b=7;r=(J)k;}
+ else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"video/media")){if(ok((obj*)v[1],n)->n!=6)DIE("video columns");obj*k=make("android/database/Cursor");k->n=9;k->a=-1;k->b=7;k->c=1;r=(J)k;}
  else if(IS("android/database/Cursor","getLong")&&o->b==7&&v[0]==5)r=61500+o->a*1000;
  else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"images/media")){if(!granted_photos&&sdk>=33)throw_("Security");else if(getenv("STRICT")&&strstr(ok((obj*)v[4],n)->data,"CASE"))throw_("Invalid token CASE");else{obj*k=make("android/database/Cursor");k->n=30;k->a=-1;k->b=7;r=(J)k;}}
  else if(IS("android/database/Cursor","getLong")&&o->b==7){int k=v[0];r=k==0?900+o->a:k==3?(o->a==1?0:1700000000000+o->a):k==4?1600000000:0;}
- else if(IS("android/database/Cursor","getString")&&o->b==7){char s[99];if(v[0]==1){sprintf(s,"IMG_%ld.jpg",(long)o->a);r=text(s);}else if(o->a!=2)r=text("Camera");}
+ else if(IS("android/database/Cursor","getString")&&o->b==7){char s[99];if(o->c&&v[0]==1){sprintf(s,o->a%3?"Comet %ld over the bay.mp4":"The Nebulas - Voyage %ld (Official Video).mp4",(long)o->a);r=text(s);}else if(o->c&&o->a%3==0)r=text("Stellar Disc S");else if(v[0]==1){sprintf(s,"IMG_%ld.jpg",(long)o->a);r=text(s);}else if(o->a!=2)r=text("Camera");}
  else if(IS("android/content/ContentResolver","loadThumbnail")){if(sdk<29)DIE("loadThumbnail");int k=atoi(strrchr(ok((obj*)v[0],n)->data,'/')+1);int side=(int)ok((obj*)v[1],n)->a;if(k==903)throw_("IOException");else{obj*i=make("android/graphics/Bitmap");i->a=side>1000?1200:side;i->b=i->a*3/4;uint32_t*d=i->data=malloc(4L*i->a*i->b);for(int y=0;y<i->b;y++)for(int x=0;x<i->a;x++)d[y*i->a+x]=0xff000000|(k*37%256)<<16|(x*255/i->a)<<8|(y*255/i->b);r=(J)i;}}
  else if(IS("android/content/ContentResolver","query")){
   if(!strcmp(m->cls,"android/content/ContentResolver")&&strncmp(ok((obj*)v[0],n)->data,"content:",8)){obj*k=make("android/database/Cursor");k->n=1;k->a=-1;k->data=strdup(strrchr(ok((obj*)v[0],n)->data,'/')+1);r=(J)k;}else if(!granted)throw_("Security");else{
@@ -199,7 +254,7 @@ static J call(void*e,obj*o,mid*m,J*v){
   else if(!strcmp(n,"prepareAsync"))NEED(o->a==2){o->a=9;tuning=o;}
   else if(!strcmp(n,"setPlaybackParams")){obj*k=ok((obj*)v[0],n);if(o->a!=4)DIE("speed while not playing");printf("speed %g pitch %g\n",k->t0,k->pos);}
   else if(!strcmp(n,"setAudioStreamType")){if((int)v[0]!=3)DIE("stream");}
-  else if(!strcmp(n,"setDataSource"))NEED(o->a==0){if(strstr(m->sig,"String;)")){printf("tunes in to %s\n",(char*)ok((obj*)v[0],n)->data);o->n=1L<<40;}else if(strstr(m->sig,"Uri")){ok((obj*)v[0],n);const char*u=ok((obj*)v[1],n)->data;long id;if(sscanf(u,"content://media/external/audio/media/%ld",&id)!=1||id<5000000000){throw_("IOException");return 0;}o->n=id==5000000002?1200:180000+(id-5000000000)*7000;printf("plays %ld\n",id);songs++;}else{ok((obj*)v[0],n);if(v[1]!=1000||v[2]!=2500)DIE("offsets");o->n=2000;puts("plays a packed file");}o->a=2;}
+  else if(!strcmp(n,"setDataSource"))NEED(o->a==0){if(strstr(m->sig,"String;)")){printf("tunes in to %s\n",(char*)ok((obj*)v[0],n)->data);o->n=1L<<40;}else if(strstr(m->sig,"Uri")){ok((obj*)v[0],n);const char*u=ok((obj*)v[1],n)->data;long id;if(sscanf(u,"content://media/external/video/media/%ld",&id)==1)id+=5000000000;else if(sscanf(u,"content://media/external/audio/media/%ld",&id)!=1||id<5000000000){throw_("IOException");return 0;}o->n=id==5000000002?1200:180000+(id-5000000000)*7000;printf("plays %ld\n",id);songs++;}else{ok((obj*)v[0],n);if(v[1]!=1000||v[2]!=2500)DIE("offsets");o->n=2000;puts("plays a packed file");}o->a=2;}
   else if(!strcmp(n,"prepare"))NEED(o->a==2){if(getenv("SLOW"))usleep(atoi(getenv("SLOW"))*1000);o->a=3;}
   else if(!strcmp(n,"start"))NEED(o->a>=3){if(o->a==6)o->pos=0;if(o->a!=4)o->t0=now();o->a=4;}
   else if(!strcmp(n,"pause"))NEED(o->a>=4){o->pos=at(o);o->a=5;}
@@ -248,7 +303,7 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(is_in(c,makers)&&strcmp(n,"build")&&strncmp(n,"get",3)){if(!strcmp(n,"putBitmap"))ok((obj*)v[1],n);note_down(o,n,strchr(m->sig,'('),v);r=(J)make(c);((obj*)r)->n=99;}
  else if(is_in(c,makers)&&!strcmp(n,"build")){char k[80];strcpy(k,c);*strrchr(k,'$')=0;obj*b=make(k);b->data=strdup(o->data);r=(J)b;}
  else if(IS(ACT,"getClassLoader"))r=(J)make("dalvik/system/PathClassLoader");
- else if(IS("dalvik/system/PathClassLoader","loadClass")){const char*w=ok((obj*)v[0],n)->data;if(has_classes<0){char p[800];sprintf(p,"%s/../classes.dex",apk_files);has_classes=!access(p,0);}int i=0;for(;i<14&&strcmp(w,ours[i]);i++);if(i==14||!has_classes)throw_("ClassNotFound");else{obj*k=make("java/lang/Class");char*q=k->data=strdup(w);for(;*q;q++)if(*q=='.')*q='/';r=(J)k;}}
+ else if(IS("dalvik/system/PathClassLoader","loadClass")){const char*w=ok((obj*)v[0],n)->data;if(has_classes<0){char p[800];sprintf(p,"%s/../classes.dex",apk_files);has_classes=!access(p,0);}int i=0;for(;i<15&&strcmp(w,ours[i]);i++);if(i==15||!has_classes)throw_("ClassNotFound");else{obj*k=make("java/lang/Class");char*q=k->data=strdup(w);for(;*q;q++)if(*q=='.')*q='/';r=(J)k;}}
  else if(IS(ACT,"addContentView")){if(!pthread_equal(pthread_self(),main_thread))DIE("a view on the wrong thread");ok((obj*)v[0],n);ok((obj*)v[1],n);}
  else if(IS("android/view/View","setFocusable")||IS("android/view/View","setFocusableInTouchMode"));
  else if(IS("android/view/View","requestFocus"))r=1; else if(IS("android/view/View","getWindowToken"))r=(J)make("android/os/BinderProxy");
@@ -383,6 +438,8 @@ static J NewObject(void*e,obj*c,mid*m,J*v){calm("new");if(strcmp(ok(c,"new")->da
  if(!strcmp(m->cls,"java/io/File")){char t[900];sprintf(t,"%s/%s",(char*)ok((obj*)v[0],"File")->data,(char*)ok((obj*)v[1],"File")->data);o->data=strdup(t);}
  if(!strcmp(m->cls,"java/io/FileOutputStream"))o->data=ok((obj*)v[0],"out")->data;
  if(!strcmp(m->cls,"android/widget/RemoteViews")){if(strcmp(ok((obj*)v[0],"views")->data,"com.example.app"))DIE("views");o->b=(int)v[1];}
+ if(!strcmp(m->cls,"android/widget/FrameLayout$LayoutParams")){o->a=(int)v[0];o->b=(int)v[1];if((int)v[2]!=17)DIE("gravity");}
+ if(!strcmp(m->cls,"android/text/StaticLayout"))o->data=strdup(ok((obj*)v[0],"words")->data);
  if(!strcmp(m->cls,"android/util/Rational"))o->a=(int)v[0]*1000L/(int)v[1];
  if(!strcmp(m->cls,"android/util/Size")){o->a=(int)v[0];if(v[0]!=v[1])DIE("size");}
  if(!strcmp(m->cls,"java/net/URL")){char*u=ok((obj*)v[0],"URL")->data;if(strncmp(u,"http",4)){throw_("no protocol");return 0;}o->data=strdup(u);}
@@ -392,7 +449,7 @@ static J NewObject(void*e,obj*c,mid*m,J*v){calm("new");if(strcmp(ok(c,"new")->da
  if(!strcmp(m->cls,"android/media/session/MediaSession")){ok((obj*)v[1],"MediaSession");}
  if(!strcmp(m->cls,"android/content/Intent")){if(strcmp(ok((obj*)v[0],"Intent")->data,"android.intent.action.VIEW"))DIE("Intent");o->data=strdup(ok((obj*)v[1],"Intent")->data);}
  SMASH();return(J)o;}
-static J GetStaticObjectField(void*e,obj*c,mid*m){calm("static field");if(strcmp(m->name,"ARGB_8888")&&strcmp(m->name,"PNG"))DIE("static field");obj*o=make(m->cls);SMASH();return(J)o;}
+static J GetStaticObjectField(void*e,obj*c,mid*m){calm("static field");if(!strstr("ARGB_8888 PNG CENTER LEFT END CLAMP ALIGN_CENTER",m->name))DIE("static field");obj*o=make(m->cls);o->data=strdup(m->name);SMASH();return(J)o;}
 static J GetObjectField(void*e,obj*o,mid*m){calm("object field");if(strcmp(ok(o,"field")->cls,m->cls)||strcmp(m->name,"nativeLibraryDir"))DIE("object field");char p[800];sprintf(p,"%s/../lib/arm64-v8a",apk_files);J r=text(p);SMASH();return r;}
 static J SetStaticBoolean(void*e,obj*c,mid*m,int v){calm("ready");if(strcmp(m->name,"ready")||strcmp(m->cls,"app/perigree/Main"))DIE("ready");ready=v&255;SMASH();return 0;}
 static J RegisterNatives(void*e,obj*c,void**t,int n){calm("natives");if(n!=1||strcmp(ok(c,"natives")->data,"app/perigree/Main")||strcmp(t[0],"tell")||strcmp(t[1],"(IJLjava/lang/Object;)V"))DIE("natives");tellfn=(J)t[2];SMASH();return HI(0);}
@@ -418,6 +475,21 @@ void java_types(int what,const char*s){nf=1;if(what==10||what==11){J t=text(s);(
 void java_news(int status){nf=1;obj*o=make("android/content/Intent");o->data=calloc(1,20);sprintf(o->data,"%d",status);java_tell(22,-1,o);}
 // Someone picked a file, or didn't.
 void java_radio(int well){obj*p=tuning;if(!p||p->a!=9){puts("(nothing tunes)");return;}p->a=well?3:-2;java_tell(well?24:25,-1,p);}
+// What happens on the screen for a video: see the names below.
+void java_stage(const char*what){attached=1;mine=env;nf=1;int a=0,b=0,c=0;char w[20]="",*k=strchr(what,':');snprintf(w,sizeof w,"%.*s",(int)(k?k-what:19),what);if(k)sscanf(k+1,"%d,%d,%d",&a,&b,&c);
+ if(!strcmp(w,"open")){if(a){stage_w=a;stage_h=b;}theater=make("app/perigree/Theater");theater->local=2;java_tell(63,0,theater);java_tell(68,0,theater);}
+ else if(!strcmp(w,"size")){stage_w=a;stage_h=b;}
+ else if(!strcmp(w,"ready")){obj*p=make("android/media/MediaPlayer");p->a=a;p->b=b;video_len=c;video_ready=1;video_at=now();java_tell(64,0,p);}
+ else if(!strcmp(w,"end")){video_on=0;java_tell(65,0,theater);}
+ else if(!strcmp(w,"fails"))java_tell(66,0,theater);
+ else if(!strcmp(w,"hide"))java_tell(67,0,theater);
+ else if(!strcmp(w,"show"))java_tell(68,0,theater);
+ else if(!strcmp(w,"home"))java_tell(69,0,theater);
+ else if(!strcmp(w,"small"))java_tell(70,a,theater);
+ else if(!strcmp(w,"gone")){java_tell(71,0,theater);java_tell(26,0,0);}
+ else if(!strcmp(w,"down")||!strcmp(w,"move")||!strcmp(w,"up")){obj*e=make("android/view/MotionEvent");e->a=w[0]=='d'?0:w[0]=='m'?2:1;java_tell(60,a,e);java_tell(61,b,e);}
+ else if(!strcmp(w,"draw")){drawn=k?fopen(k+1,"w"):0;if(drawn)fprintf(drawn,"size\t%d\t%d\n",stage_w,stage_h);java_tell(62,0,make("android/graphics/Canvas"));if(drawn)fclose(drawn);drawn=0;}
+ else DIE("no such thing: %s",what);}
 // What the camera sees: a PGM picture, sideways as cameras are built in.
 void java_sees(const char*path){FILE*f=fopen(path,"rb");int w,h;if(!f||fscanf(f,"P5 %d %d 255",&w,&h)!=2)DIE("no picture %s",path);fgetc(f);attached=1;mine=env;nf=1;if(w!=cam_w||h!=cam_h)DIE("camera size %d %d",cam_w,cam_h);obj*o=(obj*)arr("[B",w*h*3/2,1);fread(o->data,1,w*h,f);fclose(f);unsigned char*c=(unsigned char*)o->data+w*h;for(int y=0;y<h/2;y++)for(int x=0;x<w;x+=2){*c++=128+x*60/w;*c++=128-y*120/h;}if(cam!=2||!cam_wants)puts("(camera is off)");else java_tell(27,0,o);}
 void java_snapped(){attached=1;mine=env;nf=1;obj*o=(obj*)arr("[B",1000,1);memset(o->data,7,1000);java_tell(28,-1,o);}

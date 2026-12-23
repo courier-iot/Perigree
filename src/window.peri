@@ -656,3 +656,27 @@ fn vd_keep(path: whole, name: whole) -> truth {
 fn vd_watch(video: whole) { }
 
 fn vd_open(path: whole) { }
+
+fn vd_song(video: whole) -> whole {
+  return video + 1125899906842624
+}
+
+fn vd_close() { }
+
+fn vd_title(title: whole, below: whole) { }
+
+fn vd_colors(one: whole, two: whole) { }
+
+fn vd_neighbors(before: truth, after: truth) { }
+
+fn vd_begin_at(seconds: real) { }
+
+fn vd_place() -> real {
+  return 0.0
+}
+
+fn vd_playing() -> truth {
+  return false
+}
+
+fn vd_subtitles(t: whole) { }

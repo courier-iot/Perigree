@@ -22,6 +22,8 @@
 # is something plugged in, 8 for Bluetooth; Android first tells what is there already.
 # radio=1 says that a station is ready and radio=0 that it isn't, sees=<PGM file> is
 # what the camera sees, snapped is a photo, and watched closes a video.
+# stage=<what> is about a video on the whole screen: open:<width>,<height>, ready:<width>,<height>,<ms>, end, fails, hide,
+# show, home, small:<1 or 0>, gone, down:<x>,<y>, move, up, and draw or draw:<file>; stage.py makes a picture of that file.
 # swiped closes the app like someone who swipes it away, opened opens it again in the same
 # process, and remade is Android making a new screen for it.
 # gap says how long the longest time without a new picture was since the last gap. With SLOW

@@ -11,7 +11,8 @@
 // be deleted, 30 another app wants something, 31 one of the program's own buttons
 // for music, and 40 to 46 the same in a notification, 32 news from the widget,
 // 33 a page is there, 34 it was closed, 35 something was plugged in, 36 the app was
-// opened again while it went on without a screen.
+// opened again while it went on without a screen, 37 someone wants the next video or
+// the one before. From 60 on, it is about a video on the screen; see stage.peri.
 //
 // More numbers for ui_get and ui_set:
 //   188 finds our own classes, 189 what others see of our music, 190 hears the
@@ -32,6 +33,14 @@ fn ui_tell(env: whole, class: whole, what: whole, value: whole, thing: whole) {
   }
   if a == 27 {
     cm_frame(env, thing)
+    return
+  }
+  if a >= 60 {
+    st_told(env, a, value, thing)
+    return
+  }
+  if a == 26 {
+    st_over()
     return
   }
   if a >= 20 and a != 23 and a != 29 {
@@ -715,6 +724,8 @@ fn bg_told(what: whole, value: whole) {
       jv_do(22, value, 0, 0, 0)
     }
     cv_emit33(ui_get(233))
+  } else if what == 37 {
+    cv_emit49(value, ui_get(249))
   } else if what == 29 {
     cv_emit41(pm_yes(value == -1), ui_get(241))
   } else if what == 34 {

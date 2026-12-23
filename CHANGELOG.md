@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.34.0
+
+**Added**
+- Videos have a player of their own: buttons in your app's colors, two taps to skip or pause, moving a finger for
+  brightness and volume, whole or filled screen, a small window, and the way the video is turned
+- `videos.title`, `videos.colors`, `videos.subtitles` (`.vtt` and `.srt`), `videos.begin_at`, `videos.neighbors` with the
+  signal `videos.turned`, `videos.place`, `videos.playing` and `videos.close`
+- `videos.song`: lets the music dock play only the sound of a video, with a picture from it as the cover
+
+**Removed**
+- The standard buttons of Android on videos
+
+**Changed**
+- `videos.all` has the videos that the app itself kept without any permission, from Android 10 on
+- `videos.watch` and `videos.open` show another video on the same screen if one is open
+
 ## v0.33.0
 
 **Added**

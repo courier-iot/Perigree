@@ -116,7 +116,8 @@ fn ps_list(kind: whole, slot: whole) -> whole {
   }
   ui_set(slot + 1, 0)
   ui_set(slot + 2, 0)
-  if not pm_has(ps_permission(kind)) {
+  // Android shows an app the videos it made itself without asking, but not before version 10.
+  if not pm_has(ps_permission(kind)) and (kind == 0 or ui_get(115) < 29) {
     return rt_list(0)
   }
   jv_begin()
@@ -265,7 +266,7 @@ fn vd_seconds(video: whole) -> real {
 }
 
 fn vd_small(video: whole) -> whole {
-  return ps_picture(1, video, 0, 124, 354, 256)
+  return ps_picture(1, video, 0, 124, 354, 320)
 }
 
 fn ps_small(photo: whole) -> whole {
@@ -361,13 +362,10 @@ fn vd_old_small(where: whole) -> whole {
 
 // ---- showing videos ----
 
-fn vd_show(place: whole) {
-  wish = bg_wish(raw_addr("app.perigree.Theater"))
-  jv_put(0, place)
-  jv_call(36, wish, raw_addr("setData"), raw_addr("(Landroid/net/Uri;)Landroid/content/Intent;"))
-  jv_put(0, wish)
-  jv_put(1, 26)
-  jv_call(63, ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
+// The number that the music dock knows a video by, for only hearing it. Android's own
+// numbers never get this large.
+fn vd_song(video: whole) -> whole {
+  return video + 1125899906842624
 }
 
 fn vd_keep(path: whole, name: whole) -> truth {

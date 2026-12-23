@@ -698,17 +698,33 @@ allowed and has nothing, so that the same program still runs there.
 |---|---|
 | `videos.ask()` | asks to see the videos; the answer comes as `videos.allowed` |
 | `videos.allowed()` | whether that is allowed, as `truth` |
-| `videos.all()` | every video, the newest first, as `list of whole`; empty if not allowed |
+| `videos.all()` | every video, the newest first, as `list of whole`. Until it's allowed only those that the app itself kept, from Android 10 on |
 | `videos.name(video)`, `album`, `time` | as for photos |
 | `videos.seconds(video)` | how long it is, as `real` |
 | `videos.small(video)` | a picture from it for the canvas, or 0; kept together with the small photos |
 | `videos.keep(path, name)` | copies a video file into a folder with the app's name inside Movies; from Android 10 on |
-| `videos.watch(video)` | shows it on the whole screen, with the usual buttons |
+| `videos.watch(video)` | shows it on the whole screen, with buttons and gestures |
 | `videos.open(path or address)` | the same for a file the app has, or an `https://` address of a video |
+| `videos.title(title, below)` | what is written above the next video; `below` is smaller |
+| `videos.colors(one, two)` | the colors of its buttons |
+| `videos.subtitles(text)` | subtitles for the next video, as `.vtt` and `.srt` files have them, or `""` for none |
+| `videos.begin_at(seconds)` | where the next videos begin; `0.0` for the beginning |
+| `videos.neighbors(before, after)` | whether there are buttons for the video before and the next one |
+| `videos.place()` | where the video is, in seconds as `real`, also right after it closed |
+| `videos.playing()` | whether it plays |
+| `videos.close()` | closes it |
+| `videos.song(video)` | the number by which the music dock knows it, to only hear it: `music.play(videos.song(v))` |
 
-Both of these pause the music. `videos.allowed(yes: truth)` and `videos.closed()` are signals, and need the
-canvas dock too. A video closes when it ends or with the back button. `videos.open` needs no permission.
-When someone leaves a video with the home button, it goes on in a small window.
+`watch` and `open` pause the music. If a video is on the screen already, they show another one there. Call
+`title`, `subtitles`, `begin_at` and `neighbors` before that. `videos.open` needs no permission.
+
+A tap shows the buttons, two on the left or right go 10 seconds back or ahead, and two in the middle pause.
+Moving a finger up or down changes the brightness on the left and the volume on the right. The screen turns the way
+that the video is. When someone leaves with the home button, the video goes on in a small window.
+
+`videos.allowed(yes: truth)`, `videos.closed()` and `videos.turned(way: whole)` are signals, and need the canvas dock
+too. `turned` comes with `-1` or `1` when someone wants the video before or the next one, and with `1` when a video
+ended and there is a next one: then call `watch` again. Without a next one it closes at its end.
 
 ## The camera and QR codes
 

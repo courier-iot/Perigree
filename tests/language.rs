@@ -1641,6 +1641,7 @@ fn camera_and_radio() {
     assert_eq!(has("camera", "camera.ask()"), [true, false, false, false]);
     assert_eq!(has("videos", "videos.watch(1)"), [false, true, false, true]);
     assert_eq!(has("videos", "videos.open(\"https://a.b/c.mp4\")"), [false, true, true, true]);
+    assert_eq!(has("music, videos", "videos.title(\"a\", \"b\")\nvideos.colors(1, 2)\nvideos.subtitles(\"\")\nvideos.begin_at(1.0)\nvideos.neighbors(true, false)\nmusic.play(videos.song(1))\nif videos.playing() { videos.close() }\nif videos.place() > 2.0 { videos.watch(1) }"), [false, true, false, true]);
     assert_eq!(has("music, fx", "music.radio(\"https://a.b\")\nfx.fade(2.0)"), [false, false, true, false]);
     assert_eq!(has("music", "music.pause()"), [false; 4]);
     for f in [path, &out, &key] {

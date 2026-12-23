@@ -1,0 +1,1397 @@
+// Showing videos: the whole screen for a video, and on top of it one thing that we draw
+// on and that feels every touch. Its classes, Theater and Stage, are in dex.rs; they only
+// pass on what Android says. All of this runs on Android's own thread, except for the
+// functions at the end, whose names begin with 'vd_'.
+//
+// Android tells us: 60 where a finger is from the left and 61 from the top with what it does,
+// 62 please draw, 63 the screen is there, 64 a video is ready, 65 it ended, 66 it can't be
+// shown, 67 out of sight, 68 back in sight, 69 someone goes home, 70 in the small window or
+// not, 71 the screen is gone.
+//
+// Slot 484 is a page with, in steps of 8 bytes: 0 the screen, 1 what shows the video, 2 what
+// we draw on, 3 the next video and 4 whether there is one, 5 and 6 the colors, 7 whether there
+// is something before (1) and after (2), 8 where to begin, 9 the subtitles and 10 how many,
+// 11 where the video is, 12 whether it plays, 13 its length, 14 please close, 15 what we paint
+// with, 16 and 17 our size, 18 and 19 the video's, 20 whether it fills the screen, 21 to 23
+// what we last arranged, 24 when the buttons were last used, 25 they are visible, 26 we are a
+// small window, 27 and 28 where the finger went down, 29 when, 30 what it does: 1 maybe a tap,
+// 2 moving through the video, 3 brightness, 4 loudness, 31 when a tap came that may become two,
+// 32 where, 33 a note until then, 34 which one and 35 its number, 36 the place it moves to,
+// 37 brightness, 38 loudness when the finger went down, 39 subtitles are on, 40 it can't be
+// shown, 41 it is ready, 42 it was playing when we went out of sight, 43 the program knows that
+// we closed, 44 a shape, 45 the button's colors, 46 the subtitle on screen as Android has it,
+// 47 which one, 48 for which width, 49 where the finger was last, 50 how much is known of the
+// methods, 51 the older subtitles, 52 and 53 what Android calls middle and left, 54 where the
+// video goes on after we were out of sight. Texts: title at 8192, and what is below it at
+// 12288. Methods are at 16384.
+
+fn st_at(n: whole) -> whole {
+  return raw_load(ui_get(484) + n * 8)
+}
+
+fn st_to(n: whole, value: whole) {
+  raw_store(ui_get(484) + n * 8, value)
+}
+
+// Milliseconds. Not os_now, because the program may be asking that right now.
+fn st_now() -> whole {
+  p = ui_get(484) + 4096
+  raw_syscall(sys_clock(), 1, p, 0, 0, 0, 0)
+  return raw_load(p) * 1000 + raw_load(p + 8) / 1000000
+}
+
+// Java's kind of four bytes.
+fn st_real(n: real) -> whole {
+  if abs(n) < 0.0000001 {
+    return 0
+  }
+  bits = raw_bits(abs(n))
+  small = (raw_shr(bits, 52) - 896) * 8388608 + raw_and(raw_shr(bits, 29), 8388607)
+  if n < 0.0 {
+    return small + 2147483648
+  }
+  return small
+}
+
+fn st_put(r: whole, n: whole, value: real) {
+  wk_put(r, n, st_real(value))
+}
+
+// Like wk_call, but finds each method only once, because we draw many times a second.
+fn st_call(r: whole, kind: whole, thing: whole, class: whole, name: whole, takes: whole) -> whole {
+  if thing == 0 or raw_load(r + 152) != 0 {
+    return 0
+  }
+  known = ui_get(484) + 16384
+  count = st_at(50)
+  method = 0
+  for i in 0 to count - 1 {
+    p = known + i * 32
+    if raw_load(p) == name and raw_load(p + 8) == class and raw_load(p + 16) == takes {
+      set method = raw_load(p + 24)
+    }
+  }
+  if method == 0 {
+    place = wk_class(r, class)
+    set method = wk_do(r, 33, place, wk_name(r, name, 1024), wk_name(r, takes, 2048), 0)
+    if wk_wrong(r) or method == 0 {
+      return 0
+    }
+    wk_do(r, 23, place, 0, 0, 0)
+    if count < 400 {
+      raw_store(known + count * 32, name)
+      raw_store(known + count * 32 + 8, class)
+      raw_store(known + count * 32 + 16, takes)
+      raw_store(known + count * 32 + 24, method)
+      st_to(50, count + 1)
+    }
+  }
+  result = wk_do(r, kind, thing, method, raw_load(r + 64), 0)
+  if wk_wrong(r) {
+    return 0
+  }
+  return result
+}
+
+// Something new, made with what was put.
+fn st_new(r: whole, name: whole, takes: whole) -> whole {
+  if raw_load(r + 152) != 0 {
+    return 0
+  }
+  class = wk_class(r, name)
+  method = wk_do(r, 33, class, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, takes, 2048), 0)
+  if wk_wrong(r) or method == 0 {
+    return 0
+  }
+  thing = wk_do(r, 30, class, method, raw_load(r + 64), 0)
+  if wk_wrong(r) {
+    return 0
+  }
+  return thing
+}
+
+fn st_choice(r: whole, name: whole, one: whole, kind: whole) -> whole {
+  class = wk_class(r, name)
+  field = wk_do(r, 144, class, wk_name(r, one, 1024), wk_name(r, kind, 2048), 0)
+  return wk_do(r, 145, class, field, 0, 0)
+}
+
+fn st_keep(r: whole, n: whole, thing: whole) {
+  old = st_at(n)
+  made = 0
+  if thing != 0 {
+    set made = wk_do(r, 21, thing, 0, 0, 0)
+  }
+  st_to(n, made)
+  if old != 0 {
+    wk_do(r, 22, old, 0, 0, 0)
+  }
+}
+
+fn st_literal(r: whole, t: whole) -> whole {
+  return wk_text(r, wk_name(r, t, 3072))
+}
+
+fn st_told(env: whole, what: whole, value: whole, thing: whole) {
+  if ui_get(484) == 0 {
+    return
+  }
+  r = kb_begin(env)
+  if what == 63 {
+    st_open(r, thing)
+  } else if what == 71 {
+    if st_at(0) != 0 {
+      if raw_and(wk_do(r, 24, thing, st_at(0), 0, 0), 255) != 0 {
+        st_gone(r)
+      }
+    }
+  } else if st_at(0) != 0 {
+    if what == 60 {
+      st_to(49, value)
+    } else if what == 61 {
+      st_touch(r, to_real(st_at(49)), to_real(value), thing)
+    } else if what == 62 {
+      st_draw(r, thing)
+    } else if what == 64 {
+      st_ready(r, thing)
+    } else if what == 65 {
+      st_to(11, st_at(13))
+      if raw_and(st_at(7), 2) != 0 {
+        ui_message(18, 37, 1)
+      } else {
+        st_finish(r)
+      }
+    } else if what == 66 {
+      st_to(40, 1)
+      st_shown(r)
+    } else if what == 67 {
+      st_away(r)
+    } else if what == 68 {
+      if st_at(42) != 0 {
+        st_to(42, 0)
+        st_play(r, true)
+      }
+    } else if what == 69 {
+      if st_at(12) != 0 {
+        st_small(r)
+      }
+    } else if what == 70 {
+      st_to(26, value)
+      st_to(25, 0)
+      st_again(r, 0)
+    }
+  }
+  raw_store(r + 152, 0)
+  kb_end(r)
+}
+
+// ---- the screen ----
+
+fn st_open(r: whole, theater: whole) {
+  st_keep(r, 0, theater)
+  for n in 16 to 23 {
+    st_to(n, 0)
+  }
+  for n in 25 to 34 {
+    st_to(n, 0)
+  }
+  st_to(37, -1)
+  st_to(42, 0)
+  st_to(43, 0)
+  st_to(47, -1)
+  screen = raw_addr("android/app/Activity")
+  window = st_call(r, 36, theater, screen, raw_addr("getWindow"), raw_addr("()Landroid/view/Window;"))
+  if ui_get(115) >= 28 {
+    // Around the camera too, so that a video is as large as it can be.
+    about = st_call(r, 36, window, raw_addr("android/view/Window"), raw_addr("getAttributes"), raw_addr("()Landroid/view/WindowManager$LayoutParams;"))
+    class = wk_class(r, raw_addr("android/view/WindowManager$LayoutParams"))
+    field = wk_do(r, 94, class, wk_name(r, raw_addr("layoutInDisplayCutoutMode"), 1024), wk_name(r, raw_addr("I"), 2048), 0)
+    if not wk_wrong(r) and about != 0 {
+      wk_do(r, 109, about, field, 1, 0)
+      wk_put(r, 0, about)
+      st_call(r, 63, window, raw_addr("android/view/Window"), raw_addr("setAttributes"), raw_addr("(Landroid/view/WindowManager$LayoutParams;)V"))
+    }
+  }
+  top = st_call(r, 36, window, raw_addr("android/view/Window"), raw_addr("getDecorView"), raw_addr("()Landroid/view/View;"))
+  // Hide the bars of the system until someone swipes them in.
+  wk_put(r, 0, 5894)
+  st_call(r, 63, top, raw_addr("android/view/View"), raw_addr("setSystemUiVisibility"), raw_addr("(I)V"))
+
+  wk_put(r, 0, theater)
+  root = st_new(r, raw_addr("android/widget/FrameLayout"), raw_addr("(Landroid/content/Context;)V"))
+  wk_put(r, 0, 4278190080)
+  st_call(r, 63, root, raw_addr("android/view/View"), raw_addr("setBackgroundColor"), raw_addr("(I)V"))
+  wk_put(r, 0, theater)
+  video = st_new(r, raw_addr("android/widget/VideoView"), raw_addr("(Landroid/content/Context;)V"))
+  st_keep(r, 1, video)
+  st_add(r, root, video)
+
+  loader = st_call(r, 36, theater, raw_addr("android/content/Context"), raw_addr("getClassLoader"), raw_addr("()Ljava/lang/ClassLoader;"))
+  wk_put(r, 0, st_literal(r, raw_addr("app.perigree.Stage")))
+  class = st_call(r, 36, loader, raw_addr("java/lang/ClassLoader"), raw_addr("loadClass"), raw_addr("(Ljava/lang/String;)Ljava/lang/Class;"))
+  if class == 0 {
+    return
+  }
+  method = wk_do(r, 33, class, wk_name(r, raw_addr("<init>"), 1024), wk_name(r, raw_addr("(Landroid/content/Context;)V"), 2048), 0)
+  wk_put(r, 0, theater)
+  stage = wk_do(r, 30, class, method, raw_load(r + 64), 0)
+  if wk_wrong(r) or stage == 0 {
+    return
+  }
+  st_keep(r, 2, stage)
+  st_add(r, root, stage)
+  wk_put(r, 0, 1)
+  st_call(r, 63, stage, raw_addr("android/view/View"), raw_addr("setKeepScreenOn"), raw_addr("(Z)V"))
+  wk_put(r, 0, root)
+  st_call(r, 63, theater, screen, raw_addr("setContentView"), raw_addr("(Landroid/view/View;)V"))
+
+  kind = raw_addr("android/widget/VideoView")
+  wk_put(r, 0, theater)
+  st_call(r, 63, video, kind, raw_addr("setOnPreparedListener"), raw_addr("(Landroid/media/MediaPlayer$OnPreparedListener;)V"))
+  wk_put(r, 0, theater)
+  st_call(r, 63, video, kind, raw_addr("setOnCompletionListener"), raw_addr("(Landroid/media/MediaPlayer$OnCompletionListener;)V"))
+  wk_put(r, 0, theater)
+  st_call(r, 63, video, kind, raw_addr("setOnErrorListener"), raw_addr("(Landroid/media/MediaPlayer$OnErrorListener;)V"))
+
+  st_paints(r)
+  st_begin(r)
+}
+
+fn st_add(r: whole, root: whole, view: whole) {
+  wk_put(r, 0, -1)
+  wk_put(r, 1, -1)
+  wk_put(r, 2, 17)
+  size = st_new(r, raw_addr("android/widget/FrameLayout$LayoutParams"), raw_addr("(III)V"))
+  wk_put(r, 0, view)
+  wk_put(r, 1, size)
+  st_call(r, 63, root, raw_addr("android/view/ViewGroup"), raw_addr("addView"), raw_addr("(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"))
+}
+
+fn st_paints(r: whole) {
+  wk_put(r, 0, 1)
+  paint = st_new(r, raw_addr("android/text/TextPaint"), raw_addr("(I)V"))
+  st_keep(r, 15, paint)
+  st_keep(r, 44, st_new(r, raw_addr("android/graphics/Path"), raw_addr("()V")))
+  align = raw_addr("android/graphics/Paint$Align")
+  kind = raw_addr("Landroid/graphics/Paint$Align;")
+  st_keep(r, 52, st_choice(r, align, raw_addr("CENTER"), kind))
+  st_keep(r, 53, st_choice(r, align, raw_addr("LEFT"), kind))
+}
+
+// Show the video that waits.
+fn st_begin(r: whole) {
+  place = st_at(3)
+  st_to(4, 0)
+  if place == 0 {
+    return
+  }
+  st_to(3, 0)
+  st_to(11, st_at(8))
+  st_to(13, 0)
+  st_to(18, 0)
+  st_to(19, 0)
+  st_to(21, 0)
+  st_to(40, 0)
+  st_to(41, 0)
+  st_to(47, -1)
+  st_to(54, st_at(8))
+  st_to(12, 1)
+  // The button has the program's colors.
+  dot = to_real(ui_get(60)) / 160.0
+  st_put(r, 0, -36.0 * dot)
+  st_put(r, 1, -36.0 * dot)
+  st_put(r, 2, 36.0 * dot)
+  st_put(r, 3, 36.0 * dot)
+  wk_put(r, 4, st_at(5))
+  wk_put(r, 5, st_at(6))
+  wk_put(r, 6, st_choice(r, raw_addr("android/graphics/Shader$TileMode"), raw_addr("CLAMP"), raw_addr("Landroid/graphics/Shader$TileMode;")))
+  st_keep(r, 45, st_new(r, raw_addr("android/graphics/LinearGradient"), raw_addr("(FFFFIILandroid/graphics/Shader$TileMode;)V")))
+  wk_put(r, 0, place)
+  st_call(r, 63, st_at(1), raw_addr("android/widget/VideoView"), raw_addr("setVideoURI"), raw_addr("(Landroid/net/Uri;)V"))
+  st_play(r, true)
+  wk_do(r, 22, place, 0, 0, 0)
+  st_shown(r)
+}
+
+fn st_ready(r: whole, player: whole) {
+  kind = raw_addr("android/media/MediaPlayer")
+  wide = ui_low(st_call(r, 51, player, kind, raw_addr("getVideoWidth"), raw_addr("()I")))
+  high = ui_low(st_call(r, 51, player, kind, raw_addr("getVideoHeight"), raw_addr("()I")))
+  st_to(41, 1)
+  if wide > 0 and high > 0 and wide < 100000 and high < 100000 {
+    st_to(18, wide)
+    st_to(19, high)
+    // Turn the screen the way that the video is.
+    if st_at(26) == 0 {
+      if wide >= high {
+        wk_put(r, 0, 6)
+      } else {
+        wk_put(r, 0, 7)
+      }
+      st_call(r, 63, st_at(0), raw_addr("android/app/Activity"), raw_addr("setRequestedOrientation"), raw_addr("(I)V"))
+    }
+  }
+  if st_at(54) > 0 {
+    st_seek(r, st_at(54))
+    st_to(54, 0)
+  }
+  if st_at(12) != 0 {
+    st_play(r, true)
+  }
+  st_again(r, 0)
+}
+
+fn st_play(r: whole, yes: truth) {
+  kind = raw_addr("android/widget/VideoView")
+  if yes {
+    st_call(r, 63, st_at(1), kind, raw_addr("start"), raw_addr("()V"))
+    st_to(12, 1)
+  } else {
+    st_call(r, 63, st_at(1), kind, raw_addr("pause"), raw_addr("()V"))
+    st_to(12, 0)
+  }
+}
+
+fn st_seek(r: whole, place: whole) {
+  wk_put(r, 0, max(0, place))
+  st_call(r, 63, st_at(1), raw_addr("android/widget/VideoView"), raw_addr("seekTo"), raw_addr("(I)V"))
+  st_to(11, max(0, place))
+}
+
+fn st_away(r: whole) {
+  if st_at(26) != 0 {
+    // Someone closed the small window.
+    st_finish(r)
+    return
+  }
+  if st_at(12) != 0 {
+    st_play(r, false)
+    st_to(42, 1)
+  }
+  // Android forgets the video while nobody can see it.
+  st_to(54, st_at(11))
+}
+
+fn st_finish(r: whole) {
+  st_call(r, 63, st_at(0), raw_addr("android/app/Activity"), raw_addr("finish"), raw_addr("()V"))
+  st_over()
+}
+
+// Tell the program once that we closed.
+fn st_over() {
+  if ui_get(484) == 0 {
+    return
+  }
+  if st_at(43) == 0 {
+    st_to(43, 1)
+    if ui_get(62) != 0 {
+      ui_message(18, 26, 0)
+    }
+  }
+}
+
+fn st_gone(r: whole) {
+  st_over()
+  for n in 0 to 2 {
+    st_keep(r, n, 0)
+  }
+  st_keep(r, 15, 0)
+  for n in 44 to 46 {
+    st_keep(r, n, 0)
+  }
+  st_keep(r, 52, 0)
+  st_keep(r, 53, 0)
+}
+
+// Go on in a small window over other apps.
+fn st_small(r: whole) {
+  if st_at(18) == 0 {
+    return
+  }
+  st_to(25, 0)
+  screen = raw_addr("android/app/Activity")
+  if ui_get(115) < 26 {
+    st_call(r, 63, st_at(0), screen, raw_addr("enterPictureInPictureMode"), raw_addr("()V"))
+    return
+  }
+  ratio = max(420, min(2380, st_at(18) * 1000 / st_at(19)))
+  wk_put(r, 0, ratio)
+  wk_put(r, 1, 1000)
+  shape_ = st_new(r, raw_addr("android/util/Rational"), raw_addr("(II)V"))
+  kind = raw_addr("android/app/PictureInPictureParams$Builder")
+  maker = st_new(r, kind, raw_addr("()V"))
+  wk_put(r, 0, shape_)
+  st_call(r, 36, maker, kind, raw_addr("setAspectRatio"), raw_addr("(Landroid/util/Rational;)Landroid/app/PictureInPictureParams$Builder;"))
+  made = st_call(r, 36, maker, kind, raw_addr("build"), raw_addr("()Landroid/app/PictureInPictureParams;"))
+  wk_put(r, 0, made)
+  st_call(r, 39, st_at(0), screen, raw_addr("enterPictureInPictureMode"), raw_addr("(Landroid/app/PictureInPictureParams;)Z"))
+}
+
+// ---- drawing ----
+
+fn st_again(r: whole, soon: whole) {
+  wk_put(r, 0, soon)
+  st_call(r, 63, st_at(2), raw_addr("android/view/View"), raw_addr("postInvalidateDelayed"), raw_addr("(J)V"))
+}
+
+// Bring the buttons back.
+fn st_shown(r: whole) {
+  st_to(25, 1)
+  st_to(24, st_now())
+  st_again(r, 0)
+}
+
+// Everything is painted around the middle of these, in dots.
+fn st_color(r: whole, color: whole) {
+  wk_put(r, 0, color)
+  st_call(r, 63, st_at(15), raw_addr("android/graphics/Paint"), raw_addr("setColor"), raw_addr("(I)V"))
+}
+
+fn st_box(r: whole, canvas: whole, x: real, y: real, wide: real, high: real, corner: real) {
+  st_put(r, 0, x)
+  st_put(r, 1, y)
+  st_put(r, 2, x + wide)
+  st_put(r, 3, y + high)
+  st_put(r, 4, corner)
+  st_put(r, 5, corner)
+  wk_put(r, 6, st_at(15))
+  st_call(r, 63, canvas, raw_addr("android/graphics/Canvas"), raw_addr("drawRoundRect"), raw_addr("(FFFFFFLandroid/graphics/Paint;)V"))
+}
+
+fn st_ball(r: whole, canvas: whole, x: real, y: real, round: real) {
+  st_put(r, 0, x)
+  st_put(r, 1, y)
+  st_put(r, 2, round)
+  wk_put(r, 3, st_at(15))
+  st_call(r, 63, canvas, raw_addr("android/graphics/Canvas"), raw_addr("drawCircle"), raw_addr("(FFFLandroid/graphics/Paint;)V"))
+}
+
+fn st_line(r: whole, canvas: whole, x: real, y: real, to_x: real, to_y: real, thick: real) {
+  st_put(r, 0, thick)
+  st_call(r, 63, st_at(15), raw_addr("android/graphics/Paint"), raw_addr("setStrokeWidth"), raw_addr("(F)V"))
+  st_put(r, 0, x)
+  st_put(r, 1, y)
+  st_put(r, 2, to_x)
+  st_put(r, 3, to_y)
+  wk_put(r, 4, st_at(15))
+  st_call(r, 63, canvas, raw_addr("android/graphics/Canvas"), raw_addr("drawLine"), raw_addr("(FFFFLandroid/graphics/Paint;)V"))
+}
+
+// A triangle that points right, or left if its width is below 0.
+fn st_point(r: whole, canvas: whole, x: real, y: real, wide: real, half: real) {
+  kind = raw_addr("android/graphics/Path")
+  path = st_at(44)
+  st_call(r, 63, path, kind, raw_addr("reset"), raw_addr("()V"))
+  st_put(r, 0, x)
+  st_put(r, 1, y - half)
+  st_call(r, 63, path, kind, raw_addr("moveTo"), raw_addr("(FF)V"))
+  st_put(r, 0, x + wide)
+  st_put(r, 1, y)
+  st_call(r, 63, path, kind, raw_addr("lineTo"), raw_addr("(FF)V"))
+  st_put(r, 0, x)
+  st_put(r, 1, y + half)
+  st_call(r, 63, path, kind, raw_addr("lineTo"), raw_addr("(FF)V"))
+  st_call(r, 63, path, kind, raw_addr("close"), raw_addr("()V"))
+  wk_put(r, 0, path)
+  wk_put(r, 1, st_at(15))
+  st_call(r, 63, canvas, raw_addr("android/graphics/Canvas"), raw_addr("drawPath"), raw_addr("(Landroid/graphics/Path;Landroid/graphics/Paint;)V"))
+}
+
+// Letters around a place, or beginning there.
+fn st_write(r: whole, canvas: whole, t: whole, x: real, y: real, size: real, middle: truth) {
+  if t == 0 {
+    return
+  }
+  st_size(r, size)
+  if middle {
+    wk_put(r, 0, st_at(52))
+  } else {
+    wk_put(r, 0, st_at(53))
+  }
+  st_call(r, 63, st_at(15), raw_addr("android/graphics/Paint"), raw_addr("setTextAlign"), raw_addr("(Landroid/graphics/Paint$Align;)V"))
+  wk_put(r, 0, t)
+  st_put(r, 1, x)
+  st_put(r, 2, y + size * 0.36)
+  wk_put(r, 3, st_at(15))
+  st_call(r, 63, canvas, raw_addr("android/graphics/Canvas"), raw_addr("drawText"), raw_addr("(Ljava/lang/String;FFLandroid/graphics/Paint;)V"))
+}
+
+fn st_size(r: whole, size: real) {
+  st_put(r, 0, size)
+  st_call(r, 63, st_at(15), raw_addr("android/graphics/Paint"), raw_addr("setTextSize"), raw_addr("(F)V"))
+}
+
+// Cut a text that is too long.
+fn st_fitted(r: whole, p: whole, size: real, wide: real) -> whole {
+  st_size(r, size)
+  t = wk_text(r, p)
+  end = st_choice(r, raw_addr("android/text/TextUtils$TruncateAt"), raw_addr("END"), raw_addr("Landroid/text/TextUtils$TruncateAt;"))
+  wk_put(r, 0, t)
+  wk_put(r, 1, st_at(15))
+  st_put(r, 2, max(1.0, wide))
+  wk_put(r, 3, end)
+  cut = wk_static(r, raw_addr("android/text/TextUtils"), raw_addr("ellipsize"), raw_addr("(Ljava/lang/CharSequence;Landroid/text/TextPaint;FLandroid/text/TextUtils$TruncateAt;)Ljava/lang/CharSequence;"))
+  return st_call(r, 36, cut, raw_addr("java/lang/CharSequence"), raw_addr("toString"), raw_addr("()Ljava/lang/String;"))
+}
+
+// A number at a place in memory. Gives the place after it.
+fn st_digits(p: whole, n: whole, least: whole) -> whole {
+  size = 1
+  many = 1
+  while n / size >= 10 or many < least {
+    set size = size * 10
+    set many = many + 1
+  }
+  q = p
+  while size > 0 {
+    raw_set_byte(q, 48 + n / size mod 10)
+    set q = q + 1
+    set size = size / 10
+  }
+  return q
+}
+
+// Milliseconds as 3:05 or 1:02:33.
+fn st_clock(r: whole, time: whole) -> whole {
+  all = max(0, time) / 1000
+  p = raw_load(r + 64) + 8192
+  q = p
+  if all >= 3600 {
+    set q = st_digits(q, all / 3600, 1)
+    raw_set_byte(q, 58)
+    set q = st_digits(q + 1, all / 60 mod 60, 2)
+  } else {
+    set q = st_digits(q, all / 60, 1)
+  }
+  raw_set_byte(q, 58)
+  set q = st_digits(q + 1, all mod 60, 2)
+  raw_set_byte(q, 0)
+  return wk_text(r, p)
+}
+
+// How far things keep from the sides and from the top, because of the camera.
+fn st_side() -> real {
+  if st_at(16) > st_at(17) {
+    return to_real(max(0, ui_get(18)))
+  }
+  return 0.0
+}
+
+fn st_top() -> real {
+  if st_at(16) > st_at(17) {
+    return 0.0
+  }
+  return to_real(max(0, ui_get(18)))
+}
+
+fn st_arrange(r: whole) {
+  wide = st_at(16)
+  high = st_at(17)
+  if st_at(18) == 0 or wide < 1 or high < 1 {
+    return
+  }
+  if st_at(21) == wide and st_at(22) == high and st_at(23) == st_at(20) {
+    return
+  }
+  st_to(21, wide)
+  st_to(22, high)
+  st_to(23, st_at(20))
+  across = wide
+  down = wide * st_at(19) / st_at(18)
+  if (down > high) != (st_at(20) != 0) {
+    set down = high
+    set across = high * st_at(18) / st_at(19)
+  }
+  wk_put(r, 0, max(2, across))
+  wk_put(r, 1, max(2, down))
+  wk_put(r, 2, 17)
+  size = st_new(r, raw_addr("android/widget/FrameLayout$LayoutParams"), raw_addr("(III)V"))
+  wk_put(r, 0, size)
+  st_call(r, 63, st_at(1), raw_addr("android/view/View"), raw_addr("setLayoutParams"), raw_addr("(Landroid/view/ViewGroup$LayoutParams;)V"))
+}
+
+fn st_draw(r: whole, canvas: whole) {
+  if st_at(14) != 0 {
+    st_to(14, 0)
+    st_finish(r)
+    return
+  }
+  if st_at(4) != 0 {
+    st_begin(r)
+  }
+  view = raw_addr("android/view/View")
+  st_to(16, ui_low(st_call(r, 51, st_at(2), view, raw_addr("getWidth"), raw_addr("()I"))))
+  st_to(17, ui_low(st_call(r, 51, st_at(2), view, raw_addr("getHeight"), raw_addr("()I"))))
+  st_arrange(r)
+  now = st_now()
+  shower = raw_addr("android/widget/VideoView")
+  if st_at(54) != 0 and st_at(41) != 0 {
+    // Android didn't forget it after all, if it has a place.
+    if ui_low(st_call(r, 51, st_at(1), shower, raw_addr("getCurrentPosition"), raw_addr("()I"))) > 0 {
+      st_to(54, 0)
+    }
+  }
+  if st_at(41) != 0 and st_at(40) == 0 and st_at(54) == 0 {
+    st_to(11, ui_low(st_call(r, 51, st_at(1), shower, raw_addr("getCurrentPosition"), raw_addr("()I"))))
+    length_ = ui_low(st_call(r, 51, st_at(1), shower, raw_addr("getDuration"), raw_addr("()I")))
+    if length_ >= 2147483648 {
+      set length_ = 0
+    }
+    st_to(13, length_)
+  }
+  if st_at(31) != 0 and now - st_at(31) >= 280 {
+    // It was only one tap after all.
+    st_to(31, 0)
+    if st_at(25) != 0 {
+      st_to(25, 0)
+    } else {
+      st_to(25, 1)
+      st_to(24, now)
+    }
+  }
+  if st_at(25) != 0 and st_at(12) != 0 and st_at(30) == 0 and st_at(40) == 0 and st_at(41) != 0 and now - st_at(24) > 3500 {
+    st_to(25, 0)
+  }
+  dot = to_real(ui_get(60)) / 160.0
+  if st_at(26) == 0 {
+    if st_at(25) != 0 {
+      st_buttons(r, canvas, dot)
+    }
+    st_subtitles(r, canvas, dot)
+    if st_at(33) > now {
+      st_note(r, canvas, dot)
+    }
+  }
+  if st_at(40) != 0 {
+    st_color(r, 4294967295)
+    st_write(r, canvas, st_literal(r, raw_addr("This video can't be shown here")), to_real(st_at(16)) / 2.0, to_real(st_at(17)) / 2.0 + 74.0 * dot, 15.0 * dot, true)
+  }
+  if st_at(12) != 0 or st_at(31) != 0 or st_at(33) > now or st_at(41) == 0 {
+    st_again(r, 100)
+  }
+}
+
+fn st_buttons(r: whole, canvas: whole, dot: real) {
+  wide = to_real(st_at(16))
+  high = to_real(st_at(17))
+  side = st_side()
+  y = st_top() + 34.0 * dot
+  white = 4294967295
+  // Darker, so that white can be read on anything.
+  st_color(r, 1677721600)
+  st_box(r, canvas, 0.0, 0.0, wide, high, 0.0)
+
+  st_color(r, white)
+  x = side + 30.0 * dot
+  st_line(r, canvas, x - 5.0 * dot, y, x + 5.0 * dot, y - 9.0 * dot, 2.5 * dot)
+  st_line(r, canvas, x - 5.0 * dot, y, x + 5.0 * dot, y + 9.0 * dot, 2.5 * dot)
+  title = ui_get(484) + 8192
+  below = ui_get(484) + 12288
+  room = wide - 2.0 * side - 220.0 * dot
+  up = 0.0
+  if raw_byte(below) != 0 {
+    set up = 9.0 * dot
+    st_color(r, 3439329279)
+    st_write(r, canvas, st_fitted(r, below, 12.0 * dot, room), side + 58.0 * dot, y + 11.0 * dot, 12.0 * dot, false)
+    st_color(r, white)
+  }
+  if raw_byte(title) != 0 {
+    st_write(r, canvas, st_fitted(r, title, 16.0 * dot, room), side + 58.0 * dot, y - up, 16.0 * dot, false)
+  }
+
+  // Small window, whole screen or whole video, and subtitles.
+  set x = wide - side - 32.0 * dot
+  st_frame(r, canvas, x - 11.0 * dot, y - 8.0 * dot, 22.0 * dot, 16.0 * dot, 2.0 * dot)
+  st_box(r, canvas, x, y - 1.0 * dot, 8.0 * dot, 6.0 * dot, 1.0 * dot)
+  set x = x - 52.0 * dot
+  if st_at(20) != 0 {
+    st_write(r, canvas, st_literal(r, raw_addr("FIT")), x, y, 13.0 * dot, true)
+  } else {
+    st_write(r, canvas, st_literal(r, raw_addr("FILL")), x, y, 13.0 * dot, true)
+  }
+  if st_at(10) > 0 {
+    set x = x - 52.0 * dot
+    if st_at(39) == 0 {
+      st_color(r, 2164260863)
+    } else {
+      st_color(r, st_at(5))
+    }
+    st_frame(r, canvas, x - 13.0 * dot, y - 10.0 * dot, 26.0 * dot, 20.0 * dot, 2.0 * dot)
+    st_write(r, canvas, st_literal(r, raw_addr("CC")), x, y, 11.0 * dot, true)
+  }
+
+  if st_at(40) == 0 {
+    st_middle(r, canvas, wide / 2.0, high / 2.0, dot)
+  }
+  if st_at(13) > 0 {
+    st_bar(r, canvas, wide, high, side, dot)
+  } else if st_at(41) != 0 {
+    st_color(r, st_at(5))
+    st_ball(r, canvas, side + 28.0 * dot, high - 40.0 * dot, 4.0 * dot)
+    st_color(r, white)
+    st_write(r, canvas, st_literal(r, raw_addr("LIVE")), side + 40.0 * dot, high - 40.0 * dot, 13.0 * dot, false)
+  }
+}
+
+fn st_middle(r: whole, canvas: whole, x: real, y: real, dot: real) {
+  kind = raw_addr("android/graphics/Canvas")
+  paint = raw_addr("android/graphics/Paint")
+  shade = raw_addr("(Landroid/graphics/Shader;)Landroid/graphics/Shader;")
+  set_shade = raw_addr("setShader")
+  st_call(r, 51, canvas, kind, raw_addr("save"), raw_addr("()I"))
+  st_put(r, 0, x)
+  st_put(r, 1, y)
+  st_call(r, 63, canvas, kind, raw_addr("translate"), raw_addr("(FF)V"))
+  st_color(r, 4294967295)
+  wk_put(r, 0, st_at(45))
+  st_call(r, 36, st_at(15), paint, set_shade, shade)
+  st_ball(r, canvas, 0.0, 0.0, 36.0 * dot)
+  wk_put(r, 0, 0)
+  st_call(r, 36, st_at(15), paint, set_shade, shade)
+  st_color(r, 4279242772)
+  if st_at(41) == 0 {
+    // Three dots while it gets ready.
+    for i in 0 to 2 {
+      if st_now() / 300 mod 3 == i {
+        st_ball(r, canvas, to_real(i - 1) * 14.0 * dot, 0.0, 5.0 * dot)
+      } else {
+        st_ball(r, canvas, to_real(i - 1) * 14.0 * dot, 0.0, 3.0 * dot)
+      }
+    }
+  } else if st_at(12) != 0 {
+    st_box(r, canvas, -11.0 * dot, -13.0 * dot, 8.0 * dot, 26.0 * dot, 2.0 * dot)
+    st_box(r, canvas, 3.0 * dot, -13.0 * dot, 8.0 * dot, 26.0 * dot, 2.0 * dot)
+  } else {
+    st_point(r, canvas, -9.0 * dot, 0.0, 23.0 * dot, 14.0 * dot)
+  }
+  st_color(r, 4294967295)
+  if st_at(13) > 0 {
+    for i in 0 to 1 {
+      way = to_real(i * 2 - 1) * dot
+      st_point(r, canvas, 72.0 * way, -5.0 * dot, 11.0 * way, 8.0 * dot)
+      st_point(r, canvas, 83.0 * way, -5.0 * dot, 11.0 * way, 8.0 * dot)
+      st_write(r, canvas, st_literal(r, raw_addr("10")), 83.0 * way, 13.0 * dot, 11.0 * dot, true)
+    }
+  }
+  for i in 0 to 1 {
+    way = to_real(i * 2 - 1) * dot
+    if raw_and(raw_shr(st_at(7), i), 1) != 0 {
+      st_point(r, canvas, 132.0 * way, 0.0, 15.0 * way, 10.0 * dot)
+      st_box(r, canvas, 149.0 * way - 1.5 * dot, -10.0 * dot, 3.0 * dot, 20.0 * dot, 1.0 * dot)
+    }
+  }
+  st_call(r, 63, canvas, kind, raw_addr("restore"), raw_addr("()V"))
+}
+
+fn st_bar(r: whole, canvas: whole, wide: real, high: real, side: real, dot: real) {
+  place = st_at(11)
+  if st_at(30) == 2 {
+    set place = st_at(36)
+  }
+  y = high - 40.0 * dot
+  left = side + 70.0 * dot
+  long = wide - 2.0 * left
+  st_color(r, 4294967295)
+  st_write(r, canvas, st_clock(r, place), side + 38.0 * dot, y, 13.0 * dot, true)
+  st_write(r, canvas, st_clock(r, st_at(13)), wide - side - 38.0 * dot, y, 13.0 * dot, true)
+  st_color(r, 1627389951)
+  st_box(r, canvas, left, y - 2.0 * dot, long, 4.0 * dot, 2.0 * dot)
+  done = long * to_real(min(place, st_at(13))) / to_real(max(1, st_at(13)))
+  st_color(r, st_at(5))
+  st_box(r, canvas, left, y - 2.0 * dot, done, 4.0 * dot, 2.0 * dot)
+  st_ball(r, canvas, left + done, y, 8.0 * dot)
+}
+
+// The outline of a box.
+fn st_frame(r: whole, canvas: whole, x: real, y: real, wide: real, high: real, thick: real) {
+  st_box(r, canvas, x, y, wide, thick, 0.0)
+  st_box(r, canvas, x, y + high - thick, wide, thick, 0.0)
+  st_box(r, canvas, x, y, thick, high, 0.0)
+  st_box(r, canvas, x + wide - thick, y, thick, high, 0.0)
+}
+
+// What the last movement did, for a moment.
+fn st_note(r: whole, canvas: whole, dot: real) {
+  which = st_at(34)
+  p = raw_load(r + 64) + 8192
+  if which == 1 {
+    wk_name(r, raw_addr("- 10 s"), 8192)
+  } else if which == 2 {
+    wk_name(r, raw_addr("+ 10 s"), 8192)
+  } else {
+    words = raw_addr("Brightness ")
+    if which == 4 {
+      set words = raw_addr("Volume ")
+    }
+    wk_name(r, words, 8192)
+    end = st_digits(p + raw_load(words + 8), st_at(35), 1)
+    raw_set_byte(end, 37)
+    raw_set_byte(end + 1, 0)
+  }
+  x = to_real(st_at(16)) / 2.0
+  y = st_top() + 88.0 * dot
+  st_color(r, 3221225472)
+  st_box(r, canvas, x - 74.0 * dot, y - 18.0 * dot, 148.0 * dot, 36.0 * dot, 18.0 * dot)
+  st_color(r, 4294967295)
+  st_write(r, canvas, wk_text(r, p), x, y, 14.0 * dot, true)
+}
+
+fn st_subtitles(r: whole, canvas: whole, dot: real) {
+  if st_at(39) == 0 or st_at(10) == 0 {
+    return
+  }
+  table_ = st_at(9)
+  now = st_at(11)
+  found = -1
+  for i in 0 to st_at(10) - 1 {
+    p = table_ + i * 24
+    if raw_load(p) <= now and now < raw_load(p + 8) {
+      set found = i
+    }
+  }
+  if found < 0 {
+    return
+  }
+  wide = max(100, st_at(16) - raw_trunc(2.0 * st_side() + 48.0 * dot))
+  paint = raw_addr("android/graphics/Paint")
+  if found != st_at(47) or wide != st_at(48) {
+    st_size(r, 19.0 * dot)
+    wk_put(r, 0, wk_text(r, raw_load(table_ + found * 24 + 16)))
+    wk_put(r, 1, st_at(15))
+    wk_put(r, 2, wide)
+    wk_put(r, 3, st_choice(r, raw_addr("android/text/Layout$Alignment"), raw_addr("ALIGN_CENTER"), raw_addr("Landroid/text/Layout$Alignment;")))
+    st_put(r, 4, 1.0)
+    st_put(r, 5, 0.0)
+    wk_put(r, 6, 0)
+    st_keep(r, 46, st_new(r, raw_addr("android/text/StaticLayout"), raw_addr("(Ljava/lang/CharSequence;Landroid/text/TextPaint;ILandroid/text/Layout$Alignment;FFZ)V")))
+    st_to(47, found)
+    st_to(48, wide)
+  }
+  st_size(r, 19.0 * dot)
+  wk_put(r, 0, st_at(53))
+  st_call(r, 63, st_at(15), paint, raw_addr("setTextAlign"), raw_addr("(Landroid/graphics/Paint$Align;)V"))
+  st_color(r, 4294967295)
+  dark = raw_addr("setShadowLayer")
+  st_put(r, 0, 3.0 * dot)
+  st_put(r, 1, 0.0)
+  st_put(r, 2, 1.0 * dot)
+  wk_put(r, 3, 4278190080)
+  st_call(r, 63, st_at(15), paint, dark, raw_addr("(FFFI)V"))
+  layout = raw_addr("android/text/Layout")
+  high = to_real(ui_low(st_call(r, 51, st_at(46), layout, raw_addr("getHeight"), raw_addr("()I"))))
+  y = to_real(st_at(17)) - 28.0 * dot - high
+  if st_at(25) != 0 {
+    set y = y - 40.0 * dot
+  }
+  kind = raw_addr("android/graphics/Canvas")
+  st_call(r, 51, canvas, kind, raw_addr("save"), raw_addr("()I"))
+  st_put(r, 0, to_real(st_at(16) - wide) / 2.0)
+  st_put(r, 1, y)
+  st_call(r, 63, canvas, kind, raw_addr("translate"), raw_addr("(FF)V"))
+  wk_put(r, 0, canvas)
+  st_call(r, 63, st_at(46), layout, raw_addr("draw"), raw_addr("(Landroid/graphics/Canvas;)V"))
+  st_call(r, 63, canvas, kind, raw_addr("restore"), raw_addr("()V"))
+  st_call(r, 63, st_at(15), paint, raw_addr("clearShadowLayer"), raw_addr("()V"))
+}
+
+// ---- touch ----
+
+fn st_near(x: real, y: real, to_x: real, to_y: real, far: real) -> truth {
+  return abs(x - to_x) < far and abs(y - to_y) < far
+}
+
+fn st_touch(r: whole, x: real, y: real, event: whole) {
+  action = raw_and(st_call(r, 51, event, raw_addr("android/view/MotionEvent"), raw_addr("getActionMasked"), raw_addr("()I")), 255)
+  dot = to_real(ui_get(60)) / 160.0
+  wide = to_real(st_at(16))
+  high = to_real(st_at(17))
+  if st_at(26) != 0 {
+    return
+  }
+  if action == 0 {
+    st_to(27, raw_trunc(x))
+    st_to(28, raw_trunc(y))
+    st_to(29, st_now())
+    st_to(30, 1)
+    if st_at(25) != 0 and st_at(13) > 0 and abs(y - high + 40.0 * dot) < 26.0 * dot and x > st_side() + 54.0 * dot and x < wide - st_side() - 54.0 * dot {
+      st_to(30, 2)
+      st_scrub(x, wide, dot)
+    }
+  } else if action == 2 {
+    from_x = to_real(st_at(27))
+    up = to_real(st_at(28)) - y
+    if st_at(30) == 2 {
+      st_scrub(x, wide, dot)
+    } else if st_at(30) == 1 and (abs(up) > 14.0 * dot or abs(x - from_x) > 14.0 * dot) {
+      st_to(30, 0)
+      // Not from the very edge, where the system has gestures of its own.
+      if abs(up) > abs(x - from_x) and to_real(st_at(28)) > 30.0 * dot and to_real(st_at(28)) < high - 30.0 * dot {
+        st_to(28, raw_trunc(y))
+        st_to(30, 3)
+        if from_x > wide / 2.0 {
+          st_to(30, 4)
+          st_to(38, st_loudness(r, 0))
+        } else {
+          st_to(38, st_brightness(r))
+        }
+      }
+    } else if st_at(30) >= 3 {
+      level = max(0, min(1000, st_at(38) + raw_trunc(up * 1300.0 / max(1.0, high))))
+      if st_at(30) == 4 {
+        st_loud(r, level)
+      } else {
+        st_bright(r, max(10, level))
+      }
+      st_to(34, st_at(30))
+      st_to(35, level / 10)
+      st_to(33, st_now() + 900)
+    }
+  } else if action == 1 or action == 3 {
+    did = st_at(30)
+    st_to(30, 0)
+    if did == 2 and action == 1 {
+      st_seek(r, st_at(36))
+      st_to(24, st_now())
+    } else if did == 1 and action == 1 {
+      st_tap(r, x, y, wide, high, dot)
+    }
+  }
+  st_again(r, 0)
+}
+
+fn st_scrub(x: real, wide: real, dot: real) {
+  left = st_side() + 70.0 * dot
+  part = max(0.0, min(1.0, (x - left) / max(1.0, wide - 2.0 * left)))
+  st_to(36, raw_trunc(part * to_real(st_at(13))))
+  st_to(24, st_now())
+}
+
+fn st_jump(r: whole, way: whole) {
+  if st_at(13) > 0 {
+    st_seek(r, min(st_at(13) - 500, st_at(11) + way * 10000))
+    st_to(34, (way + 3) / 2)
+    st_to(33, st_now() + 700)
+  }
+}
+
+fn st_tap(r: whole, x: real, y: real, wide: real, high: real, dot: real) {
+  if st_at(25) != 0 {
+    if st_button(r, x, y, wide, high, dot) {
+      st_to(24, st_now())
+      st_to(31, 0)
+      return
+    }
+  }
+  if st_at(31) != 0 and st_now() - st_at(31) < 330 and abs(x - to_real(st_at(32))) < 70.0 * dot {
+    st_to(31, 0)
+    if x < wide * 0.35 {
+      st_jump(r, -1)
+    } else if x > wide * 0.65 {
+      st_jump(r, 1)
+    } else {
+      st_play(r, st_at(12) == 0)
+    }
+    return
+  }
+  st_to(31, st_now())
+  st_to(32, raw_trunc(x))
+}
+
+fn st_button(r: whole, x: real, y: real, wide: real, high: real, dot: real) -> truth {
+  side = st_side()
+  top = st_top() + 34.0 * dot
+  far = 26.0 * dot
+  if st_near(x, y, side + 30.0 * dot, top, far) {
+    st_finish(r)
+    return true
+  }
+  if st_near(x, y, wide - side - 32.0 * dot, top, far) {
+    st_small(r)
+    return true
+  }
+  if st_near(x, y, wide - side - 84.0 * dot, top, far) {
+    st_to(20, 1 - st_at(20))
+    return true
+  }
+  if st_at(10) > 0 and st_near(x, y, wide - side - 136.0 * dot, top, far) {
+    st_to(39, 1 - st_at(39))
+    return true
+  }
+  if st_at(40) != 0 {
+    return false
+  }
+  middle = high / 2.0
+  if st_near(x, y, wide / 2.0, middle, 40.0 * dot) {
+    if st_at(41) != 0 {
+      st_play(r, st_at(12) == 0)
+    }
+    return true
+  }
+  for i in 0 to 1 {
+    way = to_real(i * 2 - 1) * dot
+    if st_at(13) > 0 and st_near(x, y, wide / 2.0 + 83.0 * way, middle, 30.0 * dot) {
+      st_jump(r, i * 2 - 1)
+      return true
+    }
+    if raw_and(raw_shr(st_at(7), i), 1) != 0 and st_near(x, y, wide / 2.0 + 140.0 * way, middle, far) {
+      ui_message(18, 37, i * 2 - 1)
+      return true
+    }
+  }
+  return false
+}
+
+// How loud the phone is, from 0 to 1000, or with 1 how many steps it has.
+fn st_loudness(r: whole, what: whole) -> whole {
+  sounds = st_sounds(r)
+  kind = raw_addr("android/media/AudioManager")
+  wk_put(r, 0, 3)
+  most = max(1, ui_low(st_call(r, 51, sounds, kind, raw_addr("getStreamMaxVolume"), raw_addr("(I)I"))))
+  if what == 1 {
+    return most
+  }
+  wk_put(r, 0, 3)
+  return ui_low(st_call(r, 51, sounds, kind, raw_addr("getStreamVolume"), raw_addr("(I)I"))) * 1000 / most
+}
+
+fn st_sounds(r: whole) -> whole {
+  wk_put(r, 0, st_literal(r, raw_addr("audio")))
+  return st_call(r, 36, st_at(0), raw_addr("android/content/Context"), raw_addr("getSystemService"), raw_addr("(Ljava/lang/String;)Ljava/lang/Object;"))
+}
+
+fn st_loud(r: whole, level: whole) {
+  most = st_loudness(r, 1)
+  sounds = st_sounds(r)
+  wk_put(r, 0, 3)
+  wk_put(r, 1, (level * most + 500) / 1000)
+  wk_put(r, 2, 0)
+  st_call(r, 63, sounds, raw_addr("android/media/AudioManager"), raw_addr("setStreamVolume"), raw_addr("(III)V"))
+  // Android doesn't allow it while the phone must not be disturbed.
+  raw_store(r + 152, 0)
+}
+
+fn st_brightness(r: whole) -> whole {
+  if st_at(37) >= 0 {
+    return st_at(37)
+  }
+  library = st_call(r, 36, st_at(0), raw_addr("android/content/Context"), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
+  wk_put(r, 0, library)
+  wk_put(r, 1, st_literal(r, raw_addr("screen_brightness")))
+  wk_put(r, 2, 128)
+  place = wk_class(r, raw_addr("android/provider/Settings$System"))
+  method = wk_do(r, 113, place, wk_name(r, raw_addr("getInt"), 1024), wk_name(r, raw_addr("(Landroid/content/ContentResolver;Ljava/lang/String;I)I"), 2048), 0)
+  now = 128
+  if not wk_wrong(r) and method != 0 {
+    set now = ui_low(wk_do(r, 131, place, method, raw_load(r + 64), 0))
+    wk_wrong(r)
+  }
+  raw_store(r + 152, 0)
+  return max(10, min(1000, now * 1000 / 255))
+}
+
+// Only for this screen; the phone keeps its own. The number is a real, which we can't put in
+// a field ourselves, but Java has a method for it.
+fn st_bright(r: whole, level: whole) {
+  st_to(37, level)
+  window = st_call(r, 36, st_at(0), raw_addr("android/app/Activity"), raw_addr("getWindow"), raw_addr("()Landroid/view/Window;"))
+  about = st_call(r, 36, window, raw_addr("android/view/Window"), raw_addr("getAttributes"), raw_addr("()Landroid/view/WindowManager$LayoutParams;"))
+  class = wk_class(r, raw_addr("android/view/WindowManager$LayoutParams"))
+  wk_put(r, 0, st_literal(r, raw_addr("screenBrightness")))
+  field = st_call(r, 36, class, raw_addr("java/lang/Class"), raw_addr("getField"), raw_addr("(Ljava/lang/String;)Ljava/lang/reflect/Field;"))
+  wk_put(r, 0, about)
+  st_put(r, 1, to_real(level) / 1000.0)
+  st_call(r, 63, field, raw_addr("java/lang/reflect/Field"), raw_addr("setFloat"), raw_addr("(Ljava/lang/Object;F)V"))
+  wk_put(r, 0, about)
+  st_call(r, 63, window, raw_addr("android/view/Window"), raw_addr("setAttributes"), raw_addr("(Landroid/view/WindowManager$LayoutParams;)V"))
+}
+
+// ---- the program's side ----
+
+fn st_page() {
+  if ui_get(484) == 0 {
+    s = os_map(65536)
+    raw_store(s + 5 * 8, 4282639615)
+    raw_store(s + 6 * 8, 4294922956)
+    raw_store(s + 39 * 8, 1)
+    raw_store(s + 43 * 8, 1)
+    ui_set(484, s)
+  }
+}
+
+fn st_ask_again() {
+  jv_begin()
+  stage = st_at(2)
+  if stage != 0 {
+    jv_put(0, 0)
+    jv_call(63, stage, raw_addr("postInvalidateDelayed"), raw_addr("(J)V"))
+  }
+  jv_end()
+}
+
+fn vd_show(place: whole) {
+  st_page()
+  st_to(3, jv_keep(place))
+  st_to(14, 0)
+  if st_at(0) != 0 and st_at(43) == 0 {
+    // It is open, so it only shows something else.
+    raw_fence()
+    st_to(4, 1)
+    st_ask_again()
+    return
+  }
+  st_to(43, 0)
+  wish = bg_wish(raw_addr("app.perigree.Theater"))
+  jv_put(0, wish)
+  jv_put(1, 26)
+  jv_call(63, ui_get(84), raw_addr("startActivityForResult"), raw_addr("(Landroid/content/Intent;I)V"))
+}
+
+fn vd_close() {
+  if ui_get(484) != 0 {
+    if st_at(0) != 0 and st_at(43) == 0 {
+      st_to(14, 1)
+      st_ask_again()
+    }
+  }
+}
+
+fn vd_title(title: whole, below: whole) {
+  st_page()
+  st_copy(title, ui_get(484) + 8192)
+  st_copy(below, ui_get(484) + 12288)
+}
+
+fn st_copy(t: whole, p: whole) {
+  size = min(1000, raw_load(t + 8))
+  // Never cut a letter in two.
+  while size > 0 and size < raw_load(t + 8) and raw_and(raw_byte(t + 16 + size), 192) == 128 {
+    set size = size - 1
+  }
+  raw_copy(p, t + 16, size)
+  raw_set_byte(p + size, 0)
+}
+
+// Android has red and blue the other way around than our dots.
+fn st_theirs(color: whole) -> whole {
+  return 4278190080 + raw_shl(raw_and(color, 255), 16) + raw_and(color, 65280) + raw_and(raw_shr(color, 16), 255)
+}
+
+fn vd_colors(one: whole, two: whole) {
+  st_page()
+  st_to(5, st_theirs(one))
+  st_to(6, st_theirs(two))
+}
+
+fn vd_neighbors(before: truth, after: truth) {
+  st_page()
+  n = 0
+  if before {
+    set n = 1
+  }
+  if after {
+    set n = n + 2
+  }
+  st_to(7, n)
+}
+
+fn vd_begin_at(seconds: real) {
+  st_page()
+  st_to(8, raw_trunc(max(0.0, min(1000000.0, seconds)) * 1000.0))
+}
+
+fn vd_place() -> real {
+  if ui_get(484) == 0 {
+    return 0.0
+  }
+  return to_real(st_at(11)) / 1000.0
+}
+
+fn vd_playing() -> truth {
+  if ui_get(484) == 0 {
+    return false
+  }
+  return st_at(12) != 0 and st_at(43) == 0
+}
+
+// Subtitles as .srt or .vtt files have them. An empty text takes them away.
+fn vd_subtitles(t: whole) {
+  st_page()
+  p = t + 16
+  end = p + raw_load(t + 8)
+  count = 0
+  for i in p to end - 3 {
+    if raw_byte(i) == 45 and raw_byte(i + 1) == 45 and raw_byte(i + 2) == 62 {
+      set count = count + 1
+    }
+  }
+  st_to(10, 0)
+  raw_fence()
+  // Android may still be reading the last ones, so only give back those before.
+  old = st_at(51)
+  if old != 0 {
+    os_unmap(old - 16, raw_load(old - 16))
+  }
+  st_to(51, st_at(9))
+  st_to(9, 0)
+  if count == 0 {
+    return
+  }
+  st_to(47, -1)
+  st_to(9, st_read_words(p, end, count))
+  raw_fence()
+  st_to(10, raw_load(ui_get(484) + 4080))
+}
+
+// A table with the beginning, the end and the words of each, and those words after it.
+fn st_read_words(from: whole, end: whole, count: whole) -> whole {
+  size = count * 24 + (end - from) + count + 4096
+  made = os_map(size) + 16
+  raw_store(made - 16, size)
+  words = made + count * 24
+  n = 0
+  p = from
+  while p < end {
+    line = p
+    while p < end and raw_byte(p) != 10 {
+      set p = p + 1
+    }
+    arrow = line
+    while arrow < p - 2 and not (raw_byte(arrow) == 45 and raw_byte(arrow + 1) == 45 and raw_byte(arrow + 2) == 62) {
+      set arrow = arrow + 1
+    }
+    set p = p + 1
+    if arrow < p - 3 and n < count {
+      place = made + n * 24
+      raw_store(place, st_read_time(line, arrow))
+      raw_store(place + 8, st_read_time(arrow + 3, p - 1))
+      raw_store(place + 16, words)
+      begun = words
+      // Everything up to an empty line belongs to it.
+      going = true
+      while going and p < end {
+        set line = p
+        while p < end and raw_byte(p) != 10 {
+          set p = p + 1
+        }
+        last = p
+        if last > line {
+          if raw_byte(last - 1) == 13 {
+            set last = last - 1
+          }
+        }
+        set p = p + 1
+        if last == line {
+          set going = false
+        } else {
+          before = words
+          if words > begun {
+            raw_set_byte(words, 10)
+            set words = words + 1
+          }
+          clean = st_clean(line, last, words)
+          if clean == words {
+            set words = before
+          } else {
+            set words = clean
+          }
+        }
+      }
+      if words > begun {
+        raw_set_byte(words, 0)
+        set words = words + 1
+        set n = n + 1
+      }
+    }
+  }
+  raw_store(ui_get(484) + 4080, n)
+  return made
+}
+
+// 01:02:03,456 or 02:03.456 in milliseconds.
+fn st_read_time(from: whole, end: whole) -> whole {
+  all = 0
+  part = 0
+  small = -1
+  known = false
+  for p in from to end - 1 {
+    byte = raw_byte(p)
+    if byte >= 48 and byte <= 57 {
+      set known = true
+      if small < 0 {
+        set part = part * 10 + byte - 48
+      } else if small < 3 {
+        set part = part * 10 + byte - 48
+        set small = small + 1
+      }
+    } else if byte == 58 {
+      set all = (all + part) * 60
+      set part = 0
+    } else if byte == 44 or byte == 46 {
+      set all = all + part
+      set part = 0
+      set small = 0
+    } else if known {
+      // What follows in .vtt files says where on the screen it goes.
+      if small < 0 {
+        return (all + part) * 1000
+      }
+      return st_thousandths(all, part, small)
+    }
+  }
+  if small < 0 {
+    return (all + part) * 1000
+  }
+  return st_thousandths(all, part, small)
+}
+
+fn st_thousandths(all: whole, part: whole, small: whole) -> whole {
+  n = part
+  for i in small to 2 {
+    set n = n * 10
+  }
+  return all * 1000 + n
+}
+
+// The words of a line without what is between < and >, or between \{ and \}.
+fn st_clean(from: whole, end: whole, into: whole) -> whole {
+  q = into
+  p = from
+  close = 0
+  while p < end {
+    byte = raw_byte(p)
+    if close != 0 {
+      if byte == close {
+        set close = 0
+      }
+    } else if byte == 60 {
+      set close = 62
+    } else if byte == 123 {
+      set close = 125
+    } else {
+      sign = 0
+      if byte == 38 and p + 3 < end {
+        if raw_byte(p + 1) == 97 and raw_byte(p + 2) == 109 and raw_byte(p + 3) == 112 {
+          set sign = 38
+        } else if raw_byte(p + 1) == 108 and raw_byte(p + 2) == 116 {
+          set sign = 60
+        } else if raw_byte(p + 1) == 103 and raw_byte(p + 2) == 116 {
+          set sign = 62
+        } else if raw_byte(p + 1) == 110 and raw_byte(p + 2) == 98 {
+          set sign = 32
+        }
+      }
+      if sign != 0 {
+        set byte = sign
+        while p < end - 1 and raw_byte(p) != 59 {
+          set p = p + 1
+        }
+      }
+      if q > into or byte != 32 {
+        raw_set_byte(q, byte)
+        set q = q + 1
+      }
+    }
+    set p = p + 1
+  }
+  return q
+}

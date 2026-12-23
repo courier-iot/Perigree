@@ -29,7 +29,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
-    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, keep and open"),
+    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, open, close, title, colors, neighbors, begin_at, place, playing, subtitles, song and keep"),
     ("camera", "ask, allowed, open, close, picture, snap and light"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
@@ -244,6 +244,15 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("vd_keep", "videos", "keep", &[Text, Text], Truth),
         ("vd_watch", "videos", "watch", &[Whole], Nothing),
         ("vd_open", "videos", "open", &[Text], Nothing),
+        ("vd_close", "videos", "close", &[], Nothing),
+        ("vd_title", "videos", "title", &[Text, Text], Nothing),
+        ("vd_colors", "videos", "colors", &[Whole, Whole], Nothing),
+        ("vd_neighbors", "videos", "neighbors", &[Truth, Truth], Nothing),
+        ("vd_begin_at", "videos", "begin_at", &[Real], Nothing),
+        ("vd_place", "videos", "place", &[], Real),
+        ("vd_playing", "videos", "playing", &[], Truth),
+        ("vd_subtitles", "videos", "subtitles", &[Text], Nothing),
+        ("vd_song", "videos", "song", &[Whole], Whole),
         ("cm_ask", "camera", "ask", &[], Nothing),
         ("cm_allowed", "camera", "allowed", &[], Truth),
         ("cm_open", "camera", "open", &[Truth], Truth),
@@ -348,6 +357,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("page", "arrived", &[Type::Text]),
     ("page", "closed", &[]),
     ("music", "plugged", &[Type::Text, Type::Truth]),
+    ("videos", "turned", &[Type::Whole]),
 ];
 
 const BUILTINS: &[&str] = &[

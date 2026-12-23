@@ -128,7 +128,7 @@ other programs, also ones that arrived later. `portal.peri` keeps programs runni
 `wall.peri` builds on Linux and Android and `portal32.peri` on Windows. `zip.peri` makes and opens zips.
 
 `vault.peri` has the encryption, `near.peri` connects devices with `net.peri` or `winsock.peri` below it, and
-`photos.peri` reaches the photos and videos on a phone. `camera.peri` runs its camera, `fx.peri` has the sound
+`photos.peri` reaches the photos and videos on a phone, and `stage.peri` shows videos. `camera.peri` runs its camera, `fx.peri` has the sound
 effects and radio, and `qr.peri` reads and makes QR codes, without any help from Android.
 
 On computers, `tunes.peri` takes songs apart (MP3, AAC, FLAC and WAV), `songs.peri` finds them and reads their

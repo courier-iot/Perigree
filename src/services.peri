@@ -473,6 +473,9 @@ fn mu_ask() {
 
 // Where Android keeps a song.
 fn mu_address(song: whole) -> whole {
+  if song >= 1125899906842624 {
+    return ps_address(1, song - 1125899906842624)
+  }
   mark = raw_load(raw_global(3))
   rt_put(raw_addr("content://media/external/audio/media"))
   if song >= 0 {
@@ -601,6 +604,14 @@ fn mu_find(song: whole) -> whole {
 }
 
 fn mu_about(song: whole, n: whole) -> whole {
+  if song >= 1125899906842624 {
+    if n == 1 or n == 5 {
+      return vd_name(song - 1125899906842624)
+    } else if n == 3 {
+      return vd_album(song - 1125899906842624)
+    }
+    return rt_text(0, 0)
+  }
   p = mu_find(song)
   if p == 0 {
     return rt_text(0, 0)
@@ -623,6 +634,9 @@ fn mu_album(song: whole) -> whole {
 }
 
 fn mu_seconds(song: whole) -> real {
+  if song >= 1125899906842624 {
+    return vd_seconds(song - 1125899906842624)
+  }
   p = mu_find(song)
   if p == 0 {
     return 0.0
@@ -635,6 +649,9 @@ fn mu_file(song: whole) -> whole {
 }
 
 fn mu_added(song: whole) -> whole {
+  if song >= 1125899906842624 {
+    return vd_time(song - 1125899906842624)
+  }
   return mu_number(song, 6)
 }
 
@@ -792,8 +809,13 @@ fn mu_player(name: whole, takes: whole) {
 // Get the player ready for something else. With fx.fade, the old one goes on for
 // a moment with a player of its own.
 // The address of a song, where threads can read it.
-fn ar_address(room: whole, song: whole) {
+fn ar_address(room: whole, number: whole) {
   start = raw_addr("content://media/external/audio/media/")
+  song = number
+  if number >= 1125899906842624 {
+    set start = raw_addr("content://media/external/video/media/")
+    set song = number - 1125899906842624
+  }
   raw_copy(room, start + 16, raw_load(start + 8))
   p = room + raw_load(start + 8)
   size = 1

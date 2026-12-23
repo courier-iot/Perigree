@@ -16,8 +16,9 @@ const EYE: &str = "Lapp/perigree/Eye;";
 const THEATER: &str = "Lapp/perigree/Theater;";
 const PLAYER: &str = "Landroid/media/MediaPlayer;";
 const SCREEN: &str = "Landroid/app/Activity;";
-const VIDEO: &str = "Landroid/widget/VideoView;";
-const BAR: &str = "Landroid/widget/MediaController;";
+const STAGE: &str = "Lapp/perigree/Stage;";
+const TOUCH: &str = "Landroid/view/MotionEvent;";
+const CANVAS: &str = "Landroid/graphics/Canvas;";
 const DONE: &str = "Landroid/media/MediaPlayer$OnCompletionListener;";
 const LENS: &str = "Landroid/hardware/Camera;";
 const KEEPER: &str = "Lapp/perigree/Keeper;";
@@ -65,6 +66,8 @@ enum Op {
     Small(u8, i8),
     Long(u8, i16),
     Widen(u8, u8),
+    /// A real as a long number.
+    Whole(u8, u8),
     Text(u8, &'static str),
     /// A class itself, as a thing.
     Kind(u8, &'static str),
@@ -201,44 +204,92 @@ fn classes() -> Vec<Class> {
                 on((EYE, "onPictureTaken", &["[B", LENS], "V"), 6, vec![Large(0, 28), Long(1, -1), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
             ],
         },
-        // Shows a video on the whole screen, with the buttons that Android has for that.
+        // Shows a video on the whole screen. What is on it, and what touching it does, is up
+        // to stage.peri, so this only passes on what happens.
         Class {
             name: THEATER,
             parent: SCREEN,
-            also: &[DONE],
+            also: &["Landroid/media/MediaPlayer$OnPreparedListener;", DONE, "Landroid/media/MediaPlayer$OnErrorListener;"],
             methods: vec![
                 begin(THEATER, SCREEN),
                 on(
                     (THEATER, "onCreate", &["Landroid/os/Bundle;"], "V"),
-                    7,
+                    6,
                     vec![
-                        Call(SUPER, (SCREEN, "onCreate", &["Landroid/os/Bundle;"], "V"), &[5, 6]),
-                        New(0, VIDEO),
-                        Call(DIRECT, (VIDEO, "<init>", &[CONTEXT], "V"), &[0, 5]),
-                        // As large as fits, in the middle.
-                        New(1, "Landroid/widget/FrameLayout$LayoutParams;"),
-                        Small(2, -1),
-                        Large(3, 17),
-                        Call(DIRECT, ("Landroid/widget/FrameLayout$LayoutParams;", "<init>", &["I", "I", "I"], "V"), &[1, 2, 2, 3]),
-                        Call(VIRTUAL, (THEATER, "setContentView", &[VIEW, "Landroid/view/ViewGroup$LayoutParams;"], "V"), &[5, 0, 1]),
-                        New(1, BAR),
-                        Call(DIRECT, (BAR, "<init>", &[CONTEXT], "V"), &[1, 5]),
-                        Call(VIRTUAL, (VIDEO, "setMediaController", &[BAR], "V"), &[0, 1]),
-                        Call(VIRTUAL, (VIDEO, "setOnCompletionListener", &[DONE], "V"), &[0, 5]),
-                        Small(1, 1),
-                        Call(VIRTUAL, (VIDEO, "setKeepScreenOn", &["Z"], "V"), &[0, 1]),
-                        Call(VIRTUAL, (THEATER, "getIntent", &[], INTENT), &[5]),
-                        ResultThing(1),
-                        Call(VIRTUAL, (INTENT, "getData", &[], "Landroid/net/Uri;"), &[1]),
-                        ResultThing(1),
-                        Call(VIRTUAL, (VIDEO, "setVideoURI", &["Landroid/net/Uri;"], "V"), &[0, 1]),
-                        Call(VIRTUAL, (VIDEO, "start", &[], "V"), &[0]),
+                        Call(SUPER, (SCREEN, "onCreate", &["Landroid/os/Bundle;"], "V"), &[4, 5]),
+                        // Android may bring this back without the program, long after.
+                        Ready(0),
+                        IfZero(0, 11),
+                        Large(0, 63),
+                        Long(1, 0),
+                        Call(STATIC, SAY, &[0, 1, 2, 4]),
+                        Return,
+                        Call(VIRTUAL, (THEATER, "finish", &[], "V"), &[4]),
                         Return,
                     ],
                 ),
+                on((THEATER, "onPrepared", &[PLAYER], "V"), 5, vec![Large(0, 64), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
+                on((THEATER, "onCompletion", &[PLAYER], "V"), 5, vec![Large(0, 65), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
+                on(
+                    (THEATER, "onError", &[PLAYER, "I", "I"], "Z"),
+                    7,
+                    vec![Large(0, 66), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Small(0, 1), ReturnNumber(0)],
+                ),
+                on(
+                    (THEATER, "onStop", &[], "V"),
+                    4,
+                    vec![Large(0, 67), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Call(SUPER, (SCREEN, "onStop", &[], "V"), &[3]), Return],
+                ),
+                on(
+                    (THEATER, "onStart", &[], "V"),
+                    4,
+                    vec![Call(SUPER, (SCREEN, "onStart", &[], "V"), &[3]), Large(0, 68), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Return],
+                ),
                 // Leaving with the home button keeps the video in a small window.
-                on((THEATER, "onUserLeaveHint", &[], "V"), 1, vec![Call(VIRTUAL, (THEATER, "enterPictureInPictureMode", &[], "V"), &[0]), Return]),
-                on((THEATER, "onCompletion", &[PLAYER], "V"), 2, vec![Call(VIRTUAL, (THEATER, "finish", &[], "V"), &[0]), Return]),
+                on((THEATER, "onUserLeaveHint", &[], "V"), 4, vec![Large(0, 69), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Return]),
+                on(
+                    (THEATER, "onPictureInPictureModeChanged", &["Z", "Landroid/content/res/Configuration;"], "V"),
+                    6,
+                    vec![Large(0, 70), Widen(1, 4), Call(STATIC, SAY, &[0, 1, 2, 3]), Return],
+                ),
+                on(
+                    (THEATER, "onDestroy", &[], "V"),
+                    4,
+                    vec![Large(0, 71), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 3]), Call(SUPER, (SCREEN, "onDestroy", &[], "V"), &[3]), Return],
+                ),
+            ],
+        },
+        // What lies on top of the video, to draw on and to touch.
+        Class {
+            name: STAGE,
+            parent: VIEW,
+            also: &[],
+            methods: vec![
+                Code {
+                    method: (STAGE, "<init>", &[CONTEXT], "V"),
+                    access: 0x10001,
+                    registers: 2,
+                    ops: vec![Call(DIRECT, (VIEW, "<init>", &[CONTEXT], "V"), &[0, 1]), Return],
+                },
+                on((STAGE, "onDraw", &[CANVAS], "V"), 5, vec![Large(0, 62), Long(1, 0), Call(STATIC, SAY, &[0, 1, 2, 4]), Return]),
+                on(
+                    (STAGE, "onTouchEvent", &[TOUCH], "Z"),
+                    5,
+                    vec![
+                        Call(VIRTUAL, (TOUCH, "getX", &[], "F"), &[4]),
+                        Result(0),
+                        Whole(1, 0),
+                        Large(0, 60),
+                        Call(STATIC, SAY, &[0, 1, 2, 4]),
+                        Call(VIRTUAL, (TOUCH, "getY", &[], "F"), &[4]),
+                        Result(0),
+                        Whole(1, 0),
+                        Large(0, 61),
+                        Call(STATIC, SAY, &[0, 1, 2, 4]),
+                        Small(0, 1),
+                        ReturnNumber(0),
+                    ],
+                ),
             ],
         },
         // Tells Android that the app is busy, even when out of sight. It shows the
@@ -709,6 +760,7 @@ fn units(ops: &[Op], l: &Lists) -> Vec<u16> {
             Small(r, n) => out.push(one(0x12, r | (*n as u8) << 4)),
             Long(r, n) => out.extend([one(0x16, *r), *n as u16]),
             Widen(r, from) => out.push(one(0x81, r | from << 4)),
+            Whole(r, from) => out.push(one(0x88, r | from << 4)),
             Text(r, t) => out.extend([one(0x1A, *r), l.text(t) as u16]),
             Kind(r, t) => out.extend([one(0x1C, *r), l.class(t) as u16]),
             Cast(r, t) => out.extend([one(0x1F, *r), l.class(t) as u16]),
@@ -936,7 +988,7 @@ fn known_file() {
     assert_eq!(sha1(b"abc")[..4], [0xA9, 0x99, 0x3E, 0x36]);
     let file = file();
     let four = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 15);
+    assert!(file.starts_with(b"dex\n035\0") && four(32) == file.len() && four(96) == 16);
     // To look at it with Android's own tools.
     if let Ok(to) = std::env::var("WRITE_CLASSES") {
         std::fs::write(to, &file).unwrap();
