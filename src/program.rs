@@ -10,6 +10,10 @@ const PAGE: u64 = 0x1000;
 /// ARM systems may use pages of up to 64 KB.
 const ARM_PAGE: u64 = 0x10000;
 /// The most that an ESP32-C3's built-in program can put in its memory.
+/// The part of the flash that is the same for all programs with Wi-Fi, made by radio/build.sh.
+const RADIO: &[u8] = include_bytes!("radio.bin");
+/// Where the program itself comes after it; see radio/program_at.txt.
+pub const AFTER_RADIO: usize = 0xA0000;
 const CHIP_ROOM: usize = 0x3FCD0000 - 0x3FC80000;
 /// ELF header plus three program headers.
 pub const HEADERS: usize = 64 + 3 * 56;
@@ -84,13 +88,16 @@ impl Asm {
     /// Put everything together as what an ESP32-C3 starts with: a list of parts to copy
     /// to its memory, which its built-in program reads from the start of the flash.
     /// Gives nothing in the file if the program is too big.
-    pub fn chip_program(mut self, start: Label, global_bytes: usize) -> Option<Vec<u8>> {
+    pub fn chip_program(mut self, start: Label, global_bytes: usize, air: bool) -> Option<Vec<u8>> {
         self.r_finish();
         while !self.code.len().is_multiple_of(16) {
             self.code.push(0);
         }
         self.data.resize(self.data.len().next_multiple_of(16) + riscv::BEFORE, 0);
         let size = self.code.len() + self.data.len();
+        if air {
+            return self.chip_program_after(start, global_bytes);
+        }
         // Its built-in program needs the end of the memory while it works. Leave at least
         // some for the program itself too.
         if size > CHIP_ROOM || size + global_bytes + (16 << 10) > (riscv::STACK_END - riscv::MEMORY) as usize {
@@ -118,6 +125,36 @@ impl Asm {
         f.push(check);
         let hash = Sha256::digest(&f);
         f.extend(hash);
+        Some(f)
+    }
+
+    /// The same for a program with Wi-Fi. The flash begins with the part for that, which is always
+    /// the same; it copies ours to the memory.
+    fn chip_program_after(mut self, start: Label, global_bytes: usize) -> Option<Vec<u8>> {
+        // The code stays in the flash, where the chip can run it, so more memory is left.
+        let start_of_code = AFTER_RADIO + 16;
+        let data_from = self.code.len() + 16;
+        if data_from + self.data.len() > riscv::AIR_PAGES << 16 {
+            return Some(vec![]);
+        }
+        let size = self.data.len();
+        if size + global_bytes + (24 << 10) > (riscv::AIR_END - riscv::AIR_STACK - riscv::AIR) as usize {
+            return Some(vec![]);
+        }
+        let code_at = riscv::AIR_CODE as usize + 16;
+        let data_at = riscv::AIR as usize;
+        if !self.connect(code_at, data_at, 0) {
+            return None;
+        }
+        let mut f = RADIO.to_vec();
+        f.resize(start_of_code - 16, 0xFF);
+        f.extend(b"PERI");
+        for n in [size as u32, (code_at + self.place_of(start)) as u32, data_from as u32] {
+            f.extend(n.to_le_bytes());
+        }
+        f.extend(&self.code);
+        f.extend(&self.data);
+        f.resize(f.len().next_multiple_of(16), 0);
         Some(f)
     }
 

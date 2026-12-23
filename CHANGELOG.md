@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.41.0
+
+**Added**
+- The `wifi` dock: an ESP32-C3 joins a Wi-Fi, and joins it again by itself when it was lost
+- The `near` dock on small chips: a chip opens a room or joins one, and talks with phones, computers and other chips
+  without a cable. It is locked with a code, as everywhere
+- `near.family`: programs with different names find each other
+- The examples `house_light.peri` and `house_remote.peri`
+- The folder `radio`, with the source of the part for Wi-Fi
+
+**Removed**
+- Nothing
+
+**Changed**
+- `perigree flash` compares first, and only writes the pieces of 64 KB that are new
+- A chip with Wi-Fi starts again by itself 10 seconds after a problem
+
 ## v0.40.0
 
 **Added**

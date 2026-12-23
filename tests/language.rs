@@ -2136,7 +2136,17 @@ fn small_chips() {
         }
         assert_eq!(bytes[at / 16 * 16 + 15], sum, "{name}");
     }
+    // With Wi-Fi: the part for that, which is always the same, and then the program.
+    let ((code, _, errors), bytes) = build(&folder.join("house_light.peri"), "esp32-c3");
+    assert_eq!(code, 0, "{errors}");
+    assert_eq!((bytes[..2].to_vec(), &bytes[0x8000..0x8002], bytes[0x10000]), (vec![0xE9, 3], &[0xAA, 0x50][..], 0xE9));
+    assert!(bytes[0xA0000..].starts_with(b"PERI") && bytes.len() < 800_000, "{}", bytes.len());
+    let text = |t: &[u8]| bytes.windows(t.len()).any(|w| w == t);
+    assert!(text(b"libpp") || text(b"wifi"), "the radio");
+    assert!(!text(b"pretend"), "this radio.bin is the one for the emulator");
     for (file, system, want) in [
+        ("house_light", "linux", "only a small chip has pins"),
+        ("house_remote", "esp32-c3", "a small chip has no canvas dock"),
         ("blink", "linux", "only a small chip has pins"),
         ("heat_card", "linux", "only a small chip has pins"),
         ("star_catch", "esp32-c3", "a small chip has no canvas dock"),
@@ -2261,6 +2271,8 @@ fn chips_and_their_parts() {
     for (source, want) in [
         ("dock sensors, screen\nmission {\nscreen.show(\"{sensors.air_heat(4) else 0.0} {sensors.motion(4, 5) else [0.0]}\")\n}\n", ""),
         ("dock cable\nmission {\ncable.open()\ncable.tell(\"hi\")\n}\n", ""),
+        ("dock near\nmission {\nnear.search()\n}\n", "a small chip has to join a Wi-Fi"),
+        ("dock wifi, near\nmission {\nnear.family(\"a\")\nwifi.join(\"a\", \"b\")\nnear.join(\"1.2.3.4\", \"c\", \"d\")\n}\n", ""),
         ("dock files\nmission {\nfiles.save(\"a\", \"b\")\n}\n", "begin with files.card"),
         ("dock files\nmission {\nfiles.card(7, 4, 5, 6)\nfiles.move(\"a\", \"b\")\n}\n", "the files dock only has card"),
         ("dock sensors\nmission {\nsensors.dial(1)\n}\n", "2"),

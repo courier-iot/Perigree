@@ -1,0 +1,102 @@
+// The wifi dock: a small chip joins a Wi-Fi. The chip's radio, and what goes through it, is
+// the work of another program that starts before this one; see radio/ and program.rs. It
+// gives us a list of doors, whose place is in global 752.
+//
+// Globals: 753 slot 345 of near.peri, 754 what we last told about the Wi-Fi (0 nothing, 1 it
+// takes a while, 2 joined, or why not), 755 the port of what we last bound, 756 the last
+// address, 757 slot 344 and 758 slot 486.
+
+fn ch_door(n: whole) -> whole {
+  return raw_four(raw_load(raw_global(752)) + n * 4)
+}
+
+// Some parts can't wait, so nothing else happens until this is over.
+fn ch_quiet(yes: truth) {
+  if yes {
+    raw_call(ch_door(20), 1)
+  } else {
+    raw_call(ch_door(20), 0)
+  }
+}
+
+// A chip in a lamp has nobody who restarts it. So after a problem it does that itself.
+fn ch_again(code: whole) {
+  if code == 0 {
+    return
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("The chip starts again in 10 seconds"))
+  rt_print_line(mark)
+  rt_flush()
+  ch_wait(160000000)
+  raw_set_four(1610645504, 2147483648)
+}
+
+fn wf_join(name: whole, password: whole) {
+  raw_store(raw_global(754), 1)
+  raw_call(ch_door(1), name + 16, raw_load(name + 8), password + 16, raw_load(password + 8))
+}
+
+fn wf_leave() {
+  raw_call(ch_door(2))
+  raw_store(raw_global(754), 0)
+}
+
+fn wf_put_address(address: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  if address != 0 {
+    for i in 0 to 3 {
+      if i > 0 {
+        rt_put_byte(46)
+      }
+      rt_put_whole(raw_and(raw_shr(address, 24 - i * 8), 255))
+    }
+  }
+  return rt_take(mark)
+}
+
+fn wf_own() -> whole {
+  return raw_and(raw_call(ch_door(4)), 4294967295)
+}
+
+fn wf_address() -> whole {
+  return wf_put_address(wf_own())
+}
+
+fn wf_strength() -> whole {
+  return raw_call(ch_door(5))
+}
+
+fn wf_on() -> truth {
+  return raw_load(raw_global(754)) != 0
+}
+
+fn wf_look() -> truth {
+  told = raw_load(raw_global(754))
+  if told == 0 {
+    return false
+  }
+  state = raw_call(ch_door(3))
+  if state == told {
+    return false
+  }
+  if state == 1 and told != 2 {
+    // It tries again by itself. There is no need to say so.
+    return false
+  }
+  raw_store(raw_global(754), state)
+  if state == 2 {
+    cv_emit59(wf_address(), raw_load(raw_global(571)))
+  } else if told == 2 {
+    cv_emit60(raw_load(raw_global(572)))
+  } else {
+    why = raw_addr("the Wi-Fi didn't let us in")
+    if state == -1 {
+      set why = raw_addr("there is no Wi-Fi with this name; the chip only sees those with 2.4 GHz")
+    } else if state == -2 {
+      set why = raw_addr("the password is wrong")
+    }
+    cv_emit61(rt_kept(why), raw_load(raw_global(573)))
+  }
+  return true
+}

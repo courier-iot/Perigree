@@ -2117,7 +2117,7 @@ fn op_fft(x: whole, step: whole, n: whole, y: whole, roots: whole, jump: whole, 
   for k in 0 to part - 1 {
     for r in 0 to p - 1 {
       q = y + (r * part + k) * 16
-      w = roots + (r * k * jump mod total) * 16
+      w = roots + r * k * jump mod total * 16
       a = tu_r(q, 0)
       b = tu_r(q, 1)
       c = tu_r(w, 0)
@@ -2129,7 +2129,7 @@ fn op_fft(x: whole, step: whole, n: whole, y: whole, roots: whole, jump: whole, 
       sr = 0.0
       si = 0.0
       for r in 0 to p - 1 {
-        w = roots + ((r * q mod p) * part * jump mod total) * 16
+        w = roots + r * q mod p * part * jump mod total * 16
         a = tu_r(tmp, r * 2)
         b = tu_r(tmp, r * 2 + 1)
         c = tu_r(w, 0)

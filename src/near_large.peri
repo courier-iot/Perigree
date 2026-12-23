@@ -1,0 +1,23 @@
+// How much memory near.peri takes on phones and computers. near_chip.peri has the same for
+// small chips.
+
+fn nr_map(size: whole) -> whole {
+  return os_map(size)
+}
+
+fn nr_unmap(p: whole, size: whole) {
+  os_unmap(p, size)
+}
+
+fn nr_room() -> whole {
+  return 65536
+}
+
+fn nr_piece() -> whole {
+  return 65536
+}
+
+// The longest text that can be sent at once.
+fn nr_most() -> whole {
+  return 16000000
+}

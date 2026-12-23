@@ -17,7 +17,7 @@ const ZERO: u32 = 0;
 const RA: u32 = 1;
 const SP: u32 = 2;
 const GP: u32 = 3;
-const TP: u32 = 4; // the stack's limit
+const LIMIT: u32 = 26; // the stack's limit
 const T0: u32 = 5;
 const T1: u32 = 6;
 const T2: u32 = 7;
@@ -39,6 +39,17 @@ pub const MEMORY_CODE: i32 = 0x40380000;
 pub const MEMORY_END: i32 = 0x3FCE0000;
 /// The stack doesn't get below this.
 pub const STACK_END: i32 = 0x3FCD8000;
+
+/// The memory that is left for a program with Wi-Fi; see radio/room.txt and radio/src/main.rs.
+pub const AIR: i32 = 0x3FCB5000;
+/// Where its code is seen in the flash, and how many pages of 64 KB it and its data can have.
+pub const AIR_CODE: i32 = 0x42700000;
+pub const AIR_PAGES: usize = 16;
+pub const AIR_END: i32 = 0x3FCDE700;
+/// How much of it is for the stack.
+pub const AIR_STACK: i32 = 0x8000;
+/// The global that has the place of the doors; see wifi.peri.
+const DOORS: usize = 752;
 
 /// What gp points at, counted from the start of the globals.
 pub const MIDDLE: i32 = 1024;
@@ -499,7 +510,7 @@ impl Asm {
         self.compared = Compared::Number((A0, ZERO), 0);
     }
     pub fn r_compare_stack_limit(&mut self) {
-        self.compared = Compared::Halves(SP, TP);
+        self.compared = Compared::Halves(SP, LIMIT);
     }
 
     // ---- registers and memory ----
@@ -580,10 +591,31 @@ impl Asm {
     /// Where the program begins: there is nothing yet but the chip itself. The stack
     /// is at the top of memory, and the globals come right after the program. What is
     /// between them is free.
-    pub fn r_begin(&mut self, global_bytes: usize, fault: Label) {
+    /// With Wi-Fi another program has begun already. It gives the place of its doors in a0, keeps
+    /// the rest of the memory for itself, and has cleared ours.
+    fn r_begin_after(&mut self, global_bytes: usize) {
+        self.rv_plus(T2, A0, 0);
+        self.rv_set(SP, AIR_END);
+        self.rv_set(LIMIT, AIR_END - AIR_STACK + 4096);
+        self.rv_set(FP, 0);
+        self.address_of(Goal::Global(0));
+        self.rv_plus(GP, A0, MIDDLE);
+        self.rv_set(T0, global_bytes as i32);
+        self.rv_add(T0, T0, A0);
+        self.rv_store(T0, GP, -MIDDLE);
+        self.rv_set(T0, AIR_END - AIR_STACK);
+        self.rv_store(T0, GP, 8 - MIDDLE);
+        self.address_of(Goal::Global(DOORS * 8));
+        self.rv_store(T2, A0, 0);
+    }
+
+    pub fn r_begin(&mut self, global_bytes: usize, fault: Label, air: bool) {
+        if air {
+            return self.r_begin_after(global_bytes);
+        }
         self.rv(0x300 << 20 | 8 << 15 | 7 << 12 | 0x73); // no interruptions: csrci mstatus, 8
         self.rv_set(SP, MEMORY_END);
-        self.rv_set(TP, STACK_END + 2048);
+        self.rv_set(LIMIT, STACK_END + 2048);
         self.rv_set(FP, 0);
         self.code_address(fault);
         self.rv_plus(A0, A0, 1);
@@ -980,6 +1012,23 @@ impl Asm {
     pub fn r_call_reg(&mut self, reg: u8) {
         self.compared = Compared::Nothing;
         self.rv(pair(reg).0 << 15 | RA << 7 | 0x67);
+    }
+    /// Call something written elsewhere. Its address and what it takes are on the stack, and it
+    /// gives a number with 32 bits. The stack may have to be moved a little for it.
+    pub fn r_call_address(&mut self, count: usize) {
+        self.compared = Compared::Nothing;
+        self.rv_load(T2, SP, count as i32 * 8);
+        for (n, reg) in [A0, A1, A2, A3, A4, A5].into_iter().enumerate().take(count) {
+            self.rv_load(reg, SP, (count - 1 - n) as i32 * 8);
+        }
+        self.rv_plus(T0, SP, 0);
+        self.rv(((-16i32 as u32) & 0xFFF) << 20 | SP << 15 | 7 << 12 | SP << 7 | 0x13); // andi sp, sp, -16
+        self.rv_plus(SP, SP, -16);
+        self.rv_store(T0, SP, 0);
+        self.rv(T2 << 15 | RA << 7 | 0x67);
+        self.rv_load(SP, SP, 0);
+        self.rv(0x41F << 20 | A0 << 15 | 5 << 12 | A1 << 7 | 0x13); // srai a1, a0, 31
+        self.r_discard(count + 1);
     }
     pub fn r_copy(&mut self) {
         self.r_pop_pair((A2, A3)); // from

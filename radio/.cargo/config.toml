@@ -1,0 +1,5 @@
+[build]
+target = "riscv32imc-unknown-none-elf"
+rustflags = ["-Zpre-link-args=-Lld", "-C", "link-arg=-Tlinkall.x", "-C", "force-frame-pointers=no"]
+[unstable]
+build-std = ["core", "alloc"]

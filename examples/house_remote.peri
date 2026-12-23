@@ -1,0 +1,163 @@
+// A remote for the light of house_light.peri. It needs no cable: it finds the chip in the Wi-Fi
+// that both are in. Slide for how bright it is, and tap the button for on and off.
+dock canvas, near, clock, phone
+
+body Remote {
+  code = "STAR-2077"
+  share = 0.0
+  heat = ""
+  strength = 0
+  here = false
+  asking = false
+  news = "Looking for the light"
+  sent = -1
+  busy = false
+
+  on look() {
+    if not here and not asking {
+      near.search()
+    }
+  }
+
+  on found(name: text, address: text) {
+    if name == "House light" and not here and not asking {
+      set asking = true
+      set news = "Found it"
+      near.join(address, "Remote", code)
+      send self.draw()
+    }
+  }
+
+  on met(who: text) {
+    set here = true
+    set asking = false
+    set news = "Connected"
+    send self.draw()
+  }
+
+  on gone(who: text) {
+    set here = false
+    set asking = false
+    set news = "The light is gone. Looking for it"
+    send self.draw()
+  }
+
+  on failed(why: text) {
+    set here = false
+    set asking = false
+    set news = why
+    send self.draw()
+  }
+
+  on heard(who: text, words: text) {
+    parts = split(words, " ")
+    if parts[0] == "light" and length(parts) == 2 {
+      if not busy {
+        set share = to_real(parts[1]) else 0.0
+        set sent = round(share * 100.0)
+      }
+    } else if parts[0] == "heat" and length(parts) == 3 {
+      set heat = parts[1]
+      set strength = to_whole(to_real(parts[2]) else 0.0)
+    }
+    send self.draw()
+  }
+
+  on rang(name: text) {
+    if name == "look" {
+      send self.look()
+      clock.ring("look", 7.0)
+    } else {
+      // Not more than ten times a second while the finger slides.
+      set busy = false
+      send self.tell_it()
+    }
+  }
+
+  on tell_it() {
+    now = round(share * 100.0)
+    if here and now != sent and not busy {
+      set sent = now
+      set busy = true
+      near.say("light {to_real(now) / 100.0}")
+      clock.ring("slow", 0.1)
+    }
+  }
+
+  on touched(x: real, y: real) {
+    if y > 330.0 and y < 400.0 {
+      if share > 0.0 {
+        set share = 0.0
+      } else {
+        set share = 1.0
+      }
+      send self.tell_it()
+      send self.draw()
+    } else {
+      send self.slide(x, y)
+    }
+  }
+
+  on slide(x: real, y: real) {
+    if y > 190.0 and y < 310.0 {
+      set share = max(0.0, min(1.0, (x - 30.0) / (canvas.width() - 60.0)))
+      send self.tell_it()
+      send self.draw()
+    }
+  }
+
+  on sized(w: real, h: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    crimson = canvas.color(243, 55, 75)
+    pale = canvas.color(240, 230, 232)
+    dim = canvas.color(140, 120, 126)
+    plate = canvas.color(28, 20, 23)
+    w = canvas.width()
+    canvas.clear(canvas.color(8, 6, 7))
+    canvas.write("HOUSE REMOTE", 30.0, 60.0, 26.0, pale)
+    canvas.write(news, 30.0, 96.0, 15.0, dim)
+    canvas.box(0.0, 124.0, w, 2.0, crimson)
+
+    canvas.write("LIGHT {round(share * 100.0)}%", 30.0, 168.0, 15.0, dim)
+    canvas.box(30.0, 200.0, w - 60.0, 90.0, plate)
+    canvas.box(30.0, 200.0, (w - 60.0) * share, 90.0, crimson)
+
+    label = "TURN ON"
+    if share > 0.0 {
+      set label = "TURN OFF"
+    }
+    color = plate
+    if here {
+      set color = crimson
+    }
+    canvas.box(30.0, 330.0, w - 60.0, 70.0, color)
+    canvas.box(32.0, 332.0, w - 64.0, 66.0, plate)
+    canvas.write(label, 50.0, 356.0, 18.0, pale)
+
+    if here and heat != "" {
+      canvas.write("THE CHIP: {heat} °C", 30.0, 440.0, 15.0, dim)
+      canvas.write("ITS WI-FI: {strength} dB", 30.0, 468.0, 15.0, dim)
+    }
+  }
+}
+
+mission {
+  remote = launch Remote
+  link near.found -> remote.found
+  link near.joined -> remote.met
+  link near.left -> remote.gone
+  link near.heard -> remote.heard
+  link near.failed -> remote.failed
+  link clock.rang -> remote.rang
+  link canvas.touched -> remote.touched
+  link canvas.moved -> remote.slide
+  link canvas.sized -> remote.sized
+  phone.stay_awake(true)
+  near.family("my house")
+  send remote.look()
+  send remote.draw()
+  clock.ring("look", 7.0)
+}

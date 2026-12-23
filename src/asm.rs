@@ -1836,6 +1836,9 @@ impl Asm {
 
     /// Call a function by its address, which is below its values on our stack.
     pub fn call_address(&mut self, count: usize) {
+        if self.riscv() {
+            return self.r_call_address(count);
+        }
         assert!(!self.x64() && count <= 8);
         for reg in (0..count as u32).rev() {
             self.a64_pop(reg);

@@ -248,7 +248,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `web` | see The web |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
-| `pins`, `sensors`, `cable` | see Small chips |
+| `pins`, `sensors`, `cable`, `wifi` | see Small chips |
 
 `clock.wait(seconds)` does nothing for that long. The whole program waits, also its canvas and its signals. To let
 the rest go on, use `clock.ring`.
@@ -807,7 +807,9 @@ a room, and up to 16 others join it with a code. It works between all systems.
   code later, they can also read what they recorded before.
 - For devices that should always know each other, use `vault.key()` as the code and save it on both.
 - The code is worked into a key, which takes a moment. Some Wi-Fi networks, mostly for guests, keep devices apart.
-- Rooms are found by the app's name, so give both programs the same `--name`.
+- Rooms are found by the app's name. If two programs with different names should find each other, let both call
+  `near.family("my house")` with the same text before anything else of `near`.
+- A small chip can do all of this too; see Small chips.
 - A program without a canvas goes on until it has left.
 
 ## The vault
@@ -1120,6 +1122,56 @@ A chip takes texts of up to 2000 bytes. It reads them while its signals wait, so
 types in `perigree listen` or in Stellar Forge arrives as `cable.heard` too. On a chip, don't use `keyboard.ask` and
 `cable` together, because both read the same line. An app with the setting `PERIGREE_BOARD=/dev/ttyUSB0` in its
 environment uses that port instead of looking for one. On Windows, `cable` only says that it can't work there yet.
+
+### Wi-Fi
+
+`dock wifi` lets the chip join a Wi-Fi. After that the `near` dock works as on phones and computers, so a chip can open a room
+that an app finds, or join one.
+
+| Action or signal | What it does |
+|---|---|
+| `wifi.join(name, password)` | begins, with an empty password for an open Wi-Fi. It goes on trying until it works, and also when the Wi-Fi was lost |
+| `wifi.leave()` | ends it |
+| `wifi.address()` | the chip's address, like `192.168.1.23`, or empty |
+| `wifi.strength()` | how strong the Wi-Fi is: about -40 is very good, and -80 is weak |
+| `wifi.joined(address: text)` | it is connected and has an address |
+| `wifi.left()` | the Wi-Fi is gone. It is already looking for it again |
+| `wifi.failed(why: text)` | the name or the password is wrong, or something else. It goes on trying |
+
+```
+dock wifi, near, pins
+
+body Light {
+  on ready(address: text) {
+    near.host("Lamp", "K7QF-2MNX")
+  }
+
+  on heard(who: text, words: text) {
+    pins.turn(8, words != "on")
+  }
+}
+
+mission {
+  light = launch Light
+  link wifi.joined -> light.ready
+  link near.heard -> light.heard
+  near.family("my house")
+  wifi.join("my Wi-Fi", "its password")
+}
+```
+
+- The chip only knows Wi-Fi with 2.4 GHz, and WPA2 or newer. If a router gives 2.4 and 5 GHz the same name, that works.
+- Begin with `near` in `wifi.joined`, and not before.
+- One text can have up to 8000 bytes on a chip. A room on a chip has space for about 8 guests.
+- **Whoever holds the chip can read the password out of it.** A Wi-Fi for guests is a good place for such devices, if it doesn't
+  keep them apart.
+- After a problem that ends the program, a chip with Wi-Fi starts again after 10 seconds.
+- Only `near` uses the Wi-Fi so far. `web` isn't there yet.
+- Pins 0 to 4 can measure volts while the radio is on, but less steadily.
+
+The radio needs about 640 KB of the chip's flash, so the first time `perigree flash` takes longer. This part runs before the
+program and beside it. It is the work of Espressif and others, and only its source outside of the radio itself is open; see
+`radio` and `licenses/radio.txt`. The program itself stays all Perigree.
 
 ### Sensors and other parts
 

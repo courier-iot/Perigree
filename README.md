@@ -12,14 +12,15 @@ mission {
 }
 ```
 
-**What it does now (v0.40.0)**
+**What it does now (v0.41.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
   Windows, without using C, an assembler or a linker
 - Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
 - Makes programs for a small chip, the ESP32-C3, that need no operating system and only a few KB with
-  lights, buttons, sensors and memory cards, that can talk with an app over the cable, and writes them to the board from a Linux computer or a phone
+  lights, buttons, sensors and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
+  goes along. Writes them to the board from a Linux computer or a phone
 - Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
@@ -33,7 +34,7 @@ mission {
   on phones in the background too
 - Runs on phones itself: Stellar Forge IDE makes apps with it, without a computer
 - Shows notifications and reminders, and lets people pick and save files
-- Connects phones and computers on the same Wi-Fi, without a server, and locks texts and files with a password
+- Connects phones, computers and small chips on the same Wi-Fi, without a server, and locks texts and files with a password
 - Shows the photos and videos on a phone, takes photos, and makes and reads QR codes
 - Plays radio stations
 - Formats all code in one standard style
@@ -44,7 +45,7 @@ mission {
 
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
-- Run on other small chips than the ESP32-C3, or use the Wi-Fi of that one
+- Run on other small chips than the ESP32-C3, or open websites from that one
 - Run on web pages
 - Play videos or use the camera on Linux or Windows
 - Show letters like Japanese or emoji on the canvas
@@ -184,7 +185,8 @@ names of variables, functions and signals. It does still contain:
 ## Plan
 
 - **Done** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
-- **Now** small chips: first the ESP32-C3, then its Wi-Fi and the older ESP32
+- **Done** the ESP32-C3, a small chip, with its Wi-Fi
+- **Now** the older ESP32, and more and more of the Wi-Fi in Perigree itself
 - **Later** a compiler written in Perigree, and an operating system
 
 [MISSION.md](MISSION.md) says where all of this is going.
@@ -202,3 +204,8 @@ letters in apps and windows come from [JetBrains Mono](https://github.com/JetBra
 the license in `font/OFL.txt`, which is also included in every program that draws. Programs on computers that
 play music also carry the license of libopus, in `licenses/libopus.txt`; if you share one, share that license
 with it.
+
+Programs for the ESP32-C3 that use Wi-Fi contain `src/radio.bin`. It is made from the folder `radio`, which stands on
+[esp-hal](https://github.com/esp-rs/esp-hal), [smoltcp](https://github.com/smoltcp-rs/smoltcp) and, for the radio itself, on
+libraries that Espressif only gives as finished machine code. `licenses/radio.txt` names them all; share it with such a
+program. To make it again: `radio/build.sh air src/radio.bin`.

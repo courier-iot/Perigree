@@ -1,0 +1,29 @@
+[package]
+name = "perigree-radio"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+air = ["dep:esp-radio"]
+pretend = []
+
+[dependencies]
+esp-hal = { version = "=1.1.2", features = ["esp32c3", "unstable"] }
+esp-rtos = { version = "=0.3.0", features = ["esp32c3", "esp-radio", "esp-alloc"] }
+esp-radio = { version = "=0.18.0", features = ["esp32c3", "wifi", "unstable", "esp-alloc"], optional = true }
+esp-alloc = "=0.10.0"
+esp-bootloader-esp-idf = { version = "=0.5.0", features = ["esp32c3"] }
+smoltcp = { version = "0.12.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns"] }
+
+esp-radio-rtos-driver = "=0.3.0"
+sha2 = { version = "0.10", default-features = false, features = ["compress", "force-soft-compact"] }
+chacha20poly1305 = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+overflow-checks = false

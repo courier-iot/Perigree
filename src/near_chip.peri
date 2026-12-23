@@ -1,0 +1,146 @@
+// What near.peri needs on a small chip, where the doors of wifi.peri lead to the network.
+
+fn ui_get(n: whole) -> whole {
+  if n == 344 {
+    return raw_load(raw_global(757))
+  }
+  if n == 345 {
+    return raw_load(raw_global(753))
+  }
+  if n == 486 {
+    return raw_load(raw_global(758))
+  }
+  // The links of a dock's signals.
+  return raw_load(raw_global(512) + (n - 200) * 8)
+}
+
+fn ui_set(n: whole, value: whole) {
+  if n == 344 {
+    raw_store(raw_global(757), value)
+  } else if n == 345 {
+    raw_store(raw_global(753), value)
+  } else {
+    raw_store(raw_global(758), value)
+  }
+}
+
+fn tl_kept(t: whole) -> whole {
+  return rt_kept(t)
+}
+
+fn cv_nanoseconds() -> whole {
+  return ch_steps() * 125 / 2
+}
+
+fn os_sleep(nanoseconds: whole) {
+  ch_wait(nanoseconds * 2 / 125)
+}
+
+fn nr_map(size: whole) -> whole {
+  p = rt_alloc(size)
+  for i in 0 to (size + 7) / 8 - 1 {
+    raw_store(p + i * 8, 0)
+  }
+  return p
+}
+
+fn nr_unmap(p: whole, size: whole) {
+  rt_free(p, size)
+}
+
+fn nr_room() -> whole {
+  return 12288
+}
+
+fn nr_piece() -> whole {
+  return 1536
+}
+
+fn nr_most() -> whole {
+  return 8000
+}
+
+// ---- secrets, by the other program, because it is faster ----
+
+fn vl_stretch(password: whole, salt: whole, size: whole, rounds: whole, out: whole) {
+  // The tables for everything else have to be there too.
+  vl_room()
+  raw_call(ch_door(17), password + 16, raw_load(password + 8), salt, size, rounds, out)
+}
+
+fn vl_seal(key: whole, once: whole, about: whole, about_size: whole, p: whole, count: whole, out: whole) {
+  raw_call(ch_door(18), key, once, about, about_size, p, count)
+}
+
+fn vl_reveal(key: whole, once: whole, about: whole, about_size: whole, p: whole, count: whole, out: whole) -> truth {
+  return raw_call(ch_door(19), key, once, about, about_size, p, count) == 1
+}
+
+// ---- the network; see net.peri ----
+
+fn os_net_begin() -> truth {
+  return raw_call(ch_door(3)) == 2
+}
+
+fn os_net_socket(kind: whole) -> whole {
+  return raw_call(ch_door(6), kind)
+}
+
+fn os_net_option(s: whole, option: whole) { }
+
+fn os_net_listen_all(yes: truth) { }
+
+fn ch_port(at: whole) -> whole {
+  return raw_byte(at + 2) * 256 + raw_byte(at + 3)
+}
+
+fn os_net_bind(s: whole, at: whole) -> truth {
+  port = raw_call(ch_door(9), s, ch_port(at))
+  raw_store(raw_global(755), port)
+  return port >= 0
+}
+
+// It listens since it was bound.
+fn os_net_listen(s: whole) -> truth {
+  return true
+}
+
+fn os_net_accept(s: whole) -> whole {
+  return raw_call(ch_door(10), s)
+}
+
+fn os_net_connect(s: whole, at: whole) -> whole {
+  return raw_call(ch_door(8), s, vl_big(at + 4), ch_port(at))
+}
+
+fn os_net_send(s: whole, p: whole, count: whole) -> whole {
+  return raw_call(ch_door(11), s, p, count)
+}
+
+fn os_net_take(s: whole, p: whole, room: whole) -> whole {
+  return raw_call(ch_door(12), s, p, room)
+}
+
+fn os_net_throw(s: whole, p: whole, count: whole, at: whole) {
+  raw_call(ch_door(13), s, p, count, vl_big(at + 4), ch_port(at))
+}
+
+fn os_net_catch(s: whole, p: whole, room: whole, at: whole) -> whole {
+  got = raw_call(ch_door(14), s, p, room, raw_global(202))
+  if got > 0 {
+    nr_place(at, raw_four(raw_global(202)), raw_four(raw_global(202) + 4))
+  }
+  return got
+}
+
+fn os_net_name(s: whole, at: whole) {
+  nr_place(at, wf_own(), raw_load(raw_global(755)))
+}
+
+fn os_net_close(s: whole) {
+  raw_call(ch_door(7), s)
+}
+
+fn os_net_best() -> whole {
+  return wf_own()
+}

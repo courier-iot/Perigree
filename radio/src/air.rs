@@ -1,0 +1,193 @@
+//! The radio, which Espressif's library runs.
+use crate::net::{self, STATE};
+use core::future::Future;
+use core::pin::pin;
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use core::task::{Context, Poll, Waker};
+use esp_hal::peripherals::WIFI;
+use esp_radio::wifi::{self, AuthenticationMethod, Config, ControllerConfig, DisconnectReason, WifiError, sta::StationConfig};
+use esp_radio_rtos_driver as rtos;
+use smoltcp::phy::{self, DeviceCapabilities, Medium};
+use smoltcp::time::Instant;
+
+static mut RADIO: Option<wifi::Interface<'static>> = None;
+static STRENGTH: AtomicI32 = AtomicI32::new(0);
+
+pub struct Device;
+
+impl Device {
+    pub fn new() -> Device {
+        Device
+    }
+
+    /// The chip's own number, which nobody else has.
+    pub fn own(&self) -> [u8; 6] {
+        // SAFETY: two places that only hold what the factory wrote.
+        let (low, high) = unsafe { ((0x6000_8844 as *const u32).read_volatile(), (0x6000_8848 as *const u32).read_volatile()) };
+        let (l, h) = (low.to_be_bytes(), high.to_be_bytes());
+        [h[2], h[3], l[0], l[1], l[2], l[3]]
+    }
+}
+
+#[allow(static_mut_refs)]
+fn radio() -> Option<&'static mut wifi::Interface<'static>> {
+    // SAFETY: it is set once, before anything is linked, and then only used inside net::with.
+    unsafe { RADIO.as_mut() }
+}
+
+pub struct Rx(wifi::WifiRxToken);
+pub struct Tx(wifi::WifiTxToken);
+
+impl phy::Device for Device {
+    type RxToken<'a> = Rx;
+    type TxToken<'a> = Tx;
+    fn receive(&mut self, _: Instant) -> Option<(Rx, Tx)> {
+        radio()?.receive().map(|(r, t)| (Rx(r), Tx(t)))
+    }
+    fn transmit(&mut self, _: Instant) -> Option<Tx> {
+        radio()?.transmit().map(Tx)
+    }
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut c = DeviceCapabilities::default();
+        c.medium = Medium::Ethernet;
+        c.max_transmission_unit = 1492;
+        c.max_burst_size = Some(3);
+        c
+    }
+}
+
+impl phy::RxToken for Rx {
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        self.0.consume_token(|b| f(b))
+    }
+}
+
+impl phy::TxToken for Tx {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+        self.0.consume_token(len, f)
+    }
+}
+
+pub fn strength() -> i32 {
+    STRENGTH.load(Relaxed)
+}
+
+pub fn begin(part: WIFI<'static>) {
+    // SAFETY: the task takes it once.
+    unsafe { PART = Some(part) };
+    net::task("air", keep_going, 2, 8192);
+}
+
+static mut PART: Option<WIFI<'static>> = None;
+
+/// Wait for something, but not for more than this many tenths of a second.
+fn wait<T>(f: impl Future<Output = T>, tenths: u32) -> Option<T> {
+    let mut f = pin!(f);
+    let mut about = Context::from_waker(Waker::noop());
+    for _ in 0..tenths * 10 {
+        if let Poll::Ready(result) = f.as_mut().poll(&mut about) {
+            return Some(result);
+        }
+        rtos::usleep(10_000);
+    }
+    None
+}
+
+extern "C" fn keep_going(_: *mut core::ffi::c_void) {
+    // The radio only starts when the program asks for it, because it needs memory and power.
+    while !net::with(|n| n.wish.on) {
+        rtos::usleep(20_000);
+    }
+    // SAFETY: only this task takes it.
+    #[allow(static_mut_refs)]
+    let part = unsafe { PART.take() }.unwrap();
+    // Less room for what is on the way than usual, because the program needs memory too.
+    let setup = ControllerConfig::default()
+        .with_country_info(*b"01")
+        .with_static_rx_buf_num(6)
+        .with_dynamic_rx_buf_num(16)
+        .with_dynamic_tx_buf_num(16);
+    let (mut control, faces) = match wifi::new(part, setup) {
+        Ok(both) => both,
+        Err(e) => {
+            crate::say(&alloc::format!("Problem: the radio didn't start: {e:?}"));
+            STATE.store(-3, Relaxed);
+            loop {
+                rtos::usleep(1_000_000);
+            }
+        }
+    };
+    // SAFETY: nothing is linked yet, so nobody looks at it.
+    unsafe { RADIO = Some(faces.station) };
+    let mut last = 0;
+    let mut there = false;
+    let mut tries = 0u32;
+    loop {
+        let (on, number) = net::with(|n| (n.wish.on, n.wish.number));
+        if there && (!control.is_connected() || number != last) {
+            net::with(|n| n.link(false));
+            there = false;
+            if on && number == last {
+                // It was lost, so try again by ourselves.
+                STATE.store(1, Relaxed);
+            }
+            wait(control.disconnect_async(), 20);
+        }
+        if on && !there {
+            tries = if number == last { tries + 1 } else { 0 };
+            last = number;
+            let (name, password) = net::with(|n| (n.wish.name.clone(), n.wish.password.clone()));
+            let mut config = StationConfig::default().with_ssid(name.as_str()).with_password(password.clone());
+            if password.is_empty() {
+                config = config.with_auth_method(AuthenticationMethod::None);
+            }
+            let result = control.set_config(&Config::Station(config)).map(|_| {
+                // The antenna of many small boards sends part of its power back, which then
+                // disturbs them. So every other try is a quieter one: 8.5 dBm, not 20.
+                let _ = control.set_max_tx_power(if tries % 2 == 1 { 34 } else { 80 });
+                wait(control.connect_async(), 150)
+            });
+            match result {
+                Ok(Some(Ok(_))) => {
+                    there = true;
+                    // If it is lost, begin with what worked.
+                    tries = tries.wrapping_sub(1);
+                    net::with(|n| n.link(true));
+                }
+                other => {
+                    let why = reason(&other);
+                    // Only complain when a quiet try failed as well.
+                    if tries > 0 || why == -1 {
+                        STATE.store(why, Relaxed);
+                    }
+                    // Go on trying: the Wi-Fi may come back, or the program asks for another.
+                    for _ in 0..if tries == 0 { 2 } else { 30 } {
+                        if net::with(|n| n.wish.number) != last {
+                            break;
+                        }
+                        rtos::usleep(100_000);
+                    }
+                }
+            }
+        }
+        if !on {
+            last = number;
+        }
+        if there {
+            STRENGTH.store(control.rssi().unwrap_or(0), Relaxed);
+        }
+        rtos::usleep(100_000);
+    }
+}
+
+fn reason<T>(result: &Result<Option<Result<T, WifiError>>, WifiError>) -> i32 {
+    use DisconnectReason as R;
+    match result {
+        Ok(Some(Err(WifiError::Disconnected(about)))) => match about.reason {
+            R::NoAccessPointFound => -1,
+            R::AuthenticationExpired | R::FourWayHandshakeTimeout | R::HandshakeTimeout | R::AuthenticationFailed | R::MicFailure => -2,
+            _ => -3,
+        },
+        _ => -3,
+    }
+}

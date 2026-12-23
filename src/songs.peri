@@ -631,7 +631,7 @@ fn tg_kind(t: whole) -> whole {
     set n = n * 10 + raw_byte(p + many) - 48
     set many = many + 1
   }
-  if many == 0 or (many < size and raw_byte(p + many) != 41) {
+  if many == 0 or many < size and raw_byte(p + many) != 41 {
     return t
   }
   if many + 1 < size {

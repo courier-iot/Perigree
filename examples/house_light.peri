@@ -1,0 +1,96 @@
+// A light for the house, without a cable: this chip joins your Wi-Fi and opens a room there.
+// The app house_remote.peri finds it by itself, on a phone or a computer in the same Wi-Fi.
+// To put it on a board:
+//   perigree flash examples/house_light.peri
+//
+// First write the name of your Wi-Fi and its password at the bottom. The chip only sees Wi-Fi
+// with 2.4 GHz. Whoever has the chip can read the password out of it, so don't give the chip
+// away with it, and don't put this file on the internet.
+dock wifi, near, pins, clock, screen
+
+body Light {
+  light = 8
+  share = 0.0
+  beating = false
+
+  on connected(address: text) {
+    screen.show("In the Wi-Fi at {address}")
+    // The remote needs the same code. Make one of your own with near.code().
+    near.host("House light", "STAR-2077")
+    if not beating {
+      set beating = true
+      clock.ring("measure", 2.0)
+    }
+  }
+
+  on lost() {
+    screen.show("The Wi-Fi is gone. Trying again")
+    near.leave()
+  }
+
+  on failed(why: text) {
+    screen.show("{why}. Trying again")
+  }
+
+  on met(who: text) {
+    screen.show("{who} is there")
+    near.tell(who, "light {share}")
+  }
+
+  on gone(who: text) {
+    screen.show("{who} left")
+  }
+
+  on trouble(why: text) {
+    screen.show(why)
+  }
+
+  on heard(who: text, words: text) {
+    parts = split(words, " ")
+    if parts[0] == "light" and length(parts) == 2 {
+      set share = max(0.0, min(1.0, to_real(parts[1]) else 0.0))
+      // This light shines while its pin is low, so it gets what is left.
+      pins.glow(light, 1.0 - share)
+      // Everyone sees it, also when another remote changed it.
+      near.say("light {share}")
+    }
+  }
+
+  on changed(pin: whole, high: truth) {
+    // The BOOT button switches the light too.
+    if not high {
+      if share > 0.0 {
+        set share = 0.0
+      } else {
+        set share = 1.0
+      }
+      pins.glow(light, 1.0 - share)
+      near.say("light {share}")
+    }
+  }
+
+  on rang(name: text) {
+    tenths = round(pins.heat() * 10.0)
+    near.say("heat {to_real(tenths) / 10.0} {wifi.strength()}")
+    clock.ring("measure", 2.0)
+  }
+}
+
+mission {
+  light = launch Light
+  link wifi.joined -> light.connected
+  link wifi.left -> light.lost
+  link wifi.failed -> light.failed
+  link near.joined -> light.met
+  link near.left -> light.gone
+  link near.heard -> light.heard
+  link near.failed -> light.trouble
+  link pins.changed -> light.changed
+  link clock.rang -> light.rang
+  pins.glow(8, 1.0)
+  pins.watch(9)
+  // The app and the chip have to say the same here, or they don't find each other.
+  near.family("my house")
+  screen.show("Looking for the Wi-Fi")
+  wifi.join("YOUR WI-FI", "ITS PASSWORD")
+}

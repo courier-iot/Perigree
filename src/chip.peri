@@ -22,7 +22,8 @@ fn os_begin() {
 
 fn os_exit(code: whole) {
   // Let the last words get out.
-  ch_wait(320000 + code)
+  ch_wait(320000)
+  ch_again(code)
   raw_rest()
 }
 
@@ -457,12 +458,14 @@ fn ch_fact(at: whole, size: whole) -> whole {
 
 // The measuring part has settings behind a wire of its own: change some bits of one.
 fn ch_tune(place: whole, last: whole, first: whole, value: whole) {
+  ch_quiet(true)
   ch_bits(1610670148, 0, 262144)
   ch_bits(1610670152, 65536, 65536)
   now = ch_wire(67108864 + place * 256 + 105)
   bits = raw_shl(raw_shl(1, last - first + 1) - 1, first)
   set now = now - raw_and(now, bits) + raw_shl(value, first)
   ch_wire(83886080 + now * 65536 + place * 256 + 105)
+  ch_quiet(false)
 }
 
 // Send one order over that wire, and give what comes back.
@@ -481,8 +484,10 @@ fn pn_volts(pin: whole) -> real {
   if raw_load(raw_global(679)) == 0 {
     raw_store(raw_global(679), 1)
     ch_bits(1611399184, 268435456, 268435456)
-    ch_bits(1611399192, 268435456, 268435456)
-    ch_bits(1611399192, 0, 268435456)
+    if not wf_on() {
+      ch_bits(1611399192, 268435456, 268435456)
+      ch_bits(1611399192, 0, 268435456)
+    }
     raw_set_four(1610874964, 5243151)
     // Power on, and its own steps not divided further.
     ch_bits(1610874880, 402653184 + 64 + 128, 402653184 + 64 + 32640)
@@ -535,8 +540,11 @@ fn pn_heat() -> real {
   if raw_load(raw_global(680)) == 0 {
     raw_store(raw_global(680), 1)
     ch_bits(1611399188, 1024, 1024)
-    ch_bits(1611399196, 1024, 1024)
-    ch_bits(1611399196, 0, 1024)
+    // The radio looks at the heat too, so then only begin what isn't on yet.
+    if not wf_on() {
+      ch_bits(1611399196, 1024, 1024)
+      ch_bits(1611399196, 0, 1024)
+    }
     ch_bits(1610874972, 32768, 32768)
     ch_tune(6, 3, 0, 15)
     ch_bits(1610874968, 4292608, 8372224)
@@ -594,7 +602,7 @@ fn tm_stop(name: whole) {
 // nothing will.
 fn ch_run() {
   rt_deliver()
-  while raw_load(raw_global(580)) > 0 or raw_load(raw_global(648)) != 0 or tk_on() or sn_waits() {
+  while raw_load(raw_global(580)) > 0 or raw_load(raw_global(648)) != 0 or tk_on() or sn_waits() or wf_on() {
     if ch_watch() {
       rt_deliver()
     }
@@ -602,6 +610,12 @@ fn ch_run() {
       rt_deliver()
     }
     if sn_look() {
+      rt_deliver()
+    }
+    if wf_look() {
+      rt_deliver()
+    }
+    if nr_look() {
       rt_deliver()
     }
     first = 0

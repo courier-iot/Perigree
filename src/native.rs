@@ -53,6 +53,9 @@ const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture
 /// What programs have that don't look for a chip at a phone's USB cable.
 /// The cable on Windows, which says that it can't be used there.
 const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, raw_addr(\"Windows can't talk with a chip yet; Linux and phones can\"))\n  return -1\n}\nfn os_wire_get(s: whole, p: whole, room: whole) -> whole {\n  return -1\n}\nfn os_wire_put(s: whole, p: whole, count: whole) -> whole {\n  return -1\n}\nfn os_wire_close(s: whole) { }\n";
+/// The same without Wi-Fi, and without near.
+const NO_WIFI: &str = "fn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
+const NO_NEAR: &str = "fn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
 const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -> truth {\n  return false\n}\n";
 /// What programs on a small chip have that don't use the sensors dock.
 const NO_SENSORS: &str = "fn sn_look() -> truth {\n  return false\n}\nfn sn_waits() -> truth {\n  return false\n}\n";
@@ -111,7 +114,7 @@ const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 512 * 8;
 const DOCK_LINKS: usize = 16640 + 200;
 /// The same on a small chip; see chip.peri.
 const CHIP_LINKS: usize = 512;
-const CHIP_GLOBAL_BYTES: usize = 760 * 8;
+const CHIP_GLOBAL_BYTES: usize = 768 * 8;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -134,6 +137,22 @@ pub fn build(program: &Program, system: System, shown: Option<(&str, &str)>, ext
     let program = &improve(&only_used(program));
     let made = attempt(program, system, shown, extras, false).or_else(|| attempt(program, system, shown, extras, true));
     made.expect("far jumps always reach")
+}
+
+fn has_dock(program: &Program, name: &str) -> bool {
+    program.docks.iter().any(|d| d == name)
+}
+
+/// near.peri and what it takes from vault.peri. The part for Wi-Fi does the slow things.
+fn near_for_chips() -> String {
+    let vault = include_str!("vault.peri");
+    let mut out = [include_str!("near.peri"), include_str!("near_chip.peri"), NO_PORTAL, ""].join("\n");
+    for name in ["room", "digit", "big", "put_big", "hash_start", "block", "hash_end", "mac_key", "mac", "wipe"] {
+        let from = vault.find(&format!("fn vl_{name}(")).expect("in vault.peri");
+        let to = from + vault[from..].find("\n}\n").unwrap() + 3;
+        out += &vault[from..to].replace("os_map(", "nr_map(");
+    }
+    out
 }
 
 fn attempt(
@@ -174,12 +193,16 @@ fn attempt(
     };
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
     let small = system == System::Esp32C3;
+    let air = small && has_dock(program, "wifi");
     let rich = system == System::Android || program.native && !small;
     // Songs take a lot of code, which most programs don't need.
     let music = system != System::Android && (program.phone.contains(&"music") || program.phone.contains(&"fx")) || program.uses.contains("mu_save_wav");
     let has = |names: &[&str]| names.iter().any(|n| program.uses.contains(n));
     // So do gradients, curves, fonts and layers.
     let fancy = has(&["cv_linear", "cv_radial", "cv_sweep", "cv_fill", "cv_stroke", "cv_font", "cv_bold", "cv_layer"]);
+    if small && program.phone.contains(&"near") {
+        g.title = g.text(&extras.title);
+    }
     if rich {
         g.a.data.extend(include_bytes!("font.bin"));
         g.bold = g.a.data.len();
@@ -218,12 +241,13 @@ fn attempt(
         g.body_helpers(b);
     }
     for n in 0..DOCK_SIGNALS.len() {
-        if rich || small && ["clock", "pins", "cable", "sensors"].contains(&DOCK_SIGNALS[n].0) {
+        if rich || small && ["clock", "pins", "cable", "sensors", "wifi", "near"].contains(&DOCK_SIGNALS[n].0) {
             g.emitter(&format!("cv_emit{n}"), &carries(n), false);
         }
     }
     g.type_helpers();
 
+    let near = near_for_chips();
     let linux = include_str!("linux.peri");
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
@@ -233,11 +257,13 @@ fn attempt(
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if program.docks.iter().any(|d| d == "sensors") { include_str!("sensors.peri") } else { NO_SENSORS },
             if has(&["fl_card"]) { include_str!("card.peri") } else { NO_CARD },
+            if air { include_str!("wifi.peri") } else { NO_WIFI },
+            if !program.phone.contains(&"near") { NO_NEAR } else { &near },
         ],
         System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri"), include_str!("camera.peri"), include_str!("fx.peri"), include_str!("tuner.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("save.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("qr.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("save.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("near_large.peri"), include_str!("qr.peri")]);
         if music {
             os.extend([include_str!("tunes.peri"), include_str!("ogg.peri"), include_str!("opus.peri")]);
         }
@@ -340,7 +366,7 @@ fn attempt(
     steps::say(86, &format!("joining {} bytes of code and {} of data", a.code.len(), a.data.len()));
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
-        System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES),
+        System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES, air),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
     }
@@ -1016,7 +1042,7 @@ set i = i + 2
             }
             System::Esp32C3 => {
                 let fault = self.name("fault");
-                self.a.r_begin(CHIP_GLOBAL_BYTES, fault);
+                self.a.r_begin(CHIP_GLOBAL_BYTES, fault, has_dock(self.p, "wifi"));
                 self.call("os_begin", 0);
             }
         }
@@ -1024,7 +1050,7 @@ set i = i + 2
         self.call("rt_start", 0);
         if self.system == System::Esp32C3 {
             self.call("mission", 0);
-            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial"].iter().any(|n| self.p.uses.contains(n)) {
+            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial", "wf_join"].iter().any(|n| self.p.uses.contains(n)) {
                 self.call("ch_run", 0);
             }
             self.call("rt_finish", 0);

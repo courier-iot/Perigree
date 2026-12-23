@@ -33,9 +33,10 @@ const DOCKS: &[(&str, &str)] = &[
     ("camera", "ask, allowed, open, close, picture, snap and light"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
-    ("near", "code, host, address, search, join, say, tell and leave"),
+    ("near", "code, family, host, address, search, join, say, tell and leave"),
     ("pins", "turn, read, watch, pulse, glow, tone, volts and heat"),
     ("cable", "open, tell and close"),
+    ("wifi", "join, leave, address and strength"),
     ("sensors", "air_heat, air_damp, probe_heat, distance, motion, time, set_time, remote and dial"),
 ];
 
@@ -301,6 +302,11 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cm_snap", "camera", "snap", &[Text], Nothing),
         ("cm_light", "camera", "light", &[Truth], Nothing),
         ("nr_code", "near", "code", &[], Text),
+        ("nr_family", "near", "family", &[Text], Nothing),
+        ("wf_join", "wifi", "join", &[Text, Text], Nothing),
+        ("wf_leave", "wifi", "leave", &[], Nothing),
+        ("wf_address", "wifi", "address", &[], Text),
+        ("wf_strength", "wifi", "strength", &[], Whole),
         ("nr_host", "near", "host", &[Text, Text], Nothing),
         ("nr_address", "near", "address", &[], Text),
         ("nr_search", "near", "search", &[], Nothing),
@@ -407,6 +413,9 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("cable", "failed", &[Type::Text]),
     ("sensors", "pressed", &[Type::Whole, Type::Truth]),
     ("sensors", "turned", &[Type::Whole, Type::Whole]),
+    ("wifi", "joined", &[Type::Text]),
+    ("wifi", "left", &[]),
+    ("wifi", "failed", &[Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -1411,7 +1420,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors", "wifi"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -1918,7 +1927,7 @@ impl Checker {
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 // Waiting needs nothing special, and pins mean another kind of program.
-                if *function != "tm_wait" && dock != "pins" && dock != "sensors" && *function != "fl_card" {
+                if *function != "tm_wait" && dock != "pins" && dock != "sensors" && dock != "wifi" && *function != "fl_card" {
                     self.native.set(true);
                 }
                 self.uses.borrow_mut().insert(*function);

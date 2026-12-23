@@ -377,12 +377,12 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What is in the way of a program running on a small chip, or anywhere else.
 fn chip_problem(program: &core::Program, small: bool) -> Option<String> {
     if !small {
-        let dock = ["pins", "sensors"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
+        let dock = ["pins", "sensors", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
         return dock.or(program.uses.contains("fl_card").then_some("files.card")).map(|what| {
             format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3")
         });
     }
-    let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "files"];
+    let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "files", "wifi", "near"];
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
         return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
     }
@@ -392,6 +392,9 @@ fn chip_problem(program: &core::Program, small: bool) -> Option<String> {
     let more = ["fl_", "files.move"];
     if program.uses.iter().any(|u| *u != "fl_card" && more.iter().any(|m| u.starts_with(m))) {
         return Some("on a small chip the files dock only has card, exists, read, save, append, remove, list and make_folder\n\nTry: leave the others out".into());
+    }
+    if program.docks.iter().any(|d| d == "near") && !program.uses.contains("wf_join") {
+        return Some("a small chip has to join a Wi-Fi before it can use near\n\nTry: add wifi to its docks, and begin with wifi.join(name, password)".into());
     }
     program.uses.contains("clock.local").then(|| "a small chip doesn't know the date\n\nTry: clock.now(), which gives the milliseconds since it started".into())
 }

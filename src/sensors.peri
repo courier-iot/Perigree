@@ -63,6 +63,7 @@ fn sn_air(pin: whole) -> truth {
   bit = sn_wire(pin)
   sn_down(bit)
   ch_wait(320000)
+  ch_quiet(true)
   sn_let_go(bit)
   // It pulls the wire down and lets go once, to say that it is there. Then come 40 bits:
   // down for a moment, and up for a short or a long one.
@@ -87,6 +88,7 @@ fn sn_air(pin: whole) -> truth {
       }
     }
   }
+  ch_quiet(false)
   a = raw_and(raw_shr(all, 32), 255)
   b = raw_and(raw_shr(all, 24), 255)
   c = raw_and(raw_shr(all, 16), 255)
@@ -137,15 +139,18 @@ fn sn_air_damp(pin: whole) -> real {
 fn sn_greet(bit: whole) -> truth {
   sn_down(bit)
   ch_wait(8000)
+  ch_quiet(true)
   sn_let_go(bit)
   ch_wait(160)
   here = sn_until(bit, false, 3200) >= 0
+  ch_quiet(false)
   ch_wait(8000)
   return here and sn_high(bit)
 }
 
 fn sn_write(bit: whole, byte: whole) {
   for i in 0 to 7 {
+    ch_quiet(true)
     if raw_and(raw_shr(byte, i), 1) != 0 {
       sn_down(bit)
       sn_let_go(bit)
@@ -156,17 +161,20 @@ fn sn_write(bit: whole, byte: whole) {
       sn_let_go(bit)
       ch_wait(80)
     }
+    ch_quiet(false)
   }
 }
 
 // It holds the wire down for a 0, for at least 15 millionths of a second. After a 1 the
 // wire goes up as soon as we let go.
 fn sn_bit(bit: whole) -> whole {
+  ch_quiet(true)
   start = ch_steps()
   sn_down(bit)
   sn_let_go(bit)
   while raw_and(raw_four(1610629180), bit) == 0 and ch_steps() - start < 960 { }
   time = ch_steps() - start
+  ch_quiet(false)
   ch_wait(1120 - min(1000, time))
   if time < 232 {
     return 1
