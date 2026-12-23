@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.37.0
+
+**Added**
+- Programs for the ESP32-C3, a small chip, with no operating system below them: `--for esp32-c3`. A program that
+  shows a line of text takes 8 KB
+- `perigree flash` puts a program on a chip over USB, checks that it arrived, and shows what it says. It needs Linux
+  and no other tools
+- `perigree listen` shows what a chip says and sends what you type
+- The `pins` dock: `pins.turn` and `pins.read`
+- `clock.wait`, on every system
+- An example: `blink.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing in programs that were there before
+
 ## v0.36.0
 
 **Added**

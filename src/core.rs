@@ -309,6 +309,8 @@ pub struct Program {
     pub uses: std::collections::BTreeSet<&'static str>,
     /// Whether it has to be compiled, because the interpreter can't do it all.
     pub native: bool,
+    /// Every dock it names.
+    pub docks: Vec<String>,
 }
 
 // ---- readable listing ----

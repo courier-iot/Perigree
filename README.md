@@ -12,12 +12,14 @@ mission {
 }
 ```
 
-**What it does now (v0.15.0)**
+**What it does now (v0.37.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
   Windows, without using C, an assembler or a linker
 - Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
+- Makes programs for a small chip, the ESP32-C3, that need no operating system and only a few KB (new, and still
+  being tried on real boards)
 - Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
@@ -42,7 +44,8 @@ mission {
 
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
-- Run on ESP32 or the web
+- Run on other small chips than the ESP32-C3, or use the Wi-Fi of that one
+- Run on web pages
 - Play videos or use the camera on Linux or Windows
 - Show letters like Japanese or emoji on the canvas
 - Start itself regularly to check for something while the app is closed
@@ -68,6 +71,7 @@ perigree run examples/probe.peri      run a program
 perigree build <file>                 make a program that runs by itself
 perigree build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
 perigree build --for android <file>   make an app to install on a phone
+perigree flash <file>                 put a program on an ESP32-C3 board and listen to it
 perigree build --open <file>          the same, with the source packed inside
 perigree decompile <program>          get the source back from an open build
 perigree check <file>                 look for mistakes without running
@@ -100,13 +104,14 @@ source → `lexer.rs` → `parser.rs` → `load.rs`, which adds the other files 
 - `run.rs` runs the Core directly, or
 - `inline.rs` writes small functions out where they are used, and `native.rs` turns the
   result into machine code. `asm.rs` writes each instruction for Intel and
-  AMD (x86-64) or ARM chips, and `program.rs` writes the program file: ELF for Linux and
+  AMD (x86-64) or ARM chips, with `riscv.rs` for small ones, and `program.rs` writes the program file: ELF for Linux and
   Android, PE for Windows. For Android, `apk.rs` then makes and signs the app
 
 `runtime.peri` is the support code inside every compiled program: memory, text, number
 formatting, signals and orbits. `linux.peri` and `windows.peri` are the only parts that know
 which system they run on, and `arm.peri` adds what ARM chips lack. All are written in
-Perigree and compiled by our own compiler. So are `android.peri` and `canvas.peri`, which draw
+Perigree and compiled by our own compiler. `chip.peri` has the same place on an ESP32-C3, where there is
+no system at all, and `flash.rs` puts programs on it. So are `android.peri` and `canvas.peri`, which draw
 everything, and `services.peri`, which reaches Android's sound and music.
 
 `library.peri` holds functions like `sort` and `read_json`, written in ordinary Perigree. Programs
@@ -178,8 +183,9 @@ names of variables, functions and signals. It does still contain:
 
 ## Plan
 
-- **Now** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
-- **Later** ESP32, a compiler written in Perigree, and an operating system
+- **Done** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
+- **Now** small chips: first the ESP32-C3, then its Wi-Fi and the older ESP32
+- **Later** a compiler written in Perigree, and an operating system
 
 [MISSION.md](MISSION.md) says where all of this is going.
 

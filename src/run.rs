@@ -769,6 +769,12 @@ impl<'p> Machine<'p> {
             Ex::Dock(kind, args, pos) => {
                 let args = self.all(args)?;
                 match kind {
+                    Dock::Phone("tm_wait", _) => {
+                        let Value::Real(seconds) = args[0] else { unreachable!() };
+                        let _ = self.out.flush();
+                        std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(0.0).min(1e9)));
+                        Value::Nothing
+                    }
                     Dock::Phone(..) => unreachable!("checked before running"),
                     Dock::DiceRoll => {
                         let [Value::Whole(low), Value::Whole(high)] = args[..] else { unreachable!() };

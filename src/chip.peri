@@ -1,0 +1,313 @@
+// What compiled programs stand on in a small chip, the ESP32-C3: nothing but the chip.
+// There is no operating system, so this talks to the parts of the chip itself, by
+// writing to their places in memory. linux.peri has the same functions for Linux.
+//
+// Globals here: 512 on: links from docks, 576 when we last looked for a computer,
+//   577 whether one is there, 578 whether it stopped listening, 579 pins that send,
+//   580 how many rings are waiting, 581 pins that listen, 582 the last byte that came, 583
+//   whether the input has ended, 584 on: 32 times a moment
+//   and a name
+
+// ---- starting and stopping ----
+
+// The chip starts with watchdogs on, which restart it unless something calms them. They
+// are made for programs loaded in several steps, so turn them off.
+fn os_begin() {
+  raw_set_four(1610645672, 1356348065)
+  raw_set_four(1610645648, 0)
+  raw_set_four(1610645680, 2401055018)
+  raw_set_four(1610645676, raw_four(1610645676) + 2147483648 * (1 - raw_shr(raw_four(1610645676), 31)))
+  raw_set_four(1610739812, 1356348065)
+  raw_set_four(1610739784, 0)
+}
+
+fn os_exit(code: whole) {
+  // Let the last words get out.
+  ch_wait(320000 + code)
+  raw_rest()
+}
+
+// An instruction that the chip couldn't do.
+fn ch_fault(place: whole, why: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: something went wrong inside the program (kind "))
+  rt_put_whole(why)
+  rt_put(raw_addr(" at "))
+  rt_put_whole(place)
+  rt_put(raw_addr(")"))
+  rt_print_line(mark)
+  rt_flush()
+  os_exit(1)
+}
+
+// ---- memory ----
+
+// All of it is given out from the start; see r_begin in riscv.rs.
+fn os_map(size: whole) -> whole {
+  return 0
+}
+
+fn os_unmap(p: whole, size: whole) { }
+
+fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
+  return 0
+}
+
+// ---- time and chance ----
+
+// Steps of the chip's timer since it started: 16 million in a second.
+fn ch_steps() -> whole {
+  raw_set_four(1610756100, 1073741824)
+  while raw_and(raw_four(1610756100), 536870912) == 0 { }
+  return raw_shl(raw_four(1610756160), 32) + raw_four(1610756164)
+}
+
+fn ch_wait(steps: whole) {
+  end = ch_steps() + steps
+  while ch_steps() < end { }
+}
+
+// Milliseconds since the chip started, because it doesn't know the date.
+fn os_now() -> whole {
+  return ch_steps() / 16000
+}
+
+fn os_mix() -> whole {
+  return raw_shl(raw_four(1610768560), 31) + raw_four(1610768560)
+}
+
+fn os_random(p: whole, count: whole) -> truth {
+  for i in 0 to count - 1 {
+    ch_wait(100)
+    raw_set_byte(p + i, raw_and(raw_four(1610768560), 255))
+  }
+  return true
+}
+
+fn tm_wait(seconds: real) {
+  rt_flush()
+  ch_wait(raw_trunc(max(0.0, min(1000000000.0, seconds)) * 16000000.0))
+}
+
+// ---- talking with a computer ----
+
+// Whether there is a computer at the other end of the USB cable. One sends a sign of
+// life every millisecond.
+fn ch_usb() -> truth {
+  now = ch_steps()
+  if raw_load(raw_global(576)) == 0 or now - raw_load(raw_global(576)) > 48000 {
+    raw_store(raw_global(576), now)
+    raw_store(raw_global(577), raw_and(raw_four(1610887176), 2))
+    raw_set_four(1610887188, 2)
+  }
+  return raw_load(raw_global(577)) != 0
+}
+
+// Whether there is room for a byte. Without anyone listening it never comes, so only
+// wait for that once.
+fn ch_room() -> truth {
+  if raw_and(raw_four(1610887172), 2) != 0 {
+    raw_store(raw_global(578), 0)
+    return true
+  }
+  if raw_load(raw_global(578)) != 0 {
+    return false
+  }
+  end = ch_steps() + 800000
+  while ch_steps() < end {
+    if raw_and(raw_four(1610887172), 2) != 0 {
+      return true
+    }
+  }
+  raw_store(raw_global(578), 1)
+  return false
+}
+
+// Everything goes over USB, or through pins 20 and 21 if there is no computer there.
+fn os_say(output: whole, p: whole, count: whole) -> whole {
+  if ch_usb() {
+    for i in 0 to count - 1 {
+      if not ch_room() {
+        return count
+      }
+      raw_set_four(1610887168, raw_byte(p + i))
+      if i mod 64 == 63 or i == count - 1 {
+        raw_set_four(1610887172, 1)
+      }
+    }
+    return count
+  }
+  for i in 0 to count - 1 {
+    while raw_and(raw_shr(raw_four(1610612764), 16), 1023) > 120 { }
+    raw_set_four(1610612736, raw_byte(p + i))
+  }
+  return count
+}
+
+fn ch_heard() -> whole {
+  if raw_and(raw_four(1610887172), 4) != 0 {
+    return raw_and(raw_four(1610887168), 255)
+  }
+  if raw_and(raw_four(1610612764), 1023) != 0 {
+    return raw_and(raw_four(1610612736), 255)
+  }
+  return -1
+}
+
+// Byte 4 means that nothing more will come.
+fn os_hear(p: whole, size: whole) -> whole {
+  if raw_load(raw_global(583)) != 0 {
+    raw_store(raw_global(583), 0)
+    return 0
+  }
+  got = 0
+  while got < size {
+    byte = ch_heard()
+    if byte == 4 {
+      raw_store(raw_global(583), min(got, 1))
+      return got
+    }
+    // Some programs end a line with 13, some with 10, and some with both.
+    again = byte == 10 and raw_load(raw_global(582)) == 13
+    if byte >= 0 {
+      raw_store(raw_global(582), byte)
+      if byte == 13 {
+        set byte = 10
+      }
+    }
+    if byte >= 0 and not again {
+      raw_set_byte(p + got, byte)
+      set got = got + 1
+      if byte == 10 {
+        return got
+      }
+    }
+  }
+  return got
+}
+
+fn os_live() -> truth {
+  return true
+}
+
+// ---- pins ----
+
+fn ch_pin(pin: whole) {
+  if pin >= 0 and pin <= 10 or pin == 20 or pin == 21 {
+    return
+  }
+  if pin == 18 or pin == 19 {
+    rt_stop_with(raw_addr("Problem: pins 18 and 19 are for the USB cable\n"))
+  }
+  if pin >= 11 and pin <= 17 {
+    rt_stop_with(raw_addr("Problem: pins 11 to 17 are for the chip's own memory\n"))
+  }
+  rt_stop_with(raw_addr("Problem: this chip only has pins 0 to 10, 20 and 21 to use\n"))
+}
+
+fn pn_turn(pin: whole, high: truth) {
+  ch_pin(pin)
+  bit = raw_shl(1, pin)
+  if high {
+    raw_set_four(1610629128, bit)
+  } else {
+    raw_set_four(1610629132, bit)
+  }
+  if raw_and(raw_load(raw_global(579)), bit) == 0 {
+    raw_store(raw_global(579), raw_load(raw_global(579)) + bit)
+    raw_set_four(1610630484 + pin * 4, 128)
+    raw_set_four(1610649604 + pin * 4, 6656)
+    raw_set_four(1610629156, bit)
+  }
+}
+
+// A pin that nothing is connected to reads as high.
+fn pn_read(pin: whole) -> truth {
+  ch_pin(pin)
+  bit = raw_shl(1, pin)
+  if raw_and(raw_load(raw_global(579)) + raw_load(raw_global(581)), bit) == 0 {
+    raw_store(raw_global(581), raw_load(raw_global(581)) + bit)
+    raw_set_four(1610629160, bit)
+    raw_set_four(1610649604 + pin * 4, 6912)
+    ch_wait(320)
+  }
+  return raw_and(raw_four(1610629180), bit) != 0
+}
+
+// ---- rings; see moments.peri ----
+
+fn tm_ring(name: whole, seconds: real) {
+  tm_stop(name)
+  for i in 0 to 31 {
+    p = raw_global(584) + i * 16
+    if raw_load(p + 8) == 0 {
+      rt_keep(name)
+      raw_store(p, ch_steps() + raw_trunc(max(0.0, min(1000000000.0, seconds)) * 16000000.0))
+      raw_store(p + 8, name)
+      raw_store(raw_global(580), raw_load(raw_global(580)) + 1)
+      return
+    }
+  }
+}
+
+fn tm_stop(name: whole) {
+  for i in 0 to 31 {
+    p = raw_global(584) + i * 16
+    t = raw_load(p + 8)
+    if t != 0 {
+      if rt_text_same(t, name) {
+        raw_store(p + 8, 0)
+        raw_store(raw_global(580), raw_load(raw_global(580)) - 1)
+        raw_store(t, raw_load(t) - 1)
+        if raw_load(t) == 0 {
+          rt_text_free(t)
+        }
+      }
+    }
+  }
+}
+
+// Pass on what rings, the oldest first, until nothing will.
+fn ch_run() {
+  rt_deliver()
+  while raw_load(raw_global(580)) > 0 {
+    first = 0
+    for i in 0 to 31 {
+      p = raw_global(584) + i * 16
+      if raw_load(p + 8) != 0 {
+        if first == 0 {
+          set first = p
+        } else if raw_load(p) < raw_load(first) {
+          set first = p
+        }
+      }
+    }
+    if raw_load(first) <= ch_steps() {
+      name = raw_load(first + 8)
+      raw_store(first + 8, 0)
+      raw_store(raw_global(580), raw_load(raw_global(580)) - 1)
+      cv_emit20(name, raw_load(raw_global(532)))
+      rt_deliver()
+    }
+  }
+}
+
+// ---- files, which there are none of ----
+
+fn os_open(path: whole, how: whole) -> whole {
+  return -2
+}
+
+fn os_get(file: whole, p: whole, size: whole) -> whole {
+  return -2
+}
+
+fn os_put(file: whole, p: whole, count: whole) -> whole {
+  return -2
+}
+
+fn os_close(file: whole) { }
+
+fn os_names(path: whole) -> whole {
+  return -2
+}

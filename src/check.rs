@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
-    ("clock", "now, local, ring and forget"),
+    ("clock", "now, local, wait, ring and forget"),
     ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip and packed"),
     ("dice", "roll"),
     (
@@ -34,6 +34,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
     ("near", "code, host, address, search, join, say, tell and leave"),
+    ("pins", "turn and read"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -138,6 +139,9 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_picture", "music", "picture", &[Text], Nothing),
         ("tm_ring", "clock", "ring", &[Text, Real], Nothing),
         ("tm_stop", "clock", "forget", &[Text], Nothing),
+        ("tm_wait", "clock", "wait", &[Real], Nothing),
+        ("pn_turn", "pins", "turn", &[Whole, Truth], Nothing),
+        ("pn_read", "pins", "read", &[Whole], Truth),
         ("ph_notify", "phone", "notify", &[Text, Text, Text], Nothing),
         ("ph_remind", "phone", "remind", &[Text, Whole, Text, Text], Nothing),
         ("ph_forget", "phone", "forget", &[Text], Nothing),
@@ -398,6 +402,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_trunc", Type::Real, 1, Type::Whole),
     ("raw_addr", Type::Text, 1, Type::Whole),
     ("raw_run", Type::Whole, 3, Type::Nothing),
+    ("raw_rest", Type::Whole, 0, Type::Nothing),
     ("raw_syscall", Type::Whole, 7, Type::Whole),
     ("sys_read", Type::Whole, 0, Type::Whole),
     ("sys_write", Type::Whole, 0, Type::Whole),
@@ -979,7 +984,7 @@ impl Checker {
             .collect();
         let uses = self.uses.into_inner();
         let native = self.native.get() || !phone.is_empty();
-        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, uses, native })
+        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, uses, native, docks: self.docks })
     }
 
     fn routine(
@@ -1854,6 +1859,7 @@ impl Checker {
             }
             ("clock", "local") => {
                 self.native.set(true);
+                self.uses.borrow_mut().insert("clock.local");
                 let args = self.args(ctx, pos, "clock.local", &[], args)?;
                 Ok((Ex::Dock(Dock::ClockLocal, args, pos), Type::Whole))
             }
@@ -1878,12 +1884,16 @@ impl Checker {
                     };
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
-                self.native.set(true);
+                // Waiting needs nothing special, and pins mean another kind of program.
+                if *function != "tm_wait" && dock != "pins" {
+                    self.native.set(true);
+                }
                 self.uses.borrow_mut().insert(*function);
                 Ok((Ex::Dock(Dock::Phone(function, NEEDS_FILE.contains(function)), args, pos), phone_result(function)))
             }
             ("files", _) if FILES.iter().any(|f| f.0 == name) => {
                 let (_, kind, count, ret) = FILES.iter().find(|f| f.0 == name).unwrap();
+                self.uses.borrow_mut().insert("files");
                 let args = self.args(ctx, pos, &format!("files.{name}"), &vec![Type::Text; *count], args)?;
                 let ret = if *kind == Dock::FilesList { Type::List(Box::new(Type::Text)) } else { ret.clone() };
                 Ok((Ex::Dock(*kind, args, pos), ret))

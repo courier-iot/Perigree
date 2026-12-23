@@ -226,10 +226,10 @@ fn rt_print(mark: whole) {
   p = raw_load(raw_global(2)) + mark
   count = raw_load(raw_global(3)) - mark
   raw_store(raw_global(3), mark)
-  if count > 65536 - raw_load(raw_global(5)) {
+  if count > os_hold() - raw_load(raw_global(5)) {
     rt_flush()
   }
-  if count > 65536 {
+  if count > os_hold() {
     rt_write(1, p, count)
     return
   }
@@ -254,11 +254,11 @@ fn rt_ask() -> whole {
   while true {
     p = raw_load(raw_global(8))
     if p == raw_load(raw_global(9)) {
-      count = os_hear(raw_global(8448), 65536)
+      count = os_hear(raw_global(256) + os_hold(), os_hold())
       if count <= 0 {
         stop
       }
-      set p = raw_global(8448)
+      set p = raw_global(256) + os_hold()
       raw_store(raw_global(9), p + count)
     }
     byte = raw_byte(p)

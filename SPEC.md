@@ -237,7 +237,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.ring(name, seconds)` and `clock.forget(name)`, see below |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below |
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
 | `canvas` | see The canvas |
@@ -248,6 +248,10 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `web` | see The web |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
+| `pins` | see Small chips |
+
+`clock.wait(seconds)` does nothing for that long. The whole program waits, also its canvas and its signals. To let
+the rest go on, use `clock.ring`.
 
 `clock.ring(name, seconds)` sends the signal `clock.rang(name: text)` after that time, once. A new one
 with the same name replaces the old one, and `clock.forget(name)` cancels it. The program keeps
@@ -1010,6 +1014,48 @@ The other device can't choose the program, its values or its rules; it can only 
 reached a portal hear what it says. `portal.close` there only stops listening. What a line can make the
 program do is up to that program, so don't offer one that runs any command it is sent.
 
+## Small chips
+
+`perigree build file.peri --for esp32-c3` makes a program for the ESP32-C3, a chip that costs a few dollars and sits on
+boards such as the "SuperMini". Nothing else runs on it: no operating system and no library.
+
+```
+dock pins, clock
+
+mission {
+  while true {
+    pins.turn(8, false)
+    clock.wait(0.5)
+    pins.turn(8, true)
+    clock.wait(0.5)
+  }
+}
+```
+
+`perigree flash file.peri` builds it, writes it to a board that is connected with a USB cable, starts it, and shows what it
+says until you press Ctrl+C. It also takes a finished `.bin`, and `--port /dev/ttyACM1` if there is more than one board.
+`perigree listen` only shows what the program says and sends what you type. Both work on Linux. Elsewhere, write the `.bin`
+at address 0 with another tool. The program stays on the chip and starts whenever it gets power.
+
+| Action | What it does |
+|---|---|
+| `pins.turn(pin, high)` | makes a pin high (3.3 volts) with `true`, or low (0 volts) with `false` |
+| `pins.read(pin)` | gives `truth`: is this pin high? A pin that nothing is connected to is high, so a button goes between a pin and G (ground), and gives `false` while it is pressed |
+
+The pins to use are 0 to 10, 20 and 21. The blue light on a SuperMini is at pin 8 and shines while that is low. Its BOOT
+button is at pin 9. **A pin gives very little current, and more than 3.3 volts destroys the chip.** Never connect mains
+power, or a motor without a part made for that.
+
+What is different on a chip:
+
+- It has `screen`, `keyboard`, `clock`, `dice` and `pins`. `screen` and `keyboard` go over the USB cable, or over pins 20
+  and 21 at 115200 baud if no computer is there
+- `clock.now()` gives the milliseconds since it started, because it doesn't know the date. There is no `clock.local`
+- There are about 350 KB for the program and all its values together, so lists of many thousands don't fit
+- When the mission ends or a problem stops the program, the chip rests until it is restarted
+- Up to 32 names can wait for `clock.ring` at a time
+- `dice` is good for games, and not for secrets, like everywhere
+
 ## JSON
 
 `read_json(text)` gives a `Json`, and can fail. Then find things by their path, with dots and
@@ -1086,6 +1132,7 @@ another, add one of these. Any of them can build for the others.
 | `--for linux-arm` | 64-bit Linux on ARM chips, such as a Raspberry Pi with a 64-bit system |
 | `--for windows` | 64-bit Windows on Intel or AMD chips |
 | `--for android` | an app (APK) for 64-bit phones and tablets with Android 7 or later |
+| `--for esp32-c3` | a small chip; see Small chips |
 
 The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigree run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.

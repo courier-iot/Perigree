@@ -1,0 +1,43 @@
+// Support for chips without square roots: finds one bit after the other, and rounds as
+// other chips do. Takes and gives the bits of a real. It is never negative.
+fn rt_root(bits: whole) -> whole {
+  one = 4503599627370496
+  if raw_shl(bits, 1) == 0 or raw_shr(bits, 52) == 2047 {
+    return bits
+  }
+  power = raw_shr(bits, 52)
+  left = raw_and(bits, one - 1)
+  if power == 0 {
+    set power = 1
+    while left < one {
+      set left = left * 2
+      set power = power - 1
+    }
+  } else {
+    set left = left + one
+  }
+  // The power has to be even to be halved.
+  set power = power - 1023
+  if raw_and(power, 1) != 0 {
+    set left = left * 2
+    set power = power - 1
+  }
+  set left = left * 2
+  root = 0
+  done = 0
+  bit = 9007199254740992
+  while bit != 0 {
+    try_ = done + bit
+    if try_ <= left {
+      set done = try_ + bit
+      set left = left - try_
+      set root = root + bit
+    }
+    set left = left * 2
+    set bit = raw_shr(bit, 1)
+  }
+  if left != 0 {
+    set root = root + raw_and(root, 1)
+  }
+  return raw_shr(root, 1) + raw_shl(power / 2 + 1022, 52)
+}

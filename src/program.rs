@@ -2,11 +2,15 @@
 //! library inside an Android app (also ELF).
 
 use crate::asm::{Asm, Chip, Label};
+use crate::riscv;
+use sha2::{Digest, Sha256};
 
 const CODE_AT: u64 = 0x400000;
 const PAGE: u64 = 0x1000;
 /// ARM systems may use pages of up to 64 KB.
 const ARM_PAGE: u64 = 0x10000;
+/// The most that an ESP32-C3's built-in program can put in its memory.
+const CHIP_ROOM: usize = 0x3FCD0000 - 0x3FC80000;
 /// ELF header plus three program headers.
 pub const HEADERS: usize = 64 + 3 * 56;
 
@@ -74,6 +78,46 @@ impl Asm {
         f.extend(&self.code);
         f.resize(data_file, 0);
         f.extend(&self.data);
+        Some(f)
+    }
+
+    /// Put everything together as what an ESP32-C3 starts with: a list of parts to copy
+    /// to its memory, which its built-in program reads from the start of the flash.
+    /// Gives nothing in the file if the program is too big.
+    pub fn chip_program(mut self, start: Label, global_bytes: usize) -> Option<Vec<u8>> {
+        self.r_finish();
+        while !self.code.len().is_multiple_of(16) {
+            self.code.push(0);
+        }
+        self.data.resize(self.data.len().next_multiple_of(16) + riscv::BEFORE, 0);
+        let size = self.code.len() + self.data.len();
+        // Its built-in program needs the end of the memory while it works. Leave at least
+        // some for the program itself too.
+        if size > CHIP_ROOM || size + global_bytes + (16 << 10) > (riscv::STACK_END - riscv::MEMORY) as usize {
+            return Some(vec![]);
+        }
+        let code_at = riscv::MEMORY_CODE as usize;
+        let data_at = riscv::MEMORY as usize + self.code.len();
+        if !self.connect(code_at, data_at, 0) {
+            return None;
+        }
+        const DIO: u8 = 2;
+        const FOUR_MB: u8 = 2 << 4;
+        let entry = (code_at + self.place_of(start)) as u32;
+        let mut f = vec![0xE9, 2, DIO, FOUR_MB];
+        f.extend(entry.to_le_bytes());
+        // No extra pins; for chip number 5; any revision of it; with a hash at the end.
+        f.extend([0xEE, 0, 0, 0, 5, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 1]);
+        for (at, part) in [(code_at, &self.code), (data_at, &self.data)] {
+            f.extend((at as u32).to_le_bytes());
+            f.extend((part.len() as u32).to_le_bytes());
+            f.extend(part);
+        }
+        let check = self.code.iter().chain(&self.data).fold(0xEF, |sum, b| sum ^ b);
+        f.resize((f.len() + 1).next_multiple_of(16) - 1, 0);
+        f.push(check);
+        let hash = Sha256::digest(&f);
+        f.extend(hash);
         Some(f)
     }
 

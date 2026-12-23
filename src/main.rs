@@ -7,6 +7,7 @@ mod check;
 mod core;
 mod dex;
 mod error;
+mod flash;
 mod format;
 mod inline;
 mod keyfile;
@@ -16,6 +17,7 @@ mod native;
 mod pack;
 mod parser;
 mod program;
+mod riscv;
 mod run;
 
 use error::Error;
@@ -28,7 +30,8 @@ Usage: perigree <command> <file.peri>
 
   run <file>              run a program
   build <file>            make a program that runs by itself on this kind of computer
-                          add --for and linux, linux-arm, windows or android to choose
+                          add --for and linux, linux-arm, windows, android or
+                          esp32-c3 to choose
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
                           for apps and programs with a window:
@@ -44,6 +47,10 @@ Usage: perigree <command> <file.peri>
                           --tools <folder>  programs for ARM Linux that it can run
                           --preview <folder>  for phone.preview instead of installing;
                                             it can only use files in that folder
+  flash <file>            put a program on an ESP32-C3 that is connected with a USB
+                          cable, start it and show what it says
+                          add --port <port> if there is more than one
+  listen                  show what the program on a chip says, and send what you type
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -77,6 +84,8 @@ struct How<'a> {
     json: bool,
     open: bool,
     backup: bool,
+    /// Whether to say nothing about a finished program.
+    quiet: bool,
     system: System,
     out: Option<&'a str>,
     /// For apps: name, id, version, key file, icon, folder to pack in and
@@ -86,7 +95,7 @@ struct How<'a> {
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), out: None, system: System::here(), app: [None; 13] };
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), quiet: false, out: None, system: System::here(), app: [None; 13] };
     let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
@@ -94,8 +103,9 @@ fn command(args: &[String]) -> ExitCode {
             Some(&"linux-arm") => System::LinuxArm,
             Some(&"windows") => System::Windows,
             Some(&"android") => System::Android,
+            Some(&"esp32-c3") => System::Esp32C3,
             _ => {
-                eprintln!("Problem: --for needs linux, linux-arm, windows or android after it");
+                eprintln!("Problem: --for needs linux, linux-arm, windows, android or esp32-c3 after it");
                 return ExitCode::from(2);
             }
         };
@@ -116,6 +126,15 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
         how.app[n] = Some(args[at + 1]);
+        args.drain(at..at + 2);
+    }
+    let mut port = None;
+    if let Some(at) = args.iter().position(|a| *a == "--port") {
+        if at + 1 == args.len() || !["flash", "listen"].contains(&args[0]) {
+            eprintln!("Problem: --port needs a port after it, like /dev/ttyACM0, and only works with flash and listen");
+            return ExitCode::from(2);
+        }
+        port = Some(args[at + 1]);
         args.drain(at..at + 2);
     }
     if how.open && args.first() != Some(&"build") {
@@ -143,6 +162,8 @@ fn command(args: &[String]) -> ExitCode {
             how.out = Some(out);
             with_file("build", file, &how)
         }
+        ["listen"] => chip_done(flash::find(port).and_then(|port| flash::listen(&port, None))),
+        ["flash", file] => put_on_chip(file, port),
         ["decompile", program] => decompile(program, None),
         ["decompile", program, "-o", out] | ["decompile", "-o", out, program] => decompile(program, Some(out)),
         ["format", "--check", file] => with_file("format-check", file, &how),
@@ -152,6 +173,42 @@ fn command(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn chip_done(done: Result<(), String>) -> ExitCode {
+    if let Err(e) = done {
+        eprintln!("Problem: {e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// Build a program for the chip unless that is done, write it, and listen.
+fn put_on_chip(file: &str, port: Option<&str>) -> ExitCode {
+    let ready = Path::new(file).extension().is_some_and(|e| e == "bin");
+    let mut made = PathBuf::from(file);
+    if !ready {
+        made = std::env::temp_dir().join(format!("perigree-{}.bin", std::process::id()));
+        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system: System::Esp32C3, app: [None; 13] };
+        let code = with_file("build", file, &how);
+        if code != ExitCode::SUCCESS {
+            return code;
+        }
+    }
+    let program = std::fs::read(&made);
+    if !ready {
+        let _ = std::fs::remove_file(&made);
+    }
+    chip_done(program.map_err(|e| format!("I can't read {file}: {e}")).and_then(|program| {
+        if program.first() != Some(&0xE9) {
+            return Err(format!("{file} isn't a program for a chip"));
+        }
+        let port = flash::find(port)?;
+        println!("found the chip at {port}");
+        let line = flash::write(&port, &program)?;
+        println!("It's on the chip and running. This is what it says; Ctrl+C stops listening, not the chip.\n");
+        flash::listen(&port, Some(line))
+    }))
 }
 
 fn with_file(cmd: &str, file: &str, how: &How) -> ExitCode {
@@ -223,6 +280,10 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
         eprintln!("Note: the {dock} dock only works in Android apps; on computers it's never allowed, and empty");
     }
+    if let (true, Some(problem)) = (cmd == "run" || cmd == "build", chip_problem(&program, how.system == System::Esp32C3)) {
+        eprintln!("Problem: {problem}");
+        return Ok(ExitCode::from(4));
+    }
     match cmd {
         "check" if how.json => print!("{}", error::to_json(file, source, &[])),
         "check" if part => println!("{file} looks good; it has no mission, so it's for other programs to use"),
@@ -240,6 +301,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         System::Windows => "exe",
         System::Android if how.app[7].is_some() => "so",
         System::Android => "apk",
+        System::Esp32C3 => "bin",
         _ => "",
     };
     let mut out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
@@ -263,6 +325,10 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         }
     };
     let mut bytes = native::build(program, how.system, how.open.then_some((file, source)), &extras);
+    if bytes.is_empty() {
+        eprintln!("Problem: {file} makes a program that is too big for {}", how.system.describe());
+        return ExitCode::from(4);
+    }
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
     if how.system == System::Android && how.app[7].is_none() {
@@ -278,9 +344,26 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         eprintln!("Problem: I can't write {}: {e}", out.display());
         return ExitCode::from(2);
     }
+    if how.quiet {
+        return ExitCode::SUCCESS;
+    }
     let kind = if how.open { "open, with its source inside" } else { "sealed" };
     println!("built {} ({} KB) for {}; {kind}", out.display(), bytes.len().div_ceil(1024), how.system.describe());
     ExitCode::SUCCESS
+}
+
+/// What is in the way of a program running on a small chip, or anywhere else.
+fn chip_problem(program: &core::Program, small: bool) -> Option<String> {
+    if !small {
+        return program.docks.iter().any(|d| d == "pins").then(|| {
+            "only a small chip has pins\n\nTry: perigree build <file> --for esp32-c3".into()
+        });
+    }
+    let can = ["screen", "keyboard", "clock", "dice", "pins"];
+    if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
+        return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
+    }
+    program.uses.contains("clock.local").then(|| "a small chip doesn't know the date\n\nTry: clock.now(), which gives the milliseconds since it started".into())
 }
 
 /// What a program uses that needs an app of its own, if this is for a preview.

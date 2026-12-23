@@ -23,6 +23,12 @@ fn os_now() -> whole {
   return raw_load(raw_global(13)) / 10000 - 11644473600000
 }
 
+// Do nothing for a while.
+fn tm_wait(seconds: real) {
+  rt_flush()
+  win_Sleep(raw_trunc(max(0.0, min(4000000.0, seconds)) * 1000.0))
+}
+
 // Something that differs from one run to the next.
 fn os_mix() -> whole {
   win_GetSystemTimeAsFileTime(raw_global(13))

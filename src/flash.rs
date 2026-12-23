@@ -1,0 +1,427 @@
+//! Puts a program on a chip that is connected with a USB cable, and shows what it says.
+//!
+//! Every ESP32-C3 has a small program built in that can write its flash memory. It is
+//! spoken to in packets: a command, its values, and a sum to check them by.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+type Done<T> = Result<T, String>;
+
+const BLOCK: usize = 1024;
+
+const FLASH_BEGIN: u8 = 0x02;
+const FLASH_DATA: u8 = 0x03;
+const SYNC: u8 = 0x08;
+const WRITE_PLACE: u8 = 0x09;
+const READ_PLACE: u8 = 0x0A;
+const SET_FLASH: u8 = 0x0B;
+const ATTACH_FLASH: u8 = 0x0D;
+const CHECK_FLASH: u8 = 0x13;
+const ABOUT: u8 = 0x14;
+
+/// Find the chip's port, or say what to do.
+pub fn find(asked: Option<&str>) -> Done<String> {
+    if let Some(port) = asked {
+        return if Path::new(port).exists() { Ok(port.into()) } else { Err(format!("there is no {port}")) };
+    }
+    if !cfg!(target_os = "linux") {
+        return Err("perigree can only write to a chip from Linux for now\n\n\
+            Try: build it with --for esp32-c3 and write the .bin file at address 0 with esptool"
+            .into());
+    }
+    let mut ports = vec![];
+    for entry in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("ttyACM") || name.starts_with("ttyUSB") {
+            ports.push((!is_own_usb(&name), name));
+        }
+    }
+    ports.sort();
+    let best = ports.iter().filter(|p| p.0 == ports[0].0).count();
+    match ports.first() {
+        None => Err("no chip found\n\n\
+            Try: use a cable that also carries data, not only power. If it still isn't found, hold\n\
+            the BOOT button on the board while you plug it in, then let go"
+            .into()),
+        Some(p) if best == 1 => Ok(format!("/dev/{}", p.1)),
+        _ => {
+            let all: Vec<String> = ports.iter().take(best).map(|p| format!("--port /dev/{}", p.1)).collect();
+            Err(format!("there is more than one\n\nChoose with: {}", all.join(" or ")))
+        }
+    }
+}
+
+/// Whether this port is the USB part inside a chip of Espressif, not a converter.
+fn is_own_usb(name: &str) -> bool {
+    let vendor = std::fs::read_to_string(format!("/sys/class/tty/{name}/device/../idVendor"));
+    vendor.is_ok_and(|v| v.trim() == "303a")
+}
+
+/// Write a program to the chip and start it. Gives the line, so that nothing it says is lost.
+pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
+    let mut chip = Chip { line: line::Line::open(port)?, own: is_own_usb(port.trim_start_matches("/dev/")), waiting: vec![] };
+    chip.connect()?;
+    chip.about()?;
+    if chip.own {
+        // These would restart it in the middle of writing.
+        for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
+            chip.put(place, value)?;
+        }
+        let calm = chip.ask(READ_PLACE, &0x600080ACu32.to_le_bytes(), 0, 3)?.0 | 1 << 31;
+        chip.put(0x600080AC, calm)?;
+        chip.put(0x600080B0, 0)?;
+    }
+    chip.ask(ATTACH_FLASH, &[0; 8], 0, 3)?;
+    chip.ask(SET_FLASH, &words(&[0, 4 << 20, 64 << 10, 4 << 10, 256, 0xFFFF]), 0, 3)?;
+    let blocks = program.len().div_ceil(BLOCK);
+    let room = program.len().next_multiple_of(4096);
+    chip.ask(FLASH_BEGIN, &words(&[room as u32, blocks as u32, BLOCK as u32, 0, 0]), 0, 30)?;
+    for (n, part) in program.chunks(BLOCK).enumerate() {
+        let mut data = words(&[BLOCK as u32, n as u32, 0, 0]);
+        data.extend(part);
+        data.resize(16 + BLOCK, 0xFF);
+        let sum = data[16..].iter().fold(0xEF, |sum, b| sum ^ b);
+        chip.ask(FLASH_DATA, &data, sum as u32, 10)?;
+        print!("\rwriting {}%", (n + 1) * 100 / blocks);
+        let _ = std::io::stdout().flush();
+    }
+    println!();
+    let (_, found) = chip.ask(CHECK_FLASH, &words(&[0, program.len() as u32, 0, 0]), 0, 10)?;
+    if !found.starts_with(md5(program).as_bytes()) {
+        return Err("the chip didn't keep it correctly\n\nTry: once more, maybe with another cable".into());
+    }
+    chip.restart();
+    Ok(chip.line)
+}
+
+fn words(all: &[u32]) -> Vec<u8> {
+    all.iter().flat_map(|n| n.to_le_bytes()).collect()
+}
+
+struct Chip {
+    line: line::Line,
+    /// Whether the USB cable goes straight to the chip.
+    own: bool,
+    waiting: Vec<u8>,
+}
+
+impl Chip {
+    /// Restart the chip so that it listens, and wait for it.
+    fn connect(&mut self) -> Done<()> {
+        let mut hello = vec![7, 7, 0x12, 0x20];
+        hello.extend([0x55; 32]);
+        for round in 0..6 {
+            // It may be listening already, because someone held its button.
+            if round > 0 {
+                let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+                if self.own {
+                    // (what is held: the button, the reset)
+                    for (button, reset) in [(false, false), (true, false), (false, true), (false, false)] {
+                        self.line.hold(button, reset);
+                        pause(100);
+                    }
+                } else {
+                    self.line.hold(false, true);
+                    pause(100);
+                    self.line.hold(true, false);
+                    pause(if round % 2 == 0 { 550 } else { 50 });
+                    self.line.hold(false, false);
+                }
+            }
+            self.line.forget();
+            self.waiting.clear();
+            for _ in 0..4 {
+                self.send(SYNC, &hello, 0)?;
+                if self.answer(SYNC, Duration::from_millis(150)).is_some() {
+                    // It answers several times.
+                    while self.answer(SYNC, Duration::from_millis(100)).is_some() {}
+                    return Ok(());
+                }
+            }
+        }
+        Err("the chip doesn't answer\n\n\
+            Try: hold the BOOT button on the board, press and let go of RESET, then let go of BOOT, and try again"
+            .into())
+    }
+
+    /// Make sure that it is the right kind.
+    fn about(&mut self) -> Done<()> {
+        let kind = self.ask(ABOUT, &[], 0, 3).ok().and_then(|a| Some(u32::from_le_bytes(a.1.get(12..16)?.try_into().ok()?)));
+        let name = match kind {
+            Some(5) => return Ok(()),
+            Some(2) => "an ESP32-S2",
+            Some(9) => "an ESP32-S3",
+            Some(12) => "an ESP32-C2",
+            Some(13) => "an ESP32-C6",
+            Some(16) => "an ESP32-H2",
+            _ => "another kind of chip",
+        };
+        Err(format!("this is {name}, but the program is for an ESP32-C3"))
+    }
+
+    fn put(&mut self, place: u32, value: u32) -> Done<()> {
+        self.ask(WRITE_PLACE, &words(&[place, value, u32::MAX, 0]), 0, 3).map(|_| ())
+    }
+
+    fn send(&mut self, what: u8, data: &[u8], sum: u32) -> Done<()> {
+        let mut plain = vec![0, what];
+        plain.extend((data.len() as u16).to_le_bytes());
+        plain.extend(sum.to_le_bytes());
+        plain.extend(data);
+        let mut packet = vec![0xC0];
+        for b in plain {
+            match b {
+                0xC0 => packet.extend([0xDB, 0xDC]),
+                0xDB => packet.extend([0xDB, 0xDD]),
+                _ => packet.push(b),
+            }
+        }
+        packet.push(0xC0);
+        self.line.0.write_all(&packet).map_err(|e| format!("the chip can't be reached: {e}"))
+    }
+
+    /// Give a command and wait for what comes back: a number and maybe more.
+    fn ask(&mut self, what: u8, data: &[u8], sum: u32, seconds: u64) -> Done<(u32, Vec<u8>)> {
+        self.send(what, data, sum)?;
+        let Some((value, rest)) = self.answer(what, Duration::from_secs(seconds)) else {
+            return Err("the chip stopped answering\n\nTry: once more".into());
+        };
+        // After what was asked for, if that is anything, comes 0 if all is well.
+        let extra = match what {
+            CHECK_FLASH => 32,
+            ABOUT => 20,
+            _ => 0,
+        };
+        match rest.get(if rest.len() > extra { extra } else { 0 }) {
+            Some(0) => Ok((value, rest)),
+            _ => Err(format!("the chip refused step {what} (it said {:?})", rest.get(..2.min(rest.len())).unwrap_or(&[]))),
+        }
+    }
+
+    fn answer(&mut self, what: u8, patience: Duration) -> Option<(u32, Vec<u8>)> {
+        let start = Instant::now();
+        loop {
+            while let Some(packet) = self.packet() {
+                if packet.len() >= 10 && packet[0] == 1 && packet[1] == what {
+                    let value = u32::from_le_bytes(packet[4..8].try_into().unwrap());
+                    return Some((value, packet[8..].to_vec()));
+                }
+            }
+            if start.elapsed() > patience {
+                return None;
+            }
+            let mut room = [0; 4096];
+            match self.line.0.read(&mut room) {
+                Ok(n) if n > 0 => self.waiting.extend(&room[..n]),
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+
+    /// Take a complete packet out of what came in.
+    fn packet(&mut self) -> Option<Vec<u8>> {
+        loop {
+            let start = self.waiting.iter().position(|b| *b == 0xC0)?;
+            let length = self.waiting[start + 1..].iter().position(|b| *b == 0xC0)?;
+            let inside = self.waiting[start + 1..start + 1 + length].to_vec();
+            // An end can also be the start of the next, if nothing was in between.
+            self.waiting.drain(..start + 1 + if length == 0 { 0 } else { length + 1 });
+            if length == 0 {
+                continue;
+            }
+            let mut out = vec![];
+            let mut escaped = false;
+            for b in inside {
+                match b {
+                    0xDB => {}
+                    0xDC if escaped => out.push(0xC0),
+                    0xDD if escaped => out.push(0xDB),
+                    b => out.push(b),
+                }
+                escaped = b == 0xDB;
+            }
+            return Some(out);
+        }
+    }
+
+    fn restart(&mut self) {
+        self.line.hold(false, true);
+        std::thread::sleep(Duration::from_millis(200));
+        self.line.hold(false, false);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Show what the program on the chip says, and send it what is typed.
+pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
+    let mut line = line.map_or_else(|| line::Line::open(port), Ok)?;
+    line.hold(false, false);
+    let mut port = port.to_string();
+    let typed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let more = typed.clone();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        while std::io::stdin().read_line(&mut text).is_ok_and(|n| n > 0) {
+            more.lock().unwrap().extend(std::mem::take(&mut text).into_bytes());
+        }
+    });
+    let mut lost = false;
+    loop {
+        let mut room = [0; 4096];
+        match line.0.read(&mut room) {
+            // Nothing for a tenth of a second. A port that is gone gives that at once.
+            Ok(0) if Path::new(&port).exists() => {}
+            Ok(n) if n > 0 => {
+                let mut out = std::io::stdout();
+                let _ = out.write_all(&room[..n]).and_then(|_| out.flush());
+            }
+            Err(e) if [std::io::ErrorKind::Interrupted, std::io::ErrorKind::WouldBlock].contains(&e.kind()) => {}
+            _ => {
+                if !lost {
+                    eprintln!("(the chip is gone; waiting for it to come back)");
+                    lost = true;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                // It can come back under another name.
+                if !Path::new(&port).exists() {
+                    port = find(None).unwrap_or(port);
+                }
+                if let Ok(again) = line::Line::open(&port) {
+                    line = again;
+                    line.hold(false, false);
+                    lost = false;
+                }
+            }
+        }
+        let all = std::mem::take(&mut *typed.lock().unwrap());
+        // A few at a time, because the chip has little room for them.
+        for part in all.chunks(32) {
+            let _ = line.0.write_all(part);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub mod line {
+    //! A port to a chip, as Linux has it.
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Termios {
+        modes: [u32; 4],
+        line: u8,
+        signs: [u8; 32],
+        speeds: [u32; 2],
+    }
+
+    extern "C" {
+        fn tcgetattr(fd: i32, t: *mut Termios) -> i32;
+        fn tcsetattr(fd: i32, how: i32, t: *const Termios) -> i32;
+        fn tcflush(fd: i32, what: i32) -> i32;
+        fn cfmakeraw(t: *mut Termios);
+        fn cfsetspeed(t: *mut Termios, speed: u32) -> i32;
+        fn ioctl(fd: i32, what: std::ffi::c_ulong, ...) -> i32;
+    }
+
+    pub struct Line(pub File);
+
+    impl Line {
+        pub fn open(port: &str) -> Result<Line, String> {
+            const NO_TERMINAL: i32 = 0x100;
+            let file = std::fs::OpenOptions::new().read(true).write(true).custom_flags(NO_TERMINAL).open(port);
+            let file = file.map_err(|e| match e.kind() {
+                std::io::ErrorKind::PermissionDenied => format!(
+                    "you may not use {port} yet\n\n\
+                    Try: sudo usermod -aG dialout $USER\n\
+                    then log out and in again, which is only needed once"
+                ),
+                _ => format!("I can't open {port}: {e}"),
+            })?;
+            let mut t = Termios::default();
+            const FAST: u32 = 0o10002; // 115200
+            const LOCAL: u32 = 0o4000;
+            const HANG_UP: u32 = 0o2000;
+            unsafe {
+                if tcgetattr(file.as_raw_fd(), &mut t) != 0 {
+                    return Err(format!("{port} isn't a port to a chip"));
+                }
+                cfmakeraw(&mut t);
+                cfsetspeed(&mut t, FAST);
+                t.modes[2] = (t.modes[2] | LOCAL) & !HANG_UP;
+                // Reading waits for a tenth of a second at most.
+                t.signs[5] = 1;
+                t.signs[6] = 0;
+                tcsetattr(file.as_raw_fd(), 0, &t);
+            }
+            Ok(Line(file))
+        }
+
+        /// Hold the board's button and its reset, or let go. Both have a wire of their own.
+        pub fn hold(&mut self, button: bool, reset: bool) {
+            const SET_WIRES: std::ffi::c_ulong = 0x5418;
+            let wires = button as i32 * 2 | reset as i32 * 4;
+            unsafe { ioctl(self.0.as_raw_fd(), SET_WIRES, &wires) };
+        }
+
+        /// Throw away what came in.
+        pub fn forget(&mut self) {
+            unsafe { tcflush(self.0.as_raw_fd(), 0) };
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub mod line {
+    pub struct Line(pub std::fs::File);
+
+    impl Line {
+        pub fn open(port: &str) -> Result<Line, String> {
+            Err(format!("I can't use {port}, because perigree can only write to a chip from Linux for now"))
+        }
+        pub fn hold(&mut self, _: bool, _: bool) {}
+        pub fn forget(&mut self) {}
+    }
+}
+
+/// The chip can only give this kind of sum of what is in its flash.
+fn md5(data: &[u8]) -> String {
+    const TURNS: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+    let mut sums = [0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476];
+    let mut all = data.to_vec();
+    all.push(0x80);
+    all.resize((all.len() + 8).next_multiple_of(64) - 8, 0);
+    all.extend((data.len() as u64 * 8).to_le_bytes());
+    for block in all.chunks(64) {
+        let part = |n: usize| u32::from_le_bytes(block[n * 4..n * 4 + 4].try_into().unwrap());
+        let [mut a, mut b, mut c, mut d] = sums;
+        for i in 0..64 {
+            let (mix, from) = match i / 16 {
+                0 => (b & c | !b & d, i),
+                1 => (d & b | !d & c, (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), 7 * i % 16),
+            };
+            let steady = ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32;
+            let sum = a.wrapping_add(mix).wrapping_add(steady).wrapping_add(part(from));
+            (a, d, c) = (d, c, b);
+            b = b.wrapping_add(sum.rotate_left(TURNS[i / 16][i % 4]));
+        }
+        for (sum, n) in sums.iter_mut().zip([a, b, c, d]) {
+            *sum = sum.wrapping_add(n);
+        }
+    }
+    sums.iter().flat_map(|n| n.to_le_bytes()).map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn sums_for_the_chip() {
+    assert_eq!(md5(b""), "d41d8cd98f00b204e9800998ecf8427e");
+    assert_eq!(md5(b"message digest"), "f96b697d7cb7938d525a2f31aaf161d0");
+    assert_eq!(md5(&[b'a'; 119]), md5(&[b'a'; 119]));
+}

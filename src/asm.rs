@@ -10,11 +10,14 @@
 //! TOP (of the stack) and FRAME survive calls. Another holds the stack's limit.
 
 use crate::ast::BinOp;
+use crate::riscv::{Compared, Shared, Sum};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Chip {
     X64,
     Arm64,
+    /// 32-bit RISC-V, in small chips; see riscv.rs.
+    Riscv,
 }
 
 pub type Label = usize;
@@ -33,6 +36,8 @@ pub const KEPT3: u8 = 14; // r14, x22
 /// four, so what asks them for something saves those.
 pub const KEPT_X64: [u8; 4] = [8, 9, 10, 11];
 pub const KEPT_ARM: [u8; 4] = [16, 17, 18, 19];
+/// Small chips have room for only one more.
+pub const KEPT_RISCV: [u8; 1] = [16];
 /// Real numbers have registers of their own: xmm0 to xmm15, or d0 to d15. Those up to
 /// this one are for calculating, and 8 to 15 survive calls.
 pub const REAL_TEMPS: u8 = 6;
@@ -116,7 +121,7 @@ pub struct Spot {
 
 /// Places in the code to fill in once everything has its address.
 #[derive(Clone, Copy)]
-enum Goal {
+pub(crate) enum Goal {
     Label(Label),
     Data(usize),
     Global(usize),
@@ -136,7 +141,11 @@ pub struct Asm {
     multiplied: bool,
     /// ARM's conditional jumps reach 1 MB. This makes them reach 128 MB, with an
     /// extra instruction each, for programs with an enormous function.
-    far: bool,
+    pub(crate) far: bool,
+    /// For RISC-V; see riscv.rs.
+    pub(crate) compared: Compared,
+    pub(crate) sum: Option<Sum>,
+    pub(crate) pieces: Vec<(Shared, Label)>,
 }
 
 impl Asm {
@@ -150,6 +159,9 @@ impl Asm {
             fixes: vec![],
             multiplied: false,
             far,
+            compared: Compared::Nothing,
+            sum: None,
+            pieces: vec![],
         }
     }
 
@@ -163,6 +175,7 @@ impl Asm {
 
     /// One ARM instruction; they are all 4 bytes.
     fn a64(&mut self, instruction: u32) {
+        assert!(self.chip == Chip::Arm64, "this has no form for RISC-V");
         self.put(&instruction.to_le_bytes());
     }
 
@@ -179,8 +192,25 @@ impl Asm {
     }
 
     pub fn here(&mut self, l: Label) {
+        self.compared = Compared::Nothing;
+        self.sum = None;
+        self.place(l);
+    }
+
+    /// The same in the middle of something, where nothing jumps to from elsewhere.
+    pub(crate) fn place(&mut self, l: Label) {
         assert!(self.labels[l].is_none());
         self.labels[l] = Some(self.code.len());
+    }
+
+    /// The next instruction needs the place of a label.
+    pub(crate) fn later_here(&mut self, l: Label) {
+        self.fixes.push((self.code.len(), Goal::Label(l)));
+    }
+
+    /// Forget those for instructions that are taken back.
+    pub(crate) fn drop_fixes_from(&mut self, at: usize) {
+        self.fixes.retain(|f| f.0 < at);
     }
 
     pub fn place_of(&self, l: Label) -> usize {
@@ -194,6 +224,9 @@ impl Asm {
     }
 
     pub fn jump(&mut self, l: Label) {
+        if self.riscv() {
+            return self.r_jump(l);
+        }
         if self.x64() {
             self.put(&[0xE9]);
             self.later(Goal::Label(l));
@@ -204,6 +237,9 @@ impl Asm {
     }
 
     pub fn jump_if(&mut self, cc: u8, l: Label) {
+        if self.riscv() {
+            return self.r_jump_if(cc, l);
+        }
         if self.x64() {
             self.put(&[0x0F, 0x80 + cc]);
             self.later(Goal::Label(l));
@@ -224,6 +260,9 @@ impl Asm {
 
     /// Jump if the last sum on whole numbers didn't fit.
     pub fn jump_overflow(&mut self, l: Label) {
+        if self.riscv() {
+            return self.r_jump_overflow(l);
+        }
         if self.x64() {
             self.put(&[0x0F, 0x80]);
             self.later(Goal::Label(l));
@@ -234,6 +273,9 @@ impl Asm {
     }
 
     pub fn call(&mut self, l: Label) {
+        if self.riscv() {
+            return self.r_call(l);
+        }
         if self.x64() {
             self.put(&[0xE8]);
             self.later(Goal::Label(l));
@@ -244,12 +286,15 @@ impl Asm {
     }
 
     /// VALUE = an address
-    fn address_of(&mut self, goal: Goal) {
+    pub(crate) fn address_of(&mut self, goal: Goal) {
         if self.x64() {
             self.put(&[0x48, 0x8D, 0x05]);
             self.later(goal);
         } else {
             self.fixes.push((self.code.len(), goal));
+            if self.riscv() {
+                return self.r_address_later();
+            }
             self.a64(0x90000000); // adrp x0: the 4 KB page
             self.a64(0x91000000); // add x0: the place in it
         }
@@ -263,6 +308,9 @@ impl Asm {
     }
     /// Globals follow the data and start out as zero.
     pub fn global_address(&mut self, offset: usize) {
+        if self.riscv() {
+            return self.r_global_address(offset);
+        }
         self.address_of(Goal::Global(offset));
     }
 
@@ -290,6 +338,12 @@ impl Asm {
             if self.x64() {
                 let n = i32::try_from(to - from - 4).expect("program is under 2 GB");
                 self.code[at..at + 4].copy_from_slice(&n.to_le_bytes());
+                continue;
+            }
+            if self.riscv() {
+                if !self.r_connect(at, from, to) {
+                    return false;
+                }
                 continue;
             }
             let old = |at: usize| u32::from_le_bytes(self.code[at..at + 4].try_into().unwrap());
@@ -350,6 +404,9 @@ impl Asm {
     }
 
     pub fn load(&mut self, reg: u8, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_load(reg, base, at);
+        }
         if self.x64() {
             self.mem(&[0x8B], reg, base, at);
         } else {
@@ -358,6 +415,9 @@ impl Asm {
     }
 
     pub fn store(&mut self, base: u8, at: i32, reg: u8) {
+        if self.riscv() {
+            return self.r_store(base, at, reg);
+        }
         if self.x64() {
             self.mem(&[0x89], reg, base, at);
         } else {
@@ -367,6 +427,9 @@ impl Asm {
 
     /// Exchange a register with memory.
     pub fn swap(&mut self, reg: u8, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_swap(reg, base, at);
+        }
         if self.x64() {
             self.mem(&[0x87], reg, base, at);
         } else {
@@ -378,6 +441,9 @@ impl Asm {
 
     /// reg = base + at
     pub fn address(&mut self, reg: u8, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_address(reg, base, at);
+        }
         if self.x64() {
             self.mem(&[0x8D], reg, base, at);
         } else {
@@ -401,6 +467,9 @@ impl Asm {
     }
 
     pub fn move_reg(&mut self, to: u8, from: u8) {
+        if self.riscv() {
+            return self.r_move_reg(to, from);
+        }
         if self.x64() {
             self.put(&[0x48, 0x89, 0xC0 | from << 3 | to]);
         } else {
@@ -409,6 +478,9 @@ impl Asm {
     }
 
     pub fn set(&mut self, reg: u8, n: i64) {
+        if self.riscv() {
+            return self.r_set(reg, n);
+        }
         if !self.x64() {
             return self.a64_set(arm(reg), n);
         }
@@ -460,6 +532,9 @@ impl Asm {
     }
 
     pub fn push(&mut self, reg: u8) {
+        if self.riscv() {
+            return self.r_push(reg);
+        }
         if !self.x64() {
             return self.a64_push(arm(reg));
         }
@@ -470,6 +545,9 @@ impl Asm {
     }
 
     pub fn pop(&mut self, reg: u8) {
+        if self.riscv() {
+            return self.r_pop(reg);
+        }
         if self.x64() {
             self.put(&[0x58 + reg]);
         } else {
@@ -478,6 +556,9 @@ impl Asm {
     }
 
     pub fn push_mem(&mut self, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_push_mem(base, at);
+        }
         if self.x64() {
             self.mem(&[0xFF], 6, base, at);
         } else {
@@ -487,6 +568,9 @@ impl Asm {
     }
 
     pub fn push_number(&mut self, n: i32) {
+        if self.riscv() {
+            return self.r_push_number(n);
+        }
         if !self.x64() {
             if n == 0 {
                 return self.a64_push(ZERO);
@@ -504,6 +588,9 @@ impl Asm {
 
     /// Take values off the stack without reading them.
     pub fn discard(&mut self, count: usize) {
+        if self.riscv() {
+            return self.r_discard(count);
+        }
         if count == 0 {
             return;
         }
@@ -517,6 +604,9 @@ impl Asm {
 
     /// Begin a function: save the caller's frame and start our own.
     pub fn enter(&mut self) {
+        if self.riscv() {
+            return self.r_enter();
+        }
         if self.x64() {
             self.put(&[0x55, 0x48, 0x89, 0xE5]);
         } else {
@@ -527,6 +617,9 @@ impl Asm {
 
     /// Go back to the caller.
     pub fn leave(&mut self) {
+        if self.riscv() {
+            return self.r_leave();
+        }
         if self.x64() {
             self.put(&[0xC9, 0xC3]);
         } else {
@@ -538,6 +631,9 @@ impl Asm {
 
     /// Afterwards, condition B means the stack is full.
     pub fn compare_stack_limit(&mut self) {
+        if self.riscv() {
+            return self.r_compare_stack_limit();
+        }
         if self.x64() {
             self.put(&[0x4C, 0x39, 0xFC]);
         } else {
@@ -621,6 +717,9 @@ impl Asm {
     }
 
     pub fn math_reg(&mut self, op: Math, reg: u8, other: u8) {
+        if self.riscv() {
+            return self.r_math_reg(op, reg, other);
+        }
         if self.x64() {
             self.put(&[0x48 | (reg >> 3) << 2 | other >> 3, op.x64(), 0xC0 | (reg & 7) << 3 | other & 7]);
         } else {
@@ -629,6 +728,9 @@ impl Asm {
     }
 
     pub fn math_mem(&mut self, op: Math, reg: u8, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_math_mem(op, reg, base, at);
+        }
         if self.x64() {
             self.mem(&[op.x64()], reg, base, at);
         } else {
@@ -639,6 +741,9 @@ impl Asm {
 
     /// The same for any register.
     pub fn math_reg_number(&mut self, op: Math, reg: u8, n: i32) {
+        if self.riscv() {
+            return self.r_math_number(op, reg, n);
+        }
         if reg == VALUE {
             return self.math_number(op, n);
         }
@@ -661,6 +766,9 @@ impl Asm {
     }
 
     pub fn math_number(&mut self, op: Math, n: i32) {
+        if self.riscv() {
+            return self.r_math_number(op, VALUE, n);
+        }
         if !self.x64() {
             return self.a64_math_number(op, 0, n);
         }
@@ -676,6 +784,9 @@ impl Asm {
 
     /// VALUE = VALUE with SECOND added, taken away or multiplied
     pub fn pair_math(&mut self, op: BinOp) {
+        if self.riscv() {
+            return self.r_pair_math(op);
+        }
         if self.x64() {
             return self.put(match op {
                 BinOp::Add => &[0x48, 0x01, 0xC8],
@@ -697,6 +808,9 @@ impl Asm {
     }
 
     pub fn compare_pair(&mut self) {
+        if self.riscv() {
+            return self.r_compare_pair();
+        }
         if self.x64() {
             self.put(&[0x48, 0x39, 0xC8]);
         } else {
@@ -705,6 +819,9 @@ impl Asm {
     }
 
     pub fn compare_small(&mut self, reg: u8, n: i8) {
+        if self.riscv() {
+            return self.r_compare_number(reg, n as i32);
+        }
         if self.x64() {
             self.put(&[0x48, 0x83, 0xF8 + reg, n as u8]);
         } else {
@@ -713,6 +830,9 @@ impl Asm {
     }
 
     pub fn compare_mem_zero(&mut self, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_compare_mem_zero(base, at);
+        }
         if self.x64() {
             self.mem(&[0x83], 7, base, at);
             self.put(&[0]);
@@ -724,6 +844,9 @@ impl Asm {
 
     /// Compare a register with zero.
     pub fn test(&mut self, reg: u8) {
+        if self.riscv() {
+            return self.r_compare_number(reg, 0);
+        }
         if self.x64() {
             self.put(&[0x48, 0x85, 0xC0 | reg << 3 | reg]);
         } else {
@@ -733,6 +856,9 @@ impl Asm {
 
     /// The same for a truth in VALUE.
     pub fn test_truth(&mut self) {
+        if self.riscv() {
+            return self.r_test_truth();
+        }
         if self.x64() {
             self.put(&[0x85, 0xC0]);
         } else {
@@ -742,6 +868,9 @@ impl Asm {
 
     /// VALUE = 1 if the condition holds, otherwise 0
     pub fn flag(&mut self, cc: u8) {
+        if self.riscv() {
+            return self.r_flag(cc);
+        }
         if self.x64() {
             self.put(&[0x0F, 0x90 + cc, 0xC0, 0x0F, 0xB6, 0xC0]);
         } else {
@@ -756,6 +885,9 @@ impl Asm {
 
     /// Swap true and false in VALUE.
     pub fn flip_truth(&mut self) {
+        if self.riscv() {
+            return self.r_flip_truth();
+        }
         if self.x64() {
             self.put(&[0x83, 0xF0, 1]);
         } else {
@@ -764,6 +896,9 @@ impl Asm {
     }
 
     pub fn negate(&mut self) {
+        if self.riscv() {
+            return self.r_negate();
+        }
         if self.x64() {
             self.put(&[0x48, 0xF7, 0xD8]);
         } else {
@@ -772,6 +907,9 @@ impl Asm {
     }
 
     pub fn add_one(&mut self) {
+        if self.riscv() {
+            return self.r_add_one();
+        }
         if self.x64() {
             self.put(&[0x48, 0xFF, 0xC0]);
         } else {
@@ -781,6 +919,9 @@ impl Asm {
 
     /// VALUE = the smaller (or larger) of VALUE and SECOND
     pub fn choose(&mut self, smaller: bool) {
+        if self.riscv() {
+            return self.r_choose(smaller);
+        }
         let swap = if smaller { G } else { L };
         self.compare_pair();
         if self.x64() {
@@ -791,6 +932,9 @@ impl Asm {
     }
 
     pub fn and_pair(&mut self) {
+        if self.riscv() {
+            return self.r_bits_pair(false);
+        }
         if self.x64() {
             self.put(&[0x48, 0x21, 0xC8]);
         } else {
@@ -799,6 +943,9 @@ impl Asm {
     }
 
     pub fn xor_pair(&mut self) {
+        if self.riscv() {
+            return self.r_bits_pair(true);
+        }
         if self.x64() {
             self.put(&[0x48, 0x31, 0xC8]);
         } else {
@@ -807,6 +954,9 @@ impl Asm {
     }
 
     pub fn shift_pair(&mut self, left: bool) {
+        if self.riscv() {
+            return self.r_shift_pair(left);
+        }
         if self.x64() {
             self.put(&[0x48, 0xD3, if left { 0xE0 } else { 0xE8 }]);
         } else {
@@ -816,6 +966,9 @@ impl Asm {
 
     /// Divide VALUE by SECOND, leaving the rest in THIRD.
     pub fn divide_pair(&mut self) {
+        if self.riscv() {
+            return self.r_divide_pair();
+        }
         if self.x64() {
             self.put(&[0x48, 0x99, 0x48, 0xF7, 0xF9]);
         } else {
@@ -924,6 +1077,9 @@ impl Asm {
     }
 
     pub fn real_move(&mut self, to: u8, from: u8) {
+        if self.riscv() {
+            return self.r_real_move(to, from);
+        }
         if to == from {
             return;
         }
@@ -936,6 +1092,9 @@ impl Asm {
 
     /// Bring the bits of a real from an ordinary register.
     pub fn real_from(&mut self, real: u8, reg: u8) {
+        if self.riscv() {
+            return self.r_real_from(real, reg);
+        }
         if self.x64() {
             self.put(&[0x66, 0x48 | (real >> 3) << 2 | reg >> 3, 0x0F, 0x6E, 0xC0 | (real & 7) << 3 | reg & 7]);
         } else {
@@ -945,6 +1104,9 @@ impl Asm {
 
     /// Bring the bits of a real to an ordinary register.
     pub fn real_to(&mut self, reg: u8, real: u8) {
+        if self.riscv() {
+            return self.r_real_to(reg, real);
+        }
         if self.x64() {
             self.put(&[0x66, 0x48 | (real >> 3) << 2 | reg >> 3, 0x0F, 0x7E, 0xC0 | (real & 7) << 3 | reg & 7]);
         } else {
@@ -953,6 +1115,9 @@ impl Asm {
     }
 
     pub fn real_load(&mut self, real: u8, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_real_load(real, base, at);
+        }
         if self.x64() {
             self.sse_mem(0x10, real, base, at);
         } else {
@@ -961,6 +1126,9 @@ impl Asm {
     }
 
     pub fn real_store(&mut self, base: u8, at: i32, real: u8) {
+        if self.riscv() {
+            return self.r_real_store(base, at, real);
+        }
         if self.x64() {
             self.sse_mem(0x11, real, base, at);
         } else {
@@ -970,6 +1138,9 @@ impl Asm {
 
     /// A real register = the item of the list at VALUE, at position SECOND
     pub fn real_load_item(&mut self, real: u8, fixed: i32) {
+        if self.riscv() {
+            return self.r_real_load_item(real, fixed);
+        }
         if self.x64() {
             self.put(&[0xF2]);
             if real >= 8 {
@@ -983,6 +1154,9 @@ impl Asm {
     }
 
     pub fn real_zero(&mut self, real: u8) {
+        if self.riscv() {
+            return self.r_real_zero(real);
+        }
         if self.x64() {
             self.sse(0x66, 0xEF, real, real);
         } else {
@@ -992,6 +1166,9 @@ impl Asm {
 
     /// Add to a real register, take away from it, multiply or divide it.
     pub fn real_op(&mut self, op: BinOp, to: u8, other: u8) {
+        if self.riscv() {
+            return self.r_real_op(op, to, other);
+        }
         if self.x64() {
             return self.sse(0xF2, Self::sse_code(op), to, other);
         }
@@ -1006,6 +1183,9 @@ impl Asm {
 
     /// The same with a real in memory.
     pub fn real_op_mem(&mut self, op: BinOp, to: u8, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_real_op_mem(op, to, base, at);
+        }
         if self.x64() {
             self.sse_mem(Self::sse_code(op), to, base, at);
         } else {
@@ -1017,6 +1197,9 @@ impl Asm {
     /// Go somewhere if a comparison holds, or if it doesn't. Not-a-number never
     /// compares as equal, less or greater.
     pub fn real_jump(&mut self, op: BinOp, a: u8, b: u8, when: bool, to: Label) {
+        if self.riscv() {
+            return self.r_real_jump(op, a, b, when, to);
+        }
         if !self.x64() {
             self.a64_regs(0x1E602000, 0, a as u32, b as u32); // fcmp
             let condition = match op {
@@ -1064,6 +1247,9 @@ impl Asm {
 
     /// Condition E when the real in SECOND is zero, with either sign.
     pub fn test_real_zero(&mut self) {
+        if self.riscv() {
+            return self.r_test_real_zero();
+        }
         if self.x64() {
             self.put(&[0x48, 0x89, 0xCA, 0x48, 0xD1, 0xE2]);
         } else {
@@ -1075,6 +1261,9 @@ impl Asm {
     /// VALUE = whether the comparison holds. Not-a-number never compares as
     /// equal, less or greater.
     pub fn real_compare(&mut self, op: BinOp) {
+        if self.riscv() {
+            return self.r_real_compare(op);
+        }
         if !self.x64() {
             self.a64_regs(0x1E602000, 0, 0, 1); // fcmp d0, d1
             return self.a64_flag(match op {
@@ -1105,6 +1294,9 @@ impl Asm {
     }
 
     pub fn flip_sign(&mut self) {
+        if self.riscv() {
+            return self.r_flip_sign();
+        }
         if self.x64() {
             self.put(&[0x48, 0x0F, 0xBA, 0xF8, 63]);
         } else {
@@ -1113,6 +1305,9 @@ impl Asm {
     }
 
     pub fn clear_sign(&mut self) {
+        if self.riscv() {
+            return self.r_clear_sign();
+        }
         if self.x64() {
             self.put(&[0x48, 0x0F, 0xBA, 0xF0, 63]);
         } else {
@@ -1122,6 +1317,9 @@ impl Asm {
 
     /// A real register = the whole number in VALUE
     pub fn whole_to_real(&mut self, real: u8) {
+        if self.riscv() {
+            return self.r_whole_to_real(real);
+        }
         if self.x64() {
             // Clear it first, or the processor waits for whatever last used it.
             self.real_zero(real);
@@ -1133,6 +1331,9 @@ impl Asm {
 
     /// Drops any decimals. The number must be small enough.
     pub fn real_to_whole(&mut self) {
+        if self.riscv() {
+            return self.r_real_to_whole();
+        }
         if self.x64() {
             self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x48, 0x0F, 0x2C, 0xC0]);
         } else {
@@ -1166,6 +1367,9 @@ impl Asm {
 
     /// VALUE = the item of the list at VALUE, at position SECOND
     pub fn load_item(&mut self, fixed: i32) {
+        if self.riscv() {
+            return self.r_load_item(fixed);
+        }
         if self.x64() {
             self.put(&[0x48, 0x8B, 0x44, 0xC8, fixed as u8]);
         } else {
@@ -1175,6 +1379,9 @@ impl Asm {
     }
 
     pub fn item_address(&mut self, fixed: i32) {
+        if self.riscv() {
+            return self.r_item_address(fixed);
+        }
         if self.x64() {
             self.put(&[0x48, 0x8D, 0x44, 0xC8, fixed as u8]);
         } else {
@@ -1185,6 +1392,9 @@ impl Asm {
 
     /// Store THIRD as that item.
     pub fn store_item(&mut self, fixed: i32) {
+        if self.riscv() {
+            return self.r_store_item(fixed);
+        }
         if self.x64() {
             self.put(&[0x48, 0x89, 0x54, 0xC8, fixed as u8]);
         } else {
@@ -1195,6 +1405,9 @@ impl Asm {
 
     /// Add one to a number in memory.
     pub fn count_up(&mut self, base: u8, at: i32) {
+        if self.riscv() {
+            return self.r_count_up(base, at);
+        }
         if self.x64() {
             self.mem(&[0xFF], 0, base, at);
         } else {
@@ -1206,6 +1419,9 @@ impl Asm {
 
     /// One more use of the text, list, shape or body at VALUE.
     pub fn keep(&mut self) {
+        if self.riscv() {
+            return self.r_count_up(VALUE, 0);
+        }
         if self.x64() {
             self.put(&[0x48, 0xFF, 0x00]);
         } else {
@@ -1215,6 +1431,9 @@ impl Asm {
 
     /// One use fewer. Condition E means that was the last.
     pub fn unkeep(&mut self) {
+        if self.riscv() {
+            return self.r_unkeep();
+        }
         if self.x64() {
             self.put(&[0x48, 0xFF, 0x08]);
         } else {
@@ -1226,6 +1445,9 @@ impl Asm {
 
     /// Condition E means the thing at VALUE has exactly one use.
     pub fn compare_uses(&mut self) {
+        if self.riscv() {
+            return self.r_compare_uses();
+        }
         if self.x64() {
             self.put(&[0x48, 0x83, 0x38, 1]);
         } else {
@@ -1279,6 +1501,9 @@ impl Asm {
 
     /// Load 8 bytes, 4 or 1, the last two without a sign.
     pub fn load_spot(&mut self, size: i32, reg: u8, s: Spot) {
+        if self.riscv() {
+            return self.r_load_spot(size, reg, s);
+        }
         if self.x64() {
             return match size {
                 8 => self.mem_spot(&[], true, &[0x8B], reg, s),
@@ -1296,6 +1521,9 @@ impl Asm {
     }
 
     pub fn store_spot(&mut self, size: i32, reg: u8, s: Spot) {
+        if self.riscv() {
+            return self.r_store_spot(size, reg, s);
+        }
         if self.x64() {
             return match size {
                 8 => self.mem_spot(&[], true, &[0x89], reg, s),
@@ -1313,6 +1541,9 @@ impl Asm {
     }
 
     pub fn real_spot(&mut self, load: bool, real: u8, s: Spot) {
+        if self.riscv() {
+            return self.r_real_spot(load, real, s);
+        }
         if self.x64() {
             return self.mem_spot(&[0xF2], false, &[0x0F, if load { 0x10 } else { 0x11 }], real, s);
         }
@@ -1411,6 +1642,9 @@ impl Asm {
 
     /// Shift VALUE by a known number of bits, with zeros coming in.
     pub fn shift_by(&mut self, left: bool, n: u32) {
+        if self.riscv() {
+            return self.r_shift_by(left, n);
+        }
         assert!((1..64).contains(&n));
         if self.x64() {
             self.put(&[0x48, 0xC1, if left { 0xE0 } else { 0xE8 }, n as u8]);
@@ -1422,6 +1656,9 @@ impl Asm {
     }
 
     pub fn store_byte(&mut self) {
+        if self.riscv() {
+            return self.r_store_small(1);
+        }
         if self.x64() {
             self.put(&[0x88, 0x08]);
         } else {
@@ -1431,6 +1668,9 @@ impl Asm {
 
     /// Store 4 bytes.
     pub fn store_four(&mut self) {
+        if self.riscv() {
+            return self.r_store_small(4);
+        }
         if self.x64() {
             self.put(&[0x89, 0x08]);
         } else {
@@ -1439,6 +1679,9 @@ impl Asm {
     }
 
     pub fn call_reg(&mut self, reg: u8) {
+        if self.riscv() {
+            return self.r_call_reg(reg);
+        }
         if self.x64() {
             self.put(&[0xFF, 0xD0 + reg]);
         } else {
@@ -1448,6 +1691,9 @@ impl Asm {
 
     /// Copy VALUE bytes. The places to copy from and to are on the stack.
     pub fn copy(&mut self) {
+        if self.riscv() {
+            return self.r_copy();
+        }
         let (long, eights, ones, end) = (self.label(), self.label(), self.label(), self.label());
         if !self.x64() {
             self.a64_pop(1); // from

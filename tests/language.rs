@@ -10,7 +10,12 @@ use std::time::{Duration, Instant};
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 fn perigree(args: &[&str], input: &str) -> (i32, String, String) {
-    start(env!("CARGO_BIN_EXE_perigree"), args, input.as_bytes())
+    let done = start(env!("CARGO_BIN_EXE_perigree"), args, input.as_bytes());
+    // What is made for a chip always ends in .bin, but the tests look for the name they gave.
+    if let (0, "build", Some(at)) = (done.0, args[0], args.iter().position(|a| *a == "-o")) {
+        let _ = std::fs::rename(format!("{}.bin", args[at + 1]), args[at + 1]);
+    }
+    done
 }
 
 /// Build a program, run it, and make sure it does exactly what the interpreter does.
@@ -94,6 +99,7 @@ fn system() -> &'static str {
     match std::env::var("PERIGREE_FOR").as_deref() {
         Ok("windows") => "windows",
         Ok("linux-arm") => "linux-arm",
+        Ok("esp32-c3") => "esp32-c3",
         _ if cfg!(windows) => "windows",
         _ if cfg!(target_arch = "aarch64") => "linux-arm",
         _ => "linux",
@@ -2094,4 +2100,54 @@ fn apps_that_go_on() {
     for f in [path, &out, &key] {
         std::fs::remove_file(f).unwrap();
     }
+}
+
+#[test]
+fn waiting() {
+    let steps = "start = clock.now()\nclock.wait(0.3)\nclock.wait(-1.0)\ngone = clock.now() - start\nscreen.show(gone > 290 and gone < 5000)";
+    let (code, out, errors) = command("run", &format!("dock screen, clock\nmission {{\n{steps}\n}}\n"));
+    assert_eq!((code, out.as_str()), (0, "true\n"), "{errors}");
+}
+
+/// Without the chip itself we can only look at the file that it starts from.
+#[test]
+fn small_chips() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let build = |file: &std::path::Path, system: &str| {
+        let out = temp("");
+        let done = perigree(&["build", "--for", system, file.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+        let bytes = std::fs::read(&out).unwrap();
+        std::fs::remove_file(out).unwrap();
+        (done, bytes)
+    };
+    for name in ["hello", "blink", "probe", "survey"] {
+        let ((code, _, errors), bytes) = build(&folder.join(format!("{name}.peri")), "esp32-c3");
+        assert_eq!(code, 0, "{errors}");
+        assert_eq!(bytes[..4], [0xE9, 2, 2, 0x20], "{name}");
+        assert_eq!(bytes[12], 5, "{name}: the number of the chip");
+        assert!(bytes.len() < 60_000, "{name} has {} bytes", bytes.len());
+        // Parts have to come one after the other, and a sum closes them.
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let (mut at, mut sum) = (24, 0xEF);
+        for _ in 0..2 {
+            let size = word(at + 4);
+            sum = bytes[at + 8..at + 8 + size].iter().fold(sum, |sum, b| sum ^ b);
+            at += 8 + size;
+        }
+        assert_eq!(bytes[at / 16 * 16 + 15], sum, "{name}");
+    }
+    for (file, system, want) in [
+        ("blink", "linux", "only a small chip has pins"),
+        ("star_catch", "esp32-c3", "a small chip has no canvas dock"),
+        ("log_book", "esp32-c3", "a small chip has no files dock"),
+    ] {
+        let ((code, _, errors), _) = build(&folder.join(format!("{file}.peri")), system);
+        assert_eq!(code, 4);
+        assert!(errors.contains(want), "{errors}");
+    }
+    let local = temp("dock screen, clock\nmission {\nscreen.show(clock.local())\n}\n");
+    assert!(build(&local, "esp32-c3").0 .2.contains("doesn't know the date"));
+    std::fs::remove_file(local).unwrap();
+    let (code, _, errors) = perigree(&["flash", "no_such.bin"], "");
+    assert!(code == 1 && errors.contains("I can't read no_such.bin"), "{errors}");
 }

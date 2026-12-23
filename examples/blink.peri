@@ -1,0 +1,18 @@
+// Blinks the light on an ESP32-C3 board. Put it on the board with:
+//   perigree flash examples/blink.peri
+
+dock pins, clock, screen
+
+mission {
+  // The blue light on a SuperMini board. It shines while its pin is low.
+  light = 8
+  blinks = 0
+  while true {
+    pins.turn(light, false)
+    clock.wait(0.1)
+    pins.turn(light, true)
+    clock.wait(0.9)
+    set blinks = blinks + 1
+    screen.show("Blink {blinks} from orbit")
+  }
+}

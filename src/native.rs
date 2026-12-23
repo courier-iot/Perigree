@@ -59,6 +59,8 @@ pub enum System {
     LinuxArm,
     Windows,
     Android,
+    /// A small chip without an operating system.
+    Esp32C3,
 }
 
 impl System {
@@ -74,7 +76,11 @@ impl System {
     }
 
     pub fn chip(self) -> Chip {
-        if matches!(self, System::LinuxArm | System::Android) { Chip::Arm64 } else { Chip::X64 }
+        match self {
+            System::LinuxArm | System::Android => Chip::Arm64,
+            System::Esp32C3 => Chip::Riscv,
+            System::Linux | System::Windows => Chip::X64,
+        }
     }
 
     pub fn describe(self) -> &'static str {
@@ -83,6 +89,7 @@ impl System {
             System::LinuxArm => "64-bit ARM Linux",
             System::Windows => "64-bit Windows",
             System::Android => "64-bit Android phones",
+            System::Esp32C3 => "the ESP32-C3 chip",
         }
     }
 }
@@ -91,6 +98,9 @@ impl System {
 const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 512 * 8;
 /// The first global that holds links from docks; see canvas.peri.
 const DOCK_LINKS: usize = 16640 + 200;
+/// The same on a small chip; see chip.peri.
+const CHIP_LINKS: usize = 512;
+const CHIP_GLOBAL_BYTES: usize = 648 * 8;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -152,7 +162,8 @@ fn attempt(
         in_runtime: false,
     };
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
-    let rich = system == System::Android || program.native;
+    let small = system == System::Esp32C3;
+    let rich = system == System::Android || program.native && !small;
     // Songs take a lot of code, which most programs don't need.
     let music = system != System::Android && (program.phone.contains(&"music") || program.phone.contains(&"fx")) || program.uses.contains("mu_save_wav");
     let has = |names: &[&str]| names.iter().any(|n| program.uses.contains(n));
@@ -192,8 +203,8 @@ fn attempt(
     for b in 0..program.bodies.len() {
         g.body_helpers(b);
     }
-    if rich {
-        for n in 0..DOCK_SIGNALS.len() {
+    for n in 0..DOCK_SIGNALS.len() {
+        if rich || small && DOCK_SIGNALS[n].0 == "clock" {
             g.emitter(&format!("cv_emit{n}"), &carries(n), false);
         }
     }
@@ -203,6 +214,7 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
+        System::Esp32C3 => vec![include_str!("chip.peri")],
         System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri"), include_str!("camera.peri"), include_str!("fx.peri"), include_str!("tuner.peri")],
     };
     if rich {
@@ -276,8 +288,14 @@ fn attempt(
     } else {
         os.push("fn os_show_problem(t: whole) { }");
     }
+    // How much waits to be shown, or to be read by keyboard.ask.
+    os.push(if small { "fn os_hold() -> whole {\n  return 1024\n}\n" } else { "fn os_hold() -> whole {\n  return 65536\n}\n" });
     let os = os.join("\n");
-    let arm = if system.chip() == Chip::Arm64 { include_str!("arm.peri") } else { "" };
+    let arm = match system.chip() {
+        Chip::X64 => "",
+        Chip::Arm64 => include_str!("arm.peri"),
+        Chip::Riscv => concat!(include_str!("arm.peri"), include_str!("root.peri")),
+    };
     let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
@@ -293,6 +311,7 @@ fn attempt(
     let Gen { a, .. } = g;
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
+        System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
     }
@@ -439,7 +458,11 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_folder" => (0x10000, 0x4000),
         _ => unreachable!("{name}"),
     };
-    if chip == Chip::X64 { x64 } else { arm64 }
+    match chip {
+        Chip::X64 => x64,
+        Chip::Arm64 => arm64,
+        Chip::Riscv => unreachable!("there is no Linux in a small chip"),
+    }
 }
 
 /// How many bytes a raw function loads or stores.
@@ -612,7 +635,7 @@ impl<'p> Gen<'p> {
         let d = &mut self.a.data;
         d.resize(d.len().next_multiple_of(8), 0);
         let at = d.len();
-        d.extend((1i64 << 62).to_le_bytes());
+        d.extend((1i64 << 62 | 1 << 30).to_le_bytes()); // small chips only look at the lower half
         d.extend((s.len() as i64).to_le_bytes());
         d.extend(s.as_bytes());
         self.texts.insert(s.into(), at);
@@ -962,9 +985,24 @@ set i = i + 2
                 // Windows gives us the size asked for in the file. Keep 4 MB spare.
                 self.a.limit_below_top(STACK_BYTES as i32 - (4 << 20));
             }
+            System::Esp32C3 => {
+                let fault = self.name("fault");
+                self.a.r_begin(CHIP_GLOBAL_BYTES, fault);
+                self.call("os_begin", 0);
+            }
         }
         self.a.set(SELF, 0);
         self.call("rt_start", 0);
+        if self.system == System::Esp32C3 {
+            self.call("mission", 0);
+            if self.p.uses.contains("tm_ring") {
+                self.call("ch_run", 0);
+            }
+            self.call("rt_finish", 0);
+            let (fault, stop) = (self.name("fault"), self.name("ch_fault"));
+            self.a.r_fault(fault, stop);
+            return start;
+        }
         let canvas = self.p.canvas;
         if canvas {
             self.call("cv_open", 0);
@@ -1014,8 +1052,23 @@ set i = i + 2
 
     fn runtime(&mut self, runtime: &Program) {
         // Runtime code can't fail or use the program's types, so only names differ.
-        for f in &runtime.fns {
-            self.routine_with(&f.name, f, None, Some(runtime));
+        if self.system != System::Esp32C3 {
+            for f in &runtime.fns {
+                self.routine_with(&f.name, f, None, Some(runtime));
+            }
+            return;
+        }
+        // A small chip has no room to spare, so only what is called goes in.
+        let mut left: Vec<&Routine> = runtime.fns.iter().collect();
+        loop {
+            let (now, later): (Vec<_>, Vec<_>) = left.into_iter().partition(|f| self.names.contains_key(&f.name));
+            if now.is_empty() {
+                return;
+            }
+            for f in now {
+                self.routine_with(&f.name, f, None, Some(runtime));
+            }
+            left = later;
         }
     }
 
@@ -1047,7 +1100,11 @@ set i = i + 2
         if self.body.is_none() {
             free.insert(0, SELF);
         }
-        free.extend(if self.system.chip() == Chip::Arm64 { KEPT_ARM } else { KEPT_X64 });
+        match self.system.chip() {
+            Chip::X64 => free.extend(KEPT_X64),
+            Chip::Arm64 => free.extend(KEPT_ARM),
+            Chip::Riscv => free.extend(KEPT_RISCV),
+        }
         let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
         let params = r.params.len();
         self.places = vec![];
@@ -1846,9 +1903,9 @@ set i = i + 2
     fn jump_failed(&mut self, to: Label) {
         self.a.push(VALUE);
         self.a.global_address(200 * 8);
-        self.a.load(VALUE, VALUE, 0);
-        self.a.test(VALUE);
+        self.a.load(SECOND, VALUE, 0);
         self.a.pop(VALUE);
+        self.a.test(SECOND);
         self.a.jump_if(NE, to);
     }
 
@@ -1913,6 +1970,14 @@ set i = i + 2
 
     /// Divide VALUE by a known number. Multiplying instead is several times faster.
     fn divide(&mut self, n: i32, rest: bool) {
+        if self.system.chip() == Chip::Riscv {
+            self.a.set(SECOND, n as i64);
+            self.a.divide_pair();
+            if rest {
+                self.a.move_reg(VALUE, THIRD);
+            }
+            return;
+        }
         let (m, shift) = divide_by(n as i64);
         self.a.move_reg(SECOND, VALUE);
         self.a.set(THIRD, m);
@@ -2028,6 +2093,15 @@ set i = i + 2
             Ex::Builtin(Builtin::Sqrt, args, pos) => {
                 self.real(&args[0], r, rt);
                 let negative = self.problem(err(*pos, "a negative number has no square root"));
+                if self.system.chip() == Chip::Riscv {
+                    self.a.real_zero(r + 1);
+                    self.a.real_jump(BinOp::Lt, r, r + 1, true, negative);
+                    self.a.real_to(VALUE, r);
+                    self.a.push(VALUE);
+                    self.call("rt_root", 1);
+                    self.a.real_from(r, VALUE);
+                    return;
+                }
                 self.a.square_root(r, negative);
             }
             Ex::Builtin(Builtin::WholeToReal, args, _) => {
@@ -2626,6 +2700,9 @@ set i = i + 2
                 self.push_value(a, rt);
             }
             return self.a.call_address(args.len() - 1);
+        }
+        if name == "raw_rest" {
+            return self.a.r_rest();
         }
         if name.starts_with("entry_") {
             let l = self.name(name);
@@ -3280,7 +3357,8 @@ set i = i + 2
             }
             St::LinkDock(signal, to, h, pos) => {
                 let id = self.push_body(to, *pos);
-                self.a.global_address((DOCK_LINKS + signal) * 8);
+                let links = if self.system == System::Esp32C3 { CHIP_LINKS } else { DOCK_LINKS };
+                self.a.global_address((links + signal) * 8);
                 self.a.push(VALUE);
                 let l = self.name(&format!("deliver {id} {h}"));
                 self.a.code_address(l);

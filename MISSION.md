@@ -9,7 +9,8 @@ We can still build for the people who will, and much of what they need can be st
 
 Each one counts when it has been shown to work, not when the code is written.
 
-- [ ] **1. Liftoff.** A complete app, the music player Stellar Disc, runs from the same code on a phone and a PC.
+- [x] **1. Liftoff.** A complete app, the music player Stellar Disc, runs from the same code on a phone and a PC.
+  Shown in December 2026.
 - [ ] **2. Orbit.** Perigree runs on a small chip, an ESP32, with no operating system below it. It reads sensors and
   controls something real.
 - [ ] **3. Constellation.** A phone, a PC, a server and several small chips work as one, and go on when one of them drops out.
