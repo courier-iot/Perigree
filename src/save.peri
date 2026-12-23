@@ -1,0 +1,241 @@
+// Writing JPEG pictures: for each 8 by 8 dots and each of three colors, how strong each wave
+// is, rounded, and then as few bits as possible for the numbers.
+//
+// Places: 0 the bytes, 1 how many, 2 room for them, 3 bits that wait and 4 how many, 5 to 7
+// the last first numbers. At 128 the 64 numbers of a square, at 1024 half-done ones, at 2048
+// how much each is divided by, at 4096 the waves, at 8192 the codes of the two tables: for
+// each byte a code times 256, and its length.
+
+fn cv_save(number: whole, path: whole) -> whole {
+  picture = pc_find(number)
+  if picture == 0 {
+    return zp_wrong(raw_addr("there is no such picture"))
+  }
+  z = os_map(16384)
+  wide = raw_load(picture + 16)
+  high = raw_load(picture + 24)
+  room = wide * high * 3 + 65536
+  raw_store(z, os_map(room))
+  raw_store(z + 16, room)
+  sv_begin(z, wide, high)
+  for y in 0 to (high + 7) / 8 - 1 {
+    for x in 0 to (wide + 7) / 8 - 1 {
+      for color in 0 to 2 {
+        sv_square(z, raw_load(picture + 8), wide, high, x * 8, y * 8, color)
+      }
+    }
+  }
+  // Fill the last byte, and say that it ends here.
+  sv_bits(z, 127, 7)
+  sv_two(z, 65497)
+  size = raw_load(z + 8)
+  well = zp_save(path, raw_load(z), size)
+  os_unmap(raw_load(z), room)
+  os_unmap(z, 16384)
+  if not well {
+    return zp_wrong(raw_addr("the file can't be saved there"))
+  }
+  return size
+}
+
+fn sv_byte(z: whole, byte: whole) {
+  at = raw_load(z + 8)
+  if at < raw_load(z + 16) {
+    raw_set_byte(raw_load(z) + at, byte)
+    raw_store(z + 8, at + 1)
+  }
+}
+
+fn sv_two(z: whole, n: whole) {
+  sv_byte(z, n / 256)
+  sv_byte(z, n mod 256)
+}
+
+fn sv_bits(z: whole, code: whole, count: whole) {
+  bits = raw_load(z + 24) * raw_shl(1, count) + code
+  left = raw_load(z + 32) + count
+  while left >= 8 {
+    byte = raw_and(raw_shr(bits, left - 8), 255)
+    sv_byte(z, byte)
+    if byte == 255 {
+      sv_byte(z, 0)
+    }
+    set left = left - 8
+  }
+  raw_store(z + 24, raw_and(bits, raw_shl(1, left) - 1))
+  raw_store(z + 32, left)
+}
+
+fn sv_digit(letter: whole) -> whole {
+  if letter >= 97 {
+    return letter - 87
+  }
+  return letter - 48
+}
+
+// The usual tables for JPEG: how many codes there are of each length, and what they mean.
+fn sv_table(z: whole, kind: whole, words: whole, count: whole) {
+  sv_two(z, 65476)
+  sv_two(z, count + 3)
+  sv_byte(z, kind * 16)
+  start = raw_load(z) + raw_load(z + 8)
+  for i in 0 to count - 1 {
+    sv_byte(z, sv_digit(raw_byte(words + 16 + i * 2)) * 16 + sv_digit(raw_byte(words + 17 + i * 2)))
+  }
+  code = 0
+  next = start + 16
+  for long in 1 to 16 {
+    for i in 1 to raw_byte(start + long - 1) {
+      raw_store(z + 8192 + kind * 2048 + raw_byte(next) * 8, code * 256 + long)
+      set code = code + 1
+      set next = next + 1
+    }
+    set code = code * 2
+  }
+}
+
+fn sv_begin(z: whole, wide: whole, high: whole) {
+  sv_two(z, 65496)
+  // How much is rounded away: more for fine waves. In the order of a zigzag.
+  sv_two(z, 65499)
+  sv_two(z, 67)
+  sv_byte(z, 0)
+  for i in 0 to 63 {
+    place = sv_order(i)
+    much = 2 + (place mod 8 + place / 8) * 5 / 4
+    sv_byte(z, much)
+    raw_store(z + 2048 + i * 8, much)
+  }
+  sv_two(z, 65472)
+  sv_two(z, 17)
+  sv_byte(z, 8)
+  sv_two(z, high)
+  sv_two(z, wide)
+  sv_byte(z, 3)
+  for i in 1 to 3 {
+    sv_byte(z, i)
+    sv_byte(z, 17)
+    sv_byte(z, 0)
+  }
+  sv_table(z, 0, raw_addr("00010501010101010100000000000000000102030405060708090a0b"), 28)
+  sv_table(z, 1, raw_addr("0002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa"), 178)
+  sv_two(z, 65498)
+  sv_two(z, 12)
+  sv_byte(z, 3)
+  for i in 1 to 3 {
+    sv_byte(z, i)
+    sv_byte(z, 0)
+  }
+  sv_byte(z, 0)
+  sv_byte(z, 63)
+  sv_byte(z, 0)
+  for u in 0 to 7 {
+    for x in 0 to 7 {
+      much = 0.5
+      if u == 0 {
+        set much = 0.3535533905932738
+      }
+      raw_store(z + 4096 + (u * 8 + x) * 8, raw_bits(much * cos(to_real((2 * x + 1) * u) * 11.25)))
+    }
+  }
+}
+
+// Which of the 64 waves comes at this place: from coarse to fine, along the diagonals.
+fn sv_order(i: whole) -> whole {
+  n = 0
+  for line in 0 to 14 {
+    count = min(line, 14 - line) + 1
+    if i < n + count {
+      step = i - n
+      far = max(0, line - 7) + step
+      if line mod 2 == 1 {
+        // Down and to the left.
+        return far * 8 + line - far
+      }
+      return (line - far) * 8 + far
+    }
+    set n = n + count
+  }
+  return 63
+}
+
+fn sv_square(z: whole, dots: whole, wide: whole, high: whole, left: whole, top: whole, color: whole) {
+  half = z + 1024
+  for y in 0 to 7 {
+    row = dots + min(high - 1, top + y) * wide * 4
+    for x in 0 to 7 {
+      n = raw_four(row + min(wide - 1, left + x) * 4)
+      red = to_real(raw_and(n, 255))
+      green = to_real(raw_and(raw_shr(n, 8), 255))
+      blue = to_real(raw_and(raw_shr(n, 16), 255))
+      v = red * 0.299 + green * 0.587 + blue * 0.114 - 128.0
+      if color == 1 {
+        set v = blue * 0.5 - red * 0.168736 - green * 0.331264
+      } else if color == 2 {
+        set v = red * 0.5 - green * 0.418688 - blue * 0.081312
+      }
+      raw_store(z + 128 + (y * 8 + x) * 8, raw_bits(v))
+    }
+  }
+  waves = z + 4096
+  for y in 0 to 7 {
+    for u in 0 to 7 {
+      sum = 0.0
+      for x in 0 to 7 {
+        set sum = sum + raw_real(raw_load(z + 128 + (y * 8 + x) * 8)) * raw_real(raw_load(waves + (u * 8 + x) * 8))
+      }
+      raw_store(half + (y * 8 + u) * 8, raw_bits(sum))
+    }
+  }
+  run = 0
+  for i in 0 to 63 {
+    place = sv_order(i)
+    u = place mod 8
+    v = place / 8
+    sum = 0.0
+    for y in 0 to 7 {
+      set sum = sum + raw_real(raw_load(half + (y * 8 + u) * 8)) * raw_real(raw_load(waves + (v * 8 + y) * 8))
+    }
+    n = round(sum / to_real(raw_load(z + 2048 + i * 8)))
+    if i == 0 {
+      last = raw_load(z + 40 + color * 8)
+      raw_store(z + 40 + color * 8, n)
+      sv_number(z, z + 8192, 0, n - last)
+    } else if n == 0 {
+      set run = run + 1
+    } else {
+      while run > 15 {
+        sv_code(z, z + 10240, 240)
+        set run = run - 16
+      }
+      sv_number(z, z + 10240, run, n)
+      set run = 0
+    }
+  }
+  if run > 0 {
+    sv_code(z, z + 10240, 0)
+  }
+}
+
+fn sv_code(z: whole, table: whole, byte: whole) {
+  code = raw_load(table + byte * 8)
+  sv_bits(z, code / 256, code mod 256)
+}
+
+// How many bits a number needs, with how many zeros were before it, and then the number.
+fn sv_number(z: whole, table: whole, zeros: whole, n: whole) {
+  size = 0
+  much = max(n, -n)
+  while much > 0 {
+    set much = much / 2
+    set size = size + 1
+  }
+  sv_code(z, table, zeros * 16 + size)
+  if size > 0 {
+    value = n
+    if n < 0 {
+      set value = n + raw_shl(1, size) - 1
+    }
+    sv_bits(z, value, size)
+  }
+}

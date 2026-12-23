@@ -339,6 +339,7 @@ Pictures are PNG or JPEG files, or on phones also WebP, from the folder given to
 | `canvas.disc(picture, x, y, radius, degrees)` | draws a round piece from its middle, turned |
 | `canvas.picture_width(picture)`, `picture_height` | its size in its own dots, as `whole`; 0 if there is no picture |
 | `canvas.open(path)` | gives a picture from a file, such as one that `web.save` made; can fail |
+| `canvas.save(picture, path)` | saves a picture or a layer as a JPEG file, and gives its size in bytes; can fail |
 | `canvas.forget(picture)` | frees the memory of a picture; don't use it afterwards |
 
 JPEG photos that say how the camera was held are turned the right way up.
@@ -484,7 +485,8 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.playing()` | `truth` |
 | `music.volume(loudness)`, `music.repeat(truth)` | also for what is played later |
 | `music.background(truth)` | music goes on out of sight, with buttons for it; see below |
-| `music.label(title, artist)` | what others show as playing; songs set this by themselves |
+| `music.label(title, artist)` | what others show as playing; songs set this by themselves, and this counts until the next one |
+| `music.picture(path)` | the picture that goes with it, from a PNG or JPEG file; `""` for the song's own |
 | `music.buttons(names)` | up to two more buttons where others see the music; see below |
 | `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
 | `phone.stay_awake(truth)` | keeps the screen on while the app is open |

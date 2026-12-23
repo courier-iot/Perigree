@@ -956,7 +956,9 @@ fn mu_focus() {
 // Something else is on now. Others should see its name.
 fn mu_changed(song: whole, title: whole, artist: whole) {
   ui_set(194, song)
-  mu_label(title, artist)
+  ui_set(483, 0)
+  mu_no_picture()
+  mu_names(title, artist)
 }
 
 fn mu_play_file(name: whole) -> whole {

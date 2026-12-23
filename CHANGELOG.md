@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.33.0
+
+**Added**
+- `canvas.save`: saves a picture, or what you drew on a layer, as a JPEG file
+- `music.picture`: the picture that the notification and the lock screen show with the music
+
+**Removed**
+- Nothing
+
+**Changed**
+- `music.label` also counts for a song that is still getting ready, until the next one plays
+
 ## v0.32.0
 
 **Added**

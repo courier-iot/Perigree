@@ -481,6 +481,42 @@ fn mu_background(yes: truth) {
 
 // What to call the music that is on.
 fn mu_label(title: whole, artist: whole) {
+  // This counts more than what the song says, also if the song is still getting ready.
+  ui_set(483, 1)
+  mu_names(title, artist)
+}
+
+// The picture that others show with it: slot 482, instead of the song's own.
+fn mu_picture(path: whole) {
+  mu_no_picture()
+  if raw_load(path + 8) > 0 {
+    jv_begin()
+    full = fl_full(path)
+    jv_put(0, jv_text(full))
+    raw_store(full, raw_load(full) - 1)
+    if raw_load(full) < 1 {
+      rt_text_free(full)
+    }
+    image = jv_static(116, jv_class(raw_addr("android/graphics/BitmapFactory")), raw_addr("decodeFile"), raw_addr("(Ljava/lang/String;)Landroid/graphics/Bitmap;"))
+    if image != 0 {
+      ui_set(482, jv_keep(image))
+    }
+    jv_end()
+  }
+  ui_set(326, 1)
+  mu_tell()
+}
+
+fn mu_no_picture() {
+  if ui_get(482) != 0 {
+    jv_begin()
+    jv_do(22, ui_get(482), 0, 0, 0)
+    jv_end()
+    ui_set(482, 0)
+  }
+}
+
+fn mu_names(title: whole, artist: whole) {
   bg_hold(195, title)
   bg_hold(196, artist)
   ui_set(326, 1)
@@ -562,8 +598,11 @@ fn mu_tell_more() {
     jv_put(1, length)
     nt_set(maker, raw_addr("putLong"), raw_addr("(Ljava/lang/String;J)Landroid/media/MediaMetadata$Builder;"))
   }
-  if ui_get(194) >= 0 {
-    image = ar_image(ui_get(194))
+  if ui_get(194) >= 0 or ui_get(482) != 0 {
+    image = ui_get(482)
+    if image == 0 {
+      set image = ar_image(ui_get(194))
+    }
     if image != 0 {
       key = jv_text(raw_addr("android.media.metadata.ALBUM_ART"))
       jv_put(0, key)

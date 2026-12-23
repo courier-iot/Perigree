@@ -11,6 +11,8 @@
 
 fn mu_play(song: whole) {
   mu_own_stop()
+  ui_set(483, 0)
+  mu_no_picture()
   jv_begin()
   bg_ready()
   if ui_get(374) == 0 {
@@ -137,6 +139,12 @@ fn bg_song(r: whole) {
   if ui_get(449) != 0 {
     ui_set(458, ui_get(449))
     ui_set(459, cv_nanoseconds())
+  }
+  if ui_get(483) != 0 {
+    // The program has a better name for it.
+    ui_set(326, 1)
+    mu_tell()
+    return
   }
   title = mu_title(ui_get(194))
   artist = mu_artist(ui_get(194))

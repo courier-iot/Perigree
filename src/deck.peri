@@ -871,6 +871,8 @@ fn mu_background(yes: truth) { }
 
 fn mu_label(title: whole, artist: whole) { }
 
+fn mu_picture(path: whole) { }
+
 fn mu_ask() {
   cv_emit6(1, ui_get(206))
 }

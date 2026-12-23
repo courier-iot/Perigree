@@ -90,6 +90,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cv_layer", "canvas", "layer", &[Real, Real], Whole),
         ("cv_draw_on", "canvas", "draw_on", &[Whole], Nothing),
         ("cv_open_file", "canvas", "open", &[Text], Whole),
+        ("cv_save", "canvas", "save", &[Whole, Text], Whole),
         ("cv_forget", "canvas", "forget", &[Whole], Nothing),
         ("cv_load", "canvas", "load", &[Text], Whole),
         ("cv_picture", "canvas", "picture", &[Whole, Real, Real, Real, Real], Nothing),
@@ -130,6 +131,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_repeat", "music", "repeat", &[Truth], Nothing),
         ("mu_background", "music", "background", &[Truth], Nothing),
         ("mu_label", "music", "label", &[Text, Text], Nothing),
+        ("mu_picture", "music", "picture", &[Text], Nothing),
         ("tm_ring", "clock", "ring", &[Text, Real], Nothing),
         ("tm_stop", "clock", "forget", &[Text], Nothing),
         ("ph_notify", "phone", "notify", &[Text, Text, Text], Nothing),
@@ -289,7 +291,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
