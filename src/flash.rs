@@ -71,74 +71,104 @@ fn is_own_usb(name: &str) -> bool {
 pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
     steps::say(0, "looking for the chip");
     let mut chip = Chip { line: line::Line::open(port)?, own: port.starts_with("usb:") || is_own_usb(port.trim_start_matches("/dev/")), waiting: vec![] };
-    chip.connect()?;
-    chip.about()?;
-    steps::say(4, "found an ESP32-C3");
-    if chip.own {
-        // These would restart it in the middle of writing.
-        for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
-            chip.put(place, value)?;
+    let mut tries = 1;
+    while let Err(problem) = chip.fill(program) {
+        // An answer can get lost on the way. What is on the chip already stays there, so
+        // beginning again only does the rest.
+        if tries == 4 || !problem.lasting.is_empty() || chip.line.gone() {
+            return Err(problem.lasting + &problem.passing);
         }
-        let calm = chip.ask(READ_PLACE, &0x600080ACu32.to_le_bytes(), 0, 3)?.0 | 1 << 31;
-        chip.put(0x600080AC, calm)?;
-        chip.put(0x600080B0, 0)?;
-    }
-    chip.ask(ATTACH_FLASH, &[0; 8], 0, 3)?;
-    chip.ask(SET_FLASH, &words(&[0, 4 << 20, 64 << 10, 4 << 10, 256, 0xFFFF]), 0, 3)?;
-    for (n, (at, size)) in parts(program).into_iter().enumerate() {
-        steps::say(6, &format!("part {n} goes to {at:#010x}, {size:#06x} bytes"));
-    }
-    // Much of it is often there already, above all the part for Wi-Fi, which is always the same.
-    steps::say(7, "comparing it with what the chip has now");
-    let mut new = vec![];
-    for (n, piece) in program.chunks(PIECE).enumerate() {
-        if !chip.has(n * PIECE, piece)? {
-            new.push((n * PIECE, piece));
-        }
-    }
-    let all: usize = new.iter().map(|(_, piece)| piece.len().div_ceil(BLOCK)).sum();
-    let same = program.len().div_ceil(PIECE) - new.len();
-    if same > 0 {
-        steps::say(8, &format!("{same} of {} pieces are there already", same + new.len()));
-    }
-    let radio = program.get(crate::program::AFTER_RADIO as usize..).is_some_and(|p| p.starts_with(b"PERI"));
-    if radio && all > 200 {
-        let note = "this time the part for Wi-Fi goes along, so it takes longer";
-        if steps::wanted() { steps::say(8, note) } else { println!("{note}") }
-    }
-    let mut done = 0;
-    for (at, piece) in &new {
-        let room = piece.len().next_multiple_of(4096);
-        steps::say(10 + done * 80 / all, &format!("erasing {} KB at {at:#07x}", room >> 10));
-        chip.ask(FLASH_BEGIN, &words(&[room as u32, piece.len().div_ceil(BLOCK) as u32, BLOCK as u32, *at as u32, 0]), 0, 30)?;
-        for (n, part) in piece.chunks(BLOCK).enumerate() {
-            let mut data = words(&[BLOCK as u32, n as u32, 0, 0]);
-            data.extend(part);
-            data.resize(16 + BLOCK, 0xFF);
-            let sum = data[16..].iter().fold(0xEF, |sum, b| sum ^ b);
-            chip.ask(FLASH_DATA, &data, sum as u32, 10)?;
-            done += 1;
-            if steps::wanted() {
-                steps::say(10 + done * 80 / all, &format!("wrote block {done} of {all}"));
-            } else {
-                print!("\rwriting {}%", done * 100 / all);
-                let _ = std::io::stdout().flush();
-            }
-        }
-    }
-    if !steps::wanted() && all > 0 {
-        println!();
-    }
-    steps::say(92, "checking what was written");
-    for (at, piece) in new {
-        if !chip.has(at, piece)? {
-            return Err("the chip didn't keep it correctly\n\nTry: once more, maybe with another cable".into());
-        }
+        tries += 1;
+        steps::note(&format!("{}, so I go on from there", problem.passing.lines().next().unwrap_or_default()));
     }
     steps::say(97, "starting it");
     chip.restart();
     steps::say(100, "on the chip and running");
     Ok(chip.line)
+}
+
+/// What went wrong: either something that trying again can't help, or something that it may.
+struct Trouble {
+    lasting: String,
+    passing: String,
+}
+
+impl From<String> for Trouble {
+    fn from(passing: String) -> Trouble {
+        Trouble { lasting: String::new(), passing }
+    }
+}
+
+impl Chip {
+    /// Connect, and write what the chip doesn't have yet.
+    fn fill(&mut self, program: &[u8]) -> Result<(), Trouble> {
+        let chip = self;
+        let lasting = |lasting| Trouble { lasting, passing: String::new() };
+        chip.connect().map_err(lasting)?;
+        chip.about().map_err(lasting)?;
+        steps::say(4, "found an ESP32-C3");
+        if chip.own {
+            // These would restart it in the middle of writing.
+            for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
+                chip.put(place, value)?;
+            }
+            let calm = chip.ask(READ_PLACE, &0x600080ACu32.to_le_bytes(), 0, 3)?.0 | 1 << 31;
+            chip.put(0x600080AC, calm)?;
+            chip.put(0x600080B0, 0)?;
+        }
+        chip.ask(ATTACH_FLASH, &[0; 8], 0, 3)?;
+        chip.ask(SET_FLASH, &words(&[0, 4 << 20, 64 << 10, 4 << 10, 256, 0xFFFF]), 0, 3)?;
+        for (n, (at, size)) in parts(program).into_iter().enumerate() {
+            steps::say(6, &format!("part {n} goes to {at:#010x}, {size:#06x} bytes"));
+        }
+        // Much of it is often there already, above all the part for Wi-Fi, which is always the same.
+        steps::say(7, "comparing it with what the chip has now");
+        let mut new = vec![];
+        for (n, piece) in program.chunks(PIECE).enumerate() {
+            if !chip.has(n * PIECE, piece)? {
+                new.push((n * PIECE, piece));
+            }
+        }
+        let all: usize = new.iter().map(|(_, piece)| piece.len().div_ceil(BLOCK)).sum();
+        let same = program.len().div_ceil(PIECE) - new.len();
+        if same > 0 {
+            steps::say(8, &format!("{same} of {} pieces are there already", same + new.len()));
+        }
+        let radio = program.get(crate::program::AFTER_RADIO as usize..).is_some_and(|p| p.starts_with(b"PERI"));
+        if radio && all > 200 {
+            steps::note("this time the part for Wi-Fi goes along, so it takes longer");
+        }
+        let mut done = 0;
+        for (at, piece) in &new {
+            let room = piece.len().next_multiple_of(4096);
+            steps::say(10 + done * 80 / all, &format!("erasing {} KB at {at:#07x}", room >> 10));
+            chip.ask(FLASH_BEGIN, &words(&[room as u32, piece.len().div_ceil(BLOCK) as u32, BLOCK as u32, *at as u32, 0]), 0, 30)?;
+            for (n, part) in piece.chunks(BLOCK).enumerate() {
+                let mut data = words(&[BLOCK as u32, n as u32, 0, 0]);
+                data.extend(part);
+                data.resize(16 + BLOCK, 0xFF);
+                let sum = data[16..].iter().fold(0xEF, |sum, b| sum ^ b);
+                chip.ask(FLASH_DATA, &data, sum as u32, 10)?;
+                done += 1;
+                if steps::wanted() {
+                    steps::say(10 + done * 80 / all, &format!("wrote block {done} of {all}"));
+                } else {
+                    print!("\rwriting {}%", done * 100 / all);
+                    let _ = std::io::stdout().flush();
+                }
+            }
+        }
+        if !steps::wanted() && all > 0 {
+            println!();
+        }
+        steps::say(92, "checking what was written");
+        for (at, piece) in new {
+            if !chip.has(at, piece)? {
+                return Err("the chip didn't keep it correctly\n\nTry: once more, maybe with another cable".to_string().into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Where a program's parts go in the chip's memory, and how large they are.
@@ -228,7 +258,7 @@ impl Chip {
 
     /// Whether its flash already has this at that place.
     fn has(&mut self, at: usize, piece: &[u8]) -> Done<bool> {
-        let (_, found) = self.ask(CHECK_FLASH, &words(&[at as u32, piece.len() as u32, 0, 0]), 0, 10)?;
+        let (_, found) = self.ask(CHECK_FLASH, &words(&[at as u32, piece.len() as u32, 0, 0]), 0, 5)?;
         Ok(found.starts_with(md5(piece).as_bytes()))
     }
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.41.2
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- When an answer of a chip gets lost while a program is written to it, Perigree connects again by itself, up to three
+  times, and only writes what is still missing
+
 ## v0.41.1
 
 **Added**

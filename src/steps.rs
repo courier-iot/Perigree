@@ -21,6 +21,15 @@ pub fn say(done: usize, words: &str) {
     }
 }
 
+/// Something to know in between, at the number where it is.
+pub fn note(words: &str) {
+    if wanted() {
+        println!("{:3} {words}", LAST.load(Ordering::Relaxed) - 1);
+    } else {
+        println!("{words}");
+    }
+}
+
 /// The same for one of many, when that makes the number larger.
 pub fn part(from: usize, to: usize, n: usize, all: usize, words: impl FnOnce() -> String) {
     let done = from + (to - from) * n / all.max(1);
