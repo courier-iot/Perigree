@@ -358,6 +358,11 @@ fn fl_size(path: whole) -> whole {
   return size
 }
 
+// How many bytes there is room for where the program keeps its files, or -1.
+fn fl_room() -> whole {
+  return os_room()
+}
+
 // A part of a file as base64, for files that are too large for one text.
 fn fl_part(path: whole, from: whole, count: whole) -> whole {
   if from < 0 or count < 0 or count > 100000000 {

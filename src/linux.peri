@@ -183,3 +183,19 @@ fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
   }
   return q
 }
+
+// How much room there is for files.
+fn os_room() -> whole {
+  file = os_with_path(sys_openat(), raw_addr("."), 524288, 0)
+  if file < 0 {
+    return -1
+  }
+  p = os_map(4096)
+  room = -1
+  if raw_syscall(sys_fstatfs(), file, p, 0, 0, 0, 0) == 0 {
+    set room = raw_load(p + 32) * raw_load(p + 8)
+  }
+  os_unmap(p, 4096)
+  os_close(file)
+  return room
+}

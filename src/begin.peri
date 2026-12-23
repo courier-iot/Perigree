@@ -125,6 +125,7 @@ fn bg_song(r: whole) {
     return
   }
   ui_set(106, player)
+  ui_set(488, ui_get(488) + 1)
   jv_begin()
   mu_first()
   if ui_get(449) != 0 {

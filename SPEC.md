@@ -285,6 +285,7 @@ mission {
 | `files.read_base64(path)` | gives any file as a text of letters and digits, as many websites want it |
 | `files.save_base64(path, letters)` | the other way around: saves such a text as the file it stands for, and gives its size |
 | `files.size(path)` | how many bytes a file has, or -1 if it isn't there |
+| `files.room()` | how many bytes are free where the app keeps its files |
 | `files.part(path, from, count)` | a part of a file as letters and digits, from byte `from` on; empty after its end. For files that are too large for one text |
 | `files.add_base64(path, letters)` | adds such a part to the end of a file, making it if needed, and gives how many bytes that were |
 | `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
@@ -473,7 +474,11 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.file(song)` | its file with the folders it is in |
 | `music.added(song)` | when it came to the phone, in milliseconds since 1970; on a computer when the file last changed |
 | `music.track(song)` | which one it is on its album, as `whole`, or 0 |
+| `music.genre(song)` | its genre as `text`, or empty; on phones from Android 11 on |
+| `music.size(song)` | how many bytes its file has, or 0 if that is unknown |
+| `music.words(song)` | the lyrics that are inside its file, or empty; MP3, FLAC and M4A |
 | `music.remove(song)` | deletes it; the answer comes as `music.removed`. Android asks the phone's owner first, and computers put it in the trash, without asking |
+| `music.remove_all(songs)` | the same for a `list of whole`, with one question for all of them |
 | `music.copy(song, path)` | copies a song to a file of your own, and gives `truth`: did it work? |
 | `music.keep(path, name)` | copies a file into a folder with the app's name inside Music, and gives `truth`: did it work? On phones from Android 10 on |
 | `music.play(song)`, `music.play_file(name)` | plays from the start, instead of what was on. A phone gets the song ready in the background; until then `music.length()` is 0 |
@@ -490,6 +495,9 @@ files from the folder given to `--with`; using one that isn't there stops the pr
 | `music.buttons(names)` | up to two more buttons where others see the music; see below |
 | `phone.buzz(seconds)` | shakes the phone, at most 10 seconds |
 | `phone.stay_awake(truth)` | keeps the screen on while the app is open |
+| `phone.volume()`, `phone.set_volume(loudness)` | how loud the phone plays music, from 0.0 to 1.0; -1.0 on computers |
+| `phone.metered()` | whether the internet costs by how much is used, like mobile data, as `truth`; also `true` without any |
+| `phone.country()` | the country in the phone's settings, like `CA`, or empty |
 | `phone.open(address)` | shows a page in the browser; also works on computers |
 | `phone.small(width, height)` | makes the app a small window on top of others, in this shape; `canvas.sized` says when. Videos do this by themselves when someone leaves them |
 | `phone.hide()` | goes out of sight without closing, like the home button |
@@ -714,6 +722,7 @@ allowed and has nothing, so that the same program still runs there.
 | `videos.playing()` | whether it plays |
 | `videos.close()` | closes it |
 | `videos.song(video)` | the number by which the music dock knows it, to only hear it: `music.play(videos.song(v))` |
+| `videos.picture()` | the moving picture of the video that the music dock plays, for `canvas.picture`: ask again each time you draw. 0 until there is one, and if it's not a video |
 
 `watch` and `open` pause the music. If a video is on the screen already, they show another one there. Call
 `title`, `subtitles`, `begin_at` and `neighbors` before that. `videos.open` needs no permission.

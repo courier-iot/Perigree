@@ -108,11 +108,11 @@ fn vd_all() -> whole {
 fn ps_list(kind: whole, slot: whole) -> whole {
   for i in 0 to ui_get(slot + 1) - 1 {
     for n in 1 to 2 {
-      nr_let_go(raw_load(ui_get(slot) + i * 40 + n * 8))
+      nr_let_go(raw_load(ui_get(slot) + i * 48 + n * 8))
     }
   }
   if ui_get(slot + 1) > 0 {
-    rt_free(ui_get(slot), ui_get(slot + 1) * 40)
+    rt_free(ui_get(slot), ui_get(slot + 1) * 48)
   }
   ui_set(slot + 1, 0)
   ui_set(slot + 2, 0)
@@ -121,7 +121,7 @@ fn ps_list(kind: whole, slot: whole) -> whole {
     return rt_list(0)
   }
   jv_begin()
-  wanted = jv_do(172, 5 + kind, jv_class(raw_addr("java/lang/String")), 0, 0)
+  wanted = jv_do(172, 5 + kind * 2, jv_class(raw_addr("java/lang/String")), 0, 0)
   jv_do(174, wanted, 0, jv_text(raw_addr("_id")), 0)
   jv_do(174, wanted, 1, jv_text(raw_addr("_display_name")), 0)
   jv_do(174, wanted, 2, jv_text(raw_addr("bucket_display_name")), 0)
@@ -129,6 +129,7 @@ fn ps_list(kind: whole, slot: whole) -> whole {
   jv_do(174, wanted, 4, jv_text(raw_addr("date_added")), 0)
   if kind == 1 {
     jv_do(174, wanted, 5, jv_text(raw_addr("duration")), 0)
+    jv_do(174, wanted, 6, jv_text(raw_addr("_size")), 0)
   }
   where = ps_address(kind, -1)
   order = jv_text(raw_addr("CASE WHEN datetaken > 0 THEN datetaken ELSE date_added * 1000 END DESC"))
@@ -153,14 +154,14 @@ fn ps_list(kind: whole, slot: whole) -> whole {
   count = max(0, jv_call(51, rows, raw_addr("getCount"), raw_addr("()I")))
   photos = 0
   if count > 0 {
-    set photos = rt_alloc(count * 40)
+    set photos = rt_alloc(count * 48)
   }
   next = jv_find(rows, raw_addr("moveToNext"), raw_addr("()Z"))
   get_number = jv_find(rows, raw_addr("getLong"), raw_addr("(I)J"))
   get_text = jv_find(rows, raw_addr("getString"), raw_addr("(I)Ljava/lang/String;"))
   done = 0
   while done < count and jv_use(39, rows, next) != 0 {
-    p = photos + done * 40
+    p = photos + done * 48
     jv_put(0, 0)
     raw_store(p, jv_use(54, rows, get_number))
     for n in 1 to 2 {
@@ -179,9 +180,12 @@ fn ps_list(kind: whole, slot: whole) -> whole {
     }
     raw_store(p + 24, time)
     raw_store(p + 32, 0)
+    raw_store(p + 40, 0)
     if kind == 1 {
       jv_put(0, 5)
       raw_store(p + 32, jv_use(54, rows, get_number))
+      jv_put(0, 6)
+      raw_store(p + 40, max(0, jv_use(54, rows, get_number)))
     }
     set done = done + 1
   }
@@ -189,19 +193,20 @@ fn ps_list(kind: whole, slot: whole) -> whole {
   jv_end()
   // The list can get shorter while it is read.
   while done < count {
-    p = photos + done * 40
+    p = photos + done * 48
     raw_store(p, -1)
     raw_store(p + 8, rt_text(0, 0))
     raw_store(p + 16, rt_text(0, 0))
     raw_store(p + 24, 0)
     raw_store(p + 32, 0)
+    raw_store(p + 40, 0)
     set done = done + 1
   }
   ui_set(slot, photos)
   ui_set(slot + 1, count)
   out = rt_list(count)
   for i in 0 to count - 1 {
-    raw_store(out + 24 + i * 8, raw_load(photos + i * 40))
+    raw_store(out + 24 + i * 8, raw_load(photos + i * 48))
   }
   return out
 }
@@ -211,9 +216,9 @@ fn ps_find(slot: whole, photo: whole) -> whole {
   count = ui_get(slot + 1)
   for i in 0 to count - 1 {
     n = (ui_get(slot + 2) + i) mod count
-    if raw_load(ui_get(slot) + n * 40) == photo {
+    if raw_load(ui_get(slot) + n * 48) == photo {
       ui_set(slot + 2, n)
-      return ui_get(slot) + n * 40
+      return ui_get(slot) + n * 48
     }
   }
   return 0
@@ -263,6 +268,10 @@ fn vd_time(video: whole) -> whole {
 
 fn vd_seconds(video: whole) -> real {
   return to_real(ps_number(376, video, 4)) / 1000.0
+}
+
+fn vd_size(video: whole) -> whole {
+  return ps_number(376, video, 5)
 }
 
 fn vd_small(video: whole) -> whole {

@@ -38,6 +38,8 @@ pub enum Need {
     Music,
     Buzz,
     Web,
+    /// Asks what kind of internet there is.
+    Network,
     /// Hears what goes to everyone on the Wi-Fi.
     Near,
     Photos,
@@ -409,6 +411,9 @@ fn manifest(app: &App) -> Vec<u8> {
     }
     if app.needs.contains(&Need::Web) {
         permission("INTERNET", None);
+    }
+    if app.needs.contains(&Need::Network) {
+        permission("ACCESS_NETWORK_STATE", None);
     }
     let has = |n: Need| app.needs.contains(&n);
     let goes_on = has(Need::MusicGoesOn) || has(Need::WorkGoesOn);

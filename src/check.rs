@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, part, add_base64, zip, unzip and packed"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip and packed"),
     ("dice", "roll"),
     (
         "canvas",
@@ -19,9 +19,9 @@ const DOCKS: &[(&str, &str)] = &[
     ("sound", "play, tone, slide and noise"),
     (
         "music",
-        "ask, allowed, songs, title, artist, album, seconds, cover, ready, file, added, track, play, play_file, remove, keep, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
+        "ask, allowed, songs, title, artist, album, seconds, cover, ready, file, added, track, genre, size, words, play, play_file, remove, remove_all, copy, keep, picture, radio, pause, resume, seek, position, length, playing, volume, repeat, background, label and buttons",
     ),
-    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, last_end, small, install, preview and close"),
+    ("phone", "buzz, stay_awake, open, notify, remind, forget, work, rest, pick, export, hide, keyboard, copy, paste, share, has, tell, old_settings, old_secret, last_end, small, volume, set_volume, metered, country, install, preview and close"),
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
@@ -29,7 +29,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
-    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, open, close, title, colors, neighbors, begin_at, place, playing, subtitles, song and keep"),
+    ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, open, close, title, colors, neighbors, begin_at, place, playing, subtitles, song, picture and keep"),
     ("camera", "ask, allowed, open, close, picture, snap and light"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
@@ -114,7 +114,11 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mu_file", "music", "file", &[Whole], Text),
         ("mu_added", "music", "added", &[Whole], Whole),
         ("mu_track", "music", "track", &[Whole], Whole),
+        ("mu_genre", "music", "genre", &[Whole], Text),
+        ("mu_size", "music", "size", &[Whole], Whole),
+        ("mu_words", "music", "words", &[Whole], Text),
         ("mu_remove", "music", "remove", &[Whole], Nothing),
+        ("mu_remove_all", "music", "remove_all", &[Nothing], Nothing), // really a list of whole
         ("mu_keep", "music", "keep", &[Text, Text], Truth),
         ("mu_copy", "music", "copy", &[Whole, Text], Truth),
         ("mu_play", "music", "play", &[Whole], Nothing),
@@ -175,6 +179,10 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ph_tell", "phone", "tell", &[Text, Text, Nothing, Nothing], Truth),
         ("ph_old_settings", "phone", "old_settings", &[Text], Nothing), // really a table
         ("ph_last_end", "phone", "last_end", &[], Text),
+        ("ph_volume", "phone", "volume", &[], Real),
+        ("ph_set_volume", "phone", "set_volume", &[Real], Nothing),
+        ("ph_metered", "phone", "metered", &[], Truth),
+        ("ph_country", "phone", "country", &[], Text),
         ("ph_old_secret", "phone", "old_secret", &[Text, Text], Text),
         ("ph_small", "phone", "small", &[Real, Real], Nothing),
         ("pg_open", "page", "open", &[Text], Nothing),
@@ -205,6 +213,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("qr_rows", "codes", "rows", &[Text], Nothing), // really a list of text
         ("fl_save_base64", "files", "save_base64", &[Text, Text], Whole),
         ("fl_size", "files", "size", &[Text], Whole),
+        ("fl_room", "files", "room", &[], Whole),
         ("fl_part", "files", "part", &[Text, Whole, Whole], Text),
         ("fl_add_base64", "files", "add_base64", &[Text, Text], Whole),
         ("vl_lock", "vault", "lock", &[Text, Text], Text),
@@ -253,6 +262,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("vd_playing", "videos", "playing", &[], Truth),
         ("vd_subtitles", "videos", "subtitles", &[Text], Nothing),
         ("vd_song", "videos", "song", &[Whole], Whole),
+        ("vd_picture", "videos", "picture", &[], Whole),
         ("cm_ask", "camera", "ask", &[], Nothing),
         ("cm_allowed", "camera", "allowed", &[], Truth),
         ("cm_open", "camera", "open", &[Truth], Truth),
@@ -395,6 +405,7 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("sys_exit", Type::Whole, 0, Type::Whole),
     ("sys_ioctl", Type::Whole, 0, Type::Whole),
     ("sys_clock", Type::Whole, 0, Type::Whole),
+    ("sys_fstatfs", Type::Whole, 0, Type::Whole),
     ("sys_getdents", Type::Whole, 0, Type::Whole),
     ("sys_openat", Type::Whole, 0, Type::Whole),
     ("sys_faccessat", Type::Whole, 0, Type::Whole),
@@ -484,7 +495,7 @@ const SYSTEM: &[&str] = &[
     "win_connect", "win_send", "win_recv", "win_sendto", "win_recvfrom", "win_setsockopt", "win_ioctlsocket",
     "win_closesocket", "win_getsockname",
     "win_CreateJobObjectW", "win_SetInformationJobObject", "win_AssignProcessToJobObject", "win_TerminateJobObject",
-    "win_ResumeThread", "win_GetProcessTimes", "win_GetFileAttributesExW", "win_SHFileOperationW", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SearchPathW", "win_SetNamedPipeHandleState",
+    "win_ResumeThread", "win_GetProcessTimes", "win_GetFileAttributesExW", "win_GetDiskFreeSpaceExW", "win_SHFileOperationW", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SearchPathW", "win_SetNamedPipeHandleState",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
@@ -1852,7 +1863,7 @@ impl Checker {
                 let (function, _, _, takes, _) = PHONE.iter().find(|p| p.1 == dock && p.2 == name).unwrap();
                 let mut takes = takes.to_vec();
                 for (n, t) in takes.iter_mut().enumerate().filter(|(_, t)| **t == Type::Nothing) {
-                    *t = if *function == "wg_buttons" {
+                    *t = if ["wg_buttons", "mu_remove_all"].contains(function) {
                         Type::List(Box::new(Type::Whole))
                     } else if *function == "ph_tell" && n == 3 {
                         words(Type::Whole)

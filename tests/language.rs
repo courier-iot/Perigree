@@ -1632,18 +1632,20 @@ fn camera_and_radio() {
         let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
         assert_eq!(code, 0, "{errors}");
         let app = std::fs::read(&out).unwrap();
-        ["permission.CAMERA", "permission.READ_MEDIA_VIDEO", "permission.INTERNET", "app.perigree.Theater"].map(|t| {
+        ["permission.CAMERA", "permission.READ_MEDIA_VIDEO", "permission.INTERNET", "app.perigree.Theater", "permission.ACCESS_NETWORK_STATE"].map(|t| {
             let wide: Vec<u8> = t.bytes().flat_map(|c| [c, 0]).collect();
             // The list for Android has them in this form, the program itself doesn't.
             app.windows(wide.len()).any(|w| w == wide)
         })
     };
-    assert_eq!(has("camera", "camera.ask()"), [true, false, false, false]);
-    assert_eq!(has("videos", "videos.watch(1)"), [false, true, false, true]);
-    assert_eq!(has("videos", "videos.open(\"https://a.b/c.mp4\")"), [false, true, true, true]);
-    assert_eq!(has("music, videos", "videos.title(\"a\", \"b\")\nvideos.colors(1, 2)\nvideos.subtitles(\"\")\nvideos.begin_at(1.0)\nvideos.neighbors(true, false)\nmusic.play(videos.song(1))\nif videos.playing() { videos.close() }\nif videos.place() > 2.0 { videos.watch(1) }"), [false, true, false, true]);
-    assert_eq!(has("music, fx", "music.radio(\"https://a.b\")\nfx.fade(2.0)"), [false, false, true, false]);
-    assert_eq!(has("music", "music.pause()"), [false; 4]);
+    assert_eq!(has("camera", "camera.ask()"), [true, false, false, false, false]);
+    assert_eq!(has("videos", "videos.watch(1)"), [false, true, false, true, false]);
+    assert_eq!(has("videos", "videos.open(\"https://a.b/c.mp4\")"), [false, true, true, true, false]);
+    assert_eq!(has("music, videos", "videos.title(\"a\", \"b\")\nvideos.colors(1, 2)\nvideos.subtitles(\"\")\nvideos.begin_at(1.0)\nvideos.neighbors(true, false)\nmusic.play(videos.song(1))\nif videos.playing() { videos.close() }\nif videos.place() > 2.0 { videos.watch(1) }"), [false, true, false, true, false]);
+    assert_eq!(has("music, fx", "music.radio(\"https://a.b\")\nfx.fade(2.0)"), [false, false, true, false, false]);
+    assert_eq!(has("music", "music.pause()"), [false; 5]);
+    assert_eq!(has("music, videos", "music.play(videos.song(1))\ncanvas.picture(videos.picture(), 0.0, 0.0, 9.0, 9.0)"), [false, true, false, false, false]);
+    assert_eq!(has("music, phone, files, screen", "if phone.metered() { phone.set_volume(phone.volume()) }\nscreen.show(\"{phone.country()} {files.room()} {music.words(1)} {music.genre(1)} {music.size(1)}\")\nmusic.remove_all([1, 2])")[4], true);
     for f in [path, &out, &key] {
         std::fs::remove_file(f).unwrap();
     }

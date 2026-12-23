@@ -196,6 +196,9 @@ fn cm_stop() {
 
 // Others may want the camera while nobody sees this app.
 fn cm_away(yes: truth) {
+  if yes {
+    vf_stop()
+  }
   wanted = ui_get(388)
   if wanted == 0 {
     return

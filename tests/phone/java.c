@@ -110,8 +110,8 @@ static int stage_call(obj*o,mid*m,J*v,J*r){const char*c=m->cls,*n=m->name;if(o==
  else if(ON("android/view/View","getWidth"))*r=HI(stage_w);
  else if(ON("android/view/View","getHeight"))*r=HI(stage_h);
  else if(ON("android/view/View","postInvalidateDelayed"))stage_open=1;
- else if(ON("android/media/MediaPlayer","getVideoWidth"))*r=HI(o->a);
- else if(ON("android/media/MediaPlayer","getVideoHeight"))*r=HI(o->b);
+ else if(o&&o->n==4242&&ON("android/media/MediaPlayer","getVideoWidth"))*r=HI(o->a);
+ else if(o&&o->n==4242&&ON("android/media/MediaPlayer","getVideoHeight"))*r=HI(o->b);
  else if(ON("android/view/MotionEvent","getActionMasked"))*r=HI(o->a);
  else if(ON("android/text/TextUtils","ellipsize")){ok((obj*)v[1],n);*r=text(ok((obj*)v[0],n)->data);}
  else if(ON("java/lang/CharSequence","toString")&&!strcmp(o->cls,"java/lang/String"))*r=text(o->data);
@@ -124,6 +124,26 @@ static int stage_call(obj*o,mid*m,J*v,J*r){const char*c=m->cls,*n=m->name;if(o==
   if(drawn){fprintf(drawn,"%s",n);for(const char*p=m->sig+1;*p!=')';p++,v++){if(*p=='L'){obj*x=(obj*)*v;while(*p!=';')p++;if(!x)fprintf(drawn,"\t-");else fprintf(drawn,"\t%s",!strcmp(ok(x,n)->cls,"java/lang/String")?(char*)x->data:x->data&&!strcmp(x->cls,"android/graphics/Paint$Align")?(char*)x->data:"+");}else if(*p=='F')fprintf(drawn,"\t%g",F(*v));else fprintf(drawn,"\t%u",(unsigned)*v);}fputc(10,drawn);}
   else for(const char*p=m->sig+1;*p!=')';p++,v++)if(*p=='L'){if(*v)ok((obj*)*v,n);while(*p!=';')p++;}
   if(!strcmp(n,"save"))*r=HI(1);else if(!strcmp(n,"setShader"))*r=v[-1];}
+ else return 0;
+ return 1;}
+static int frame_turn; static obj*video_surface; static unsigned char*frame_yuv;
+static int frames_call(obj*o,mid*m,J*v,J*r){const char*c=m->cls,*n=m->name;
+ if(ON("android/media/ImageReader","newInstance")){obj*k=make(c);k->a=v[0];k->b=v[1];if((int)v[2]!=35)DIE("format");*r=(J)k;}
+ else if(ON("android/media/ImageReader","getSurface")){obj*k=make("android/view/Surface");k->a=o->a;k->b=o->b;*r=(J)k;}
+ else if(ON("android/media/MediaPlayer","setSurface")){if(v[0])ok((obj*)v[0],n);video_surface=(obj*)v[0];printf("player %s its pictures\n",v[0]?"gives":"keeps");}
+ else if(ON("android/media/MediaPlayer","getVideoWidth"))*r=HI(getenv("VIDEO")?1280:0);
+ else if(ON("android/media/MediaPlayer","getVideoHeight"))*r=HI(getenv("VIDEO")?720:0);
+ else if(ON("android/media/ImageReader","close"));
+ else if(ON("android/media/ImageReader","acquireLatestImage")){if(!video_surface||++frame_turn%2)return 1;obj*k=make("android/media/Image");k->a=o->a;k->b=o->b;int w=o->a,h=o->b;if(!frame_yuv)frame_yuv=malloc(w*h*2);
+  for(int y=0;y<h;y++)for(int x=0;x<w;x++)frame_yuv[y*w+x]=((x+frame_turn*4)/80+y/80)&1?200:60;
+  for(int y=0;y<h/2;y++)for(int x=0;x<w/2;x++){frame_yuv[w*h+y*w+x*2]=x*255/(w/2);frame_yuv[w*h+y*w+x*2+1]=y*255/(h/2);}*r=(J)k;}
+ else if(ON("android/media/Image","getPlanes")){obj*k=make("[Landroid/media/Image$Plane;");k->n=3;k->a=o->a;k->b=o->b;k->c=77;*r=(J)k;}
+ else if(ON("android/media/Image","getWidth"))*r=HI(o->a);
+ else if(ON("android/media/Image","getHeight"))*r=HI(o->b);
+ else if(ON("android/media/Image","close"));
+ else if(!strcmp(c,"android/media/Image$Plane")){if(!strcmp(n,"getBuffer")){obj*k=make("java/nio/ByteBuffer");k->data=(char*)frame_yuv+(o->c?o->a*o->b+o->c-1:0);k->n=o->c?o->a*o->b/2-(o->c-1):o->a*o->b;*r=(J)k;}else *r=HI(!strcmp(n,"getRowStride")?o->a:o->c?2:1);}
+ else if(ON("android/net/ConnectivityManager","isActiveNetworkMetered"))*r=getenv("MOBILE")!=0;
+ else if(ON("android/telephony/TelephonyManager","getNetworkCountryIso"))*r=text("ca");
  else return 0;
  return 1;}
 static int is_a(const char*c,const char*of){return !strcmp(c,of)||(!strcmp(of,"java/net/URLConnection")&&!strcmp(c,"java/net/HttpURLConnection"))||(!strcmp(of,"java/lang/ClassLoader")&&strstr(c,"ClassLoader"))||(!strcmp(of,"android/view/View")&&!strcmp(c,"app/perigree/Typist"))||stage_is(c,of)||(!strcmp(of,"java/lang/CharSequence")&&!strcmp(c,"java/lang/String"));}
@@ -150,11 +170,11 @@ static J call(void*e,obj*o,mid*m,J*v){
  calm(m->name);ok(o,m->name);J r=0;const char*n=m->name,*c=m->stat==1?m->cls:o->cls;
  if(m->stat==0&&!is_a(o->cls,m->cls))DIE("%s of another class",n);
  if(!strcmp(m->cls,"android/view/View")&&!strcmp(o->cls,"app/perigree/Typist"))c=m->cls;
- if(stage_call(o,m,v,&r)){SMASH();return r;}
+ if(stage_call(o,m,v,&r)||frames_call(o,m,v,&r)){SMASH();return r;}
  static const char*makers[]={"android/app/Notification$Builder","android/media/session/PlaybackState$Builder","android/media/MediaMetadata$Builder","android/app/Notification$MediaStyle","android/app/Notification$Action$Builder","android/content/Intent",0};
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
  #define ACT "android/app/NativeActivity"
- if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":!strcmp(s,"activity")?"android/app/ActivityManager":"?");}
+ if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"connectivity")?"android/net/ConnectivityManager":!strcmp(s,"phone")?"android/telephony/TelephonyManager":!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":!strcmp(s,"activity")?"android/app/ActivityManager":"?");}
  else if(IS("android/app/ActivityManager","getHistoricalProcessExitReasons")){obj*k=make("java/util/List");k->n=getenv("ENDED")?1:0;k->data=getenv("ENDED");r=(J)k;}
  else if(!strcmp(c,"android/app/ApplicationExitInfo")){if(!strcmp(n,"getReason"))r=HI(atoi(getenv("ENDED")));else if(!strcmp(n,"getDescription"))r=text(strchr(getenv("ENDED"),32)+1);else DIE("%s",n);}
  else if(IS("java/util/List","get")&&o->data)r=(J)make("android/app/ApplicationExitInfo");
@@ -180,22 +200,22 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("android/content/res/AssetFileDescriptor","getFileDescriptor"))r=(J)make("java/io/FileDescriptor");
  else if(IS("android/content/res/AssetFileDescriptor","close"));
  else if(IS("android/net/Uri","parse")){obj*u=make("android/net/Uri");u->data=strdup(ok((obj*)v[0],n)->data);r=(J)u;}
- else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"video/media")){if(ok((obj*)v[1],n)->n!=6)DIE("video columns");obj*k=make("android/database/Cursor");k->n=9;k->a=-1;k->b=7;k->c=1;r=(J)k;}
+ else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"video/media")){if(ok((obj*)v[1],n)->n!=7)DIE("video columns");obj*k=make("android/database/Cursor");k->n=9;k->a=-1;k->b=7;k->c=1;r=(J)k;}
  else if(IS("android/database/Cursor","getLong")&&o->b==7&&v[0]==5)r=61500+o->a*1000;
  else if(IS("android/content/ContentResolver","query")&&strstr(ok((obj*)v[0],n)->data,"images/media")){if(!granted_photos&&sdk>=33)throw_("Security");else if(getenv("STRICT")&&strstr(ok((obj*)v[4],n)->data,"CASE"))throw_("Invalid token CASE");else{obj*k=make("android/database/Cursor");k->n=30;k->a=-1;k->b=7;r=(J)k;}}
- else if(IS("android/database/Cursor","getLong")&&o->b==7){int k=v[0];r=k==0?900+o->a:k==3?(o->a==1?0:1700000000000+o->a):k==4?1600000000:0;}
+ else if(IS("android/database/Cursor","getLong")&&o->b==7){int k=v[0];r=k==0?900+o->a:k==3?(o->a==1?0:1700000000000+o->a):k==4?1600000000:k==6?3000000+o->a:0;}
  else if(IS("android/database/Cursor","getString")&&o->b==7){char s[99];if(o->c&&v[0]==1){sprintf(s,o->a%3?"Comet %ld over the bay.mp4":"The Nebulas - Voyage %ld (Official Video).mp4",(long)o->a);r=text(s);}else if(o->c&&o->a%3==0)r=text("Stellar Disc S");else if(v[0]==1){sprintf(s,"IMG_%ld.jpg",(long)o->a);r=text(s);}else if(o->a!=2)r=text("Camera");}
  else if(IS("android/content/ContentResolver","loadThumbnail")){if(sdk<29)DIE("loadThumbnail");int k=atoi(strrchr(ok((obj*)v[0],n)->data,'/')+1);int side=(int)ok((obj*)v[1],n)->a;if(k==903)throw_("IOException");else{obj*i=make("android/graphics/Bitmap");i->a=side>1000?1200:side;i->b=i->a*3/4;uint32_t*d=i->data=malloc(4L*i->a*i->b);for(int y=0;y<i->b;y++)for(int x=0;x<i->a;x++)d[y*i->a+x]=0xff000000|(k*37%256)<<16|(x*255/i->a)<<8|(y*255/i->b);r=(J)i;}}
  else if(IS("android/content/ContentResolver","query")){
   if(!strcmp(m->cls,"android/content/ContentResolver")&&strncmp(ok((obj*)v[0],n)->data,"content:",8)){obj*k=make("android/database/Cursor");k->n=1;k->a=-1;k->data=strdup(strrchr(ok((obj*)v[0],n)->data,'/')+1);r=(J)k;}else if(!granted)throw_("Security");else{
   if(strcmp(ok((obj*)v[0],n)->data,"content://media/external/audio/media"))DIE("query %s",(char*)((obj*)v[0])->data);
-  static const char*want[]={"_id","title","artist","album","duration","_data","date_added","track"};if(ok((obj*)v[1],n)->n!=8)DIE("how many columns");for(int i=0;i<8;i++)if(strcmp(ok(((obj**)ok((obj*)v[1],n)->data)[i],n)->data,want[i]))DIE("columns");
+  static const char*want[]={"_id","title","artist","album","duration","_data","date_added","track"};if(ok((obj*)v[1],n)->n!=(sdk>=30?10:9))DIE("how many columns");for(int i=0;i<8;i++)if(strcmp(ok(((obj**)ok((obj*)v[1],n)->data)[i],n)->data,want[i]))DIE("columns");
   if(v[3])DIE("args");ok((obj*)v[2],n);ok((obj*)v[4],n);obj*k=make("android/database/Cursor");k->n=getenv("SONGS")?atoi(getenv("SONGS")):8;k->a=-1;r=(J)k;}}
  else if(IS("android/database/Cursor","getCount"))r=HI(o->n);
  else if(IS("android/database/Cursor","moveToNext"))r=0xab00|(++o->a<o->n);
- else if(IS("android/database/Cursor","getLong")){if((int)v[0]==0)r=5000000000+o->a;else if((int)v[0]==4)r=o->a==2?1200:180000+o->a*7000;else if((int)v[0]==6)r=1700000000+o->a;else if((int)v[0]==7)r=1001+o->a;else DIE("column");}
+ else if(IS("android/database/Cursor","getLong")){if((int)v[0]==0)r=5000000000+o->a;else if((int)v[0]==4)r=o->a==2?1200:180000+o->a*7000;else if((int)v[0]==6)r=1700000000+o->a;else if((int)v[0]==7)r=1001+o->a;else if((int)v[0]==8)r=4000000+o->a;else DIE("column");}
  else if(IS("android/database/Cursor","getString")&&o->data)r=text(o->data);
- else if(IS("android/database/Cursor","getString")){char s[200];int k=v[0];if(k==1){if(o->a<8)strcpy(s,TITLES[o->a]);else sprintf(s,"Song %ld",(long)o->a);}else if(k==2)strcpy(s,o->a==5?"<unknown>":"The Nebulas");else if(k==3){if(o->a==6)goto null;strcpy(s,"First Light");}else if(k==5)sprintf(s,"/storage/emulated/0/Music/song%ld.mp3",(long)o->a);else DIE("column");r=text(s);null:;}
+ else if(IS("android/database/Cursor","getString")){char s[200];int k=v[0];if(k==1){if(o->a<8)strcpy(s,TITLES[o->a]);else sprintf(s,"Song %ld",(long)o->a);}else if(k==2)strcpy(s,o->a==5?"<unknown>":"The Nebulas");else if(k==3){if(o->a==6)goto null;strcpy(s,"First Light");}else if(k==5)sprintf(s,"/storage/emulated/0/Music/song%ld.mp3",(long)o->a);else if(k==9){const char*g[]={"Synthwave","Rock","","Jazz"};if(o->a%5==4)goto null;strcpy(s,g[o->a%5%4]);}else DIE("column");r=text(s);null:;}
  else if(IS("android/database/Cursor","close"));
  else if(IS("android/media/AudioManager","generateAudioSessionId"))r=HI(77);
  else if(!strncmp(c,"android/media/audiofx/",22)&&(!strcmp(c+22,"DynamicsProcessing")||!strcmp(c+22,"Visualizer")?!strcmp(n,"setEnabled"):strncmp(c+22,"DynamicsProcessing",18))){const char*k=c+22;
@@ -453,7 +473,8 @@ static J GetStaticObjectField(void*e,obj*c,mid*m){calm("static field");if(!strst
 static J GetObjectField(void*e,obj*o,mid*m){calm("object field");if(strcmp(ok(o,"field")->cls,m->cls)||strcmp(m->name,"nativeLibraryDir"))DIE("object field");char p[800];sprintf(p,"%s/../lib/arm64-v8a",apk_files);J r=text(p);SMASH();return r;}
 static J SetStaticBoolean(void*e,obj*c,mid*m,int v){calm("ready");if(strcmp(m->name,"ready")||strcmp(m->cls,"app/perigree/Main"))DIE("ready");ready=v&255;SMASH();return 0;}
 static J RegisterNatives(void*e,obj*c,void**t,int n){calm("natives");if(n!=1||strcmp(ok(c,"natives")->data,"app/perigree/Main")||strcmp(t[0],"tell")||strcmp(t[1],"(IJLjava/lang/Object;)V"))DIE("natives");tellfn=(J)t[2];SMASH();return HI(0);}
-static J GetObjectArrayElement(void*e,obj*a,int i){calm("item");if(i>=ok(a,"item")->n)DIE("index");J r=((J*)a->data)[i];SMASH();return r;}
+static void*DirectAddress(void*e,obj*o){return ok(o,"direct")->data;} static J DirectSize(void*e,obj*o){return ok(o,"direct")->n;}
+static J GetObjectArrayElement(void*e,obj*a,int i){if(((obj*)a)->c==77&&!strcmp(((obj*)a)->cls,"[Landroid/media/Image$Plane;")){obj*k=make("android/media/Image$Plane");k->a=((obj*)a)->a;k->b=((obj*)a)->b;k->c=i;return (void*)k;}calm("item");if(i>=ok(a,"item")->n)DIE("index");J r=((J*)a->data)[i];SMASH();return r;}
 static J GetStaticInt(void*e,obj*c,mid*m){calm("static number");if(strcmp(m->cls,"android/os/Build$VERSION")||strcmp(m->name,"SDK_INT")||strcmp(m->sig,"I"))DIE("static number");SMASH();return HI(sdk);}
 static J ReleaseChars(void*e,obj*s,void*p){on();if(p!=ok(s,"chars")->data)DIE("chars");SMASH();return 0;}
 static J GetVM(void*e,void**to);
@@ -466,7 +487,7 @@ static J GetVM(void*e,void**to){on();*to=the_vm;SMASH();return HI(0);}
 static J Attach(void*v,void**e,void*x){if(v!=&vmp||attached)DIE("attach");attached=1;__sync_fetch_and_add(&threads,1);mine=env;*e=&mine;SMASH();return HI(0);}
 static J Detach(void*v){on();if(nf||pending)DIE("left something behind");attached=0;__sync_fetch_and_add(&threads,-1);SMASH();return 0;}
 __attribute__((constructor))static void fill(){if(getenv("GRANTED"))granted=may_notify=1;for(int i=0;i<240;i++)env[i]=none;for(int i=0;i<8;i++)vm[i]=none;vm[4]=Attach;vm[5]=Detach;env[15]=ExceptionOccurred;
- env[150]=GetStaticInt;env[170]=ReleaseChars;env[219]=GetVM;env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=env[144]=GetFieldID;env[145]=GetStaticObjectField;env[95]=GetObjectField;env[155]=SetStaticBoolean;env[215]=RegisterNatives;env[211]=put;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[169]=GetStringUTFChars;env[24]=IsSameObject;env[143]=env[131]=env[116];env[48]=env[51];env[171]=GetArrayLength;env[172]=NewObjectArray;env[173]=GetObjectArrayElement;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[202]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
+ env[150]=GetStaticInt;env[170]=ReleaseChars;env[219]=GetVM;env[6]=FindClass;env[17]=ExceptionClear;env[19]=Push;env[20]=Pop;env[21]=NewGlobalRef;env[22]=DeleteGlobalRef;env[23]=DeleteLocalRef;env[30]=NewObject;env[31]=GetObjectClass;env[33]=GetMethodID;env[36]=env[39]=env[51]=env[54]=env[63]=env[116]=call;env[94]=env[144]=GetFieldID;env[145]=GetStaticObjectField;env[95]=GetObjectField;env[155]=SetStaticBoolean;env[215]=RegisterNatives;env[211]=put;env[100]=GetIntField;env[105]=env[109]=SetField;env[113]=GetStaticMethodID;env[164]=GetStringLength;env[167]=NewStringUTF;env[169]=GetStringUTFChars;env[24]=IsSameObject;env[143]=env[131]=env[116];env[48]=env[51];env[171]=GetArrayLength;env[172]=NewObjectArray;env[173]=GetObjectArrayElement;env[230]=DirectAddress;env[231]=DirectSize;env[174]=SetObjectArrayElement;env[176]=NewByteArray;env[178]=NewShortArray;env[179]=NewIntArray;env[200]=env[202]=env[203]=get;env[208]=env[210]=put;env[220]=GetStringRegion;env[228]=ExceptionCheck;}
 void java_report(){printf("songs %d, tones %d, effects %d, buzzes %d, most things %d, threads %d, web %d, notes %d, awake %d, goes on %d\n",songs,tones,effects,buzzes,most,threads,asked,notes,awake,serves);}
 void*java_env(){attached=1;mine=env;main_thread=pthread_self();return&mine;}
 // The phone's keyboard types: 10 a text, 11 a word that isn't finished yet, 13 takes
@@ -479,7 +500,7 @@ void java_radio(int well){obj*p=tuning;if(!p||p->a!=9){puts("(nothing tunes)");r
 void java_stage(const char*what){attached=1;mine=env;nf=1;int a=0,b=0,c=0;char w[20]="",*k=strchr(what,':');snprintf(w,sizeof w,"%.*s",(int)(k?k-what:19),what);if(k)sscanf(k+1,"%d,%d,%d",&a,&b,&c);
  if(!strcmp(w,"open")){if(a){stage_w=a;stage_h=b;}theater=make("app/perigree/Theater");theater->local=2;java_tell(63,0,theater);java_tell(68,0,theater);}
  else if(!strcmp(w,"size")){stage_w=a;stage_h=b;}
- else if(!strcmp(w,"ready")){obj*p=make("android/media/MediaPlayer");p->a=a;p->b=b;video_len=c;video_ready=1;video_at=now();java_tell(64,0,p);}
+ else if(!strcmp(w,"ready")){obj*p=make("android/media/MediaPlayer");p->a=a;p->b=b;p->n=4242;video_len=c;video_ready=1;video_at=now();java_tell(64,0,p);}
  else if(!strcmp(w,"end")){video_on=0;java_tell(65,0,theater);}
  else if(!strcmp(w,"fails"))java_tell(66,0,theater);
  else if(!strcmp(w,"hide"))java_tell(67,0,theater);

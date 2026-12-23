@@ -1,0 +1,58 @@
+// How the phone is right now: how loud, on what kind of internet, and in which country.
+
+// From 0.0 to 1.0.
+fn ph_volume() -> real {
+  jv_begin()
+  sounds = jv_service(raw_addr("audio"))
+  jv_put(0, 3)
+  most = ui_low(jv_call(51, sounds, raw_addr("getStreamMaxVolume"), raw_addr("(I)I")))
+  jv_put(0, 3)
+  now = ui_low(jv_call(51, sounds, raw_addr("getStreamVolume"), raw_addr("(I)I")))
+  jv_end()
+  return max(0.0, min(1.0, to_real(now) / to_real(max(1, most))))
+}
+
+fn ph_set_volume(share: real) {
+  jv_begin()
+  sounds = jv_service(raw_addr("audio"))
+  jv_put(0, 3)
+  most = ui_low(jv_call(51, sounds, raw_addr("getStreamMaxVolume"), raw_addr("(I)I")))
+  jv_put(0, 3)
+  jv_put(1, raw_trunc(max(0.0, min(1.0, share)) * to_real(most) + 0.5))
+  jv_put(2, 0)
+  jv_call(63, sounds, raw_addr("setStreamVolume"), raw_addr("(III)V"))
+  jv_end()
+}
+
+fn ph_metered() -> truth {
+  jv_begin()
+  nets = jv_service(raw_addr("connectivity"))
+  yes = raw_and(jv_call(39, nets, raw_addr("isActiveNetworkMetered"), raw_addr("()Z")), 255) != 0
+  jv_end()
+  return yes
+}
+
+// Where the phone's network is, or else what its owner chose in the settings.
+fn ph_country() -> whole {
+  jv_begin()
+  calls = jv_service(raw_addr("phone"))
+  t = jv_read(jv_call(36, calls, raw_addr("getNetworkCountryIso"), raw_addr("()Ljava/lang/String;")))
+  if raw_load(t + 8) != 2 {
+    rt_text_free(t)
+    place = jv_static(116, jv_class(raw_addr("java/util/Locale")), raw_addr("getDefault"), raw_addr("()Ljava/util/Locale;"))
+    set t = jv_read(jv_call(36, place, raw_addr("getCountry"), raw_addr("()Ljava/lang/String;")))
+  }
+  jv_end()
+  if raw_load(t + 8) != 2 {
+    rt_text_free(t)
+    return rt_text(0, 0)
+  }
+  // In capitals, as in the lists of countries.
+  a = raw_byte(t + 16)
+  b = raw_byte(t + 17)
+  rt_text_free(t)
+  mark = raw_load(raw_global(3))
+  rt_put_byte(raw_and(a, 223))
+  rt_put_byte(raw_and(b, 223))
+  return rt_take(mark)
+}

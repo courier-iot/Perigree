@@ -1,0 +1,260 @@
+// The picture of a video while the music player plays its sound. The player gives its pictures
+// to an ImageReader, and whenever the program asks, the newest one is copied to a picture for
+// the canvas. If nobody asks for a while, the player goes on with the sound alone.
+//
+// Slot 487 has: 0 the reader, 1 the surface that it gave us, 2 the player that has it, 3 which
+// player that was, 4 the picture, 5 when someone asked, 6 and 7 the size of the video, 8 how
+// many pictures came, 9 how many dots to go at once, 10 which player had none. Slot 488 counts
+// the players and songs, because a new one can look the same as an old one.
+
+fn vf_at(n: whole) -> whole {
+  return raw_load(ui_get(487) + n * 8)
+}
+
+fn vf_to(n: whole, value: whole) {
+  raw_store(ui_get(487) + n * 8, value)
+}
+
+fn vd_picture() -> whole {
+  if ui_get(487) == 0 {
+    ui_set(487, os_map(4096))
+    vf_to(9, 1)
+    vf_to(3, -1)
+    vf_to(10, -1)
+  }
+  state = ui_get(107)
+  if ui_get(106) == 0 or ui_get(367) != 0 or state != 1 and state != 2 {
+    return 0
+  }
+  now = cv_nanoseconds()
+  vf_to(5, now)
+  if vf_at(10) == ui_get(488) {
+    return 0
+  }
+  if vf_at(3) != ui_get(488) or vf_at(0) == 0 {
+    vf_stop()
+    vf_open()
+    if vf_at(0) == 0 {
+      return 0
+    }
+  }
+  jv_begin()
+  image = jv_call(36, vf_at(0), raw_addr("acquireLatestImage"), raw_addr("()Landroid/media/Image;"))
+  if image != 0 {
+    vf_take(image)
+    jv_call(63, image, raw_addr("close"), raw_addr("()V"))
+    vf_to(8, vf_at(8) + 1)
+    // Half as many dots if this takes too long, so that everything stays smooth.
+    if cv_nanoseconds() - now > 11000000 and vf_at(8) mod 8 == 7 and vf_at(9) < 6 {
+      vf_to(9, vf_at(9) + 1)
+    }
+  }
+  jv_end()
+  if vf_at(8) == 0 or vf_at(4) == 0 {
+    return 0
+  }
+  return 3000001
+}
+
+fn vf_picture() -> whole {
+  if ui_get(487) == 0 {
+    return 0
+  }
+  return vf_at(4)
+}
+
+fn vf_open() {
+  jv_begin()
+  player = ui_get(106)
+  wide = ui_low(jv_call(51, player, raw_addr("getVideoWidth"), raw_addr("()I")))
+  high = ui_low(jv_call(51, player, raw_addr("getVideoHeight"), raw_addr("()I")))
+  if wide < 2 or high < 2 or wide > 8192 or high > 8192 {
+    // Only sound in this one, or it isn't known yet.
+    if ui_get(107) == 1 and vf_at(11) > 60 {
+      vf_to(10, ui_get(488))
+      vf_to(11, 0)
+    } else {
+      vf_to(11, vf_at(11) + 1)
+    }
+    jv_end()
+    return
+  }
+  vf_to(11, 0)
+  jv_put(0, wide)
+  jv_put(1, high)
+  jv_put(2, 35)
+  jv_put(3, 4)
+  reader = jv_static(116, jv_class(raw_addr("android/media/ImageReader")), raw_addr("newInstance"), raw_addr("(IIII)Landroid/media/ImageReader;"))
+  surface = jv_call(36, reader, raw_addr("getSurface"), raw_addr("()Landroid/view/Surface;"))
+  if surface != 0 {
+    vf_to(0, jv_keep(reader))
+    vf_to(1, jv_keep(surface))
+    vf_to(2, jv_keep(player))
+    vf_to(6, wide)
+    vf_to(7, high)
+    vf_to(8, 0)
+    vf_to(9, max(vf_at(9), (max(wide, high) - 1) / 1300 + 1))
+    jv_put(0, surface)
+    jv_call(63, player, raw_addr("setSurface"), raw_addr("(Landroid/view/Surface;)V"))
+    if ui_get(107) == 2 {
+      // While it waits, only a jump makes it show something.
+      place = jv_call(51, player, raw_addr("getCurrentPosition"), raw_addr("()I"))
+      jv_put(0, ui_low(place))
+      jv_call(63, player, raw_addr("seekTo"), raw_addr("(I)V"))
+    }
+  }
+  vf_to(3, ui_get(488))
+  jv_end()
+}
+
+fn vf_stop() {
+  if ui_get(487) == 0 {
+    return
+  }
+  if vf_at(0) == 0 {
+    return
+  }
+  jv_begin()
+  jv_put(0, 0)
+  jv_call(63, vf_at(2), raw_addr("setSurface"), raw_addr("(Landroid/view/Surface;)V"))
+  jv_call(63, vf_at(0), raw_addr("close"), raw_addr("()V"))
+  for n in 0 to 2 {
+    if vf_at(n) != 0 {
+      jv_do(22, vf_at(n), 0, 0, 0)
+    }
+    vf_to(n, 0)
+  }
+  vf_to(8, 0)
+  vf_to(9, 1)
+  vf_to(3, -1)
+  jv_end()
+}
+
+// After each picture on the screen.
+fn vf_tick() {
+  if ui_get(487) != 0 {
+    if vf_at(0) != 0 and cv_nanoseconds() - vf_at(5) > 700000000 {
+      vf_stop()
+    }
+  }
+}
+
+// One of its three parts: light, and two for the color. Puts where it is, how far it is to
+// the next row, and to the next dot.
+fn vf_part(all: whole, n: whole, into: whole) -> truth {
+  raw_store(into, 0)
+  one = jv_do(173, all, n, 0, 0)
+  bytes = jv_call(36, one, raw_addr("getBuffer"), raw_addr("()Ljava/nio/ByteBuffer;"))
+  if bytes == 0 {
+    return false
+  }
+  raw_store(into, jv_do(230, bytes, 0, 0, 0))
+  raw_store(into + 8, ui_low(jv_call(51, one, raw_addr("getRowStride"), raw_addr("()I"))))
+  raw_store(into + 16, ui_low(jv_call(51, one, raw_addr("getPixelStride"), raw_addr("()I"))))
+  raw_store(into + 24, jv_do(231, bytes, 0, 0, 0))
+  return raw_load(into) != 0
+}
+
+fn vf_take(image: whole) {
+  all = jv_call(36, image, raw_addr("getPlanes"), raw_addr("()[Landroid/media/Image$Plane;"))
+  if all == 0 {
+    return
+  }
+  room = ui_get(487) + 1024
+  for n in 0 to 2 {
+    if not vf_part(all, n, room + n * 32) {
+      return
+    }
+  }
+  wide = min(vf_at(6), ui_low(jv_call(51, image, raw_addr("getWidth"), raw_addr("()I"))))
+  high = min(vf_at(7), ui_low(jv_call(51, image, raw_addr("getHeight"), raw_addr("()I"))))
+  step = vf_at(9)
+  across = wide / step
+  down = high / step
+  if across < 1 or down < 1 {
+    return
+  }
+  // Never read behind the end, whatever the phone says about its rows.
+  last_x = (across - 1) * step
+  last_y = (down - 1) * step
+  if last_y * raw_load(room + 8) + last_x >= raw_load(room + 24) {
+    return
+  }
+  for n in 1 to 2 {
+    p = room + n * 32
+    if last_y / 2 * raw_load(p + 8) + last_x / 2 * raw_load(p + 16) >= raw_load(p + 24) {
+      return
+    }
+  }
+  picture = vf_at(4)
+  if picture != 0 {
+    if raw_load(picture + 16) != across or raw_load(picture + 24) != down {
+      pc_drop(picture)
+      set picture = 0
+    }
+  }
+  if picture == 0 {
+    set picture = rt_alloc(400)
+    raw_store(picture + 392, 0)
+    raw_store(picture, 1)
+    raw_store(picture + 8, rt_alloc(across * down * 4))
+    raw_store(picture + 16, across)
+    raw_store(picture + 24, down)
+    vf_to(4, picture)
+  }
+  vf_colors(room, raw_load(picture + 8), across, down, step, high >= 700)
+}
+
+fn vf_colors(room: whole, into: whole, across: whole, down: whole, step: whole, sharp: truth) {
+  // Large videos mix their colors in another way than small ones.
+  red_v = 409
+  green_u = 100
+  green_v = 208
+  blue_u = 516
+  if sharp {
+    set red_v = 459
+    set green_u = 55
+    set green_v = 136
+    set blue_u = 541
+  }
+  light = raw_load(room)
+  light_row = raw_load(room + 8)
+  first = raw_load(room + 32)
+  second = raw_load(room + 64)
+  color_row = raw_load(room + 40)
+  color_step = raw_load(room + 48)
+  q = into
+  for y in 0 to down - 1 {
+    row = light + y * step * light_row
+    colors = y * step / 2 * color_row
+    x = 0
+    if step == 1 {
+      // Two dots at a time have the same color.
+      place = colors
+      while x + 1 < across {
+        u = raw_byte(first + place) - 128
+        v = raw_byte(second + place) - 128
+        set place = place + color_step
+        red = v * red_v
+        green = u * green_u + v * green_v
+        blue = u * blue_u
+        n = (raw_byte(row + x) - 16) * 298
+        raw_set_four(q, 4278190080 + raw_and(max(0, min(65535, n + blue)), 65280) * 256 + raw_and(max(0, min(65535, n - green)), 65280) + raw_shr(max(0, min(65535, n + red)), 8))
+        set n = (raw_byte(row + x + 1) - 16) * 298
+        raw_set_four(q + 4, 4278190080 + raw_and(max(0, min(65535, n + blue)), 65280) * 256 + raw_and(max(0, min(65535, n - green)), 65280) + raw_shr(max(0, min(65535, n + red)), 8))
+        set q = q + 8
+        set x = x + 2
+      }
+    }
+    while x < across {
+      far = x * step
+      place = colors + raw_shr(far, 1) * color_step
+      u = raw_byte(first + place) - 128
+      v = raw_byte(second + place) - 128
+      n = (raw_byte(row + far) - 16) * 298
+      raw_set_four(q, 4278190080 + raw_and(max(0, min(65535, n + u * blue_u)), 65280) * 256 + raw_and(max(0, min(65535, n - u * green_u - v * green_v)), 65280) + raw_shr(max(0, min(65535, n + v * red_v)), 8))
+      set q = q + 4
+      set x = x + 1
+    }
+  }
+}

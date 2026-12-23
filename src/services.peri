@@ -498,6 +498,10 @@ fn mu_songs() -> whole {
   }
   if ui_get(110) > 0 {
     rt_free(ui_get(109), ui_get(110) * 64)
+    for i in 0 to ui_get(110) - 1 {
+      nr_let_go(raw_load(ui_get(485) + i * 16))
+    }
+    rt_free(ui_get(485), ui_get(110) * 16)
   }
   ui_set(110, 0)
   ui_set(111, 0)
@@ -505,7 +509,12 @@ fn mu_songs() -> whole {
     return rt_list(0)
   }
   jv_begin()
-  wanted = jv_do(172, 8, jv_class(raw_addr("java/lang/String")), 0, 0)
+  // Phones know of genres since version 11.
+  kinds = 0
+  if ui_get(115) >= 30 {
+    set kinds = 1
+  }
+  wanted = jv_do(172, 9 + kinds, jv_class(raw_addr("java/lang/String")), 0, 0)
   jv_do(174, wanted, 0, jv_text(raw_addr("_id")), 0)
   jv_do(174, wanted, 1, jv_text(raw_addr("title")), 0)
   jv_do(174, wanted, 2, jv_text(raw_addr("artist")), 0)
@@ -514,6 +523,10 @@ fn mu_songs() -> whole {
   jv_do(174, wanted, 5, jv_text(raw_addr("_data")), 0)
   jv_do(174, wanted, 6, jv_text(raw_addr("date_added")), 0)
   jv_do(174, wanted, 7, jv_text(raw_addr("track")), 0)
+  jv_do(174, wanted, 8, jv_text(raw_addr("_size")), 0)
+  if kinds == 1 {
+    jv_do(174, wanted, 9, jv_text(raw_addr("genre")), 0)
+  }
   where = mu_address(-1)
   only = jv_text(raw_addr("is_music != 0"))
   order = jv_text(raw_addr("title COLLATE NOCASE ASC"))
@@ -526,8 +539,10 @@ fn mu_songs() -> whole {
   rows = jv_call(36, library, raw_addr("query"), raw_addr("(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;"))
   count = max(0, jv_call(51, rows, raw_addr("getCount"), raw_addr("()I")))
   songs = 0
+  more = 0
   if count > 0 {
     set songs = rt_alloc(count * 64)
+    set more = rt_alloc(count * 16)
   }
   next = jv_find(rows, raw_addr("moveToNext"), raw_addr("()Z"))
   get_number = jv_find(rows, raw_addr("getLong"), raw_addr("(I)J"))
@@ -563,6 +578,18 @@ fn mu_songs() -> whole {
     // Thousands say which disc it is on.
     jv_put(0, 7)
     raw_store(p + 56, max(0, jv_use(54, rows, get_number)) mod 1000)
+    jv_put(0, 8)
+    raw_store(more + done * 16 + 8, max(0, jv_use(54, rows, get_number)))
+    if kinds == 1 {
+      jv_put(0, 9)
+      kind_ = jv_use(36, rows, get_text)
+      raw_store(more + done * 16, jv_read(kind_))
+      if kind_ != 0 {
+        jv_do(23, kind_, 0, 0, 0)
+      }
+    } else {
+      raw_store(more + done * 16, rt_text(0, 0))
+    }
     set done = done + 1
   }
   while done < count {
@@ -576,11 +603,14 @@ fn mu_songs() -> whole {
     raw_store(p + 40, rt_text(0, 0))
     raw_store(p + 48, 0)
     raw_store(p + 56, 0)
+    raw_store(more + done * 16, rt_text(0, 0))
+    raw_store(more + done * 16 + 8, 0)
     set done = done + 1
   }
   jv_call(63, rows, raw_addr("close"), raw_addr("()V"))
   jv_end()
   ui_set(109, songs)
+  ui_set(485, more)
   ui_set(110, count)
   out = rt_list(count)
   for i in 0 to count - 1 {
@@ -659,6 +689,28 @@ fn mu_track(song: whole) -> whole {
   return mu_number(song, 7)
 }
 
+fn mu_genre(song: whole) -> whole {
+  p = mu_find(song)
+  if p == 0 {
+    return rt_text(0, 0)
+  }
+  t = raw_load(ui_get(485) + (p - ui_get(109)) / 4)
+  rt_keep(t)
+  return t
+}
+
+// How many bytes its file has.
+fn mu_size(song: whole) -> whole {
+  if song >= 1125899906842624 {
+    return vd_size(song - 1125899906842624)
+  }
+  p = mu_find(song)
+  if p == 0 {
+    return 0
+  }
+  return raw_load(ui_get(485) + (p - ui_get(109)) / 4 + 8)
+}
+
 fn mu_number(song: whole, n: whole) -> whole {
   p = mu_find(song)
   if p == 0 {
@@ -669,16 +721,42 @@ fn mu_number(song: whole, n: whole) -> whole {
 
 // Android asks the phone's owner before a song is deleted. The answer comes as message 29.
 fn mu_remove(song: whole) {
+  mu_remove_these(song, 0)
+}
+
+fn mu_remove_all(songs: whole) {
+  if raw_load(songs + 8) == 0 {
+    cv_emit41(0, ui_get(241))
+    return
+  }
+  mu_remove_these(0, songs)
+}
+
+// One song, or all of a list.
+fn mu_remove_these(song: whole, songs: whole) {
+  many = 1
+  if songs != 0 {
+    set many = raw_load(songs + 8)
+  }
   asked = false
   done = false
   bg_ready()
   jv_begin()
   library = jv_call(36, ui_get(84), raw_addr("getContentResolver"), raw_addr("()Landroid/content/ContentResolver;"))
-  where = mu_address(max(0, song))
   if ui_get(115) >= 30 {
     all = jv_new(raw_addr("java/util/ArrayList"), raw_addr("()V"))
-    jv_put(0, where)
-    jv_call(39, all, raw_addr("add"), raw_addr("(Ljava/lang/Object;)Z"))
+    for i in 0 to many - 1 {
+      one = song
+      if songs != 0 {
+        set one = raw_load(songs + 24 + i * 8)
+      }
+      where = mu_address(max(0, one))
+      jv_put(0, where)
+      jv_call(39, all, raw_addr("add"), raw_addr("(Ljava/lang/Object;)Z"))
+      if where != 0 {
+        jv_do(23, where, 0, 0, 0)
+      }
+    }
     jv_put(0, library)
     jv_put(1, all)
     later = jv_static(116, jv_class(raw_addr("android/provider/MediaStore")), raw_addr("createDeleteRequest"), raw_addr("(Landroid/content/ContentResolver;Ljava/util/Collection;)Landroid/app/PendingIntent;"))
@@ -697,10 +775,18 @@ fn mu_remove(song: whole) {
     }
   } else {
     // Older phones allow it for songs of our own.
-    jv_put(0, where)
-    jv_put(1, 0)
-    jv_put(2, 0)
-    set done = jv_call(51, library, raw_addr("delete"), raw_addr("(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I")) > 0
+    for i in 0 to many - 1 {
+      one = song
+      if songs != 0 {
+        set one = raw_load(songs + 24 + i * 8)
+      }
+      jv_put(0, mu_address(max(0, one)))
+      jv_put(1, 0)
+      jv_put(2, 0)
+      if jv_call(51, library, raw_addr("delete"), raw_addr("(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I")) > 0 {
+        set done = true
+      }
+    }
   }
   jv_end()
   if not asked {
@@ -714,6 +800,11 @@ fn mu_copy(song: whole, path: whole) -> truth {
   if ours < 0 {
     return false
   }
+  return pk_copy(wd_song(song), ours)
+}
+
+// A song's file, or below 0.
+fn wd_song(song: whole) -> whole {
   jv_begin()
   room = rt_alloc(64)
   ar_address(room, song)
@@ -731,7 +822,11 @@ fn mu_copy(song: whole, path: whole) -> truth {
     set theirs = jv_call(51, opened, raw_addr("detachFd"), raw_addr("()I"))
   }
   jv_end()
-  return pk_copy(theirs, ours)
+  return theirs
+}
+
+fn wd_go(file: whole, at: whole) {
+  raw_syscall(sys_lseek(), file, at, 0, 0, 0, 0)
 }
 
 fn mu_keep(path: whole, name: whole) -> truth {
@@ -850,6 +945,7 @@ fn mu_player_new() {
   if ui_get(106) == 0 {
     ui_set(106, jv_keep(jv_new(raw_addr("android/media/MediaPlayer"), raw_addr("()V"))))
   }
+  ui_set(488, ui_get(488) + 1)
   mu_player(raw_addr("reset"), raw_addr("()V"))
   jv_put(0, fx_session())
   mu_player(raw_addr("setAudioSessionId"), raw_addr("(I)V"))
@@ -1486,6 +1582,7 @@ fn os_canvas() {
 
 fn os_present(number: whole) {
   os_tell(252)
+  vf_tick()
 }
 
 // Wait for a message, or for some milliseconds. Says whether one came.

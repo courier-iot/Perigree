@@ -43,6 +43,12 @@ const NO_PORTAL: &str = "fn pt_look() -> truth {\n  return false\n}\nfn pt_any()
 /// What an app that shows no videos has instead of stage.peri.
 const NO_STAGE: &str = "fn st_told(env: whole, what: whole, value: whole, thing: whole) { }\nfn st_over() { }\nfn vd_show(place: whole) { }\n";
 
+/// What an app that doesn't put videos on its canvas has instead of frames.peri.
+const NO_FRAMES: &str = "fn vf_stop() { }\nfn vf_tick() { }\nfn vf_picture() -> whole {\n  return 0\n}\n";
+
+/// What computers have instead of frames.peri and state.peri.
+const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture() -> whole {\n  return 0\n}\nfn ph_volume() -> real {\n  return -1.0\n}\nfn ph_set_volume(share: real) { }\nfn ph_metered() -> truth {\n  return false\n}\nfn ph_country() -> whole {\n  return os_country()\n}\n";
+
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\nfn mu_picture(path: whole) { }\n";
 
@@ -214,6 +220,13 @@ fn attempt(
             let shows = ["vd_watch", "vd_open", "vd_close", "vd_title", "vd_colors", "vd_neighbors", "vd_begin_at", "vd_place", "vd_playing", "vd_subtitles"];
             os.push(if has(&shows) { include_str!("stage.peri") } else { NO_STAGE });
         }
+        if system == System::Android {
+            os.push(if has(&["vd_picture"]) { include_str!("frames.peri") } else { NO_FRAMES });
+            os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { include_str!("state.peri") } else { "" });
+        } else {
+            os.push(NO_STATE);
+        }
+        os.push(if has(&["mu_words"]) { include_str!("words.peri") } else { "" });
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
         let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_last_end", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
             || ["widget", "page"].iter().any(|d| program.phone.contains(d));
@@ -381,6 +394,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_exit" => (231, 94),
         "sys_ioctl" => (16, 29),
         "sys_clock" => (228, 113),
+        "sys_fstatfs" => (138, 44),
         "sys_getdents" => (217, 61),
         "sys_openat" => (257, 56),
         "sys_faccessat" => (269, 48),

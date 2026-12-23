@@ -1,0 +1,296 @@
+// The words of a song from inside its file: in MP3 as ID3 notes, in FLAC as Vorbis comments,
+// and in M4A as an atom. wd_song(song) opens it, and wd_go(file, at) moves in it.
+
+fn mu_words(song: whole) -> whole {
+  file = wd_song(song)
+  if file < 0 {
+    return rt_text(0, 0)
+  }
+  p = os_map(4096)
+  t = 0
+  got = wd_get(file, 0, p, 64)
+  if got > 32 {
+    if raw_byte(p) == 73 and raw_byte(p + 1) == 68 and raw_byte(p + 2) == 51 {
+      set t = wd_notes(file, 10 + wd_seven(p + 6))
+    } else if pn_big(p) == 1716281667 {
+      set t = wd_flac(file)
+    } else if pn_big(p + 4) == 1718909296 {
+      set t = wd_movie(file)
+    }
+  }
+  os_unmap(p, 4096)
+  os_close(file)
+  if t == 0 {
+    return rt_text(0, 0)
+  }
+  return t
+}
+
+fn wd_get(file: whole, at: whole, p: whole, size: whole) -> whole {
+  wd_go(file, at)
+  done = 0
+  got = 1
+  while got > 0 and done < size {
+    set got = os_get(file, p + done, size - done)
+    set done = done + max(0, got)
+  }
+  return done
+}
+
+fn wd_seven(p: whole) -> whole {
+  return raw_and(raw_byte(p), 127) * 2097152 + raw_and(raw_byte(p + 1), 127) * 16384 + raw_and(raw_byte(p + 2), 127) * 128 + raw_and(raw_byte(p + 3), 127)
+}
+
+fn wd_notes(file: whole, long_: whole) -> whole {
+  if long_ > 67108864 {
+    return 0
+  }
+  room = long_ + 64
+  p = os_map(room)
+  size = wd_get(file, 0, p, long_)
+  version = raw_byte(p + 3)
+  q = p + 10
+  end = p + size
+  if raw_and(raw_byte(p + 5), 64) != 0 and version >= 3 {
+    if version == 3 {
+      set q = q + 4 + pn_big(q)
+    } else {
+      set q = q + wd_seven(q)
+    }
+  }
+  head = 10
+  if version == 2 {
+    set head = 6
+  }
+  t = 0
+  while t == 0 and q + head < end and raw_byte(q) >= 48 {
+    long = pn_big(q + 4)
+    if version == 2 {
+      set long = pn_big(q + 3) / 256
+    } else if version == 4 {
+      set long = wd_seven(q + 4)
+    }
+    r = q + head
+    if long < 1 or r + long > end {
+      set q = end
+    } else {
+      many = long
+      if version == 4 and raw_and(raw_byte(q + 9), 1) == 1 {
+        set r = r + 4
+        set many = many - 4
+      }
+      // USLT, or ULT in old ones: how letters are written, three for the language, a
+      // description, and then the words.
+      if version == 2 and pn_big(q) / 256 == 5590100 or version > 2 and pn_big(q) == 1431522388 {
+        if many > 5 {
+          set t = wd_letters(r, many)
+        }
+      }
+      set q = q + head + long
+    }
+  }
+  os_unmap(p, room)
+  return t
+}
+
+fn wd_letters(p: whole, size: whole) -> whole {
+  way = raw_byte(p)
+  q = p + 4
+  end = p + size
+  if way == 0 or way == 3 {
+    while q < end and raw_byte(q) != 0 {
+      set q = q + 1
+    }
+    set q = q + 1
+    stop_ = q
+    while stop_ < end and raw_byte(stop_) != 0 {
+      set stop_ = stop_ + 1
+    }
+    return wd_plain(q, max(0, stop_ - q))
+  }
+  // Two bytes for a letter. Each of the two texts can say which one comes first.
+  high = 0
+  mark = raw_load(raw_global(3))
+  texts = 0
+  half = 0
+  while q + 1 < end and texts < 2 {
+    n = raw_byte(q + high) * 256 + raw_byte(q + 1 - high)
+    set q = q + 2
+    if n == 65534 {
+      set high = 1 - high
+    } else if n == 65279 {
+      set half = 0
+    } else if n == 0 {
+      set texts = texts + 1
+    } else if texts == 1 {
+      if n >= 55296 and n < 56320 {
+        set half = n
+      } else {
+        if n >= 56320 and n < 57344 {
+          set n = 65536 + (half - 55296) * 1024 + n - 56320
+        }
+        wd_put(n)
+      }
+    }
+  }
+  return rt_take(mark)
+}
+
+fn wd_put(n: whole) {
+  if n >= 65536 and n < 1114112 {
+    rt_put_byte(240 + n / 262144)
+    rt_put_byte(128 + raw_and(n / 4096, 63))
+    rt_put_byte(128 + raw_and(n / 64, 63))
+    rt_put_byte(128 + raw_and(n, 63))
+  } else if n >= 2048 and n < 65536 {
+    rt_put_byte(224 + n / 4096)
+    rt_put_byte(128 + raw_and(n / 64, 63))
+    rt_put_byte(128 + raw_and(n, 63))
+  } else if n >= 128 and n < 2048 {
+    rt_put_byte(192 + n / 64)
+    rt_put_byte(128 + raw_and(n, 63))
+  } else if n < 128 and n > 0 {
+    rt_put_byte(n)
+  }
+}
+
+fn wd_plain(p: whole, size: whole) -> whole {
+  if rt_is_text(p, p + size) {
+    return rt_text(p, size)
+  }
+  mark = raw_load(raw_global(3))
+  for i in 0 to size - 1 {
+    wd_put(raw_byte(p + i))
+  }
+  return rt_take(mark)
+}
+
+fn wd_four(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256 + raw_byte(p + 2) * 65536 + raw_byte(p + 3) * 16777216
+}
+
+fn wd_flac(file: whole) -> whole {
+  head = os_map(4096)
+  at = 4
+  t = 0
+  going = true
+  while going and t == 0 {
+    if wd_get(file, at, head, 4) < 4 {
+      set going = false
+    } else {
+      long = pn_big(head) mod 16777216
+      if raw_byte(head) mod 128 == 4 {
+        p = os_map(long + 64)
+        if wd_get(file, at + 4, p, long) == long {
+          set t = wd_vorbis(p, p + long)
+        }
+        os_unmap(p, long + 64)
+      }
+      set going = raw_byte(head) < 128
+      set at = at + 4 + long
+    }
+  }
+  os_unmap(head, 4096)
+  return t
+}
+
+fn wd_vorbis(start: whole, end: whole) -> whole {
+  p = start + 4 + wd_four(start)
+  if p + 4 > end {
+    return 0
+  }
+  count = wd_four(p)
+  set p = p + 4
+  i = 0
+  while i < count and p + 4 <= end {
+    long = wd_four(p)
+    set p = p + 4
+    if p + long > end {
+      return 0
+    }
+    if wd_same(p, raw_addr("lyrics="), p + long) {
+      return wd_plain(p + 7, long - 7)
+    }
+    if wd_same(p, raw_addr("unsyncedlyrics="), p + long) {
+      return wd_plain(p + 15, long - 15)
+    }
+    set p = p + long
+    set i = i + 1
+  }
+  return 0
+}
+
+fn wd_same(p: whole, name: whole, end: whole) -> truth {
+  size = raw_load(name + 8)
+  if p + size > end {
+    return false
+  }
+  for i in 0 to size - 1 {
+    byte = raw_byte(p + i)
+    if byte >= 65 and byte <= 90 {
+      set byte = byte + 32
+    }
+    if byte != raw_byte(name + 16 + i) {
+      return false
+    }
+  }
+  return true
+}
+
+fn wd_movie(file: whole) -> whole {
+  head = os_map(4096)
+  at = 0
+  t = 0
+  going = true
+  while going {
+    if wd_get(file, at, head, 16) < 16 {
+      set going = false
+    } else {
+      long = pn_big(head)
+      if long == 1 {
+        set long = pn_big(head + 8) mod 1048576 * 4294967296 + pn_big(head + 12)
+      }
+      if long < 8 {
+        set going = false
+      } else if pn_big(head + 4) == 1836019574 {
+        set going = false
+        if long < 134217728 {
+          p = os_map(long + 64)
+          if wd_get(file, at, p, long) == long {
+            set t = wd_atoms(p + 8, p + long)
+          }
+          os_unmap(p, long + 64)
+        }
+      } else {
+        set at = at + long
+      }
+    }
+  }
+  os_unmap(head, 4096)
+  return t
+}
+
+// Look into what can hold the words: udta, meta and ilst, and then the letters "lyr".
+fn wd_atoms(start: whole, end: whole) -> whole {
+  p = start
+  while p + 8 <= end {
+    long = pn_big(p)
+    if long < 8 or p + long > end {
+      return 0
+    }
+    kind = pn_big(p + 4)
+    t = 0
+    if kind == 1969517665 or kind == 1768715124 {
+      set t = wd_atoms(p + 8, p + long)
+    } else if kind == 1835365473 {
+      set t = wd_atoms(p + 12, p + long)
+    } else if kind == 2842458482 and long > 24 {
+      set t = wd_plain(p + 24, long - 24)
+    }
+    if t != 0 {
+      return t
+    }
+    set p = p + long
+  }
+  return 0
+}

@@ -399,3 +399,14 @@ fn os_local() -> whole {
 fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
   return 0
 }
+
+// How much room there is for files.
+fn os_room() -> whole {
+  p = os_map(64)
+  room = -1
+  if os_low(win_GetDiskFreeSpaceExW(0, p, 0, 0)) != 0 {
+    set room = raw_load(p)
+  }
+  os_unmap(p, 64)
+  return room
+}

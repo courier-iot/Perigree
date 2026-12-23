@@ -416,3 +416,19 @@ fn os_put_two(sign: whole, n: whole) {
   rt_put_byte(48 + n / 10)
   rt_put_byte(48 + n mod 10)
 }
+
+// The country in the settings for language, as in en_CA.UTF-8.
+fn os_country() -> whole {
+  for i in 0 to 1 {
+    p = os_setting(raw_addr("LC_ALL="))
+    if i == 1 {
+      set p = os_setting(raw_addr("LANG="))
+    }
+    if p != 0 {
+      if raw_byte(p) != 0 and raw_byte(p + 1) != 0 and raw_byte(p + 2) == 95 and raw_byte(p + 3) >= 65 and raw_byte(p + 4) >= 65 {
+        return rt_text(p + 3, 2)
+      }
+    }
+  }
+  return rt_text(0, 0)
+}

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.35.0
+
+**Added**
+- `videos.picture`: a video that the music dock plays moves on the canvas, in any place and size
+- `music.words`, `music.genre` and `music.size`: the lyrics inside a song's file, its genre, and how large it is
+- `music.remove_all`: deletes several songs with one question
+- `phone.volume` and `phone.set_volume`, `phone.metered` and `phone.country`
+- `files.room`: how much space is free
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing in programs that were there before
+
 ## v0.34.0
 
 **Added**

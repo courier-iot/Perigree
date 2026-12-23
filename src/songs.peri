@@ -18,12 +18,13 @@ fn mu_songs() -> whole {
     raw_store(k + 224, os_music_folder())
   }
   for i in 0 to raw_load(k + 200) - 1 {
-    p = raw_load(k + 192) + i * 80
+    p = raw_load(k + 192) + i * 96
     for n in 1 to 5 {
       if n != 4 {
         nr_let_go(raw_load(p + n * 8))
       }
     }
+    nr_let_go(raw_load(p + 80))
   }
   raw_store(k + 200, 0)
   raw_store(k + 208, 0)
@@ -34,7 +35,7 @@ fn mu_songs() -> whole {
   sg_sort(k, count)
   out = rt_list(count)
   for i in 0 to count - 1 {
-    raw_store(out + 24 + i * 8, raw_load(raw_load(k + 192) + i * 80))
+    raw_store(out + 24 + i * 8, raw_load(raw_load(k + 192) + i * 96))
   }
   return out
 }
@@ -83,18 +84,18 @@ fn sg_dotted(name: whole) -> truth {
 
 fn sg_add(k: whole, path: whole, name: whole) {
   count = raw_load(k + 200)
-  if (count + 1) * 80 > raw_load(k + 216) {
+  if (count + 1) * 96 > raw_load(k + 216) {
     room = max(65536, raw_load(k + 216) * 2)
     q = os_map(room)
     if raw_load(k + 216) > 0 {
-      raw_copy(q, raw_load(k + 192), count * 80)
+      raw_copy(q, raw_load(k + 192), count * 96)
       os_unmap(raw_load(k + 192), raw_load(k + 216))
     }
     raw_store(k + 192, q)
     raw_store(k + 216, room)
   }
-  p = raw_load(k + 192) + count * 80
-  tu_zero(p, 80)
+  p = raw_load(k + 192) + count * 96
+  tu_zero(p, 96)
   // A number that stays the same as long as the file stays where it is.
   number = 5381
   for i in 0 to raw_load(path + 8) - 1 {
@@ -119,6 +120,7 @@ fn sg_add(k: whole, path: whole, name: whole) {
       raw_store(p + i * 8, rt_text(0, 0))
     }
   }
+  raw_store(p + 80, tg_kind(raw_load(p + 80)))
   raw_store(k + 200, count + 1)
 }
 
@@ -160,13 +162,13 @@ fn sg_sort(k: whole, count: whole) {
       for i in start to b_end - 1 {
         first = a < a_end
         if first and b < b_end {
-          set first = not sg_before(from + b * 80, from + a * 80)
+          set first = not sg_before(from + b * 96, from + a * 96)
         }
         if first {
-          raw_copy(into + i * 80, from + a * 80, 80)
+          raw_copy(into + i * 96, from + a * 96, 96)
           set a = a + 1
         } else {
-          raw_copy(into + i * 80, from + b * 80, 80)
+          raw_copy(into + i * 96, from + b * 96, 96)
           set b = b + 1
         }
       }
@@ -186,7 +188,7 @@ fn mu_find(song: whole) -> whole {
   count = raw_load(k + 200)
   for i in 0 to count - 1 {
     n = (raw_load(k + 208) + i) mod count
-    p = raw_load(k + 192) + n * 80
+    p = raw_load(k + 192) + n * 96
     if raw_load(p) == song {
       raw_store(k + 208, n)
       return p
@@ -227,6 +229,43 @@ fn mu_added(song: whole) -> whole {
 
 fn mu_track(song: whole) -> whole {
   return mu_number(song, 8)
+}
+
+fn mu_genre(song: whole) -> whole {
+  return mu_about(song, 10)
+}
+
+fn mu_size(song: whole) -> whole {
+  p = mu_find(song)
+  if p == 0 {
+    return 0
+  }
+  return max(0, fl_size(raw_load(p + 40)))
+}
+
+fn wd_song(song: whole) -> whole {
+  p = mu_find(song)
+  if p == 0 {
+    return -1
+  }
+  return os_open(raw_load(p + 40), 0)
+}
+
+fn wd_go(file: whole, at: whole) {
+  os_go_to(file, at)
+}
+
+fn mu_remove_all(songs: whole) {
+  done = 0
+  for i in 0 to raw_load(songs + 8) - 1 {
+    p = mu_find(raw_load(songs + 24 + i * 8))
+    if p != 0 {
+      if os_throw_away(raw_load(p + 40)) {
+        set done = 1
+      }
+    }
+  }
+  cv_emit41(done, ui_get(241))
 }
 
 fn mu_number(song: whole, n: whole) -> whole {
@@ -546,6 +585,8 @@ fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
           tg_keep(s, 2, tg_text(r, many))
         } else if name == 5521740 {
           tg_keep(s, 3, tg_text(r, many))
+        } else if name == 5522255 {
+          tg_keep(s, 10, tg_text(r, many))
         } else if name == 5526123 {
           tg_track(s, tg_text(r, many))
         } else if name == 5261635 {
@@ -559,6 +600,8 @@ fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
           tg_keep(s, 2, tg_text(r, many))
         } else if name == 1413565506 {
           tg_keep(s, 3, tg_text(r, many))
+        } else if name == 1413697358 {
+          tg_keep(s, 10, tg_text(r, many))
         } else if name == 1414677323 {
           tg_track(s, tg_text(r, many))
         } else if name == 1095780675 {
@@ -569,6 +612,49 @@ fn tg_notes(s: whole, file: whole, start: whole, size: whole) {
     }
   }
   os_unmap(p, size + 64)
+}
+
+// Old files have a number for the genre, like 17 or (17). These are the ones from 0 on.
+fn tg_kind(t: whole) -> whole {
+  if t == 0 {
+    return rt_text(0, 0)
+  }
+  size = raw_load(t + 8)
+  p = t + 16
+  if size > 2 and raw_byte(p) == 40 {
+    set p = p + 1
+    set size = size - 1
+  }
+  n = 0
+  many = 0
+  while many < size and raw_byte(p + many) >= 48 and raw_byte(p + many) <= 57 and many < 4 {
+    set n = n * 10 + raw_byte(p + many) - 48
+    set many = many + 1
+  }
+  if many == 0 or (many < size and raw_byte(p + many) != 41) {
+    return t
+  }
+  if many + 1 < size {
+    // A name behind it is better.
+    u = rt_text(p + many + 1, size - many - 1)
+    nr_let_go(t)
+    return u
+  }
+  names = raw_addr("Blues|Classic Rock|Country|Dance|Disco|Funk|Grunge|Hip-Hop|Jazz|Metal|New Age|Oldies|Other|Pop|R&B|Rap|Reggae|Rock|Techno|Industrial|Alternative|Ska|Death Metal|Pranks|Soundtrack|Euro-Techno|Ambient|Trip-Hop|Vocal|Jazz+Funk|Fusion|Trance|Classical|Instrumental|Acid|House|Game|Sound Clip|Gospel|Noise|Alternative Rock|Bass|Soul|Punk|Space|Meditative|Instrumental Pop|Instrumental Rock|Ethnic|Gothic|Darkwave|Techno-Industrial|Electronic|Pop-Folk|Eurodance|Dream|Southern Rock|Comedy|Cult|Gangsta|Top 40|Christian Rap|Pop/Funk|Jungle|Native American|Cabaret|New Wave|Psychedelic|Rave|Showtunes|Trailer|Lo-Fi|Tribal|Acid Punk|Acid Jazz|Polka|Retro|Musical|Rock & Roll|Hard Rock|")
+  q = names + 16
+  end = q + raw_load(names + 8)
+  while n > 0 and q < end {
+    if raw_byte(q) == 124 {
+      set n = n - 1
+    }
+    set q = q + 1
+  }
+  stop_ = q
+  while stop_ < end and raw_byte(stop_) != 124 {
+    set stop_ = stop_ + 1
+  }
+  nr_let_go(t)
+  return rt_text(q, stop_ - q)
 }
 
 fn tg_track(s: whole, t: whole) {
@@ -710,6 +796,8 @@ fn tg_vorbis(s: whole, start: whole, end: whole) {
       tg_keep(s, 2, tg_letters(p + 7, long - 7))
     } else if st_same(p, raw_addr("album="), p + long) {
       tg_keep(s, 3, tg_letters(p + 6, long - 6))
+    } else if st_same(p, raw_addr("genre="), p + long) {
+      tg_keep(s, 10, tg_letters(p + 6, long - 6))
     } else if st_same(p, raw_addr("tracknumber="), p + long) {
       raw_store(s + 64, tg_first(p + 12, long - 12))
     }
@@ -791,6 +879,8 @@ fn tg_atoms(s: whole, start: whole, end: whole, far: whole) {
           tg_keep(s, 2, tg_letters(q, many))
         } else if name == 2841734242 {
           tg_keep(s, 3, tg_letters(q, many))
+        } else if name == 2842125678 {
+          tg_keep(s, 10, tg_letters(q, many))
         } else if name == 1953655662 and many >= 4 {
           raw_store(s + 64, raw_byte(q + 2) * 256 + raw_byte(q + 3))
         } else if name == 1668249202 and raw_load(s + 56) == 0 {

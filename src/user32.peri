@@ -711,3 +711,7 @@ fn os_allow_running(path: whole) { }
 
 // On Windows, a person's own folders are closed to others already.
 fn os_only_us(path: whole, rights: whole) { }
+
+fn os_country() -> whole {
+  return rt_text(0, 0)
+}
