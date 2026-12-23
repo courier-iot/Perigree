@@ -1,11 +1,12 @@
 //! The radio, which Espressif's library runs.
 use crate::net::{self, STATE};
+use alloc::{string::String, vec, vec::Vec};
 use core::future::Future;
 use core::pin::pin;
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use core::task::{Context, Poll, Waker};
 use esp_hal::peripherals::WIFI;
-use esp_radio::wifi::{self, AuthenticationMethod, Config, ControllerConfig, DisconnectReason, WifiError, sta::StationConfig};
+use esp_radio::wifi::{self, AuthenticationMethod, Config, ControllerConfig, DisconnectReason, WifiError, scan::ScanConfig, sta::StationConfig};
 use esp_radio_rtos_driver as rtos;
 use smoltcp::phy::{self, DeviceCapabilities, Medium};
 use smoltcp::time::Instant;
@@ -156,6 +157,9 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
                 }
                 other => {
                     let why = reason(&other);
+                    if why == -1 && STATE.load(Relaxed) != -1 {
+                        look_around(&mut control);
+                    }
                     // Only complain when a quiet try failed as well.
                     if tries > 0 || why == -1 {
                         STATE.store(why, Relaxed);
@@ -178,6 +182,24 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
         }
         rtos::usleep(100_000);
     }
+}
+
+/// Find out what else is there, so that the program can say it.
+fn look_around(control: &mut wifi::WifiController<'static>) {
+    let mut seen: Vec<(String, i8)> = vec![];
+    if let Some(Ok(all)) = wait(control.scan_async(&ScanConfig::default().with_max(20)), 60) {
+        for one in all {
+            let name = one.ssid.as_str();
+            match seen.iter_mut().find(|s| s.0 == name) {
+                Some(known) => known.1 = known.1.max(one.signal_strength),
+                None if !name.is_empty() => seen.push((name.into(), one.signal_strength)),
+                None => {}
+            }
+        }
+    }
+    seen.sort_by_key(|s| -(s.1 as i32));
+    seen.truncate(8);
+    net::with(|n| n.seen = seen);
 }
 
 fn reason<T>(result: &Result<Option<Result<T, WifiError>>, WifiError>) -> i32 {

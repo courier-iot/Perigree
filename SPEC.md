@@ -1136,7 +1136,7 @@ that an app finds, or join one.
 | `wifi.strength()` | how strong the Wi-Fi is: about -40 is very good, and -80 is weak |
 | `wifi.joined(address: text)` | it is connected and has an address |
 | `wifi.left()` | the Wi-Fi is gone. It is already looking for it again |
-| `wifi.failed(why: text)` | the name or the password is wrong, or something else. It goes on trying |
+| `wifi.failed(why: text)` | the name or the password is wrong, or something else. If there is no Wi-Fi with this name, it lists up to eight that the chip does see. It goes on trying |
 
 ```
 dock wifi, near, pins

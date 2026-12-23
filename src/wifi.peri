@@ -71,6 +71,38 @@ fn wf_on() -> truth {
   return raw_load(raw_global(754)) != 0
 }
 
+// Our Wi-Fi isn't there. Say which ones are, because most often a letter is wrong.
+fn wf_around() -> whole {
+  mark = raw_load(raw_global(3))
+  room = rt_alloc(64)
+  n = 0
+  size = raw_call(ch_door(23), 0, room, 40, room + 48)
+  if size < 0 {
+    rt_put(raw_addr("there is no Wi-Fi with this name, and the chip sees no other either; it needs one with 2.4 GHz"))
+  } else {
+    rt_put(raw_addr("there is no Wi-Fi with this name. The chip sees "))
+  }
+  while size >= 0 {
+    if n > 0 {
+      rt_put(raw_addr(", "))
+    }
+    rt_put_byte(34)
+    rt_put_bytes(room, size)
+    rt_put_byte(34)
+    rt_put(raw_addr(" ("))
+    strong = raw_four(room + 48)
+    if strong >= 2147483648 {
+      set strong = strong - 4294967296
+    }
+    rt_put_whole(strong)
+    rt_put_byte(41)
+    set n = n + 1
+    set size = raw_call(ch_door(23), n, room, 40, room + 48)
+  }
+  rt_free(room, 64)
+  return rt_take(mark)
+}
+
 fn wf_look() -> truth {
   told = raw_load(raw_global(754))
   if told == 0 {
@@ -90,13 +122,13 @@ fn wf_look() -> truth {
   } else if told == 2 {
     cv_emit60(raw_load(raw_global(572)))
   } else {
-    why = raw_addr("the Wi-Fi didn't let us in")
+    why = rt_kept(raw_addr("the Wi-Fi didn't let us in"))
     if state == -1 {
-      set why = raw_addr("there is no Wi-Fi with this name; the chip only sees those with 2.4 GHz")
+      set why = wf_around()
     } else if state == -2 {
-      set why = raw_addr("the password is wrong")
+      set why = rt_kept(raw_addr("the password is wrong"))
     }
-    cv_emit61(rt_kept(why), raw_load(raw_global(573)))
+    cv_emit61(why, raw_load(raw_global(573)))
   }
   return true
 }

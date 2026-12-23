@@ -53,6 +53,7 @@ struct Doors {
     quiet: extern "C" fn(u32),
     rest: extern "C" fn(u32),
     free: extern "C" fn() -> u32,
+    seen: extern "C" fn(u32, *mut u8, u32, *mut i32) -> i32,
 }
 
 static DOORS: Doors = Doors {
@@ -79,6 +80,7 @@ static DOORS: Doors = Doors {
     quiet,
     rest,
     free,
+    seen: net::seen,
 };
 
 /// Some parts at the pins can't wait. Nothing else happens until this is over.

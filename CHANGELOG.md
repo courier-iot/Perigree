@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.41.3
+
+**Added**
+- When a chip can't find its Wi-Fi, `wifi.failed` says which names it does see and how strong they are
+
+**Removed**
+- Nothing
+
+**Changed**
+- Goalpost 2, Orbit, is reached: a light on a real ESP32-C3, moved from a phone over Wi-Fi
+
 ## v0.41.2
 
 **Added**

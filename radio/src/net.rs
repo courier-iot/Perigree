@@ -42,6 +42,8 @@ pub struct Net {
     address: u32,
     pub wish: Wish,
     pub linked: bool,
+    /// The names of the Wi-Fis around, and how strong they are. Only looked for if ours isn't there.
+    pub seen: Vec<(String, i8)>,
     port: u16,
 }
 
@@ -80,7 +82,7 @@ pub fn begin() {
     let dns = sockets.add(dns::Socket::new(&[], vec![]));
     let port = 49152 + (esp_hal::rng::Rng::new().random() % 16000) as u16;
     let wish = Wish { on: false, name: String::new(), password: String::new(), number: 0 };
-    let net = Net { iface, device, sockets, dhcp, dns, question: None, answer: 0, slots: [const { None }; 12], address: 0, wish, linked: false, port };
+    let net = Net { iface, device, sockets, dhcp, dns, question: None, answer: 0, slots: [const { None }; 12], address: 0, wish, linked: false, seen: vec![], port };
     // SAFETY: no other task is there yet.
     unsafe { *KEPT.0.get() = Some((SemaphoreHandle::new(SemaphoreKind::Mutex), net)) };
     task("net", keep_going, 3, 7168);
@@ -230,6 +232,20 @@ pub extern "C" fn address() -> u32 {
 
 pub extern "C" fn strength() -> i32 {
     crate::strength()
+}
+
+/// The name of a Wi-Fi that is around, the strongest first. Gives its length, or -1 after the last.
+pub extern "C" fn seen(which: u32, p: *mut u8, room: u32, strength: *mut i32) -> i32 {
+    with(|n| {
+        let Some((name, strong)) = n.seen.get(which as usize) else { return -1 };
+        let size = name.len().min(room as usize);
+        // SAFETY: the program gives real places, and this many bytes fit.
+        unsafe {
+            core::ptr::copy_nonoverlapping(name.as_ptr(), p, size);
+            strength.write(*strong as i32);
+        }
+        size as i32
+    })
 }
 
 /// 1 for a line, 2 for loose packets.

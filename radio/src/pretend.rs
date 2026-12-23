@@ -134,7 +134,10 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
             rtos::usleep(200_000);
             match (on, there, right) {
                 (true, true, true) => net::with(|n| n.link(true)),
-                (true, false, _) => STATE.store(-1, Relaxed),
+                (true, false, _) => {
+                    net::with(|n| n.seen = alloc::vec![("pretend".into(), -50), ("Café \"5\"".into(), -81)]);
+                    STATE.store(-1, Relaxed)
+                }
                 (true, _, false) => STATE.store(-2, Relaxed),
                 _ => {}
             }
