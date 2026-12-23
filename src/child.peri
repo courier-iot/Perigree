@@ -146,6 +146,10 @@ fn os_start(path: whole, values: whole, input: whole, output: whole, errors: who
     raw_syscall(sys_dup3(), from, 0, 0, 0, 0, 0)
     raw_syscall(sys_dup3(), into, 1, 0, 0, 0, 0)
     raw_syscall(sys_dup3(), bad, 2, 0, 0, 0, 0)
+    if cb_file() >= 0 {
+      // It may use the chip at the USB cable too.
+      raw_syscall(sys_fcntl(), cb_file(), 2, 0, 0, 0, 0)
+    }
     raw_syscall(sys_execve(), path, values, settings, 0, 0, 0)
     os_become(path, values, settings)
     raw_syscall(sys_exit(), 127, 0, 0, 0, 0, 0)
@@ -262,7 +266,9 @@ fn os_become(path: whole, values: whole, settings: whole) {
   raw_store(plain + 8, 2)
   raw_syscall(sys_sigstack(), plain, 0, 0, 0, 0, 0)
   for i in 3 to 4096 {
-    os_close(i)
+    if i != cb_file() {
+      os_close(i)
+    }
   }
   // Its stack: how many values, the values, the settings, and notes for it.
   top = os_map(8388608) + 8380000

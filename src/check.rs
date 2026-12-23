@@ -25,7 +25,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
-    ("tools", "run and end"),
+    ("tools", "run, end and board"),
     ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
@@ -162,6 +162,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         // The third is really a list of text.
         ("tl_run", "tools", "run", &[Text, Text, Nothing, Text], Nothing),
         ("tl_stop", "tools", "end", &[Text], Nothing),
+        ("tl_board", "tools", "board", &[], Text),
         // The third is really a list of text.
         ("pt_open", "portal", "open", &[Text, Text, Nothing], Nothing),
         ("pt_say", "portal", "say", &[Text, Text], Nothing),
@@ -374,6 +375,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("page", "closed", &[]),
     ("music", "plugged", &[Type::Text, Type::Truth]),
     ("videos", "turned", &[Type::Whole]),
+    ("tools", "wrote", &[Type::Text, Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[

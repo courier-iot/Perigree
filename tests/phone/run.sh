@@ -36,6 +36,8 @@
 # WIDGET=<width>,<height> is its size. With GRANTED it was allowed to see the music and to notify before.
 # With APPDIR=<folder> files stay there, and with LOOK=<path of a preview in it>
 # this is the app's other process, which shows previews.
+# BOARD=<terminal> is a small chip at the USB cable, and with BOARDTOOL=<program> the app's tools are that one
+# instead, because a terminal needs a translation of what a USB device is told.
 # Put android=<version>, answer=<1 or 0> or size=<width>,<height>,<density> first for another screen.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -53,6 +55,9 @@ for tool in "$work"/x/lib/arm64-v8a/lib*.so; do
   case "$tool" in */libmain.so | *'*'*) continue ;; esac
   mv "$tool" "$tool.arm"
   printf '#!/bin/sh\nl=$LD_LIBRARY_PATH\nunset LD_LIBRARY_PATH\nexec "%s" -E "LD_LIBRARY_PATH=$l" "%s" "$@"\n' "$qemu" "$tool.arm" > "$tool"
+  if [ -n "$BOARDTOOL" ]; then
+    printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec "%s" "$@"\n' "$BOARDTOOL" > "$tool"
+  fi
   chmod +x "$tool" "$tool.arm"
 done
 $cc -w -O1 -shared -fPIC "$here/media.c" -o "$work/libmediandk.so"

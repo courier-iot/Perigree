@@ -19,6 +19,7 @@ mod parser;
 mod program;
 mod riscv;
 mod run;
+mod steps;
 
 use error::Error;
 use native::System;
@@ -50,6 +51,8 @@ Usage: perigree <command> <file.peri>
   flash <file>            put a program on an ESP32-C3 that is connected with a USB
                           cable, start it and show what it says
                           add --port <port> if there is more than one
+                          add --steps, here or to build, for lines with a number from 0 to
+                          100 and what is being done, for programs that show it
   listen                  show what the program on a chip says, and send what you type
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
@@ -96,7 +99,10 @@ struct How<'a> {
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), quiet: false, out: None, system: System::here(), app: [None; 13] };
-    let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup"].contains(a)).collect();
+    if has("--steps") {
+        steps::begin();
+    }
+    let mut args: Vec<&str> = args.iter().map(|s| s.as_str()).filter(|a| !["--json", "--open", "--backup", "--steps"].contains(a)).collect();
     if let Some(at) = args.iter().position(|a| *a == "--for") {
         how.system = match args.get(at + 1) {
             Some(&"linux") => System::Linux,
@@ -110,8 +116,8 @@ fn command(args: &[String]) -> ExitCode {
             }
         };
         args.drain(at..at + 2);
-        if args.first() != Some(&"build") {
-            eprintln!("Problem: --for only works with build");
+        if ![Some(&"build"), Some(&"check")].contains(&args.first()) {
+            eprintln!("Problem: --for only works with build and check");
             return ExitCode::from(2);
         }
     }
@@ -204,9 +210,13 @@ fn put_on_chip(file: &str, port: Option<&str>) -> ExitCode {
             return Err(format!("{file} isn't a program for a chip"));
         }
         let port = flash::find(port)?;
-        println!("found the chip at {port}");
+        if !steps::wanted() {
+            println!("found the chip at {port}");
+        }
         let line = flash::write(&port, &program)?;
-        println!("It's on the chip and running. This is what it says; Ctrl+C stops listening, not the chip.\n");
+        if !steps::wanted() {
+            println!("It's on the chip and running. This is what it says; Ctrl+C stops listening, not the chip.\n");
+        }
         flash::listen(&port, Some(line))
     }))
 }
@@ -262,7 +272,9 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         }
         return Ok(ExitCode::SUCCESS);
     }
+    steps::say(2, &format!("reading {file}, {} lines", source.lines().count()));
     let (mut items, own) = load::load(file, source)?;
+    steps::say(6, &format!("checking {} parts", items.len()));
     // A file that others use has no mission, but can still be checked.
     let useful = |i: &ast::Item| {
         matches!(i.kind, ast::ItemKind::Fn(..) | ast::ItemKind::Shape(..) | ast::ItemKind::Body(..))
@@ -283,6 +295,13 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     if let (true, Some(problem)) = (cmd == "run" || cmd == "build", chip_problem(&program, how.system == System::Esp32C3)) {
         eprintln!("Problem: {problem}");
         return Ok(ExitCode::from(4));
+    }
+    if let (true, Some(problem)) = (cmd == "check" && how.system == System::Esp32C3, chip_problem(&program, true)) {
+        // Point at the docks, which is where such a program differs.
+        let line = source.lines().position(|l| l.starts_with("dock ")).map_or(1, |n| n as u32 + 1);
+        let (message, hint) = problem.split_once("\n\n").unwrap_or((&problem, ""));
+        let hint = hint.strip_prefix("Try: ").unwrap_or(hint);
+        return Err(vec![*error::err_hint::<()>(error::Pos { line, col: 1, file: 0 }, message, hint).unwrap_err().or_kind("rule")]);
     }
     match cmd {
         "check" if how.json => print!("{}", error::to_json(file, source, &[])),
@@ -329,9 +348,11 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         eprintln!("Problem: {file} makes a program that is too big for {}", how.system.describe());
         return ExitCode::from(4);
     }
+    steps::say(90, &format!("{} KB for {}", bytes.len().div_ceil(1024), how.system.describe()));
     let tidy = how.open.then(|| format::format(items));
     pack::finish(&mut bytes, tidy.as_deref());
     if how.system == System::Android && how.app[7].is_none() {
+        steps::say(92, "packing the app and signing it");
         bytes = match make_app(program, file, &bytes, &extras.files, how) {
             Ok(apk) => apk,
             Err(e) => {
@@ -344,6 +365,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         eprintln!("Problem: I can't write {}: {e}", out.display());
         return ExitCode::from(2);
     }
+    steps::say(100, &format!("{} is ready", out.display()));
     if how.quiet {
         return ExitCode::SUCCESS;
     }

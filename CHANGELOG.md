@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.38.0
+
+**Added**
+- Phones can write programs to an ESP32-C3 at their USB cable: `tools.board` opens it, and `perigree flash` with the
+  port that it gives does the rest
+- `tools.wrote`: what a tool writes arrives while it still runs
+- `--steps`, for `build` and `flash`: lines with a number from 0 to 100 and what is being done
+- `perigree check --for esp32-c3` says when a program uses what a small chip doesn't have
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing in programs that were there before
+
 ## v0.37.0
 
 **Added**

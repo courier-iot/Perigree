@@ -176,7 +176,17 @@ static J call(void*e,obj*o,mid*m,J*v){
  static const char*makers[]={"android/app/Notification$Builder","android/media/session/PlaybackState$Builder","android/media/MediaMetadata$Builder","android/app/Notification$MediaStyle","android/app/Notification$Action$Builder","android/content/Intent",0};
 #define IS(k,f) (!strcmp(c,k)&&!strcmp(n,f))
  #define ACT "android/app/NativeActivity"
- if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"connectivity")?"android/net/ConnectivityManager":!strcmp(s,"phone")?"android/telephony/TelephonyManager":!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":!strcmp(s,"activity")?"android/app/ActivityManager":"?");}
+ if(IS(ACT,"getSystemService")){const char*s=ok((obj*)v[0],n)->data;r=(J)make(!strcmp(s,"usb")?"android/hardware/usb/UsbManager":!strcmp(s,"connectivity")?"android/net/ConnectivityManager":!strcmp(s,"phone")?"android/telephony/TelephonyManager":!strcmp(s,"vibrator")?"android/os/Vibrator":!strcmp(s,"audio")?"android/media/AudioManager":!strcmp(s,"notification")?"android/app/NotificationManager":!strcmp(s,"alarm")?"android/app/AlarmManager":!strcmp(s,"power")?"android/os/PowerManager":!strcmp(s,"clipboard")?"android/content/ClipboardManager":!strcmp(s,"input_method")?"android/view/inputmethod/InputMethodManager":!strcmp(s,"wifi")?"android/net/wifi/WifiManager":!strcmp(s,"activity")?"android/app/ActivityManager":"?");}
+ else if(!strcmp(c,"android/hardware/usb/UsbManager")){static int may;
+  if(!strcmp(n,"getDeviceList"))r=(J)make("java/util/HashMap");
+  else if(!strcmp(n,"hasPermission")){ok((obj*)v[0],n);r=may>1?1:0;if(may)may++;}
+  else if(!strcmp(n,"requestPermission")){ok((obj*)v[0],n);ok((obj*)v[1],n);puts("asks for the chip at the cable");may=1;}
+  else if(!strcmp(n,"openDevice")){obj*k=make("android/hardware/usb/UsbDeviceConnection");k->a=open(getenv("BOARD"),O_RDWR|O_NOCTTY|O_CLOEXEC);if(k->a<0)DIE("no board at %s",getenv("BOARD"));r=(J)k;}else DIE("%s",n);}
+ else if(IS("java/util/HashMap","values"))r=(J)make("java/util/HashMap$Values");
+ else if(IS("java/util/HashMap$Values","iterator"))r=(J)make("java/util/HashMap$ValueIterator");
+ else if(!strcmp(c,"java/util/HashMap$ValueIterator")){char*b=getenv("BOARD");int all=b&&!access(b,F_OK)?2:1;if(!strcmp(n,"hasNext"))r=o->a<all;else{obj*k=make("android/hardware/usb/UsbDevice");k->a=o->a++;r=(J)k;}}
+ else if(!strcmp(c,"android/hardware/usb/UsbDevice")){if(!strcmp(n,"getVendorId"))r=HI(o->a?0x303A:0x1234);else if(!strcmp(n,"getProductId"))r=HI(0x1001);else r=text("/dev/bus/usb/001/002");}
+ else if(!strcmp(c,"android/hardware/usb/UsbDeviceConnection")){if(!strcmp(n,"getFileDescriptor"))r=HI(o->a);else close(o->a);}
  else if(IS("android/app/ActivityManager","getHistoricalProcessExitReasons")){obj*k=make("java/util/List");k->n=getenv("ENDED")?1:0;k->data=getenv("ENDED");r=(J)k;}
  else if(!strcmp(c,"android/app/ApplicationExitInfo")){if(!strcmp(n,"getReason"))r=HI(atoi(getenv("ENDED")));else if(!strcmp(n,"getDescription"))r=text(strchr(getenv("ENDED"),32)+1);else DIE("%s",n);}
  else if(IS("java/util/List","get")&&o->data)r=(J)make("android/app/ApplicationExitInfo");

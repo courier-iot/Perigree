@@ -3,9 +3,11 @@
 //! Every ESP32-C3 has a small program built in that can write its flash memory. It is
 //! spoken to in packets: a command, its values, and a sum to check them by.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use crate::steps;
 
 type Done<T> = Result<T, String>;
 
@@ -24,6 +26,10 @@ const ABOUT: u8 = 0x14;
 /// Find the chip's port, or say what to do.
 pub fn find(asked: Option<&str>) -> Done<String> {
     if let Some(port) = asked {
+        // On a phone the app opens the chip, and gives us the open file.
+        if port.starts_with("usb:") {
+            return Ok(port.into());
+        }
         return if Path::new(port).exists() { Ok(port.into()) } else { Err(format!("there is no {port}")) };
     }
     if !cfg!(target_os = "linux") {
@@ -61,9 +67,11 @@ fn is_own_usb(name: &str) -> bool {
 
 /// Write a program to the chip and start it. Gives the line, so that nothing it says is lost.
 pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
-    let mut chip = Chip { line: line::Line::open(port)?, own: is_own_usb(port.trim_start_matches("/dev/")), waiting: vec![] };
+    steps::say(0, "looking for the chip");
+    let mut chip = Chip { line: line::Line::open(port)?, own: port.starts_with("usb:") || is_own_usb(port.trim_start_matches("/dev/")), waiting: vec![] };
     chip.connect()?;
     chip.about()?;
+    steps::say(4, "found an ESP32-C3");
     if chip.own {
         // These would restart it in the middle of writing.
         for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
@@ -77,6 +85,10 @@ pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
     chip.ask(SET_FLASH, &words(&[0, 4 << 20, 64 << 10, 4 << 10, 256, 0xFFFF]), 0, 3)?;
     let blocks = program.len().div_ceil(BLOCK);
     let room = program.len().next_multiple_of(4096);
+    for (n, (at, size)) in parts(program).into_iter().enumerate() {
+        steps::say(6 + n, &format!("part {n} goes to {at:#010x}, {size:#06x} bytes"));
+    }
+    steps::say(8, &format!("erasing {} KB", room >> 10));
     chip.ask(FLASH_BEGIN, &words(&[room as u32, blocks as u32, BLOCK as u32, 0, 0]), 0, 30)?;
     for (n, part) in program.chunks(BLOCK).enumerate() {
         let mut data = words(&[BLOCK as u32, n as u32, 0, 0]);
@@ -84,16 +96,38 @@ pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
         data.resize(16 + BLOCK, 0xFF);
         let sum = data[16..].iter().fold(0xEF, |sum, b| sum ^ b);
         chip.ask(FLASH_DATA, &data, sum as u32, 10)?;
-        print!("\rwriting {}%", (n + 1) * 100 / blocks);
-        let _ = std::io::stdout().flush();
+        if steps::wanted() {
+            steps::say(10 + (n + 1) * 80 / blocks, &format!("wrote block {} of {blocks}", n + 1));
+        } else {
+            print!("\rwriting {}%", (n + 1) * 100 / blocks);
+            let _ = std::io::stdout().flush();
+        }
     }
-    println!();
+    if !steps::wanted() {
+        println!();
+    }
+    steps::say(92, "comparing it with what the chip has now");
     let (_, found) = chip.ask(CHECK_FLASH, &words(&[0, program.len() as u32, 0, 0]), 0, 10)?;
     if !found.starts_with(md5(program).as_bytes()) {
         return Err("the chip didn't keep it correctly\n\nTry: once more, maybe with another cable".into());
     }
+    steps::say(97, "starting it");
     chip.restart();
+    steps::say(100, "on the chip and running");
     Ok(chip.line)
+}
+
+/// Where a program's parts go in the chip's memory, and how large they are.
+fn parts(program: &[u8]) -> Vec<(u32, u32)> {
+    let word = |at: usize| program.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let mut at = 24;
+    let mut all = vec![];
+    for _ in 0..program.get(1).copied().unwrap_or(0).min(16) {
+        let (Some(to), Some(size)) = (word(at), word(at + 4)) else { break };
+        all.push((to, size));
+        at += 8 + size as usize;
+    }
+    all
 }
 
 fn words(all: &[u32]) -> Vec<u8> {
@@ -179,7 +213,7 @@ impl Chip {
             }
         }
         packet.push(0xC0);
-        self.line.0.write_all(&packet).map_err(|e| format!("the chip can't be reached: {e}"))
+        self.line.write(&packet).map_err(|e| format!("the chip can't be reached: {e}"))
     }
 
     /// Give a command and wait for what comes back: a number and maybe more.
@@ -213,7 +247,7 @@ impl Chip {
                 return None;
             }
             let mut room = [0; 4096];
-            match self.line.0.read(&mut room) {
+            match self.line.read(&mut room) {
                 Ok(n) if n > 0 => self.waiting.extend(&room[..n]),
                 _ => std::thread::sleep(Duration::from_millis(1)),
             }
@@ -270,14 +304,21 @@ pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
     let mut lost = false;
     loop {
         let mut room = [0; 4096];
-        match line.0.read(&mut room) {
+        match line.read(&mut room) {
             // Nothing for a tenth of a second. A port that is gone gives that at once.
-            Ok(0) if Path::new(&port).exists() => {}
+            Ok(0) if port.starts_with("usb:") || Path::new(&port).exists() => {
+                // Usually this took a while, but a line that ended gives nothing at once.
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Ok(n) if n > 0 => {
                 let mut out = std::io::stdout();
-                let _ = out.write_all(&room[..n]).and_then(|_| out.flush());
+                if out.write_all(&room[..n]).and_then(|_| out.flush()).is_err() {
+                    return Ok(()); // nobody reads this any more
+                }
             }
             Err(e) if [std::io::ErrorKind::Interrupted, std::io::ErrorKind::WouldBlock].contains(&e.kind()) => {}
+            // The app has to open it again, because only the phone knows its new name.
+            _ if port.starts_with("usb:") => return Err("the chip isn't at the cable any more".into()),
             _ => {
                 if !lost {
                     eprintln!("(the chip is gone; waiting for it to come back)");
@@ -298,7 +339,7 @@ pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
         let all = std::mem::take(&mut *typed.lock().unwrap());
         // A few at a time, because the chip has little room for them.
         for part in all.chunks(32) {
-            let _ = line.0.write_all(part);
+            let _ = line.write(part);
             std::thread::sleep(Duration::from_millis(4));
         }
     }
@@ -308,6 +349,7 @@ pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
 pub mod line {
     //! A port to a chip, as Linux has it.
     use std::fs::File;
+    use std::io::{Error, ErrorKind, Read, Result as Io, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -329,10 +371,107 @@ pub mod line {
         fn ioctl(fd: i32, what: std::ffi::c_ulong, ...) -> i32;
     }
 
-    pub struct Line(pub File);
+    /// What Linux wants to know for sending something to a USB device or getting it.
+    #[repr(C)]
+    struct Order {
+        kind: u8,
+        what: u8,
+        value: u16,
+        index: u16,
+        size: u16,
+        time: u32,
+        data: *mut u8,
+    }
+
+    #[repr(C)]
+    struct Bulk {
+        end: u32,
+        size: u32,
+        time: u32,
+        data: *mut u8,
+    }
+
+    #[repr(C)]
+    struct Inner {
+        part: i32,
+        what: i32,
+        data: *mut u8,
+    }
+
+    const ORDER: std::ffi::c_ulong = 0xC0185500;
+    const BULK: std::ffi::c_ulong = 0xC0185502;
+    const CLAIM: std::ffi::c_ulong = 0x8004550F;
+    const INNER: std::ffi::c_ulong = 0xC0105512;
+    const LET_GO: i32 = 0x5516;
+    /// The chip's USB part has its serial line at these ends, and sends 64 bytes at a time.
+    const INTO: u32 = 0x01;
+    const FROM: u32 = 0x81;
+    const MOST: usize = 64;
+
+    pub enum Line {
+        Port(File),
+        /// An open file for the whole USB device, from the app that started us.
+        Usb(i32),
+    }
 
     impl Line {
+        pub fn read(&mut self, room: &mut [u8]) -> Io<usize> {
+            let fd = match self {
+                Line::Port(file) => return file.read(room),
+                Line::Usb(fd) => *fd,
+            };
+            let mut one = [0u8; MOST];
+            let mut order = Bulk { end: FROM, size: MOST as u32, time: 100, data: one.as_mut_ptr() };
+            let n = unsafe { ioctl(fd, BULK, &mut order) };
+            if n < 0 {
+                let e = Error::last_os_error();
+                // Nothing came in time.
+                return if e.kind() == ErrorKind::TimedOut { Ok(0) } else { Err(e) };
+            }
+            let n = (n as usize).min(room.len());
+            room[..n].copy_from_slice(&one[..n]);
+            Ok(n)
+        }
+
+        pub fn write(&mut self, data: &[u8]) -> Io<()> {
+            let fd = match self {
+                Line::Port(file) => return file.write_all(data),
+                Line::Usb(fd) => *fd,
+            };
+            for part in data.chunks(MOST * 16) {
+                let mut sent = 0;
+                while sent < part.len() {
+                    let left = &part[sent..];
+                    let mut order = Bulk { end: INTO, size: left.len() as u32, time: 3000, data: left.as_ptr() as *mut u8 };
+                    let n = unsafe { ioctl(fd, BULK, &mut order) };
+                    if n <= 0 {
+                        return Err(Error::last_os_error());
+                    }
+                    sent += n as usize;
+                }
+            }
+            Ok(())
+        }
+
+        fn usb(number: &str) -> Result<Line, String> {
+            let fd: i32 = number.parse().map_err(|_| "usb: needs the number of an open file after it".to_string())?;
+            for part in [0u32, 1] {
+                unsafe {
+                    // The phone's own driver may have it. If not, this does nothing.
+                    let mut inner = Inner { part: part as i32, what: LET_GO, data: std::ptr::null_mut() };
+                    ioctl(fd, INNER, &mut inner);
+                    if ioctl(fd, CLAIM, &part) < 0 {
+                        return Err(format!("the phone doesn't let me use the chip: {}", Error::last_os_error()));
+                    }
+                }
+            }
+            Ok(Line::Usb(fd))
+        }
+
         pub fn open(port: &str) -> Result<Line, String> {
+            if let Some(number) = port.strip_prefix("usb:") {
+                return Self::usb(number);
+            }
             const NO_TERMINAL: i32 = 0x100;
             let file = std::fs::OpenOptions::new().read(true).write(true).custom_flags(NO_TERMINAL).open(port);
             let file = file.map_err(|e| match e.kind() {
@@ -359,28 +498,55 @@ pub mod line {
                 t.signs[6] = 0;
                 tcsetattr(file.as_raw_fd(), 0, &t);
             }
-            Ok(Line(file))
+            Ok(Line::Port(file))
         }
 
         /// Hold the board's button and its reset, or let go. Both have a wire of their own.
         pub fn hold(&mut self, button: bool, reset: bool) {
             const SET_WIRES: std::ffi::c_ulong = 0x5418;
-            let wires = button as i32 * 2 | reset as i32 * 4;
-            unsafe { ioctl(self.0.as_raw_fd(), SET_WIRES, &wires) };
+            match self {
+                Line::Port(file) => {
+                    let wires = button as i32 * 2 | reset as i32 * 4;
+                    unsafe { ioctl(file.as_raw_fd(), SET_WIRES, &wires) };
+                }
+                Line::Usb(fd) => {
+                    let value = button as u16 | (reset as u16) << 1;
+                    let mut order = Order { kind: 0x21, what: 0x22, value, index: 0, size: 0, time: 1000, data: std::ptr::null_mut() };
+                    unsafe { ioctl(*fd, ORDER, &mut order) };
+                }
+            }
         }
 
         /// Throw away what came in.
         pub fn forget(&mut self) {
-            unsafe { tcflush(self.0.as_raw_fd(), 0) };
+            match self {
+                Line::Port(file) => unsafe {
+                    tcflush(file.as_raw_fd(), 0);
+                },
+                Line::Usb(_) => {
+                    let mut room = [0; MOST];
+                    for _ in 0..200 {
+                        if !self.read(&mut room).is_ok_and(|n| n > 0) {
+                            return;
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 pub mod line {
-    pub struct Line(pub std::fs::File);
+    pub struct Line;
 
     impl Line {
+        pub fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+        pub fn write(&mut self, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
         pub fn open(port: &str) -> Result<Line, String> {
             Err(format!("I can't use {port}, because perigree can only write to a chip from Linux for now"))
         }

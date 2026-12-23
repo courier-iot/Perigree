@@ -889,6 +889,9 @@ mission {
 it ends, `tools.done(name: text, result: whole, output: text)` arrives. `result` is 0 if all went well,
 and -1 if it couldn't be started. `tools.end(name)` stops it.
 
+While it runs, `tools.wrote(name: text, words: text)` brings what it writes, in pieces that aren't always whole lines.
+Link that for tools that go on for long. Of one that writes a lot, `output` then only has the end.
+
 ```
 dock screen, tools
 
@@ -1035,7 +1038,7 @@ mission {
 `perigree flash file.peri` builds it, writes it to a board that is connected with a USB cable, starts it, and shows what it
 says until you press Ctrl+C. It also takes a finished `.bin`, and `--port /dev/ttyACM1` if there is more than one board.
 `perigree listen` only shows what the program says and sends what you type. Both work on Linux. Elsewhere, write the `.bin`
-at address 0 with another tool. The program stays on the chip and starts whenever it gets power.
+at address 0 with another tool, or use Stellar Forge IDE on a phone. The program stays on the chip and starts whenever it gets power.
 
 | Action | What it does |
 |---|---|
@@ -1045,6 +1048,11 @@ at address 0 with another tool. The program stays on the chip and starts wheneve
 The pins to use are 0 to 10, 20 and 21. The blue light on a SuperMini is at pin 8 and shines while that is low. Its BOOT
 button is at pin 9. **A pin gives very little current, and more than 3.3 volts destroys the chip.** Never connect mains
 power, or a motor without a part made for that.
+
+An app for phones can do the same, if `perigree` is among its tools. `tools.board()` looks for a chip at the phone's USB
+cable. It gives `""` if there is none, `"?"` while the phone asks its owner, and then a port, for
+`tools.run("write", "perigree", ["flash", "out.bin", "--port", port, "--steps"], "")`. Call it again every half second until
+there is a port. On computers it always gives `""`.
 
 What is different on a chip:
 
@@ -1136,6 +1144,11 @@ another, add one of these. Any of them can build for the others.
 
 The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigree run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
+
+With `--steps`, `build` and `flash` also write lines such as ` 42 wrote block 3 of 8`: a number from 0 to 100 in three places,
+a space, and what is being done. They are for programs that show it. What a chip says comes after the line with 100.
+
+`perigree check --for esp32-c3 file.peri` also says when a program uses something that a small chip doesn't have.
 
 ### Programs with a window
 

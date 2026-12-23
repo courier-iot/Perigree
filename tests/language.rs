@@ -2151,3 +2151,30 @@ fn small_chips() {
     let (code, _, errors) = perigree(&["flash", "no_such.bin"], "");
     assert!(code == 1 && errors.contains("I can't read no_such.bin"), "{errors}");
 }
+
+#[test]
+fn steps_and_checking_for_chips() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let (blink, catch) = (folder.join("blink.peri"), folder.join("star_catch.peri"));
+    let out = temp("");
+    let done = perigree(&["build", "--steps", "--for", "esp32-c3", blink.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+    assert_eq!(done.0, 0, "{}", done.2);
+    let numbers: Vec<u32> = done.1.lines().filter_map(|l| l.get(..3)?.trim().parse().ok()).collect();
+    assert!(numbers.len() > 6 && numbers.is_sorted() && numbers.last() == Some(&100), "{}", done.1);
+    std::fs::remove_file(out).unwrap();
+    assert_eq!(perigree(&["check", "--for", "esp32-c3", blink.to_str().unwrap()], "").0, 0);
+    let (code, text, _) = perigree(&["check", "--json", "--for", "esp32-c3", catch.to_str().unwrap()], "");
+    assert!(code == 1 && text.contains("a small chip has no canvas dock") && text.contains("\"line\": 3"), "{text}");
+}
+
+/// What a tool writes comes while it runs, and altogether at the end.
+#[test]
+#[cfg(target_os = "linux")]
+fn tools_tell_while_running() {
+    if !runner().is_empty() || !can_build() {
+        return;
+    }
+    let source = "dock screen, tools\n\nbody Log {\n  n = 0\n\n  on wrote(name: text, words: text) {\n    set n = n + 1\n    screen.write(\"<{n} {words}>\")\n  }\n\n  on done(name: text, result: whole, output: text) {\n    screen.show(\"{result} {length(output)}\")\n  }\n}\n\nmission {\n  log = launch Log\n  link tools.wrote -> log.wrote\n  link tools.done -> log.done\n  tools.run(\"x\", \"sh\", [\"-c\", \"printf 'caf\\\\303'; sleep 0.5; printf '\\\\251 ok'\"], \"\")\n}\n";
+    let (code, out, errors) = perigree(&["run", temp(source).to_str().unwrap()], "");
+    assert_eq!((code, out.as_str()), (0, "<1 caf><2 é ok>0 7\n"), "{errors}");
+}

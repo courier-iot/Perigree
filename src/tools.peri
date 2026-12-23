@@ -2,7 +2,7 @@
 // --tools; on a computer they are the ones that are installed.
 //
 // Slot 331 has 16 places, laid out like requests in web.peri, with the result at
-// step 10. Slot 332 says how many are running. child.peri and user32.peri have
+// step 10, and at step 75 how much tools.wrote has told. Slot 332 says how many are running. child.peri and user32.peri have
 // os_tool, os_tool_look and os_tool_stop.
 
 fn tl_run(name: whole, tool: whole, values: whole, input: whole) {
@@ -45,6 +45,44 @@ fn tl_stop(name: whole) {
   }
 }
 
+// Pass on what a tool has written since the last time, in whole letters.
+fn tl_tell(r: whole) -> truth {
+  if ui_get(250) == 0 or raw_load(r + 24) == 0 {
+    return false
+  }
+  from = raw_load(r + 24) + raw_load(r + 600)
+  until = raw_load(r + 24) + raw_load(r + 32)
+  // The end of a letter may still be on its way.
+  last = until - 1
+  while last > from and last > until - 4 and raw_and(raw_byte(last), 192) == 128 {
+    set last = last - 1
+  }
+  if last >= from and raw_byte(last) >= 192 {
+    size = 2
+    if raw_byte(last) >= 240 {
+      set size = 4
+    } else if raw_byte(last) >= 224 {
+      set size = 3
+    }
+    if last + size > until {
+      set until = last
+    }
+  }
+  if until <= from {
+    return false
+  }
+  raw_store(r + 600, until - raw_load(r + 24))
+  if rt_is_text(from, until) {
+    cv_emit50(tl_kept(raw_load(r + 8)), rt_text(from, until - from), ui_get(250))
+  }
+  // Something that goes on for hours can't be kept whole.
+  if raw_load(r + 32) > 262144 and raw_load(r + 600) == raw_load(r + 32) {
+    raw_store(r + 32, 0)
+    raw_store(r + 600, 0)
+  }
+  return true
+}
+
 fn tl_look() -> truth {
   found = false
   if ui_get(332) > 0 {
@@ -54,6 +92,9 @@ fn tl_look() -> truth {
         done = raw_load(r) == 2
         if not done {
           set done = os_tool_look(r)
+        }
+        if tl_tell(r) {
+          set found = true
         }
         if done {
           answer = raw_load(r + 48)

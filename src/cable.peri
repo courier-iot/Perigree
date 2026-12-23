@@ -1,0 +1,123 @@
+// A small chip at the end of a phone's USB cable: tools.board.
+//
+// The phone has to ask its owner first. After that Android gives us an open file for
+// the chip, and a tool that we start can use the same one; see flash.rs. Slot 493 has
+// Android's connection, 494 the file and one more, 495 the chip's name there, 496
+// whether we asked in this round, and 497 when we last looked.
+
+fn cb_file() -> whole {
+  return ui_get(494) - 1
+}
+
+fn cb_drop() {
+  if ui_get(493) != 0 {
+    jv_call(63, ui_get(493), raw_addr("close"), raw_addr("()V"))
+    jv_do(22, ui_get(493), 0, 0, 0)
+    ui_set(493, 0)
+    ui_set(494, 0)
+  }
+  if ui_get(495) != 0 {
+    rt_text_free(ui_get(495))
+    ui_set(495, 0)
+  }
+}
+
+// The first chip of Espressif that speaks USB by itself.
+fn cb_find(usb: whole) -> whole {
+  devices = jv_call(36, usb, raw_addr("getDeviceList"), raw_addr("()Ljava/util/HashMap;"))
+  all = jv_call(36, devices, raw_addr("values"), raw_addr("()Ljava/util/Collection;"))
+  walk = jv_call(36, all, raw_addr("iterator"), raw_addr("()Ljava/util/Iterator;"))
+  if walk == 0 {
+    return 0
+  }
+  for i in 1 to 30 {
+    if jv_call(39, walk, raw_addr("hasNext"), raw_addr("()Z")) == 0 {
+      return 0
+    }
+    one = jv_call(36, walk, raw_addr("next"), raw_addr("()Ljava/lang/Object;"))
+    if one != 0 {
+      if jv_call(51, one, raw_addr("getVendorId"), raw_addr("()I")) == 12346 and jv_call(51, one, raw_addr("getProductId"), raw_addr("()I")) == 4097 {
+        return one
+      }
+    }
+  }
+  return 0
+}
+
+fn cb_ask(usb: whole, chip: whole) {
+  action = jv_text(raw_addr("app.perigree.BOARD"))
+  jv_put(0, action)
+  wish = jv_new(raw_addr("android/content/Intent"), raw_addr("(Ljava/lang/String;)V"))
+  own = jv_call(36, ui_get(84), raw_addr("getPackageName"), raw_addr("()Ljava/lang/String;"))
+  jv_put(0, own)
+  jv_call(36, wish, raw_addr("setPackage"), raw_addr("(Ljava/lang/String;)Landroid/content/Intent;"))
+  jv_put(0, ui_get(84))
+  jv_put(1, 0)
+  jv_put(2, wish)
+  jv_put(3, 201326592)
+  later = jv_static(116, jv_class(raw_addr("android/app/PendingIntent")), raw_addr("getBroadcast"), raw_addr("(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"))
+  jv_put(0, chip)
+  jv_put(1, later)
+  jv_call(63, usb, raw_addr("requestPermission"), raw_addr("(Landroid/hardware/usb/UsbDevice;Landroid/app/PendingIntent;)V"))
+}
+
+// "" if there is no chip, "?" while the phone asks, and then the name of a port.
+fn tl_board() -> whole {
+  now = cv_nanoseconds()
+  if now - ui_get(497) > 3000000000 {
+    ui_set(496, 0)
+  }
+  ui_set(497, now)
+  jv_begin()
+  usb = jv_service(raw_addr("usb"))
+  chip = 0
+  if usb != 0 {
+    set chip = cb_find(usb)
+  }
+  if chip == 0 {
+    cb_drop()
+    jv_end()
+    return rt_text(0, 0)
+  }
+  name = jv_read(jv_call(36, chip, raw_addr("getDeviceName"), raw_addr("()Ljava/lang/String;")))
+  if ui_get(495) != 0 {
+    if not rt_text_same(ui_get(495), name) {
+      // It was taken out and put in again, so the old one leads nowhere.
+      cb_drop()
+    }
+  }
+  jv_put(0, chip)
+  allowed = jv_call(39, usb, raw_addr("hasPermission"), raw_addr("(Landroid/hardware/usb/UsbDevice;)Z")) != 0
+  if not allowed {
+    rt_text_free(name)
+    if ui_get(496) == 0 {
+      ui_set(496, 1)
+      cb_ask(usb, chip)
+    }
+    jv_end()
+    return tl_kept(raw_addr("?"))
+  }
+  if ui_get(493) == 0 {
+    jv_put(0, chip)
+    line = jv_call(36, usb, raw_addr("openDevice"), raw_addr("(Landroid/hardware/usb/UsbDevice;)Landroid/hardware/usb/UsbDeviceConnection;"))
+    file = -1
+    if line != 0 {
+      set file = jv_call(51, line, raw_addr("getFileDescriptor"), raw_addr("()I"))
+    }
+    if file < 0 {
+      rt_text_free(name)
+      jv_end()
+      return rt_text(0, 0)
+    }
+    ui_set(493, jv_keep(line))
+    ui_set(494, file + 1)
+    ui_set(495, name)
+  } else {
+    rt_text_free(name)
+  }
+  jv_end()
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("usb:"))
+  rt_put_whole(cb_file())
+  return rt_take(mark)
+}

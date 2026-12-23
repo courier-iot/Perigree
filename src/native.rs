@@ -20,6 +20,7 @@ use crate::inline::{improve, only_used};
 use crate::parser::parse;
 use crate::run::bad_roll;
 use crate::program::HEADERS;
+use crate::steps;
 use crate::asm::*;
 use std::collections::HashMap;
 
@@ -48,6 +49,9 @@ const NO_FRAMES: &str = "fn vf_stop() { }\nfn vf_tick() { }\nfn vf_picture() -> 
 
 /// What computers have instead of frames.peri and state.peri.
 const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture() -> whole {\n  return 0\n}\nfn ph_volume() -> real {\n  return -1.0\n}\nfn ph_set_volume(share: real) { }\nfn ph_metered() -> truth {\n  return false\n}\nfn ph_country() -> whole {\n  return os_country()\n}\nfn ph_dark_signs(yes: truth) { }\nfn ph_back_leaves(yes: truth) { }\n";
+
+/// What programs have that don't look for a chip at a phone's USB cable.
+const NO_BOARD: &str = "fn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
 
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\nfn mu_picture(path: whole) { }\n";
@@ -190,10 +194,13 @@ fn attempt(
     }
     g.fence = g.text(extras.fence.as_deref().unwrap_or_default());
     let start = g.start();
+    let all = program.fns.len() + program.bodies.len();
     for (i, f) in program.fns.iter().enumerate() {
+        steps::part(10, 40, i, all, || format!("fn {} at {:#010x}", f.name, g.a.code.len()));
         g.routine(&format!("fn {i}"), f, None);
     }
     for (b, body) in program.bodies.iter().enumerate() {
+        steps::part(10, 40, program.fns.len() + b, all, || format!("body {} at {:#010x}", body.name, g.a.code.len()));
         for (h, r) in body.handlers.iter().enumerate() {
             g.routine(&format!("on {b} {h}"), r, Some(b));
             g.deliverer(b, h, r);
@@ -234,10 +241,12 @@ fn attempt(
         }
         if system == System::Android {
             os.push(if has(&["ph_dark_signs", "ph_back_leaves"]) { include_str!("manner.peri") } else { "fn mn_apply() { }\nfn mn_again() { }\n" });
+            os.push(if has(&["tl_board"]) { include_str!("cable.peri") } else { NO_BOARD });
             os.push(if has(&["vd_picture"]) { include_str!("frames.peri") } else { NO_FRAMES });
             os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { include_str!("state.peri") } else { "" });
         } else {
             os.push(NO_STATE);
+            os.push(NO_BOARD);
         }
         os.push(if has(&["mu_words"]) { include_str!("words.peri") } else { "" });
         os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
@@ -291,6 +300,7 @@ fn attempt(
     // How much waits to be shown, or to be read by keyboard.ask.
     os.push(if small { "fn os_hold() -> whole {\n  return 1024\n}\n" } else { "fn os_hold() -> whole {\n  return 65536\n}\n" });
     let os = os.join("\n");
+    steps::say(42, &format!("reading the support code for {}", system.describe()));
     let arm = match system.chip() {
         Chip::X64 => "",
         Chip::Arm64 => include_str!("arm.peri"),
@@ -309,6 +319,7 @@ fn attempt(
         wake = g.names.get("entry_ui_wake").copied();
     }
     let Gen { a, .. } = g;
+    steps::say(86, &format!("joining {} bytes of code and {} of data", a.code.len(), a.data.len()));
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
         System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES),
@@ -1053,7 +1064,8 @@ set i = i + 2
     fn runtime(&mut self, runtime: &Program) {
         // Runtime code can't fail or use the program's types, so only names differ.
         if self.system != System::Esp32C3 {
-            for f in &runtime.fns {
+            for (n, f) in runtime.fns.iter().enumerate() {
+                steps::part(45, 85, n, runtime.fns.len(), || format!("runtime {} at {:#010x}", f.name, self.a.code.len()));
                 self.routine_with(&f.name, f, None, Some(runtime));
             }
             return;
@@ -1066,6 +1078,7 @@ set i = i + 2
                 return;
             }
             for f in now {
+                steps::part(45, 85, runtime.fns.len() - later.len(), runtime.fns.len(), || format!("runtime {} at {:#010x}", f.name, self.a.code.len()));
                 self.routine_with(&f.name, f, None, Some(runtime));
             }
             left = later;
