@@ -147,12 +147,14 @@ impl Chip {
         let mut hello = vec![7, 7, 0x12, 0x20];
         hello.extend([0x55; 32]);
         for round in 0..6 {
-            // It may be listening already, because someone held its button.
-            if round > 0 {
+            // The program on a chip doesn't listen to us, and what we send to it gets stuck. So
+            // restart that first. A converter's chip may be listening already, because someone
+            // held its button, and one with its own USB may not know our way of restarting it.
+            if round != if self.own { 3 } else { 0 } {
                 let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
                 if self.own {
                     // (what is held: the button, the reset)
-                    for (button, reset) in [(false, false), (true, false), (false, true), (false, false)] {
+                    for (button, reset) in [(false, false), (true, false), (true, true), (false, true), (false, false)] {
                         self.line.hold(button, reset);
                         pause(100);
                     }
@@ -167,7 +169,12 @@ impl Chip {
             self.line.forget();
             self.waiting.clear();
             for _ in 0..4 {
-                self.send(SYNC, &hello, 0)?;
+                if let Err(e) = self.send(SYNC, &hello, 0) {
+                    if self.line.gone() {
+                        return Err(e);
+                    }
+                    break; // it doesn't listen yet
+                }
                 if self.answer(SYNC, Duration::from_millis(150)).is_some() {
                     // It answers several times.
                     while self.answer(SYNC, Duration::from_millis(100)).is_some() {}
@@ -433,6 +440,12 @@ pub mod line {
             Ok(n)
         }
 
+        /// Whether there is nothing at the cable any more.
+        pub fn gone(&mut self) -> bool {
+            const NO_DEVICE: i32 = 19;
+            matches!(self, Line::Usb(_)) && self.read(&mut [0; MOST]).is_err_and(|e| e.raw_os_error() == Some(NO_DEVICE))
+        }
+
         pub fn write(&mut self, data: &[u8]) -> Io<()> {
             let fd = match self {
                 Line::Port(file) => return file.write_all(data),
@@ -442,7 +455,7 @@ pub mod line {
                 let mut sent = 0;
                 while sent < part.len() {
                     let left = &part[sent..];
-                    let mut order = Bulk { end: INTO, size: left.len() as u32, time: 3000, data: left.as_ptr() as *mut u8 };
+                    let mut order = Bulk { end: INTO, size: left.len() as u32, time: 1000, data: left.as_ptr() as *mut u8 };
                     let n = unsafe { ioctl(fd, BULK, &mut order) };
                     if n <= 0 {
                         return Err(Error::last_os_error());
@@ -524,8 +537,10 @@ pub mod line {
                     tcflush(file.as_raw_fd(), 0);
                 },
                 Line::Usb(_) => {
+                    // A program that keeps talking would never let this end.
+                    let start = std::time::Instant::now();
                     let mut room = [0; MOST];
-                    for _ in 0..200 {
+                    while start.elapsed().as_millis() < 200 {
                         if !self.read(&mut room).is_ok_and(|n| n > 0) {
                             return;
                         }
@@ -549,6 +564,9 @@ pub mod line {
         }
         pub fn open(port: &str) -> Result<Line, String> {
             Err(format!("I can't use {port}, because perigree can only write to a chip from Linux for now"))
+        }
+        pub fn gone(&mut self) -> bool {
+            false
         }
         pub fn hold(&mut self, _: bool, _: bool) {}
         pub fn forget(&mut self) {}

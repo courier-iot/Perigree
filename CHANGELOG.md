@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.38.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- `perigree flash` restarts an ESP32-C3 before it speaks to it. A board whose program was already running didn't
+  listen, so only the first program could be written
+
 ## v0.38.0
 
 **Added**
