@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.39.0
+
+**Added**
+- Small chips sense: `pins.watch` with the signal `pins.changed`, `pins.volts`, `pins.pulse`, and `pins.heat`, the
+  thermometer inside the chip
+- `pins.glow` lets a light shine a little, without flicker and without keeping the program busy
+- The example `sense.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- A program on a chip goes on after its mission while it watches a pin
+
 ## v0.38.1
 
 **Added**

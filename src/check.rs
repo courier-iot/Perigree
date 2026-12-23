@@ -34,7 +34,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
     ("near", "code, host, address, search, join, say, tell and leave"),
-    ("pins", "turn and read"),
+    ("pins", "turn, read, watch, pulse, glow, volts and heat"),
 ];
 
 /// What the files dock can do: name, action, how many texts it takes, result.
@@ -142,6 +142,11 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("tm_wait", "clock", "wait", &[Real], Nothing),
         ("pn_turn", "pins", "turn", &[Whole, Truth], Nothing),
         ("pn_read", "pins", "read", &[Whole], Truth),
+        ("pn_watch", "pins", "watch", &[Whole], Nothing),
+        ("pn_pulse", "pins", "pulse", &[Whole, Truth, Real], Real),
+        ("pn_glow", "pins", "glow", &[Whole, Real], Nothing),
+        ("pn_volts", "pins", "volts", &[Whole], Real),
+        ("pn_heat", "pins", "heat", &[], Real),
         ("ph_notify", "phone", "notify", &[Text, Text, Text], Nothing),
         ("ph_remind", "phone", "remind", &[Text, Whole, Text, Text], Nothing),
         ("ph_forget", "phone", "forget", &[Text], Nothing),
@@ -376,6 +381,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("music", "plugged", &[Type::Text, Type::Truth]),
     ("videos", "turned", &[Type::Whole]),
     ("tools", "wrote", &[Type::Text, Type::Text]),
+    ("pins", "changed", &[Type::Whole, Type::Truth]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -1380,7 +1386,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools", "portal", "near"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "portal", "near", "pins"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),

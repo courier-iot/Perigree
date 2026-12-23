@@ -1044,10 +1044,41 @@ at address 0 with another tool, or use Stellar Forge IDE on a phone. The program
 |---|---|
 | `pins.turn(pin, high)` | makes a pin high (3.3 volts) with `true`, or low (0 volts) with `false` |
 | `pins.read(pin)` | gives `truth`: is this pin high? A pin that nothing is connected to is high, so a button goes between a pin and G (ground), and gives `false` while it is pressed |
+| `pins.watch(pin)` | from now on, `pins.changed` arrives whenever this pin becomes high or low |
+| `pins.glow(pin, share)` | makes a light at the pin shine with a share from `0.0` to `1.0`. The chip switches the pin 2000 times a second by itself. Up to six pins can do this at a time; `pins.turn` ends it |
+| `pins.volts(pin)` | measures how many volts are at a pin, from 0 to about 2.5. Only pins 0 to 4 can do that |
+| `pins.pulse(pin, high, seconds)` | waits for the next time the pin is high (or low, with `false`), and gives how many seconds that lasted. `0.0` if it wasn't over soon enough |
+| `pins.heat()` | how warm the chip itself is, in degrees Celsius. That is some degrees more than the air around it |
 
 The pins to use are 0 to 10, 20 and 21. The blue light on a SuperMini is at pin 8 and shines while that is low. Its BOOT
 button is at pin 9. **A pin gives very little current, and more than 3.3 volts destroys the chip.** Never connect mains
 power, or a motor without a part made for that.
+
+A pin that is watched sends `pins.changed(pin: whole, high: truth)`:
+
+```
+dock pins, screen
+
+body Door {
+  on changed(pin: whole, high: truth) {
+    if high {
+      screen.show("Open")
+    } else {
+      screen.show("Closed")
+    }
+  }
+}
+
+mission {
+  door = launch Door
+  link pins.changed -> door.changed
+  pins.watch(3)
+}
+```
+
+The mission has to end first, as with everything that arrives. Buttons shake a little when they are pressed; a pin that
+has changed is left alone for 20 thousandths of a second, so that one press doesn't count twice. While the program
+waits in `clock.wait` or works, nothing arrives, and a press that is over by then is missed.
 
 An app for phones can do the same, if `perigree` is among its tools. `tools.board()` looks for a chip at the phone's USB
 cable. It gives `""` if there is none, `"?"` while the phone asks its owner, and then a port, for
@@ -1060,7 +1091,8 @@ What is different on a chip:
   and 21 at 115200 baud if no computer is there
 - `clock.now()` gives the milliseconds since it started, because it doesn't know the date. There is no `clock.local`
 - There are about 350 KB for the program and all its values together, so lists of many thousands don't fit
-- When the mission ends or a problem stops the program, the chip rests until it is restarted
+- When the mission has ended, no `clock.ring` waits and no pin is watched, the chip rests until it is restarted. After a
+  problem it rests too
 - Up to 32 names can wait for `clock.ring` at a time
 - `dice` is good for games, and not for secrets, like everywhere
 

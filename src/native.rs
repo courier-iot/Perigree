@@ -104,7 +104,7 @@ const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 512 * 8;
 const DOCK_LINKS: usize = 16640 + 200;
 /// The same on a small chip; see chip.peri.
 const CHIP_LINKS: usize = 512;
-const CHIP_GLOBAL_BYTES: usize = 648 * 8;
+const CHIP_GLOBAL_BYTES: usize = 690 * 8;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -211,7 +211,7 @@ fn attempt(
         g.body_helpers(b);
     }
     for n in 0..DOCK_SIGNALS.len() {
-        if rich || small && DOCK_SIGNALS[n].0 == "clock" {
+        if rich || small && ["clock", "pins"].contains(&DOCK_SIGNALS[n].0) {
             g.emitter(&format!("cv_emit{n}"), &carries(n), false);
         }
     }
@@ -1006,7 +1006,7 @@ set i = i + 2
         self.call("rt_start", 0);
         if self.system == System::Esp32C3 {
             self.call("mission", 0);
-            if self.p.uses.contains("tm_ring") {
+            if self.p.uses.contains("tm_ring") || self.p.uses.contains("pn_watch") {
                 self.call("ch_run", 0);
             }
             self.call("rt_finish", 0);

@@ -2120,7 +2120,7 @@ fn small_chips() {
         std::fs::remove_file(out).unwrap();
         (done, bytes)
     };
-    for name in ["hello", "blink", "probe", "survey"] {
+    for name in ["hello", "blink", "sense", "probe", "survey"] {
         let ((code, _, errors), bytes) = build(&folder.join(format!("{name}.peri")), "esp32-c3");
         assert_eq!(code, 0, "{errors}");
         assert_eq!(bytes[..4], [0xE9, 2, 2, 0x20], "{name}");
