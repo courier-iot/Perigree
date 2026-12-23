@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.32.0
+
+**Added**
+- Photos from cameras are turned the right way up: `canvas.load` and `canvas.open` follow the note that a JPEG has
+  about how it was held
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing
+
 ## v0.31.1
 
 **Added**

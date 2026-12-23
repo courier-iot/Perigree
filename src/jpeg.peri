@@ -649,7 +649,7 @@ fn jp_picture(z: whole) -> whole {
     a = z + 256 + i * 128
     os_unmap(raw_load(planes + i * 8), raw_load(a + 40) * raw_load(a + 48) * 64)
   }
-  return pc_sizes(dots, across, down)
+  return pc_upright(dots, across, down)
 }
 
 // A color between the dots around this place, times 256.
@@ -675,6 +675,7 @@ fn jp_near(plane: whole, a: whole, x: whole, y: whole, most_x: whole, most_y: wh
 // A PNG or JPEG picture in memory.
 fn pc_unpack(start: whole, size: whole) -> whole {
   if size > 100 and raw_byte(start) == 255 and raw_byte(start + 1) == 216 {
+    pc_turn(start, size)
     return jp_decode(start, size)
   }
   return pn_decode(start, size)

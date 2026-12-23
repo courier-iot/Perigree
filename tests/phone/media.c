@@ -1,5 +1,5 @@
 // A pretend decoder. It writes the frames it gets to a file, in the form they had in the stream,
-// so that they can be compared, and gives silence that's as long as the real thing.
+// so that they can be compared, and gives numbers that are as long as the real sound, to see that all of it is played.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,8 +25,8 @@ void*AMediaCodec_getInputBuffer(codec*c,size_t i,size_t*n){if(i)DIE("index");*n=
 int AMediaCodec_queueInputBuffer(codec*c,size_t i,long off,size_t n,uint64_t t,unsigned fl){if(i||off||!c->held||n>8192)DIE("queue");c->held=0;
  if(!c->mp3){int r=(c->csd[0]&7)<<1|c->csd[1]>>7,s=c->csd[1]>>3&15,l=n+7;uint8_t h[7]={255,0xf1,1<<6|r<<2|s>>2,(s&3)<<6|l>>11,l>>3,(l&7)<<5|31,0xfc};fwrite(h,1,7,c->f);}
  fwrite(c->in,1,n,c->f);fflush(c->f);c->waiting++;c->all++;return 0;}
-long AMediaCodec_dequeueOutputBuffer(codec*c,int32_t*info,int64_t t){if(c->state!=2)DIE("out");if(c->waiting<2)return -1;if(!c->told){c->told=1;return -2;}if(c->told==1){c->told=2;return -3;}info[0]=0;info[1]=c->samples*c->sides*2;info[2]=info[3]=info[4]=0;return 0;}
-void*AMediaCodec_getOutputBuffer(codec*c,size_t i,size_t*n){*n=c->samples*c->sides*2;return c->out;}
+long AMediaCodec_dequeueOutputBuffer(codec*c,int32_t*info,int64_t t){if(c->state!=2)DIE("out");if(c->waiting<2)return -1;if(!c->told){c->told=1;return -2;}if(c->told==1){c->told=2;return -3;}info[0]=64;info[1]=c->samples*c->sides*2;info[2]=info[3]=info[4]=0;return 0;}
+void*AMediaCodec_getOutputBuffer(codec*c,size_t i,size_t*n){static uint16_t k;for(int j=0;j<c->samples*c->sides;j++)c->out[32+j]=k++;*n=64+c->samples*c->sides*2;return c->out;}
 int AMediaCodec_releaseOutputBuffer(codec*c,size_t i,_Bool show){c->waiting--;return 0;}
 fmt*AMediaCodec_getOutputFormat(codec*c){fmt*f=AMediaFormat_new();f->rate=c->rate;f->sides=c->sides;return f;}
 int AMediaCodec_delete(codec*c){printf("decoder gone after %d frames\n",c->all);fclose(c->f);free(c);return 0;}

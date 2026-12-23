@@ -1243,7 +1243,9 @@ fn pc_unpack_bytes(p: whole, size: whole) -> whole {
   data = jv_checked(jv_do(176, size, 0, 0, 0))
   if data != 0 {
     jv_do(208, data, 0, size, p)
+    pc_turn(p, size)
     set picture = pc_decode(data, 2048)
+    ui_set(481, 0)
   }
   jv_end()
   return picture
@@ -1379,7 +1381,7 @@ fn pc_from(image: whole) -> whole {
     raw_set_four(p, raw_and(n, 4278255360) + raw_and(raw_shr(n, 16), 255) + raw_shl(raw_and(n, 255), 16))
     set p = p + 4
   }
-  return pc_sizes(dots, wide, high)
+  return pc_upright(dots, wide, high)
 }
 
 fn pc_unpack(factory: whole, data: whole, size: whole, options: whole) -> whole {

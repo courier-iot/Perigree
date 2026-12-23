@@ -52,6 +52,108 @@ fn pc_find(number: whole) -> whole {
 }
 
 // Make the smaller sizes.
+fn pc_upright(dots: whole, wide: whole, high: whole) -> whole {
+  turn = ui_get(481)
+  ui_set(481, 0)
+  if turn < 2 or turn > 8 {
+    return pc_sizes(dots, wide, high)
+  }
+  across = wide
+  down = high
+  if turn > 4 {
+    set across = high
+    set down = wide
+  }
+  // From each dot to the one on its right, and to the one below, in what the camera saved.
+  right = 4
+  below = wide * 4
+  first = dots
+  if turn == 2 {
+    set right = -4
+    set first = dots + (wide - 1) * 4
+  } else if turn == 3 {
+    set right = -4
+    set below = -wide * 4
+    set first = dots + (wide * high - 1) * 4
+  } else if turn == 4 {
+    set below = -wide * 4
+    set first = dots + (high - 1) * wide * 4
+  } else if turn == 5 {
+    set right = wide * 4
+    set below = 4
+  } else if turn == 6 {
+    set right = -wide * 4
+    set below = 4
+    set first = dots + (high - 1) * wide * 4
+  } else if turn == 7 {
+    set right = -wide * 4
+    set below = -4
+    set first = dots + (wide * high - 1) * 4
+  } else {
+    set right = wide * 4
+    set below = -4
+    set first = dots + (wide - 1) * 4
+  }
+  new_ = rt_alloc(wide * high * 4)
+  to_ = new_
+  for y in 0 to down - 1 {
+    from = first + y * below
+    end = to_ + across * 4
+    while to_ < end {
+      raw_set_four(to_, raw_four(from))
+      set from = from + right
+      set to_ = to_ + 4
+    }
+  }
+  rt_free(dots, wide * high * 4)
+  return pc_sizes(new_, across, down)
+}
+
+fn pc_number(p: whole, bytes: whole, small_first: truth) -> whole {
+  n = 0
+  for i in 0 to bytes - 1 {
+    if small_first {
+      set n = n * 256 + raw_byte(p + bytes - 1 - i)
+    } else {
+      set n = n * 256 + raw_byte(p + i)
+    }
+  }
+  return n
+}
+
+// Cameras save a photo as their chip saw it, and next to it how to turn it, as a number from
+// 1 to 8. Keep that for pc_upright.
+fn pc_turn(start: whole, size: whole) {
+  ui_set(481, 0)
+  if size < 100 or raw_byte(start) != 255 or raw_byte(start + 1) != 216 {
+    return
+  }
+  p = start + 2
+  while p < start + size - 24 and raw_byte(p) == 255 and raw_byte(p + 1) != 218 {
+    end = p + 2 + pc_number(p + 2, 2, false)
+    if raw_byte(p + 1) == 225 and pc_number(p + 4, 4, false) == 1165519206 and end <= start + size {
+      about = p + 10
+      small_first = raw_byte(about) == 73
+      list_ = about + pc_number(about + 4, 4, small_first)
+      if list_ < about or list_ + 2 > end {
+        return
+      }
+      for i in 0 to pc_number(list_, 2, small_first) - 1 {
+        entry = list_ + 2 + i * 12
+        if entry + 12 > end {
+          return
+        }
+        if pc_number(entry, 2, small_first) == 274 {
+          ui_set(481, pc_number(entry + 8, 2, small_first))
+          return
+        }
+      }
+      return
+    }
+    set p = end
+  }
+}
+
 fn pc_sizes(dots: whole, wide: whole, high: whole) -> whole {
   picture = rt_alloc(400)
   raw_store(picture, 1)

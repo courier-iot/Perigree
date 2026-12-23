@@ -341,6 +341,8 @@ Pictures are PNG or JPEG files, or on phones also WebP, from the folder given to
 | `canvas.open(path)` | gives a picture from a file, such as one that `web.save` made; can fail |
 | `canvas.forget(picture)` | frees the memory of a picture; don't use it afterwards |
 
+JPEG photos that say how the camera was held are turned the right way up.
+
 ### Gradients
 
 A gradient is used in the place of a color, in every shape, in letters and in `canvas.clear`:
