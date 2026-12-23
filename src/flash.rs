@@ -290,8 +290,9 @@ impl Chip {
     fn restart(&mut self) {
         self.line.hold(false, true);
         std::thread::sleep(Duration::from_millis(200));
+        // Its first words come right after this, and it can't keep them for long. So
+        // don't wait here, but listen.
         self.line.hold(false, false);
-        std::thread::sleep(Duration::from_millis(200));
     }
 }
 

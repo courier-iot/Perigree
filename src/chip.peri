@@ -112,7 +112,8 @@ fn ch_room() -> truth {
   if raw_load(raw_global(578)) != 0 {
     return false
   }
-  end = ch_steps() + 800000
+  // Half a second, because a computer that has just started the chip may need a moment.
+  end = ch_steps() + 8000000
   while ch_steps() < end {
     if raw_and(raw_four(1610887172), 2) != 0 {
       return true

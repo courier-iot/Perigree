@@ -22,6 +22,17 @@ fn cb_drop() {
   }
 }
 
+// Many phones give a chip that comes back the same name again. So ask the open file what
+// it can do: one whose chip was taken out only answers that there is no device (19), or
+// that nothing goes through it (5).
+fn cb_dead() -> truth {
+  if ui_get(494) == 0 {
+    return false
+  }
+  answer = raw_syscall(29, cb_file(), 2147767578, raw_global(16692), 0, 0, 0)
+  return answer == -19 or answer == -5
+}
+
 // The first chip of Espressif that speaks USB by itself.
 fn cb_find(usb: whole) -> whole {
   devices = jv_call(36, usb, raw_addr("getDeviceList"), raw_addr("()Ljava/util/HashMap;"))
@@ -81,7 +92,7 @@ fn tl_board() -> whole {
   }
   name = jv_read(jv_call(36, chip, raw_addr("getDeviceName"), raw_addr("()Ljava/lang/String;")))
   if ui_get(495) != 0 {
-    if not rt_text_same(ui_get(495), name) {
+    if cb_dead() or not rt_text_same(ui_get(495), name) {
       // It was taken out and put in again, so the old one leads nowhere.
       cb_drop()
     }

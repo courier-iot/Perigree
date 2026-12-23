@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.39.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- `tools.board` notices when a chip was unplugged and plugged in again. Many phones give it the same name again, so an
+  app went on with a connection that led nowhere. Apps have to be built again for this
+- The first words of a program on a chip aren't lost any more while `perigree flash` starts it
+
 ## v0.39.0
 
 **Added**
