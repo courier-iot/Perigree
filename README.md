@@ -12,14 +12,14 @@ mission {
 }
 ```
 
-**What it does now (v0.49.0)**
+**What it does now (v0.50.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
   Windows, without using C, an assembler or a linker
 - Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
 - Makes programs for small chips, the ESP32 and the ESP32-C3, that need no operating system and only a few KB with
-  lights, buttons, sensors, cameras and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
+  lights, buttons, servos, sensors, microphones, cameras and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
   goes along. Writes them to the board from a Linux computer or a phone
 - Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows

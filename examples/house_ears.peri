@@ -1,0 +1,151 @@
+// Ears for the house: clap twice, and its lights go on or off. The controller runs house_hub.peri, and
+// the lights house_part.peri. The microphone is an INMP441: SCK goes to pin 5, WS to pin 6, SD to
+// pin 7, VDD to 3.3 and never to 5V, and both GND and L/R to G.
+//   perigree flash examples/house_ears.peri
+//
+// Write the name of your Wi-Fi and its password at the bottom, and don't put this file on the internet.
+// What it hears stays on the board: it only counts claps.
+dock wifi, near, sensors, clock, screen
+
+body Ears {
+  name = "Ears"
+  // Which light or plug, or * for all of them.
+  target = "*"
+  names = [] of text
+  shares = [] of real
+  there = false
+  joining = false
+  heard_at = 0
+
+  on begin() {
+    // Whoever knows this code can put a new program on the board over the Wi-Fi.
+    wifi.updates(name, "STAR-2077")
+    sensors.claps(5, 6, 7)
+  }
+
+  on clapped(times: whole) {
+    screen.show("{times} claps")
+    if times != 2 or not there {
+      return
+    }
+    // If something shines, off with it.
+    goal = 1
+    for i in 0 to length(names) - 1 {
+      if shares[i] > 0.0 and (target == "*" or target == names[i]) {
+        set goal = 0
+      }
+    }
+    near.say("set {goal} {target}")
+  }
+
+  on connected(address: text) {
+    screen.show("{name} is in the Wi-Fi at {address}")
+    clock.ring("search", 0.2)
+  }
+
+  on lost() {
+    screen.show("The Wi-Fi is gone. Trying again")
+    set there = false
+    near.leave()
+  }
+
+  on refused(why: text) {
+    screen.show("{why}. Trying again")
+  }
+
+  on found(room: text, address: text) {
+    if is_controller(room) and not there and not joining {
+      set joining = true
+      near.join(address, name, "STAR-2077")
+    }
+  }
+
+  on met(who: text) {
+    screen.show("{who} is there")
+    set there = true
+    set joining = false
+    set heard_at = clock.now()
+    set names = [] of text
+    set shares = [] of real
+    clock.forget("search")
+    clock.ring("here", 3.0)
+  }
+
+  on gone(who: text) {
+    screen.show("{who} is gone")
+    set there = false
+    set joining = false
+    clock.ring("search", 1.0)
+  }
+
+  on trouble(why: text) {
+    set joining = false
+    if not there {
+      clock.ring("search", 3.0)
+    }
+  }
+
+  // "there light 0.5 Desk lamp"
+  on heard(who: text, words: text) {
+    set heard_at = clock.now()
+    pieces = split(words, " ")
+    if length(pieces) < 4 or pieces[0] != "there" and pieces[0] != "away" {
+      return
+    }
+    share = to_real(pieces[2]) else 0.0
+    if pieces[0] == "away" {
+      set share = 0.0
+    }
+    rest = [] of text
+    for i in 3 to length(pieces) - 1 {
+      add pieces[i] to rest
+    }
+    one = join(rest, " ")
+    for i in 0 to length(names) - 1 {
+      if names[i] == one {
+        set shares[i] = share
+        return
+      }
+    }
+    add one to names
+    add share to shares
+  }
+
+  on rang(what: text) {
+    if what == "search" and not there and not joining {
+      near.search()
+      clock.ring("search", 6.5)
+    } else if what == "here" and there {
+      if clock.now() - heard_at > 10000 {
+        near.leave()
+        send self.gone("The controller")
+      } else {
+        clock.ring("here", 3.0)
+      }
+    }
+  }
+}
+
+// "House", or "House 2" and so on for a backup.
+fn is_controller(room: text) -> truth {
+  return room == "House" or starts(room, "House ") and is_whole(part(room, 6, length(room)))
+}
+
+mission {
+  ears = launch Ears
+  link sensors.clapped -> ears.clapped
+  link wifi.joined -> ears.connected
+  link wifi.left -> ears.lost
+  link wifi.failed -> ears.refused
+  link near.found -> ears.found
+  link near.joined -> ears.met
+  link near.left -> ears.gone
+  link near.heard -> ears.heard
+  link near.failed -> ears.trouble
+  link clock.rang -> ears.rang
+  send ears.begin()
+  // The same in all of them, or they don't find each other.
+  near.family("my house")
+  screen.show("Looking for the Wi-Fi")
+  wifi.join("YOUR WI-FI", "ITS PASSWORD")
+}

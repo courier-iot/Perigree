@@ -1,0 +1,46 @@
+// ---- a microphone; see mic.peri ----
+
+// Begin to hear, as Espressif's own driver does: a beat of 1 MHz from the crystal, and 32 bits for
+// each ear. The third channel of the part that moves things into memory takes them, because the
+// radio uses the first.
+fn ch_hear(beat: whole, side: whole, data: whole, list_: whole) {
+  ch_bits(1611399184, 2097152, 2097152)
+  ch_bits(1611399192, 2097152, 2097152)
+  ch_bits(1611399192, 0, 2097152)
+  ch_bits(1611399188, 64, 64)
+  ch_bits(1611399196, 0, 64)
+  ch_bits(1610870852, 8, 8)
+  ch_bits(1610797108, 536870912, 536870912)
+  // The numbers' part, and then the one that moves them, from the beginning.
+  raw_set_four(1610797088, 561153)
+  raw_set_four(1610797088, 561152)
+  raw_set_four(1610797096, 1065345439)
+  raw_set_four(1610797104, 603979778)
+  raw_set_four(1610797112, 0)
+  raw_set_four(1610797104, 603979786)
+  raw_set_four(1610797136, 65539)
+  raw_set_four(1610797156, 960)
+  raw_set_four(1610871280, 1)
+  raw_set_four(1610871280, 0)
+  raw_set_four(1610871328, 3)
+  raw_set_four(1610797088, 561154)
+  raw_set_four(1610797088, 561152)
+  // Pins: the two beats go out, and what it says comes in, pulled down while it's the other ear's turn.
+  ch_pad(beat, false)
+  ch_pad(side, false)
+  raw_set_four(1610630484 + beat * 4, 16)
+  raw_set_four(1610630484 + side * 4, 17)
+  ch_drive(raw_shl(1, beat) + raw_shl(1, side))
+  raw_set_four(1610649604 + data * 4, 6784)
+  raw_set_four(1610629520, data + 64)
+  raw_set_four(1610871296, raw_and(list_, 1048575) + 1048576)
+  raw_set_four(1610871296, raw_and(list_, 1048575) + 5242880)
+  raw_set_four(1610797088, 561408)
+  while raw_and(raw_four(1610797088), 256) != 0 { }
+  raw_set_four(1610797088, 561156)
+}
+
+// Which piece was full last.
+fn ch_filled() -> whole {
+  return raw_four(1610871304)
+}

@@ -64,6 +64,8 @@ const NO_EYE: &str = "fn cm_there() -> truth {\n  return false\n}\n";
 const NO_SHOW: &str = "fn cm_look() -> truth {\n  return false\n}\nfn cm_feed(s: whole, q: whole) -> truth {\n  return false\n}\nfn cm_quit() { }\n";
 /// What programs on a small chip have that don't use the sensors dock.
 const NO_SENSORS: &str = "fn sn_look() -> truth {\n  return false\n}\nfn sn_waits() -> truth {\n  return false\n}\n";
+/// And those without a microphone.
+const NO_MIC: &str = "fn mc_waits() -> truth {\n  return false\n}\nfn mc_now() -> truth {\n  return false\n}\n";
 /// And those without a memory card.
 const NO_CARD: &str = "fn os_open(path: whole, how: whole) -> whole {\n  return -2\n}\n\nfn os_get(file: whole, p: whole, size: whole) -> whole {\n  return -2\n}\n\nfn os_put(file: whole, p: whole, count: whole) -> whole {\n  return -2\n}\n\nfn os_close(file: whole) { }\n\nfn os_names(path: whole) -> whole {\n  return -2\n}\n";
 const NO_BOARD: &str = "fn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
@@ -159,6 +161,16 @@ fn has_dock(program: &Program, name: &str) -> bool {
     program.docks.iter().any(|d| d == name)
 }
 
+/// Whether the program runs on top of the part for Wi-Fi. On an ESP32 that part also starts the
+/// fast clock, without which a microphone has no beat.
+pub fn needs_radio(program: &Program, system: System) -> bool {
+    has_dock(program, "wifi") || has_dock(program, "camera") || system == System::Esp32 && hears(program)
+}
+
+fn hears(program: &Program) -> bool {
+    program.uses.contains("sn_loud") || program.uses.contains("sn_claps")
+}
+
 /// near.peri and what it takes from vault.peri. The part for Wi-Fi does the slow things.
 fn near_for_chips() -> String {
     let vault = include_str!("vault.peri");
@@ -210,7 +222,7 @@ fn attempt(
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
     let small = system.small();
     let eye = small && has_dock(program, "camera");
-    let air = small && (has_dock(program, "wifi") || eye);
+    let air = small && needs_radio(program, system);
     let rich = system == System::Android || program.native && !small;
     // Songs take a lot of code, which most programs don't need.
     let music = system != System::Android && (program.phone.contains(&"music") || program.phone.contains(&"fx")) || program.uses.contains("mu_save_wav");
@@ -277,6 +289,11 @@ fn attempt(
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if has(&["pn_beside"]) { include_str!("beside.peri") } else { "" },
             if program.docks.iter().any(|d| d == "sensors") || has(&["pn_beside"]) { include_str!("sensors.peri") } else { NO_SENSORS },
+            match system {
+                _ if !hears(program) => NO_MIC,
+                System::Esp32 => concat!(include_str!("mic.peri"), include_str!("mic_esp32.peri")),
+                _ => concat!(include_str!("mic.peri"), include_str!("mic_c3.peri")),
+            },
             if has(&["fl_card", "fl_format", "pn_beside"]) { include_str!("card.peri") } else if has(&["files", "nr_show"]) { include_str!("keep.peri") } else { NO_CARD },
             if air { include_str!("wifi.peri") } else { NO_WIFI },
             if !close { NO_NEAR } else { &near },
@@ -1082,7 +1099,7 @@ set i = i + 2
             }
             System::Esp32C3 | System::Esp32 => {
                 let fault = self.name("fault");
-                self.a.r_begin(if self.system == System::Esp32 { ESP32_GLOBAL_BYTES } else { CHIP_GLOBAL_BYTES }, fault, has_dock(self.p, "wifi") || has_dock(self.p, "camera"));
+                self.a.r_begin(if self.system == System::Esp32 { ESP32_GLOBAL_BYTES } else { CHIP_GLOBAL_BYTES }, fault, needs_radio(self.p, self.system));
                 self.call("os_begin", 0);
             }
         }
@@ -1090,7 +1107,7 @@ set i = i + 2
         self.call("rt_start", 0);
         if self.system.small() {
             self.call("mission", 0);
-            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial", "wf_join"].iter().any(|n| self.p.uses.contains(n)) {
+            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial", "sn_claps", "wf_join"].iter().any(|n| self.p.uses.contains(n)) {
                 self.call("ch_run", 0);
             }
             self.call("rt_finish", 0);

@@ -197,6 +197,10 @@ fn ch_joint(pin: whole) -> whole {
   return 1072992256 + ch_listed(raw_addr("44884084486c0000000000003438303c4c507074007c808c0024282c000000001c20141804080c10"), pin * 2)
 }
 
+fn ch_pulls() -> whole {
+  return raw_addr("981b00009c1b0000941b0000000000000000000000000000a81ba41bac1ba01b000000000000000000000000000000000000841b881bb01b00000000000000008c168c1b000000000000000000000000")
+}
+
 // Join the pin to the chip, maybe pulled up a little so that nothing connected means high.
 // Some are pulled up by the part of the chip that stays awake, and pins 34 to 39 by none.
 fn ch_pad(pin: whole, up: truth) {
@@ -205,7 +209,7 @@ fn ch_pad(pin: whole, up: truth) {
   } else {
     raw_set_four(ch_joint(pin), 10752)
   }
-  list_ = raw_addr("981b00009c1b0000941b0000000000000000000000000000a81ba41bac1ba01b000000000000000000000000000000000000841b881bb01b00000000000000008c168c1b000000000000000000000000")
+  list_ = ch_pulls()
   place = ch_listed(list_, pin * 4)
   if place != 0 {
     bit = raw_shl(1, ch_listed(list_, pin * 4 + 2))

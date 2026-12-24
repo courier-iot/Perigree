@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.50.0
+
+**Added**
+- `pins.servo(pin, degrees)`: turns a servo like the SG90 to a place from 0 to 180 degrees
+- `sensors.loud(beat, side, data)`: how loud it is in decibels, with an INMP441 microphone
+- `sensors.claps(beat, side, data)` and the signal `sensors.clapped(times)`: counts claps
+- `examples/servo.peri` and `examples/ears.peri` try those out
+- `examples/camera_neck.peri`: a second board with two servos turns the camera, from the app
+- `examples/house_ears.peri`: clap twice, and the lights of the house go on or off
+
+**Removed**
+- Nothing
+
+**Changed**
+- `examples/camera_board.peri` and `examples/camera_view.peri` know the neck: hold a finger at an edge of the picture to look
+  that way. Update both together for that
+- Two dials and a sound at the same time no longer get in each other's way
+
 ## v0.49.0
 
 **Added**

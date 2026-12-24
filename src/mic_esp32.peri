@@ -1,0 +1,52 @@
+// ---- a microphone; see mic.peri ----
+
+// Begin to hear, as Espressif's own driver does: a beat of 1 MHz, and 32 bits for each ear. This is
+// the second part of its kind, because a camera uses the first.
+fn ch_hear(beat: whole, side: whole, data: whole, list_: whole) {
+  ch_bits(1072693440, 2097152, 2097152)
+  ch_bits(1072693444, 2097152, 2097152)
+  ch_bits(1072693444, 0, 2097152)
+  raw_set_four(1073139884, 1048616)
+  raw_set_four(1073139880, 0)
+  raw_set_four(1073139720, 67842)
+  raw_set_four(1073139720, 67840)
+  raw_set_four(1073139884, 1081384)
+  raw_set_four(1073139888, 8454406)
+  ch_bits(1073139892, 0, 11)
+  raw_set_four(1073139872, 137)
+  raw_set_four(1073139756, 0)
+  raw_set_four(1073139744, 1185824)
+  raw_set_four(1073139748, 240)
+  ch_bits(1073139808, 1, 1)
+  ch_bits(1073139808, 0, 1)
+  raw_set_four(1073139720, 67848)
+  raw_set_four(1073139720, 67840)
+  // Pins: the two beats go out, and what it says comes in, pulled down while it's the other ear's turn.
+  ch_pad(beat, false)
+  ch_pad(side, false)
+  raw_set_four(1072973104 + beat * 4, 164)
+  raw_set_four(1072973104 + side * 4, 165)
+  ch_drive(raw_shl(1, beat) + raw_shl(1, side))
+  ch_pad_low(data)
+  raw_set_four(1072972804, data + 128)
+  raw_set_four(1073139764, raw_and(list_, 1048575))
+  raw_set_four(1073139764, raw_and(list_, 1048575) + 536870912)
+  raw_set_four(1073139720, 67872)
+}
+
+// Which piece was full last.
+fn ch_filled() -> whole {
+  return raw_four(1073139772)
+}
+
+// Join a pin to the chip, pulled down a little.
+fn ch_pad_low(pin: whole) {
+  ch_pad(pin, false)
+  raw_set_four(ch_joint(pin), 10880)
+  list_ = ch_pulls()
+  place = ch_listed(list_, pin * 4)
+  if place != 0 {
+    bit = raw_shl(2, ch_listed(list_, pin * 4 + 2))
+    ch_bits(1072989184 + place, bit, bit)
+  }
+}

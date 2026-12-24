@@ -1,0 +1,35 @@
+// Two servos, like the SG90, that look around. Orange goes to pin 3, and to pin 4 for the second one.
+// Red goes to 5V and never to 3.3, brown to G. If the board restarts when they move, they need a
+// 5 volt supply of their own, whose minus also goes to G.
+//   perigree flash examples/servo.peri
+dock pins, clock, screen
+
+// From one place to another, a little at a time, so that it looks calm.
+fn glide(pin: whole, from: real, goal: real) {
+  steps = max(1, round(abs(goal - from) / 2.0))
+  for i in 1 to steps {
+    pins.servo(pin, from + (goal - from) * to_real(i) / to_real(steps))
+    clock.wait(0.02)
+  }
+}
+
+mission {
+  across = 3
+  upward = 4
+  // The middle first. This is the time to put the arms on.
+  pins.servo(across, 90.0)
+  pins.servo(upward, 90.0)
+  screen.show("Both are in the middle")
+  clock.wait(3.0)
+  while true {
+    screen.show("Left and right")
+    glide(across, 90.0, 20.0)
+    glide(across, 20.0, 160.0)
+    glide(across, 160.0, 90.0)
+    screen.show("Up and down")
+    glide(upward, 90.0, 50.0)
+    glide(upward, 50.0, 130.0)
+    glide(upward, 130.0, 90.0)
+    clock.wait(1.0)
+  }
+}

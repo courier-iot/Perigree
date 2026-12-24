@@ -443,8 +443,8 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         if system != System::Esp32 {
             return Some("only an ESP32 has usual places for what is beside it\n\nTry: --for esp32".into());
         }
-        if program.docks.iter().any(|d| d == "wifi" || d == "camera") {
-            return Some("pins.beside needs the wires that a program with Wi-Fi or a camera runs from\n\nTry: a program of its own for it".into());
+        if native::needs_radio(program, system) {
+            return Some("pins.beside needs the wires that a program with Wi-Fi, a camera or a microphone runs from\n\nTry: a program of its own for it".into());
         }
     }
     if system == System::Esp32 {

@@ -664,11 +664,11 @@ fn sn_turning(p: whole) -> truth {
 }
 
 fn sn_waits() -> truth {
-  return raw_load(raw_global(687)) != 0 or raw_load(raw_global(689)) != 0
+  return raw_load(raw_global(687)) != 0 or raw_load(raw_global(689)) != 0 or mc_waits()
 }
 
 fn sn_look() -> truth {
-  found = false
+  found = mc_now()
   for i in 0 to raw_load(raw_global(689)) - 1 {
     if sn_turning(raw_global(694) + i * 32) {
       set found = true

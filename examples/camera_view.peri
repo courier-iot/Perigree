@@ -24,6 +24,10 @@ body View {
   glows = false
   size = 1
   turn = 0.0
+  // Whether another board can turn the camera, and where to while a finger is on an edge of the picture.
+  neck = false
+  right = 0
+  up = 0
   // The photos on the board's memory card, if it has one, and which we look at. -1 is live.
   card = false
   photos = [] of text
@@ -53,6 +57,9 @@ body View {
     set news = "Waking the camera"
     set seen_at = clock.now()
     set glows = false
+    set neck = false
+    set right = 0
+    set up = 0
     set size = 1
     set card = false
     set at = -1
@@ -85,6 +92,8 @@ body View {
     if pieces[0] == "state" and length(pieces) == 3 {
       set strong = to_whole(pieces[1]) else 0
       set runs = to_whole(pieces[2]) else 0
+    } else if pieces[0] == "neck" and length(pieces) == 2 {
+      set neck = pieces[1] == "1"
     } else if pieces[0] == "made" and length(pieces) == 2 {
       set made = to_whole(pieces[1]) else 0
     } else if pieces[0] == "trouble" {
@@ -214,6 +223,9 @@ body View {
         clock.ring("second", 1.0)
         send self.draw()
       }
+    } else if name == "look" and here and neck and at < 0 and (right != 0 or up != 0) {
+      near.say("turn {right} {up}")
+      clock.ring("look", 0.12)
     } else if name == "turn" and not here {
       set turn = (turn + 12.0) mod 360.0
       send self.draw()
@@ -251,6 +263,8 @@ body View {
       } else {
         send self.tell("The board has no memory card")
       }
+    } else if y > 118.0 and y < canvas.height() - 92.0 and neck and at < 0 {
+      send self.point(x / canvas.width(), (y - 118.0) / (canvas.height() - 210.0))
     } else if y > canvas.height() - 84.0 and clock.now() < calm {
       set calm = max(calm, clock.now() + 900)
     } else if y > canvas.height() - 84.0 {
@@ -261,6 +275,36 @@ body View {
         send self.live_button(which)
       }
     }
+    send self.draw()
+  }
+
+  // Look towards the edge that is nearest, as long as the finger stays, or to the middle again.
+  on point(x: real, y: real) {
+    set right = 0
+    set up = 0
+    if abs(x - 0.5) < 0.2 and abs(y - 0.5) < 0.2 {
+      near.say("turn 0 0")
+      send self.tell("To the middle")
+    } else {
+      if abs(x - 0.5) > abs(y - 0.5) {
+        set right = 5
+        if x < 0.5 {
+          set right = -5
+        }
+      } else {
+        set up = 4
+        if y > 0.5 {
+          set up = -4
+        }
+      }
+      clock.forget("look")
+      send self.rang("look")
+    }
+  }
+
+  on let_go(x: real, y: real) {
+    set right = 0
+    set up = 0
     send self.draw()
   }
 
@@ -317,6 +361,17 @@ body View {
     send self.draw()
   }
 
+  on arrow(x: real, y: real, across: real, down: real, held: truth) {
+    ink = canvas.color(241, 228, 228)
+    if held {
+      set ink = canvas.color(243, 55, 75)
+    }
+    canvas.circle(x, y, 18.0, canvas.see_through(canvas.color(9, 6, 7), 0.6))
+    for side in [-1.0, 1.0] {
+      canvas.line(x + across * 6.0, y + down * 6.0, x - across * 4.0 + down * side * 8.0, y - down * 4.0 + across * side * 8.0, 3.0, ink)
+    }
+  }
+
   on draw() {
     crimson = canvas.color(243, 55, 75)
     pale = canvas.color(241, 228, 228)
@@ -346,14 +401,21 @@ body View {
       canvas.picture(picture, (w - a) / 2.0, 118.0 + (room - b) / 2.0, a, b)
       if news == "" {
         set about = "{wide} x {tall}, {each} a second"
-        if stayed > 3 and made < 3 {
+        if stayed > 3 and made < 4 {
           set about = "{about}. UPDATE THE BOARD"
-        } else if made > 3 {
+        } else if made > 4 {
           set about = "{about}. UPDATE THIS APP"
         }
       }
     } else if here and news == "" {
       set about = "Getting it"
+    }
+    if here and neck and at < 0 {
+      // The four edges to hold.
+      send self.arrow(26.0, 118.0 + room / 2.0, -1.0, 0.0, right < 0)
+      send self.arrow(w - 26.0, 118.0 + room / 2.0, 1.0, 0.0, right > 0)
+      send self.arrow(w / 2.0, 144.0, 0.0, -1.0, up > 0)
+      send self.arrow(w / 2.0, 92.0 + room, 0.0, 1.0, up < 0)
     }
     if here and at >= 0 and news == "" {
       set about = "{at + 1} of {length(photos)}: {photos[at]}"
@@ -435,6 +497,7 @@ mission {
   link phone.exported -> view.saved
   link clock.rang -> view.rang
   link canvas.touched -> view.touched
+  link canvas.released -> view.let_go
   link canvas.sized -> view.sized
   link phone.hidden -> view.hidden
   link phone.shown -> view.shown

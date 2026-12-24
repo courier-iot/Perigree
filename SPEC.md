@@ -1064,6 +1064,7 @@ at address 0 with another tool, or use Stellar Forge IDE on a phone. The program
 | `pins.watch(pin)` | from now on, `pins.changed` arrives whenever this pin becomes high or low |
 | `pins.glow(pin, share)` | makes a light at the pin shine with a share from `0.0` to `1.0`. The chip switches the pin 2000 times a second by itself. Up to six pins can do this at a time; `pins.turn` ends it |
 | `pins.tone(pin, hertz)` | plays a sound on a passive buzzer, until `0.0` or `pins.turn`. Up to three pins can sound at a time, and they count among the six that glow |
+| `pins.servo(pin, degrees)` | turns a servo like the SG90 to a place from `0.0` to `180.0`, and holds it there until `pins.turn`. Servos count among the six that glow, and beside them only two pins can sound. **Its red wire needs 5 volts, better from a supply of its own whose ground is joined to the board's** |
 | `pins.volts(pin)` | measures how many volts are at a pin, from 0 to about 2.5. Only pins 0 to 4 can do that |
 | `pins.pulse(pin, high, seconds)` | waits for the next time the pin is high (or low, with `false`), and gives how many seconds that lasted. `0.0` if it wasn't over soon enough |
 | `pins.heat()` | how warm the chip itself is, in degrees Celsius. That is some degrees more than the air around it |
@@ -1322,6 +1323,11 @@ The `sensors` dock knows parts that speak in a way of their own. Most of these c
 | `sensors.set_time(data, beat, rest, time)` | sets it, from a text like that; can fail |
 | `sensors.remote(pin)` | listens to a remote control with an infrared receiver. Then `sensors.pressed(button: whole, again: truth)` says which button; `again` is true while it is held. It knows the NEC way, which most small remotes use |
 | `sensors.dial(a, b)` | watches a rotary encoder, up to four of them. Then `sensors.turned(pin: whole, way: whole)` gives `a`, and `1` or `-1` for each step |
+| `sensors.loud(beat, side, data)` | how loud it was since the program last asked, in decibels, but at most in the last 60 milliseconds unless it also counts claps; can fail. For an INMP441, whose pins are SCK, WS and SD. **VDD goes to 3.3 volts, and both GND and L/R to ground** |
+| `sensors.claps(beat, side, data)` | listens for claps with the same microphone, one per chip. Then `sensors.clapped(times: whole)` says how many there were, half a second after the last one. What stays loud, like music, doesn't count |
+
+What a microphone hears stays on the chip; a program gets the loudness and the claps, not the sound. On the older ESP32 such a program goes
+on top of the part for Wi-Fi, also without Wi-Fi, because that part starts the fast clock that the microphone needs.
 
 Parts not named here usually need only `pins`: a button, relay or anything with one digital wire uses `pins.watch`,
 `pins.read` and `pins.turn`, and what gives a voltage uses `pins.volts`.

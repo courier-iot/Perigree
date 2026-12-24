@@ -1,0 +1,45 @@
+// Clap twice, and the light goes on or off. It also shows how loud it is, in decibels. The microphone
+// is an INMP441: SCK goes to pin 5, WS to pin 6, SD to pin 7, VDD to 3.3 and never to 5V, and both
+// GND and L/R to G.
+//   perigree flash examples/ears.peri
+dock sensors, pins, clock, screen
+
+body Ears {
+  light = 8
+  // Whether the light is on while its pin is low, as on a C3 board.
+  low = true
+  shines = false
+
+  on clapped(times: whole) {
+    screen.show("{times} claps")
+    if times == 2 {
+      set shines = not shines
+      pins.turn(light, shines != low)
+    }
+  }
+
+  on rang(name: text) {
+    if name != "look" {
+      return
+    }
+    clock.ring("look", 0.5)
+    loud = sensors.loud(5, 6, 7) else problem {
+      screen.show("{problem}. Are all six wires in place?")
+      return
+    }
+    bar = ""
+    for i in 1 to round(loud / 3.0) {
+      set bar = "{bar}#"
+    }
+    screen.show("{round(loud)} dB {bar}")
+  }
+}
+
+mission {
+  ears = launch Ears
+  link sensors.clapped -> ears.clapped
+  link clock.rang -> ears.rang
+  pins.turn(8, true)
+  sensors.claps(5, 6, 7)
+  clock.ring("look", 1.0)
+}

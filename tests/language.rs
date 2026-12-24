@@ -2441,6 +2441,11 @@ fn chips_and_their_parts() {
     }
     for (source, chip, want) in [
         ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32", ""),
+        ("dock pins\nmission {\npins.servo(18, 90.0)\npins.tone(19, 440.0)\n}\n", "esp32", ""),
+        ("dock sensors, screen\nmission {\nscreen.show(\"{sensors.loud(26, 25, 33) else 0.0}\")\n}\n", "esp32", ""),
+        ("dock sensors, screen\nbody B {\non heard(times: whole) {\nscreen.show(\"{times}\")\n}\n}\nmission {\nb = launch B\nlink sensors.clapped -> b.heard\nsensors.claps(5, 6, 7)\n}\n", "esp32-c3", ""),
+        ("dock pins, sensors, screen\nmission {\nscreen.show(\"{pins.beside()}{sensors.loud(26, 25, 33) else 0.0}\")\n}\n", "esp32", "a program of its own"),
+        ("dock pins\nmission {\npins.servo(18, 90)\n}\n", "esp32", "real"),
         ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32-c3", "only an ESP32 has"),
         ("dock pins, wifi, screen\nmission {\nwifi.join(\"a\", \"b\")\nscreen.show(pins.beside())\n}\n", "esp32", "a program of its own"),
         ("dock pins, sensors, files\nmission {\nfiles.card(13, 14, 15, 2)\nfiles.save(\"a\", \"{pins.beside()}{sensors.air_heat(4) else 0.0}\")\n}\n", "esp32", ""),

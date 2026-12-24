@@ -371,7 +371,7 @@ fn rt_kept(t: whole) -> whole {
 // ---- pins that glow, and those that sound ----
 
 // The chip can switch six pins on and off by itself. All that glow share one beat of 2000
-// times a second. Up to three pins that sound have one of their own: 700 to 702 say which.
+// times a second. Up to three pins that sound have one of their own: 652 to 654 say which.
 
 // The channel of a pin; 673 to 678 say which pin each has.
 fn ch_channel(pin: whole) -> whole {
@@ -416,27 +416,27 @@ fn pn_tone(pin: whole, hertz: real) {
   channel = ch_channel(pin)
   timer = 0
   for i in 0 to 2 {
-    if raw_load(raw_global(700) + i * 8) == pin + 1 {
+    if raw_load(raw_global(652) + i * 8) == pin + 1 {
       set timer = i + 1
     }
   }
   if timer == 0 {
     for i in 0 to 2 {
       // One whose pin does something else by now is free.
-      busy = false
+      busy = raw_load(raw_global(652) + i * 8) == 1000
       for n in 0 to 5 {
-        if raw_load(raw_global(700) + i * 8) != 0 and raw_load(raw_global(673) + n * 8) == raw_load(raw_global(700) + i * 8) {
+        if raw_load(raw_global(652) + i * 8) != 0 and raw_load(raw_global(673) + n * 8) == raw_load(raw_global(652) + i * 8) {
           set busy = true
         }
       }
       if not busy and timer == 0 {
         set timer = i + 1
-        raw_store(raw_global(700) + i * 8, pin + 1)
+        raw_store(raw_global(652) + i * 8, pin + 1)
       }
     }
   }
   if timer == 0 {
-    rt_stop_with(raw_addr("Problem: only 3 pins can sound at the same time\n"))
+    rt_stop_with(raw_addr("Problem: only 3 pins can sound at the same time, or 2 beside servos\n"))
   }
   bits = 10
   if hertz < 100.0 {
@@ -445,6 +445,24 @@ fn pn_tone(pin: whole, hertz: real) {
   rounds = ch_clock() / to_real(raw_shl(1, bits))
   ch_beat(timer, bits, raw_trunc(rounds * 256.0 / min(20000.0, hertz) + 0.5))
   ch_glow(pin, channel, timer, raw_shl(1, bits - 1))
+}
+
+// Servos want to hear 50 times a second where to be: a pulse of 0.544 milliseconds is one end and
+// one of 2.4 the other. All of them share the last beat of those that sound, for which 1000 stands.
+fn pn_servo(pin: whole, degrees: real) {
+  channel = ch_channel(pin)
+  mine = raw_global(652) + 16
+  if raw_load(mine) != 1000 {
+    for n in 0 to 5 {
+      if raw_load(mine) != 0 and raw_load(raw_global(673) + n * 8) == raw_load(mine) and n != channel {
+        rt_stop_with(raw_addr("Problem: only 2 pins can sound beside servos\n"))
+      }
+    }
+    raw_store(mine, 1000)
+    ch_beat(3, 14, raw_trunc(ch_clock() / 3200.0))
+  }
+  time = 544.0 + max(0.0, min(180.0, degrees)) * 1856.0 / 180.0
+  ch_glow(pin, channel, 3, raw_trunc(time * 0.8192 + 0.5))
 }
 
 // ---- rings; see moments.peri ----

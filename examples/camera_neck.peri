@@ -1,0 +1,159 @@
+// The neck of a camera: a second board with two servos, like the SG90, that turns the camera board.
+// That one runs camera_board.peri. In the app, camera_view.peri, hold a finger at the edge of the
+// picture to look that way.
+//   perigree flash examples/camera_neck.peri
+//
+// The orange wire of the servo for left and right goes to pin 3, and that of the one for up and down
+// to pin 4. Red goes to 5V and never to 3.3, brown to G. If the board restarts when they move, they
+// need a 5 volt supply of their own, whose minus also goes to G.
+//
+// Write the name of your Wi-Fi and its password at the bottom, and don't put this file on the
+// internet then.
+dock wifi, near, pins, clock, screen
+
+body Neck {
+  code = "MOON-4185"
+  across_pin = 3
+  upward_pin = 4
+  // If it turns the wrong way, write -1.0 here.
+  across_way = 1.0
+  upward_way = 1.0
+  // Where they are and where they should be, in degrees.
+  across = 90.0
+  upward = 90.0
+  across_goal = 90.0
+  upward_goal = 90.0
+  moving = false
+  there = false
+  joining = false
+  heard_at = 0
+
+  on begin() {
+    // Whoever knows the code can put a new program on the board over the Wi-Fi.
+    wifi.updates("Neck", code)
+    // The middle is a good place to put the arms on.
+    pins.servo(across_pin, across)
+    pins.servo(upward_pin, upward)
+  }
+
+  on connected(address: text) {
+    screen.show("The neck is in the Wi-Fi at {address}")
+    clock.ring("search", 0.2)
+  }
+
+  on lost() {
+    screen.show("The Wi-Fi is gone. Trying again")
+    set there = false
+    near.leave()
+  }
+
+  on refused(why: text) {
+    screen.show("{why}. Trying again")
+  }
+
+  on found(room: text, address: text) {
+    if not there and not joining {
+      set joining = true
+      near.join(address, "Neck", code)
+    }
+  }
+
+  on met(who: text) {
+    screen.show("{who} is there")
+    set there = true
+    set joining = false
+    set heard_at = clock.now()
+    clock.forget("search")
+    clock.ring("here", 5.0)
+  }
+
+  on gone(who: text) {
+    screen.show("{who} is gone")
+    set there = false
+    set joining = false
+    clock.ring("search", 1.0)
+  }
+
+  on trouble(why: text) {
+    set joining = false
+    if not there {
+      clock.ring("search", 3.0)
+    }
+  }
+
+  // "turn 10 0" is 10 degrees to the right, and "turn 0 0" back to the middle.
+  on heard(who: text, words: text) {
+    set heard_at = clock.now()
+    pieces = split(words, " ")
+    if pieces[0] != "turn" or length(pieces) != 3 {
+      return
+    }
+    right = to_real(pieces[1]) else 0.0
+    up = to_real(pieces[2]) else 0.0
+    if right == 0.0 and up == 0.0 {
+      set across_goal = 90.0
+      set upward_goal = 90.0
+    } else {
+      set across_goal = max(5.0, min(175.0, across_goal + right * across_way))
+      // Not all the way, or the camera hits its own neck.
+      set upward_goal = max(35.0, min(145.0, upward_goal + up * upward_way))
+    }
+    if not moving {
+      set moving = true
+      clock.ring("move", 0.02)
+    }
+  }
+
+  on rang(what: text) {
+    if what == "move" {
+      set across = nearer(across, across_goal)
+      set upward = nearer(upward, upward_goal)
+      pins.servo(across_pin, across)
+      pins.servo(upward_pin, upward)
+      if across != across_goal or upward != upward_goal {
+        clock.ring("move", 0.02)
+      } else {
+        set moving = false
+      }
+    } else if what == "search" and not there and not joining {
+      near.search()
+      clock.ring("search", 6.5)
+    } else if what == "here" and there {
+      if clock.now() - heard_at > 25000 {
+        near.leave()
+        send self.gone("The camera")
+      } else {
+        clock.ring("here", 5.0)
+      }
+    }
+  }
+}
+
+// At most 1.5 degrees at a time, so that the picture stays calm.
+fn nearer(now: real, goal: real) -> real {
+  if abs(goal - now) <= 1.5 {
+    return goal
+  }
+  if goal > now {
+    return now + 1.5
+  }
+  return now - 1.5
+}
+
+mission {
+  neck = launch Neck
+  link wifi.joined -> neck.connected
+  link wifi.left -> neck.lost
+  link wifi.failed -> neck.refused
+  link near.found -> neck.found
+  link near.joined -> neck.met
+  link near.left -> neck.gone
+  link near.heard -> neck.heard
+  link near.failed -> neck.trouble
+  link clock.rang -> neck.rang
+  send neck.begin()
+  // The same as in the camera, or they don't find each other.
+  near.family("my camera")
+  screen.show("Looking for the Wi-Fi")
+  wifi.join("YOUR WI-FI", "ITS PASSWORD")
+}

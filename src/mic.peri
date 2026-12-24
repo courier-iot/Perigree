@@ -1,0 +1,207 @@
+// A microphone that sends numbers, like the INMP441, part of the sensors dock. The chip puts what
+// it sends into memory by itself, 15625 times a second and for both ears, of which the microphone
+// is one. We look at it in pieces of 120, which last 7.68 milliseconds.
+//
+// Globals: 650 the place of all this, 651 whether to look for claps. The place has 8 pieces of 960
+// bytes, from 7680 on what tells the chip where they are, 16 bytes each, and from 7808 on: the pins,
+// the piece to look at next, when the last one came, which ear has the microphone, 32 how many
+// there were, 40 the loudness of those since the program last asked and 48 how many, 56 how quiet
+// it usually is, 64 the loudest of a clap, 72 how long it lasts, 80 how many claps there were and
+// 88 when the last one was, 96 how strong the piece before was.
+
+fn mc_begin(beat: whole, side: whole, data: whole) -> whole {
+  if raw_load(raw_global(650)) == 0 {
+    raw_store(raw_global(650), rt_alloc(8192))
+    raw_store(raw_load(raw_global(650)) + 7808, 0)
+  }
+  p = raw_load(raw_global(650))
+  pins = 1 + beat + side * 100 + data * 10000
+  if raw_load(p + 7808) != pins {
+    if beat == side or side == data or beat == data {
+      rt_stop_with(raw_addr("Problem: a microphone needs three different pins\n"))
+    }
+    ch_pin(beat)
+    ch_sends(beat)
+    ch_pin(side)
+    ch_sends(side)
+    ch_pin(data)
+    raw_store(p + 7808, pins)
+    mc_start(p)
+  }
+  return p
+}
+
+fn mc_start(p: whole) {
+  pins = raw_load(p + 7808) - 1
+  for i in 0 to 7 {
+    at = p + 7680 + i * 16
+    raw_set_four(at, 2147483648 + 960 * 4096 + 960)
+    raw_set_four(at + 4, p + i * 960)
+    raw_set_four(at + 8, p + 7680 + raw_and(i + 1, 7) * 16)
+  }
+  for i in 1 to 12 {
+    raw_store(p + 7808 + i * 8, 0)
+  }
+  raw_store(p + 7808 + 16, ch_steps())
+  ch_use(pins mod 100, 0)
+  ch_use(pins / 100 mod 100, 0)
+  ch_use(pins / 10000, 0)
+  ch_free(raw_shl(1, pins / 10000))
+  ch_hear(pins mod 100, pins / 100 mod 100, pins / 10000, p + 7680)
+}
+
+// How strongly the numbers of one ear in a piece go up and down.
+fn mc_power(p: whole) -> whole {
+  sum = 0
+  squares = 0
+  for i in 0 to 119 {
+    v = raw_shr(raw_four(p + i * 8), 12)
+    if v >= 524288 {
+      set v = v - 1048576
+    }
+    set sum = sum + v
+    set squares = squares + v * v
+  }
+  return (squares - sum * sum / 120) / 120
+}
+
+// Look at the pieces that are full by now. Gives whether someone clapped.
+fn mc_look(p: whole) -> truth {
+  s = p + 7808
+  now = ch_steps()
+  last = ch_filled() - p - 7680
+  next = raw_load(s + 8)
+  clapped = false
+  // Each has 16 bytes. The first one of all is 0 until another is full.
+  if last >= 0 and last < 128 and (last != 0 or raw_load(s + 32) != 0) {
+    end = raw_and(last / 16 + 1, 7)
+    if next != end {
+      raw_store(s + 16, now)
+    }
+    while next != end {
+      if mc_piece(s, p + next * 960) {
+        set clapped = true
+      }
+      set next = raw_and(next + 1, 7)
+    }
+    raw_store(s + 8, next)
+  }
+  if now - raw_load(s + 16) > 8000000 {
+    // It got stuck.
+    mc_start(p)
+  }
+  return clapped
+}
+
+fn mc_piece(s: whole, from: whole) -> truth {
+  count = raw_load(s + 32) + 1
+  raw_store(s + 32, count)
+  // It takes a quarter of a second to wake up, and crackles then.
+  if count < 60 {
+    return false
+  }
+  power = mc_power(from + raw_load(s + 24) * 4)
+  if power == 0 {
+    // Nothing at all: maybe it's the other ear.
+    raw_store(s + 24, 1 - raw_load(s + 24))
+    raw_store(s + 48, raw_load(s + 48) + 1)
+    return false
+  }
+  raw_store(s + 40, raw_load(s + 40) + power)
+  raw_store(s + 48, raw_load(s + 48) + 1)
+  before = raw_load(s + 96)
+  raw_store(s + 96, power)
+  quiet = raw_load(s + 56)
+  if quiet == 0 {
+    raw_store(s + 56, power)
+    return false
+  }
+  claps = raw_load(s + 80)
+  peak = raw_load(s + 64)
+  if peak == 0 {
+    // It begins at once. An echo of the one before only gets quieter.
+    if power > quiet * 60 and power > before * 4 and power > 700000 {
+      raw_store(s + 64, power)
+      raw_store(s + 72, 0)
+    } else if claps == 0 {
+      raw_store(s + 56, max(1, quiet + (power - quiet) / 32))
+    } else if count - raw_load(s + 88) > 65 {
+      // Half a second without another one.
+      raw_store(s + 80, 0)
+      if raw_load(raw_global(651)) != 0 {
+        cv_emit63(claps, raw_load(raw_global(575)))
+        return true
+      }
+    }
+    return false
+  }
+  raw_store(s + 64, max(peak, power))
+  raw_store(s + 72, raw_load(s + 72) + 1)
+  if power < peak / 25 {
+    // It was short, as a clap is.
+    raw_store(s + 64, 0)
+    raw_store(s + 80, claps + 1)
+    raw_store(s + 88, count)
+  } else if raw_load(s + 72) > 32 {
+    // Something that stays loud, like music or a voice.
+    raw_store(s + 64, 0)
+    raw_store(s + 80, 0)
+    raw_store(s + 56, power)
+  }
+  return false
+}
+
+fn sn_loud(beat: whole, side: whole, data: whole) -> real {
+  p = mc_begin(beat, side, data)
+  s = p + 7808
+  if mc_look(p) {
+    rt_deliver()
+  }
+  end = ch_steps() + 24000000
+  while raw_load(s + 48) == 0 and ch_steps() < end {
+    ch_wait(16000)
+    if mc_look(p) {
+      rt_deliver()
+    }
+  }
+  sum = raw_load(s + 40)
+  count = raw_load(s + 48)
+  raw_store(s + 40, 0)
+  raw_store(s + 48, 0)
+  if sum == 0 {
+    sn_silent(raw_addr("the microphone"), data)
+    return 0.0
+  }
+  // Decibels: ten times the logarithm, by halving and then by squaring. This kind gives a 20th of the
+  // largest number it can at 94 decibels, which makes it 8.6 more.
+  power = to_real(sum) / to_real(max(1, count))
+  twos = 0.0
+  while power >= 2.0 {
+    set power = power / 2.0
+    set twos = twos + 1.0
+  }
+  share = 1.0
+  for i in 1 to 10 {
+    set power = power * power
+    set share = share / 2.0
+    if power >= 2.0 {
+      set power = power / 2.0
+      set twos = twos + share
+    }
+  }
+  return 8.6 + twos * 3.0103
+}
+
+fn sn_claps(beat: whole, side: whole, data: whole) {
+  if mc_begin(beat, side, data) != 0 {
+    raw_store(raw_global(651), 1)
+  }
+}
+
+fn mc_waits() -> truth {
+  return raw_load(raw_global(651)) != 0
+}
+
+fn mc_now() -> truth {
+  return raw_load(raw_global(651)) != 0 and mc_look(raw_load(raw_global(650)))
+}

@@ -15,6 +15,8 @@ body Camera {
   code = "MOON-4185"
   // How many look. Without anyone the camera rests, which keeps the board cool.
   guests = 0
+  // Another board that turns this one, if there is one. It doesn't look itself.
+  neck = ""
   open_ = false
   // How the picture is turned: 0 as it is, 1 for a board that hangs upside down, and 2 and 3 the same
   // with left and right swapped. The memory card remembers it; without one, write it here.
@@ -123,6 +125,7 @@ body Camera {
   // runs.
   on tell_state() {
     near.say("state {wifi.strength()} {clock.now() / 1000}")
+    clock.forget("state")
     clock.ring("state", 5.0)
   }
 
@@ -143,6 +146,13 @@ body Camera {
   }
 
   on met(who: text) {
+    if starts(who, "Neck") {
+      screen.show("{who} can turn the camera")
+      set neck = who
+      near.say("neck 1")
+      send self.tell_state()
+      return
+    }
     screen.show("{who} is looking")
     set guests = guests + 1
     clock.forget("rest")
@@ -158,13 +168,24 @@ body Camera {
       near.tell(who, "trouble {camera.problem()}")
     }
     // Which version this is, so that the app can say if only one of the two was updated.
-    near.tell(who, "made 3")
+    near.tell(who, "made 4")
+    if neck != "" {
+      near.tell(who, "neck 1")
+    }
     send self.tell_state()
     send self.tell_photos(who)
   }
 
   on gone(who: text) {
     screen.show("{who} is gone")
+    if starts(who, "Neck") {
+      // It may have come back already, under another number.
+      if who == neck {
+        set neck = ""
+        near.say("neck 0")
+      }
+      return
+    }
     set guests = max(0, guests - 1)
     if guests == 0 {
       pins.glow(4, 0.0)
@@ -180,6 +201,8 @@ body Camera {
     pieces = split(words, " ")
     if pieces[0] == "look" {
       camera.show(who)
+    } else if length(pieces) == 3 and pieces[0] == "turn" and neck != "" {
+      near.tell(neck, words)
     } else if length(pieces) == 2 and pieces[0] == "glow" {
       // At most a third of what it can do, because that is a lot already.
       pins.glow(4, max(0.0, min(0.33, to_real(pieces[1]) else 0.0)))
@@ -254,7 +277,7 @@ body Camera {
   }
 
   on rang(what: text) {
-    if what == "state" and guests > 0 {
+    if what == "state" and (guests > 0 or neck != "") {
       send self.tell_state()
     }
     if what == "rest" and guests == 0 and open_ {
