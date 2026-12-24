@@ -1,0 +1,33 @@
+# With memory beside the chip, these come from a library instead of the chip's ROM. They're also
+# used while nothing in the flash can be seen, so they have to be in memory. Espressif's kit does
+# this for the large library, but not for the small one that we use.
+[mapping:small_library]
+archive: libc_nano.a
+entries:
+    if SPIRAM_CACHE_WORKAROUND = y:
+        libc_a-memccpy (noflash)
+        libc_a-memchr (noflash)
+        libc_a-memcmp (noflash)
+        libc_a-memcpy (noflash)
+        libc_a-memmove (noflash)
+        libc_a-memrchr (noflash)
+        libc_a-memset (noflash)
+        libc_a-bzero (noflash)
+        libc_a-strcat (noflash)
+        libc_a-strchr (noflash)
+        libc_a-strcmp (noflash)
+        libc_a-strcpy (noflash)
+        libc_a-strlcpy (noflash)
+        libc_a-strlen (noflash)
+        libc_a-strncmp (noflash)
+        libc_a-strncpy (noflash)
+        libc_a-strnlen (noflash)
+        libc_a-strstr (noflash)
+        libc_a-itoa (noflash)
+        libc_a-utoa (noflash)
+        libc_a-abs (noflash)
+        libc_a-div (noflash)
+        libc_a-setjmp (noflash)
+        libc_a-longjmp (noflash)
+    else:
+        * (default)

@@ -1,0 +1,113 @@
+// Sending what the camera of a chip sees to others in the near room; near_show.peri is the other
+// side. All who want one get the same picture. A part goes out once the one before it has gone,
+// so that little memory is enough. Place 26 of each of the others (see near.peri) has 0 nothing,
+// 1 a picture is wanted, or 2 and how much of it is on its way. A file (see near_file.peri) that
+// someone gets comes before the next picture.
+
+fn cm_show(who: whole) {
+  if not cm_on() or not nr_open() {
+    return
+  }
+  s = ui_get(345)
+  idle = true
+  for i in 0 to 15 {
+    if raw_load(s + 2048 + i * 256) == 4 and raw_load(s + 2048 + i * 256 + 208) != 0 {
+      set idle = false
+    }
+  }
+  for i in 0 to 15 {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 and raw_load(q + 208) == 0 {
+      if raw_load(who + 8) == 0 {
+        raw_store(q + 208, 1)
+      } else if rt_text_same(raw_load(q + 80), who) {
+        raw_store(q + 208, 1)
+      }
+    }
+  }
+  // Without much memory the camera waits with its last picture until someone takes it.
+  if idle and ch_steps() - raw_load(raw_global(761)) > 4800000 {
+    cm_fresh()
+  }
+}
+
+// Nobody gets the rest of what was on its way.
+fn cm_quit() {
+  s = ui_get(345)
+  if s != 0 {
+    for i in 0 to 15 {
+      q = s + 2048 + i * 256
+      if raw_load(q + 208) > 1 {
+        raw_store(q + 208, 1)
+      }
+    }
+  }
+}
+
+// Hand out a picture when there is one, and look for the next when all have it.
+fn cm_look() -> truth {
+  s = ui_get(345)
+  if not cm_on() or s == 0 {
+    return false
+  }
+  wanted = 0
+  going = 0
+  for i in 0 to 15 {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 {
+      if raw_load(q + 208) == 1 and raw_load(q + 216) == 0 {
+        set wanted = wanted + 1
+      } else if raw_load(q + 208) > 1 {
+        set going = going + 1
+      }
+    }
+  }
+  if wanted == 0 or going > 0 {
+    return false
+  }
+  if raw_call(ch_door(29)) <= 0 {
+    return false
+  }
+  for i in 0 to 15 {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 and raw_load(q + 208) == 1 and raw_load(q + 216) == 0 {
+      raw_store(q + 208, 2)
+    }
+  }
+  return true
+}
+
+// The next part for one of them, when nothing waits to go out.
+fn cm_feed(s: whole, q: whole) -> truth {
+  if raw_load(q + 208) < 2 {
+    return false
+  }
+  at = raw_load(q + 208) - 2
+  size = raw_call(ch_door(29))
+  p = rt_alloc(2816)
+  count = 0
+  if size > at {
+    set count = raw_call(ch_door(30), at, p + 9, 2800)
+  }
+  if count > 0 {
+    raw_set_four(p, size)
+    raw_set_four(p + 4, at)
+    raw_set_byte(p + 8, 0)
+    nr_pass(q, 8, p, count + 9)
+    raw_store(q + 208, at + count + 2)
+  }
+  rt_free(p, 2816)
+  if count <= 0 or at + count >= size {
+    raw_store(q + 208, 0)
+    last = true
+    for i in 0 to 15 {
+      if raw_load(s + 2048 + i * 256) == 4 and raw_load(s + 2048 + i * 256 + 208) > 1 {
+        set last = false
+      }
+    }
+    if last {
+      cm_fresh()
+    }
+  }
+  return true
+}

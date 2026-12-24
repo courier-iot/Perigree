@@ -3,6 +3,11 @@ of others. It is built with ESP-IDF v5.5 by Espressif, Copyright (c) Espressif S
 License 2.0, which is at the end. Espressif's libraries for the radio (libcoexist, libcore, libnet80211, libphy, libpp and
 others) come as finished machine code under the same license. What else is in it has these licenses:
 
+======== esp32-camera, only in src/radio-esp32-camera.bin ========
+Copyright (c) Espressif Systems (Shanghai) PTE LTD, under the Apache License 2.0. Parts of it are from the OpenMV project,
+Copyright (c) 2013-2016 Kwabena W. Agyeman and Ibrahim Abdelkader, under the MIT License, whose text is the same as that of
+FreeRTOS below.
+
 ======== FreeRTOS ========
 MIT License
 

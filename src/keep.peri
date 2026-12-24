@@ -237,6 +237,17 @@ fn os_get(file: whole, p: whole, room: whole) -> whole {
   return count
 }
 
+fn os_size(file: whole) -> whole {
+  q = raw_load(raw_global(710)) + 16 + raw_load(raw_global(732))
+  return kp_two(q + 1 + raw_byte(q))
+}
+
+// Go on reading from there.
+fn os_skip(file: whole, at: whole) -> truth {
+  raw_store(raw_global(733), at)
+  return true
+}
+
 fn os_put(file: whole, p: whole, count: whole) -> whole {
   size = raw_load(raw_global(713))
   if size + count > 4080 {
@@ -305,6 +316,7 @@ fn os_remove(path: whole) -> whole {
   if at < 0 {
     return -2
   }
+  raw_store(raw_global(731), 0)
   kp_drop(at)
   if not kp_store() {
     kp_load()

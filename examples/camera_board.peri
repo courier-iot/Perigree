@@ -1,0 +1,197 @@
+// A camera board, the ESP32-CAM, that shows phones and computers in the same Wi-Fi what it sees.
+// camera_view.peri is the other side. With a memory card in the board, photos can stay there, and
+// the app can look at them, save them and delete them. Without one everything else works.
+//   perigree flash examples/camera_board.peri
+//
+// Write the name of your Wi-Fi and its password at the bottom, and don't put this file on the
+// internet then. Whoever knows the code below and is in your Wi-Fi can look, so change it in
+// both programs. The very bright light on the board gets hot: it only shines while someone wants it.
+dock wifi, near, camera, pins, clock, files, screen
+
+body Camera {
+  name = "Camera"
+  code = "MOON-4185"
+  // How many look. Without anyone the camera rests, which keeps the board cool.
+  guests = 0
+  open_ = false
+  // Whether the board hangs upside down.
+  flipped = false
+  wide = 640
+  // Whether there is a memory card, the names of the photos on it, and who wants the next one.
+  card = false
+  photos = [] of text
+  last = 0
+  name_ = ""
+  by = ""
+
+  on begin() {
+    set card = true
+    files.card(13, 14, 15, 2) else problem {
+      set card = false
+      screen.show("No memory card, so photos can't stay here: {problem}")
+    }
+    if card {
+      if not files.exists("photos") {
+        files.make_folder("photos") else problem {
+          screen.show(problem)
+        }
+      }
+      send self.count_them()
+    }
+    set flipped = (files.read("flipped.txt") else "no") == "yes"
+    near.family("my camera")
+  }
+
+  on count_them() {
+    set photos = [] of text
+    for one in sort(files.list("photos") else [] of text) {
+      if ends(one, ".jpg") {
+        add one to photos
+        number = part(one, 0, length(one) - 4)
+        if is_whole(number) {
+          set last = max(last, to_whole(number))
+        }
+      }
+    }
+    screen.show("Photos on the card: {length(photos)}")
+  }
+
+  // Everyone who looks hears which photos there are, at most the newest 500.
+  on tell_photos(who: text) {
+    if not card {
+      near.tell(who, "nocard")
+      return
+    }
+    words = "photos"
+    for i in max(0, length(photos) - 500) to length(photos) - 1 {
+      set words = "{words} {photos[i]}"
+    }
+    near.tell(who, words)
+  }
+
+  on connected(address: text) {
+    screen.show("{name} is in the Wi-Fi at {address}")
+    near.host(name, code)
+  }
+
+  on lost() {
+    screen.show("The Wi-Fi is gone. Trying again")
+    near.leave()
+    set guests = 0
+    clock.ring("rest", 1.0)
+  }
+
+  on refused(why: text) {
+    screen.show("{why}. Trying again")
+  }
+
+  on met(who: text) {
+    screen.show("{who} is looking")
+    set guests = guests + 1
+    clock.forget("rest")
+    if not open_ {
+      set open_ = camera.open(false)
+      if open_ {
+        camera.flip(flipped)
+      } else {
+        screen.show("The camera doesn't work: {camera.problem()}")
+      }
+    }
+    if not open_ {
+      near.tell(who, "trouble {camera.problem()}")
+    }
+    send self.tell_photos(who)
+  }
+
+  on gone(who: text) {
+    screen.show("{who} is gone")
+    set guests = max(0, guests - 1)
+    if guests == 0 {
+      pins.glow(4, 0.0)
+      clock.ring("rest", 20.0)
+    }
+  }
+
+  on trouble(why: text) {
+    screen.show("The room can't be opened: {why}")
+  }
+
+  on heard(who: text, words: text) {
+    pieces = split(words, " ")
+    if pieces[0] == "look" {
+      camera.show(who)
+    } else if length(pieces) == 2 and pieces[0] == "glow" {
+      // At most a third of what it can do, because that is a lot already.
+      pins.glow(4, max(0.0, min(0.33, to_real(pieces[1]) else 0.0)))
+    } else if length(pieces) == 2 and pieces[0] == "wide" {
+      set wide = to_whole(pieces[1]) else 640
+      camera.wide(wide)
+    } else if pieces[0] == "photo" and card {
+      // Photos are larger than what is shown live.
+      set by = who
+      number = "{10001 + last}"
+      set name_ = "{part(number, 1, length(number))}.jpg"
+      camera.wide(1280)
+      camera.snap("photos/{name_}")
+      camera.wide(wide)
+    } else if length(pieces) == 2 and pieces[0] == "show" and has(photos, pieces[1]) {
+      if not near.show(who, "photos/{pieces[1]}") {
+        near.tell(who, "trouble that photo can't be read")
+      }
+    } else if length(pieces) == 2 and pieces[0] == "delete" and has(photos, pieces[1]) {
+      well = true
+      files.remove("photos/{pieces[1]}") else problem {
+        set well = false
+        near.tell(who, "trouble {problem}")
+      }
+      if well {
+        near.say("deleted {pieces[1]}")
+      }
+      send self.count_them()
+    } else if pieces[0] == "flip" {
+      set flipped = not flipped
+      camera.flip(flipped)
+      word = "no"
+      if flipped {
+        set word = "yes"
+      }
+      files.save("flipped.txt", word) else problem {
+        screen.show(problem)
+      }
+    }
+  }
+
+  on snapped(worked: truth) {
+    if worked {
+      set last = last + 1
+      add name_ to photos
+      near.say("kept {name_}")
+    } else {
+      near.tell(by, "trouble {camera.problem()}")
+    }
+  }
+
+  on rang(what: text) {
+    if what == "rest" and guests == 0 and open_ {
+      camera.close()
+      set open_ = false
+      screen.show("Nobody looks, so the camera rests")
+    }
+  }
+}
+
+mission {
+  eye = launch Camera
+  link wifi.joined -> eye.connected
+  link wifi.left -> eye.lost
+  link wifi.failed -> eye.refused
+  link near.joined -> eye.met
+  link near.left -> eye.gone
+  link near.heard -> eye.heard
+  link near.failed -> eye.trouble
+  link clock.rang -> eye.rang
+  link camera.snapped -> eye.snapped
+  send eye.begin()
+  screen.show("Looking for the Wi-Fi")
+  wifi.join("YOUR WI-FI", "ITS PASSWORD")
+}

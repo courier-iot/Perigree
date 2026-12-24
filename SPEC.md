@@ -744,7 +744,7 @@ ended and there is a next one: then call `watch` again. Without a next one it cl
 ## The camera and QR codes
 
 `dock camera` shows what the camera sees, reads QR codes in it and takes photos. It works in Android apps; on computers it's never
-allowed and has nothing, so that the same program still runs there.
+allowed and has nothing, so that the same program still runs there. An ESP32-CAM has it too; see A camera board.
 
 | Camera action | What it does |
 |---|---|
@@ -755,6 +755,7 @@ allowed and has nothing, so that the same program still runs there.
 | `camera.snap(path)` | takes a photo in full size and saves it as a JPEG file |
 | `camera.light(truth)` | turns the light next to it on or off, if there is one |
 | `camera.close()` | stops it; do that when you don't need it, because it uses a lot of power |
+| `camera.problem()` | why `camera.open` or a photo didn't work, or empty |
 
 | Signal | When |
 |---|---|
@@ -790,12 +791,16 @@ a room, and up to 16 others join it with a code. It works between all systems.
 | `near.say(text)` | sends to everyone: for a guest that is the host, for a host all guests |
 | `near.tell(who, text)` | sends only to the one with this name |
 | `near.leave()` | leaves, or closes the room |
+| `near.show(who, path)` | shows a picture file to the one with this name, or to everyone with `""`; gives whether there is such a file and someone to get it |
+| `near.picture(who)` | the last picture that this one showed, for `canvas.picture`; 0 until there is one |
+| `near.keep(who, path)` | saves that picture as the file that it was; gives whether that worked |
 
 | Signal | When |
 |---|---|
 | `near.found(name: text, address: text)` | there is a room; use the address with `near.join` |
 | `near.joined(who: text)` | someone is connected; two with the same name become `Ann` and `Ann 2` |
 | `near.heard(who: text, words: text)` | what someone sent |
+| `near.showed(who: text, name: text)` | someone showed a picture. The name is the path it has there, or empty for what a camera sees |
 | `near.left(who: text)` | someone left, or didn't answer for 35 seconds |
 | `near.failed(problem: text)` | the code is wrong, nobody is there, or there is no network |
 
@@ -809,7 +814,8 @@ a room, and up to 16 others join it with a code. It works between all systems.
 - The code is worked into a key, which takes a moment. Some Wi-Fi networks, mostly for guests, keep devices apart.
 - Rooms are found by the app's name. If two programs with different names should find each other, let both call
   `near.family("my house")` with the same text before anything else of `near`.
-- A small chip can do all of this too; see Small chips.
+- A picture that is shown can have up to 8 MB. With `""`, `near.picture` and `near.keep` take the first who showed something.
+- A small chip can do all of this too, except for looking at pictures; see Small chips.
 - A program without a canvas goes on until it has left.
 
 ## The vault
@@ -1141,8 +1147,55 @@ other pins:
 - USB goes through a chip beside it, a CP210x, CH340 or CH9102. It can't tell whether anyone listens, so what the program
   says while nobody does is lost.
 - It runs at 40 MHz, and at 240 with Wi-Fi.
-- With Wi-Fi a program can have 256 KB of code, and 111 KB of memory next to its stack. The radio needs more power at times,
+- With Wi-Fi or the camera a program can have 256 KB of code, and 111 KB of memory next to its stack. The radio needs more power at times,
   so a board that starts again and again then needs another cable or plug.
+
+### A camera board
+
+On an ESP32-CAM, the `camera` dock takes pictures, which are JPEG files from the start:
+
+| Action or signal | What it does |
+|---|---|
+| `camera.open(false)` | starts the camera; gives whether that worked. `camera.problem()` says why not |
+| `camera.show(who)` | sends what it sees right now to the one with this name in the `near` room, or to everyone with `""` |
+| `camera.snap(path)` | saves a photo, on a memory card. `camera.snapped(worked: truth)` follows |
+| `camera.wide(dots)` | how wide its pictures are at most: 320, 640, 800, 1024, 1280 or 1600. It begins with 640 |
+| `camera.flip(truth)` | turns them around, if the board hangs upside down |
+| `camera.light(truth)` | the very bright light at pin 4. It gets hot; `pins.glow(4, 0.2)` is often enough |
+| `camera.close()` | stops it, which keeps the board cool |
+
+```
+dock wifi, near, camera
+
+body Eye {
+  on ready(address: text) {
+    near.host("Camera", "K7QF-2MNX")
+  }
+
+  on heard(who: text, words: text) {
+    camera.show(who)
+  }
+}
+
+mission {
+  eye = launch Eye
+  link wifi.joined -> eye.ready
+  link near.heard -> eye.heard
+  camera.open(false)
+  wifi.join("my Wi-Fi", "its password")
+}
+```
+
+On the other side `near.showed` arrives, and `near.picture(who)` is the picture. If that asks for the next one each time, it's
+live. `examples/camera_board.peri` and `examples/camera_view.peri` do all of this, with photos on the memory card too.
+
+- It takes a moment until the first picture, because the camera first finds out how bright it is.
+- The camera needs pins 0, 5, 18, 19, 21 to 23, 25 to 27, 32, 34 to 36 and 39. The BOOT button is at one of them, so a program
+  can't use that. 13, 14, 15 and 2 are for the memory card, and 4 for the light.
+- Without the memory of 4 MB that most of these boards have beside the chip, pictures are 320 dots wide.
+- While `camera.snap` saves a large photo, nothing else happens for up to a few seconds.
+- It knows the cameras OV2640, OV3660 and OV5640. Others don't work yet, and neither do cameras at other boards.
+- The camera is run by a part from Espressif, like the radio.
 
 ### Wi-Fi
 

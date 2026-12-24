@@ -444,6 +444,11 @@ fn cv_open_file(path: whole) -> whole {
   return pc_add(0, picture)
 }
 
+// A picture in memory, or 0 if it isn't one.
+fn pc_unpack_bytes(p: whole, size: whole) -> whole {
+  return max(0, pc_unpack(p, size))
+}
+
 fn cv_typing(yes: truth) { }
 
 // ---- sounds ----
@@ -616,6 +621,10 @@ fn cm_snap(path: whole) {
 }
 
 fn cm_light(yes: truth) { }
+
+fn cm_problem() -> whole {
+  return tl_kept(raw_addr("a program on a computer can't use its camera"))
+}
 
 fn vd_ask() {
   cv_emit32(0, ui_get(232))

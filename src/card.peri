@@ -39,6 +39,140 @@ fn cd_swap(byte: whole) -> whole {
   return got
 }
 
+// Many bytes at once, which is most of the work, so all eight bits are written out here. Only
+// pins from 32 on need the long way.
+fn cd_read(p: whole, count: whole) {
+  beat = raw_load(raw_global(712))
+  into = raw_load(raw_global(713))
+  out = raw_load(raw_global(714))
+  if max(beat, max(into, out)) > 4294967295 {
+    for i in 0 to count - 1 {
+      raw_set_byte(p + i, cd_swap(255))
+    }
+    return
+  }
+  up = ch_place_up()
+  down = ch_place_down()
+  see = ch_place_see()
+  raw_set_four(up, into)
+  for i in 0 to count - 1 {
+    got = 0
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 128
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 64
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 32
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 16
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 8
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 4
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 2
+    }
+    raw_set_four(down, beat)
+    raw_set_four(up, beat)
+    if raw_and(raw_four(see), out) != 0 {
+      set got = got + 1
+    }
+    raw_set_four(down, beat)
+    raw_set_byte(p + i, got)
+  }
+}
+
+fn cd_write(p: whole, count: whole) {
+  beat = raw_load(raw_global(712))
+  into = raw_load(raw_global(713))
+  if max(beat, into) > 4294967295 {
+    for i in 0 to count - 1 {
+      cd_swap(raw_byte(p + i))
+    }
+    return
+  }
+  up = ch_place_up()
+  down = ch_place_down()
+  for i in 0 to count - 1 {
+    byte = raw_byte(p + i)
+    if raw_and(byte, 128) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 64) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 32) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 16) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 8) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 4) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 2) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+    if raw_and(byte, 1) != 0 {
+      raw_set_four(up, into)
+    } else {
+      raw_set_four(down, into)
+    }
+    raw_set_four(up, beat)
+    raw_set_four(down, beat)
+  }
+}
+
 fn cd_choose(yes: truth) {
   if yes {
     ch_low(raw_load(raw_global(711)))
@@ -94,9 +228,7 @@ fn cd_get(block: whole, p: whole) -> truth {
     set well = token == 254
   }
   if well {
-    for i in 0 to 511 {
-      raw_set_byte(p + i, cd_swap(255))
-    }
+    cd_read(p, 512)
     cd_swap(255)
     cd_swap(255)
   }
@@ -113,9 +245,7 @@ fn cd_put(block: whole, p: whole) -> truth {
   if well {
     cd_swap(255)
     cd_swap(254)
-    for i in 0 to 511 {
-      cd_swap(raw_byte(p + i))
-    }
+    cd_write(p, 512)
     cd_swap(255)
     cd_swap(255)
     set well = raw_and(cd_swap(255), 31) == 5
@@ -1124,6 +1254,25 @@ fn os_get(file: whole, p: whole, room: whole) -> whole {
   return count
 }
 
+fn os_size(file: whole) -> whole {
+  return raw_load(raw_global(735))
+}
+
+// Go on reading from there, right after opening. At the end of a cluster stay in it, because
+// os_get goes to the next one itself.
+fn os_skip(file: whole, at: whole) -> truth {
+  each = raw_load(raw_global(726)) * 512
+  if at > 0 {
+    for i in 1 to (at - 1) / each {
+      if raw_load(raw_global(732)) != 0 {
+        raw_store(raw_global(732), ft_next(raw_load(raw_global(732))))
+      }
+    }
+  }
+  raw_store(raw_global(733), at)
+  return raw_load(raw_global(732)) != 0
+}
+
 fn os_put(file: whole, p: whole, count: whole) -> whole {
   at = raw_load(raw_global(733))
   each = raw_load(raw_global(726)) * 512
@@ -1263,6 +1412,8 @@ fn os_remove(path: whole) -> whole {
     // Walking through it changed where we were.
     fd_find(raw_load(raw_global(749)), raw_load(raw_global(750)), raw_load(raw_global(751)))
   }
+  // Whoever still reads it has to begin anew.
+  raw_store(raw_global(731), 0)
   cluster = raw_load(raw_global(734))
   block = raw_load(raw_global(736))
   place = raw_load(raw_global(737))

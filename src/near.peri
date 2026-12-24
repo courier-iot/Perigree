@@ -22,7 +22,8 @@
 // much, 4 room for it, 5 what goes out, 6 how much, 7 room, 8 how often we locked
 // and 9 they did, 10 their name, 11 when we last heard them, 12 to 15 their key,
 // 16 to 19 ours, 20 and 21 our bytes, 22 when we last said something, 23 how much of 5
-// has gone, 24 and 25 their address.
+// has gone, 24 and 25 their address, 26 to 28 what they get
+// of a picture.
 
 fn nr_state() -> whole {
   if ui_get(345) == 0 {
@@ -470,6 +471,8 @@ fn nr_begin(q: whole, socket: whole, step: whole) {
   for i in 0 to 23 {
     raw_store(q + i * 8, 0)
   }
+  raw_store(q + 208, 0)
+  raw_store(q + 216, 0)
   raw_store(q, step)
   raw_store(q + 8, socket + 1)
   raw_store(q + 88, cv_nanoseconds())
@@ -587,6 +590,7 @@ fn nr_drop(q: whole, said: truth) {
   }
   ready = raw_load(q) == 4
   pt_gone(q)
+  nr_shown_end(q)
   if ready {
     // Let the last words out if they can.
     nr_flush(q)
@@ -717,6 +721,11 @@ fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
     who = raw_load(q + 80)
     rt_keep(who)
     cv_emit28(who, rt_text(p + 5, length), ui_get(228))
+  } else if kind == 8 {
+    // A part of a picture.
+    if not nr_shown(s, q, p + 5, length) {
+      return -1
+    }
   } else if kind > 2 {
     // For a portal. Older versions skip these.
     pt_near(q, kind, p + 5, length)
@@ -814,6 +823,10 @@ fn nr_serve(s: whole, q: whole) -> truth {
     return true
   }
   nr_flush(q)
+  if nr_feed(s, q) {
+    nr_flush(q)
+    return true
+  }
   return happened
 }
 

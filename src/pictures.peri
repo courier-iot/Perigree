@@ -38,6 +38,10 @@ fn pc_find(number: whole) -> whole {
     // What the music player shows of a video.
     return vf_picture()
   }
+  if number >= 3000002 and number <= 3000017 and ui_get(345) != 0 {
+    // What someone in the near room shows.
+    return raw_load(ui_get(345) + 1184 + (number - 3000002) * 48)
+  }
   if number >= 2000000 {
     // A photo: photos.peri keeps those.
     place = ui_get(348) + number mod 128 * 24

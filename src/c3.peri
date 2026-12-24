@@ -137,6 +137,19 @@ fn ch_free(bits: whole) {
 // A pin is held for more than a millionth of a second anyway, because this chip begins slowly.
 fn ch_moment() { }
 
+// The places themselves, for those in a hurry; on the older ESP32 for pins below 32.
+fn ch_place_up() -> whole {
+  return 1610629128
+}
+
+fn ch_place_down() -> whole {
+  return 1610629132
+}
+
+fn ch_place_see() -> whole {
+  return 1610629180
+}
+
 // All pins that are high now.
 fn ch_see() -> whole {
   return raw_four(1610629180)

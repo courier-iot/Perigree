@@ -55,8 +55,11 @@ const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture
 const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, raw_addr(\"Windows can't talk with a chip yet; Linux and phones can\"))\n  return -1\n}\nfn os_wire_get(s: whole, p: whole, room: whole) -> whole {\n  return -1\n}\nfn os_wire_put(s: whole, p: whole, count: whole) -> whole {\n  return -1\n}\nfn os_wire_close(s: whole) { }\n";
 /// The same without Wi-Fi, and without near.
 const NO_WIFI: &str = "fn wf_doors() -> truth {\n  return false\n}\nfn ch_door(n: whole) -> whole {\n  return 0\n}\nfn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
-const NO_NEAR: &str = "fn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
+const NO_NEAR: &str = "fn cm_quit() { }\nfn cm_look() -> truth {\n  return false\n}\nfn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
 const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -> truth {\n  return false\n}\n";
+/// What small chips have without the camera dock, or without sending what it sees.
+const NO_EYE: &str = "fn cm_there() -> truth {\n  return false\n}\n";
+const NO_SHOW: &str = "fn cm_look() -> truth {\n  return false\n}\nfn cm_feed(s: whole, q: whole) -> truth {\n  return false\n}\nfn cm_quit() { }\n";
 /// What programs on a small chip have that don't use the sensors dock.
 const NO_SENSORS: &str = "fn sn_look() -> truth {\n  return false\n}\nfn sn_waits() -> truth {\n  return false\n}\n";
 /// And those without a memory card.
@@ -204,7 +207,8 @@ fn attempt(
     };
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
     let small = system.small();
-    let air = small && has_dock(program, "wifi");
+    let eye = small && has_dock(program, "camera");
+    let air = small && (has_dock(program, "wifi") || eye);
     let rich = system == System::Android || program.native && !small;
     // Songs take a lot of code, which most programs don't need.
     let music = system != System::Android && (program.phone.contains(&"music") || program.phone.contains(&"fx")) || program.uses.contains("mu_save_wav");
@@ -252,7 +256,7 @@ fn attempt(
         g.body_helpers(b);
     }
     for n in 0..DOCK_SIGNALS.len() {
-        if rich || small && ["clock", "pins", "cable", "sensors", "wifi", "near"].contains(&DOCK_SIGNALS[n].0) {
+        if rich || small && ["clock", "pins", "cable", "sensors", "wifi", "near", "camera"].contains(&DOCK_SIGNALS[n].0) {
             g.emitter(&format!("cv_emit{n}"), &carries(n), false);
         }
     }
@@ -268,14 +272,25 @@ fn attempt(
             if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if program.docks.iter().any(|d| d == "sensors") { include_str!("sensors.peri") } else { NO_SENSORS },
-            if has(&["fl_card", "fl_format"]) { include_str!("card.peri") } else if program.uses.contains("files") { include_str!("keep.peri") } else { NO_CARD },
+            if has(&["fl_card", "fl_format"]) { include_str!("card.peri") } else if has(&["files", "nr_show"]) { include_str!("keep.peri") } else { NO_CARD },
             if air { include_str!("wifi.peri") } else { NO_WIFI },
             if !program.phone.contains(&"near") { NO_NEAR } else { &near },
+            match program.phone.contains(&"near") {
+                true if has(&["nr_show"]) => include_str!("near_file.peri"),
+                true => "fn nr_feed_file(q: whole) -> truth {\n  return false\n}\n",
+                false => "",
+            },
+            if eye { include_str!("eye.peri") } else { NO_EYE },
+            match program.phone.contains(&"near") {
+                true if eye => include_str!("eye_near.peri"),
+                true => NO_SHOW,
+                false => "",
+            },
         ],
         System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri"), include_str!("camera.peri"), include_str!("fx.peri"), include_str!("tuner.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("save.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("near_large.peri"), include_str!("qr.peri")]);
+        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("save.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("near_large.peri"), include_str!("near_show.peri"), include_str!("qr.peri")]);
         if music {
             os.extend([include_str!("tunes.peri"), include_str!("ogg.peri"), include_str!("opus.peri")]);
         }
@@ -380,7 +395,7 @@ fn attempt(
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
         System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES, air),
-        System::Esp32 => Some(a.esp32_program(start, g_fault.expect("it has one"), ESP32_GLOBAL_BYTES, air)),
+        System::Esp32 => Some(a.esp32_program(start, g_fault.expect("it has one"), ESP32_GLOBAL_BYTES, air, eye)),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
     }
@@ -1056,7 +1071,7 @@ set i = i + 2
             }
             System::Esp32C3 | System::Esp32 => {
                 let fault = self.name("fault");
-                self.a.r_begin(if self.system == System::Esp32 { ESP32_GLOBAL_BYTES } else { CHIP_GLOBAL_BYTES }, fault, has_dock(self.p, "wifi"));
+                self.a.r_begin(if self.system == System::Esp32 { ESP32_GLOBAL_BYTES } else { CHIP_GLOBAL_BYTES }, fault, has_dock(self.p, "wifi") || has_dock(self.p, "camera"));
                 self.call("os_begin", 0);
             }
         }

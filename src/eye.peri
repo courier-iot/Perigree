@@ -1,0 +1,152 @@
+// The camera dock on an ESP32-CAM. The program that starts before this one runs the camera, and
+// its doors from 26 on lead there: 26 begin, 27 end, 28 wait for a new picture, 29 how many bytes
+// it has or 0, 30 copy a part of it, 31 change something. See radio/esp32/main/eye.c.
+//
+// Globals: 759 whether it is on, 760 what went wrong last (a kept text), 761 when we last asked
+// for a new picture.
+
+fn cm_there() -> truth {
+  return true
+}
+
+fn cm_on() -> truth {
+  return raw_load(raw_global(759)) != 0
+}
+
+fn cm_wrong(why: whole) {
+  raw_store(raw_global(760), why)
+}
+
+fn cm_problem() -> whole {
+  mark = raw_load(raw_global(3))
+  if raw_load(raw_global(760)) != 0 {
+    rt_put(raw_load(raw_global(760)))
+  }
+  return rt_take(mark)
+}
+
+fn cm_ask() {
+  cv_emit34(1, raw_load(raw_global(546)))
+}
+
+fn cm_allowed() -> truth {
+  return true
+}
+
+fn cm_open(front: truth) -> truth {
+  if cm_on() {
+    return true
+  }
+  result = raw_call(ch_door(26))
+  if result == 1 {
+    raw_store(raw_global(759), 1)
+    cm_wrong(0)
+    return true
+  }
+  if result == -1 {
+    cm_wrong(raw_addr("no camera answers. Is its flat cable all the way in, and the little bar pressed down?"))
+  } else if result == -2 {
+    cm_wrong(raw_addr("there is not enough memory left for the camera"))
+  } else {
+    cm_wrong(raw_addr("the camera can't be started"))
+  }
+  return false
+}
+
+fn cm_close() {
+  if cm_on() {
+    cm_quit()
+    raw_call(ch_door(27))
+    raw_store(raw_global(759), 0)
+  }
+}
+
+fn cm_light(yes: truth) {
+  pn_turn(4, yes)
+}
+
+fn cm_wide(dots: whole) {
+  if cm_on() {
+    cm_quit()
+    raw_call(ch_door(31), 0, dots)
+  }
+}
+
+fn cm_flip(yes: truth) {
+  if cm_on() {
+    cm_quit()
+    if yes {
+      raw_call(ch_door(31), 1, 1)
+    } else {
+      raw_call(ch_door(31), 1, 0)
+    }
+  }
+}
+
+// A picture from now on.
+fn cm_fresh() {
+  raw_store(raw_global(761), ch_steps())
+  raw_call(ch_door(28))
+}
+
+// ---- photos ----
+
+fn cm_snap(path: whole) {
+  done = 0
+  if cm_save(path) {
+    set done = 1
+  }
+  cv_emit36(done, raw_load(raw_global(548)))
+}
+
+fn cm_save(path: whole) -> truth {
+  if not cm_on() {
+    cm_wrong(raw_addr("the camera isn't open"))
+    return false
+  }
+  cm_quit()
+  cm_fresh()
+  end = ch_steps() + 80000000
+  size = raw_call(ch_door(29))
+  while size <= 0 {
+    if ch_steps() > end {
+      cm_wrong(raw_addr("the camera gives no picture"))
+      return false
+    }
+    ch_wait(32000)
+    set size = raw_call(ch_door(29))
+  }
+  file = os_open(path, 1)
+  if file < 0 {
+    cm_wrong(raw_addr("the photo can't be saved there. Is files.card used, and a memory card in?"))
+    cm_fresh()
+    return false
+  }
+  p = rt_alloc(2048)
+  at = 0
+  well = true
+  while well and at < size {
+    count = raw_call(ch_door(30), at, p, 2048)
+    from = 0
+    while well and from < count {
+      n = os_put(file, p + from, count - from)
+      if n <= 0 {
+        set well = false
+      }
+      set from = from + max(0, n)
+    }
+    set at = at + count
+    if count <= 0 {
+      set well = false
+    }
+  }
+  os_close(file)
+  rt_free(p, 2048)
+  cm_fresh()
+  if well {
+    cm_wrong(0)
+  } else {
+    cm_wrong(raw_addr("the photo doesn't fit there. It needs a memory card with room"))
+  }
+  return well
+}

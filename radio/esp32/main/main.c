@@ -65,6 +65,10 @@ static const void *const doors[] = {
   (void *)1, d_join, d_leave, d_state, d_address, d_strength, d_socket, d_close, d_connect, d_listen,
   d_accept, d_send, d_take, d_throw, d_catch, d_find, d_found, d_stretch, d_seal, d_reveal,
   quiet, rest, left, d_seen, load, store,
+#ifdef EYE
+  // From 26 on.
+  d_eye_open, d_eye_close, d_eye_new, d_eye_look, d_eye_part, d_eye_set,
+#endif
 };
 
 // While this happens nothing in the flash can be seen, so it may not become a part of go.

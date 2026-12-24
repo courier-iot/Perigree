@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 set(COMPONENTS main)
+if("$ENV{EYE}" STREQUAL "real")
+  set(EXTRA_COMPONENT_DIRS $ENV{CAMERA_PARTS})
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(radio)

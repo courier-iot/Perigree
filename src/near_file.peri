@@ -1,0 +1,85 @@
+// Showing picture files to others in the near room, on small chips; near_show.peri is the other
+// side, and does the same on phones and computers. Of each of the others (see near.peri), place 27
+// has the path of the file that they get, and 28 how much of it has gone. Only one file
+// can be open at a time and the program may want another in between; then this one is opened anew.
+
+fn nr_show(who: whole, path: whole) -> truth {
+  if not nr_open() {
+    return false
+  }
+  file = os_open(path, 0)
+  if file < 0 {
+    return false
+  }
+  os_close(file)
+  s = ui_get(345)
+  found = false
+  for i in 0 to 15 {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 {
+      wanted = raw_load(who + 8) == 0
+      if not wanted {
+        set wanted = rt_text_same(raw_load(q + 80), who)
+      }
+      if wanted {
+        nr_let_go(raw_load(q + 216))
+        rt_keep(path)
+        raw_store(q + 216, path)
+        raw_store(q + 224, 0)
+        // The file is what they want last, so nothing may come after it.
+        if raw_load(q + 208) == 1 {
+          raw_store(q + 208, 0)
+        }
+        set found = true
+      }
+    }
+  }
+  return found
+}
+
+fn nr_feed_file(q: whole) -> truth {
+  path = raw_load(q + 216)
+  at = raw_load(q + 224)
+  long = min(200, raw_load(path + 8))
+  p = rt_alloc(3016)
+  count = 0
+  size = 0
+  // Mostly it's still open from the last part. 731 says so, unless the program used another.
+  mark = 256 + (q - ui_get(345)) / 256
+  file = 1
+  if raw_load(raw_global(731)) != mark or raw_load(raw_global(733)) != at or os_size(file) != raw_load(q + 232) {
+    set file = os_open(path, 0)
+    if file >= 0 {
+      if not os_skip(file, at) {
+        set file = -1
+      }
+    }
+  }
+  if file >= 0 {
+    set size = os_size(file)
+    raw_store(raw_global(731), mark)
+    raw_store(q + 232, size)
+    if at < size {
+      got = 1
+      while got > 0 and count < 2800 {
+        set got = os_get(file, p + 9 + long + count, 2800 - count)
+        set count = count + max(0, got)
+      }
+    }
+  }
+  if count > 0 {
+    raw_set_four(p, size)
+    raw_set_four(p + 4, at)
+    raw_set_byte(p + 8, long)
+    raw_copy(p + 9, path + 16, long)
+    nr_pass(q, 8, p, count + 9 + long)
+    raw_store(q + 224, at + count)
+  }
+  rt_free(p, 3016)
+  if count <= 0 or at + count >= size {
+    nr_let_go(path)
+    raw_store(q + 216, 0)
+    raw_store(raw_global(731), 0)
+  }
+  return true
+}

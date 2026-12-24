@@ -14,6 +14,8 @@ const ARM_PAGE: u64 = 0x10000;
 const RADIO: &[u8] = include_bytes!("radio.bin");
 /// The same for the older ESP32, made by radio/esp32/build.sh.
 const RADIO_ESP32: &[u8] = include_bytes!("radio-esp32.bin");
+/// And for camera boards, whose camera it also runs.
+const RADIO_CAMERA: &[u8] = include_bytes!("radio-esp32-camera.bin");
 /// Where the program itself comes after it; see radio/program_at.txt.
 pub const AFTER_RADIO: usize = 0xA0000;
 /// Where the older ESP32 looks for a program in its flash.
@@ -135,7 +137,7 @@ impl Asm {
 
     /// The same for the older ESP32, whose built-in program looks 4 KB further. Everything goes to
     /// memory: the code to its own part, the rest to another.
-    pub fn esp32_program(mut self, start: Label, fault: Label, global_bytes: usize, air: bool) -> Vec<u8> {
+    pub fn esp32_program(mut self, start: Label, fault: Label, global_bytes: usize, air: bool, eye: bool) -> Vec<u8> {
         self.r_finish();
         self.data.resize(self.data.len().next_multiple_of(16) + xtensa::BEFORE, 0);
         let room = if air { xtensa::AIR_END as usize - xtensa::AIR } else { xtensa::STACK_END as usize - xtensa::DATA };
@@ -148,7 +150,7 @@ impl Asm {
             if data_from + self.data.len() > xtensa::AIR_PAGES << 16 {
                 return vec![];
             }
-            return self.after_radio(RADIO_ESP32, entry, data_from);
+            return self.after_radio(if eye { RADIO_CAMERA } else { RADIO_ESP32 }, entry, data_from);
         }
         self.code.resize(self.code.len().next_multiple_of(16), 0);
         const DIO: u8 = 2;

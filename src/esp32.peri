@@ -151,6 +151,19 @@ fn ch_moment() {
   }
 }
 
+// The places themselves, for those in a hurry; on the older ESP32 for pins below 32.
+fn ch_place_up() -> whole {
+  return 1072971784
+}
+
+fn ch_place_down() -> whole {
+  return 1072971788
+}
+
+fn ch_place_see() -> whole {
+  return 1072971836
+}
+
 // All pins that are high now.
 fn ch_see() -> whole {
   return raw_shl(raw_and(raw_four(1072971840), 255), 32) + raw_four(1072971836)
@@ -205,7 +218,10 @@ fn ch_pad(pin: whole, up: truth) {
 // Begin with the part for that, and one beat of 2000 times a second.
 fn ch_beats() {
   ch_bits(1072693440, 2048, 2048)
-  ch_bits(1072693444, 2048, 2048)
+  if not cm_there() {
+    ch_bits(1072693444, 2048, 2048)
+  }
+  // A camera gets its beat from this part too, and would stop without it.
   ch_bits(1072693444, 0, 2048)
   if ch_air() {
     ch_beat(0, 12, 2500)

@@ -6,7 +6,7 @@
 // height, 387 how it is turned, 388 the program wants it: 1 back or 2 front, 389 we
 // asked for permission, 390 when we last looked for a code, 391 the last code and
 // 392 when, 393 where a photo goes, 394 what gets the pictures, 395 a place for
-// Android to draw, 396 which way to look for codes, 397 the picture is wanted.
+// Android to draw, 396 which way to look for codes, 397 the picture is wanted, 505 why it didn't start.
 
 fn cm_ask() {
   pm_ask(raw_addr("android.permission.CAMERA"), 389)
@@ -18,7 +18,9 @@ fn cm_allowed() -> truth {
 
 fn cm_open(front: truth) -> truth {
   cm_close()
+  ui_set(505, 0)
   if not cm_allowed() {
+    ui_set(505, 1)
     return false
   }
   bg_ready()
@@ -32,8 +34,20 @@ fn cm_open(front: truth) -> truth {
     }
   } else {
     cm_close()
+    ui_set(505, 2)
   }
   return well
+}
+
+// Why camera.open gave false.
+fn cm_problem() -> whole {
+  if ui_get(505) == 1 {
+    return tl_kept(raw_addr("this app may not use the camera"))
+  }
+  if ui_get(505) == 2 {
+    return tl_kept(raw_addr("the camera can't be started"))
+  }
+  return rt_text(0, 0)
 }
 
 fn cm_call(name: whole, takes: whole) {

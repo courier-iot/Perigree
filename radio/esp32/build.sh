@@ -1,13 +1,29 @@
 #!/bin/bash
 # Builds radio-esp32.bin: Espressif's start-up program, a list of parts, and the part for Wi-Fi
 # for the older ESP32.
-#   IDF_PATH=<ESP-IDF v5.5> radio/esp32/build.sh [air|pretend] <where to>
-# "pretend" is for trying it in QEMU, which has a network card and no radio.
+#   IDF_PATH=<ESP-IDF v5.5> radio/esp32/build.sh [air|pretend|camera|pretend-camera] <where to>
+# "pretend" is for trying it in QEMU, which has a network card and no radio. "camera" makes
+# radio-esp32-camera.bin, for programs with the camera dock, and also needs
+# CAMERA_PATH=<esp32-camera v2.1.9>.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 to=$(realpath -m "$2"); work=${WORK:-$here/build}/$1
 defaults="$here/sdkconfig.defaults"
-if [ "$1" = pretend ]; then defaults="$defaults;$here/sdkconfig.pretend"; fi
+export EYE=
+case "$1" in
+  *camera) defaults="$defaults;$here/sdkconfig.camera"; EYE=real ;;
+esac
+case "$1" in
+  pretend*) defaults="$defaults;$here/sdkconfig.pretend"; EYE=${EYE:+pretend} ;;
+esac
+if [ "$EYE" = real ]; then
+  # Without its functions that turn pictures into other kinds, which need more parts.
+  mkdir -p "$work"; rm -rf "$work/parts"; mkdir "$work/parts"
+  cp -r "$CAMERA_PATH" "$work/parts/esp32-camera"
+  sed -i '/conversions\//d' "$work/parts/esp32-camera/CMakeLists.txt"
+  sed -i '/img_converters.h/d' "$work/parts/esp32-camera/driver/include/esp_camera.h"
+  export CAMERA_PARTS="$work/parts"
+fi
 export IDF_TARGET=esp32 IDF_PYTHON_CHECK_CONSTRAINTS=no IDF_COMPONENT_MANAGER=0
 cmake -S "$here" -B "$work" -G Ninja -DPYTHON="$(command -v python3)" -DIDF_TARGET=esp32 -DPYTHON_DEPS_CHECKED=1 \
   -DSDKCONFIG="$work/sdkconfig" -DSDKCONFIG_DEFAULTS="$defaults" > "$here/cmake.log" 2>&1 || { tail -40 "$here/cmake.log"; exit 1; }

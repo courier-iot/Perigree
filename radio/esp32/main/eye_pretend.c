@@ -1,0 +1,64 @@
+// In place of a camera: four pictures again and again, ten in a second, and two small ones. They
+// are in pictures.h, which isn't kept here; any JPEG files will do.
+#include <string.h>
+#include "doors.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "pictures.h"
+
+static bool on, held, flipped;
+static int64_t since;
+static int which, wide = 640;
+
+void d_eye_new(void) {
+  held = false;
+  int64_t now = esp_timer_get_time();
+  since = since > now ? since : now;
+}
+
+int32_t d_eye_open(void) {
+  on = true;
+  since = esp_timer_get_time() + 700000;
+  return 1;
+}
+
+void d_eye_close(void) {
+  on = held = false;
+}
+
+void d_eye_set(uint32_t what, int32_t value) {
+  if (what == 0) {
+    wide = value;
+  } else if (what == 1) {
+    flipped = value;
+  }
+  d_eye_new();
+  since += 300000;
+}
+
+int32_t d_eye_look(void) {
+  if (on && !held && esp_timer_get_time() > since + 100000) {
+    held = true;
+    which = wide < 320 ? 5 : wide < 640 ? 4 : (which + 1) % 4;
+  }
+  return held ? pictures[which].size : 0;
+}
+
+int32_t d_eye_part(uint32_t at, uint8_t *p, uint32_t count) {
+  if (!held || at >= pictures[which].size) {
+    return 0;
+  }
+  count = count < pictures[which].size - at ? count : pictures[which].size - at;
+  // By way of the memory beside the chip, if there is some, as a real one.
+  static uint8_t *room;
+  if (!room) {
+    room = heap_caps_malloc(200000, MALLOC_CAP_SPIRAM);
+  }
+  if (room) {
+    memcpy(room + at, pictures[which].p + at, count);
+    memcpy(p, room + at, count);
+  } else {
+    memcpy(p, pictures[which].p + at, count);
+  }
+  return count;
+}

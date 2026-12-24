@@ -1,0 +1,179 @@
+// Pictures that others in the near room show us; eye_near.peri sends them. They come as JPEG
+// files in parts. Each begins with the size of the whole, where this part goes, and the name of the
+// file, or an empty one for what a camera sees.
+//
+// From byte 1152 of near.peri's place on, each of the 16 others has 48 bytes: 0 a file and 8 its
+// room, 16 its size and 24 how much of it is there, 32 the picture for the canvas, and 40
+// whether the file is newer than that. A finished file stays until the next one begins, for
+// near.keep; so the next one begins in a second place, which begins at byte 20480.
+
+fn nr_view(q: whole) -> whole {
+  s = ui_get(345)
+  return s + 1152 + (q - s - 2048) / 256 * 48
+}
+
+// Where the next one goes: a file, its room, its size and how much is there.
+fn nr_coming(q: whole) -> whole {
+  s = ui_get(345)
+  return s + 20480 + (q - s - 2048) / 256 * 32
+}
+
+fn nr_feed(s: whole, q: whole) -> truth {
+  return false
+}
+
+fn nr_shown(s: whole, q: whole, p: whole, count: whole) -> truth {
+  if count < 10 {
+    return false
+  }
+  long = raw_byte(p + 8)
+  bytes = count - 9 - long
+  if bytes < 1 {
+    return false
+  }
+  size = raw_four(p)
+  at = raw_four(p + 4)
+  c = nr_coming(q)
+  if at == 0 {
+    if size < 1 or size > 8000000 {
+      return false
+    }
+    if raw_load(c + 8) < size {
+      if raw_load(c) != 0 {
+        os_unmap(raw_load(c), raw_load(c + 8))
+      }
+      raw_store(c + 8, (size + 65535) / 65536 * 65536)
+      raw_store(c, os_map(raw_load(c + 8)))
+    }
+    raw_store(c + 16, size)
+    raw_store(c + 24, 0)
+  }
+  if size != raw_load(c + 16) or at != raw_load(c + 24) or at + bytes > size or raw_load(c) == 0 {
+    return false
+  }
+  raw_copy(raw_load(c) + at, p + 9 + long, bytes)
+  raw_store(c + 24, at + bytes)
+  if at + bytes == size and rt_is_text(p + 9, p + 9 + long) {
+    // All of it. Swap the two, so that nothing has to be copied.
+    v = nr_view(q)
+    for i in 0 to 3 {
+      old = raw_load(v + i * 8)
+      raw_store(v + i * 8, raw_load(c + i * 8))
+      raw_store(c + i * 8, old)
+    }
+    raw_store(c + 16, 0)
+    raw_store(v + 40, 1)
+    who = raw_load(q + 80)
+    rt_keep(who)
+    cv_emit62(who, rt_text(p + 9, long), ui_get(262))
+  }
+  return true
+}
+
+fn nr_shown_end(q: whole) {
+  v = nr_view(q)
+  c = nr_coming(q)
+  if raw_load(v) != 0 {
+    os_unmap(raw_load(v), raw_load(v + 8))
+  }
+  if raw_load(c) != 0 {
+    os_unmap(raw_load(c), raw_load(c + 8))
+  }
+  if raw_load(v + 32) != 0 {
+    pc_drop(raw_load(v + 32))
+  }
+  vl_wipe(v, 48)
+  vl_wipe(c, 32)
+}
+
+// The one with this name; for an empty name, the first who showed something.
+fn nr_shower(who: whole) -> whole {
+  s = ui_get(345)
+  if s == 0 {
+    return 0
+  }
+  for i in 0 to 15 {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 and raw_load(nr_view(q)) != 0 {
+      if raw_load(who + 8) == 0 {
+        return q
+      } else if rt_text_same(raw_load(q + 80), who) {
+        return q
+      }
+    }
+  }
+  return 0
+}
+
+fn nr_picture(who: whole) -> whole {
+  q = nr_shower(who)
+  if q == 0 {
+    return 0
+  }
+  v = nr_view(q)
+  if raw_load(v + 40) != 0 {
+    raw_store(v + 40, 0)
+    picture = pc_unpack_bytes(raw_load(v), raw_load(v + 16))
+    if picture > 0 {
+      if raw_load(v + 32) != 0 {
+        pc_drop(raw_load(v + 32))
+      }
+      raw_store(v + 32, picture)
+    }
+  }
+  if raw_load(v + 32) == 0 {
+    return 0
+  }
+  return 3000002 + (q - ui_get(345) - 2048) / 256
+}
+
+fn nr_keep(who: whole, path: whole) -> truth {
+  q = nr_shower(who)
+  if q == 0 {
+    return false
+  }
+  v = nr_view(q)
+  return zp_save(path, raw_load(v), raw_load(v + 16))
+}
+
+// Send a picture file of our own.
+fn nr_show(who: whole, path: whole) -> truth {
+  if not nr_open() {
+    return false
+  }
+  size = pc_file(path)
+  if size < 1 {
+    return false
+  }
+  start = ui_get(185)
+  long = min(200, raw_load(path + 8))
+  found = false
+  if size <= 8000000 {
+    box = os_map(65536)
+    raw_set_four(box, size)
+    raw_set_byte(box + 8, long)
+    raw_copy(box + 9, path + 16, long)
+    s = ui_get(345)
+    for i in 0 to 15 {
+      q = s + 2048 + i * 256
+      wanted = raw_load(q) == 4
+      if wanted and raw_load(who + 8) > 0 {
+        set wanted = rt_text_same(raw_load(q + 80), who)
+      }
+      if wanted {
+        set found = true
+        at = 0
+        while at < size {
+          count = min(60000, size - at)
+          raw_set_four(box + 4, at)
+          raw_copy(box + 9 + long, start + at, count)
+          nr_pass(q, 8, box, count + 9 + long)
+          set at = at + count
+        }
+      }
+    }
+    os_unmap(box, 65536)
+  }
+  os_unmap(start, ui_get(186))
+  return found
+}

@@ -25,6 +25,14 @@ void d_seal(const uint8_t *key, const uint8_t *once, const uint8_t *about, uint3
 int32_t d_reveal(const uint8_t *key, const uint8_t *once, const uint8_t *about, uint32_t about_size, uint8_t *p, uint32_t size);
 int32_t d_seen(uint32_t which, uint8_t *p, uint32_t room, int32_t *strength);
 
+// The camera, only in radio-esp32-camera.bin; see eye.c.
+int32_t d_eye_open(void);
+void d_eye_close(void);
+void d_eye_new(void);
+int32_t d_eye_look(void);
+int32_t d_eye_part(uint32_t at, uint8_t *p, uint32_t count);
+void d_eye_set(uint32_t what, int32_t value);
+
 // Not asked for (0), on the way (1), and there (2). Less than 0 is why it failed: -1 no such
 // Wi-Fi, -2 the password, -3 something else.
 extern volatile int32_t state;

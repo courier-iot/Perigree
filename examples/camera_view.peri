@@ -1,0 +1,369 @@
+// What a camera board sees, live on a phone or a computer in the same Wi-Fi. The board runs
+// camera_board.peri. Photos stay on the board's memory card, and can be saved here or deleted.
+//   perigree build examples/camera_view.peri --for android
+dock canvas, near, clock, phone, files
+
+body View {
+  code = "MOON-4185"
+  here = false
+  joining = false
+  news = "Looking for the camera"
+  // Who shows us something, and when the last picture came.
+  who_ = ""
+  seen_at = 0
+  // Pictures in this second, and in the last one.
+  count = 0
+  each = 0
+  glows = false
+  size = 1
+  turn = 0.0
+  // The photos on the board's memory card, if it has one, and which we look at. -1 is live.
+  card = false
+  photos = [] of text
+  at = -1
+  // Whether that one is here yet, and whether DELETE was touched once.
+  there = false
+  sure = false
+
+  on found(room: text, address: text) {
+    if not here and not joining {
+      set joining = true
+      set news = "Joining {room}"
+      near.join(address, "Viewer", code)
+    }
+  }
+
+  on met(who: text) {
+    set here = true
+    set joining = false
+    set who_ = who
+    set news = "Waking the camera"
+    set seen_at = clock.now()
+    set glows = false
+    set size = 1
+    set card = false
+    set at = -1
+    set there = false
+    near.say("wide {dots(size)}")
+    near.say("look")
+    clock.ring("second", 1.0)
+    send self.draw()
+  }
+
+  on gone(who: text) {
+    send self.failed("The camera is gone. Looking for it")
+  }
+
+  on failed(why: text) {
+    set here = false
+    set joining = false
+    set news = why
+    near.search()
+    clock.ring("turn", 0.05)
+    send self.draw()
+  }
+
+  on heard(who: text, words: text) {
+    pieces = split(words, " ")
+    set seen_at = clock.now()
+    if pieces[0] == "trouble" {
+      send self.tell(part(words, 8, length(words)))
+    } else if pieces[0] == "photos" {
+      set card = true
+      set photos = [] of text
+      for i in 1 to length(pieces) - 1 {
+        add pieces[i] to photos
+      }
+    } else if pieces[0] == "kept" {
+      if not has(photos, pieces[1]) {
+        add pieces[1] to photos
+      }
+      send self.tell("{pieces[1]} is on the card")
+    } else if pieces[0] == "deleted" {
+      left = [] of text
+      for one in photos {
+        if one != pieces[1] {
+          add one to left
+        }
+      }
+      shown = ""
+      if at >= 0 and at < length(photos) {
+        set shown = photos[at]
+      }
+      set photos = left
+      if at >= 0 and length(photos) == 0 {
+        send self.live()
+      } else if shown == pieces[1] {
+        send self.open(min(at, length(photos) - 1))
+      } else if at >= 0 {
+        // Another phone deleted one before ours.
+        for i in 0 to length(photos) - 1 {
+          if photos[i] == shown {
+            set at = i
+          }
+        }
+      }
+      send self.tell("{pieces[1]} is deleted")
+    }
+    send self.draw()
+  }
+
+  // A line that goes away by itself.
+  on tell(what: text) {
+    set news = what
+    clock.ring("news", 3.0)
+    send self.draw()
+  }
+
+  // Ask for the next one as soon as this one is here, so it goes as fast as the Wi-Fi can.
+  // What the camera sees has no name, and a photo has its path on the card.
+  on showed(who: text, name: text) {
+    set seen_at = clock.now()
+    if at < 0 and name == "" {
+      if count == 0 and news == "Waking the camera" {
+        set news = ""
+      }
+      set there = true
+      set count = count + 1
+      near.say("look")
+    } else if at >= 0 and at < length(photos) {
+      set there = name == "photos/{photos[at]}"
+    }
+    send self.draw()
+  }
+
+  on live() {
+    set at = -1
+    set there = false
+    near.say("look")
+  }
+
+  on open(which: whole) {
+    set at = which
+    set there = false
+    set sure = false
+    near.say("show {photos[at]}")
+  }
+
+  on rang(name: text) {
+    if name == "search" {
+      if not here and not joining {
+        near.search()
+      }
+      clock.ring("search", 7.0)
+    } else if name == "second" and here {
+      set each = count
+      set count = 0
+      quiet = clock.now() - seen_at
+      if quiet > 12000 and not (at >= 0 and there) {
+        near.leave()
+        send self.gone(who_)
+      } else {
+        if quiet > 4000 and at < 0 {
+          near.say("look")
+        } else if quiet > 4000 and not there {
+          near.say("show {photos[at]}")
+        }
+        clock.ring("second", 1.0)
+        send self.draw()
+      }
+    } else if name == "turn" and not here {
+      set turn = (turn + 12.0) mod 360.0
+      send self.draw()
+      clock.ring("turn", 0.05)
+    } else if name == "news" {
+      set news = ""
+      send self.draw()
+    }
+  }
+
+  // Save what is shown right now on this phone or computer.
+  on save() {
+    if there and near.keep(who_, "photo.jpg") {
+      name = "camera-{clock.now() / 1000}.jpg"
+      if at >= 0 {
+        set name = "camera-{photos[at]}"
+      }
+      phone.export("photo.jpg", name)
+    } else {
+      send self.tell("There is no picture yet")
+    }
+  }
+
+  on touched(x: real, y: real) {
+    if not here {
+      return
+    }
+    if y < 116.0 and x > canvas.width() - 130.0 {
+      if at >= 0 {
+        send self.live()
+      } else if length(photos) > 0 {
+        send self.open(length(photos) - 1)
+      } else if card {
+        send self.tell("There are no photos on the card yet")
+      } else {
+        send self.tell("The board has no memory card")
+      }
+    } else if y > canvas.height() - 84.0 {
+      which = floor(x / (canvas.width() / 4.0))
+      if at >= 0 {
+        send self.photo_button(which)
+      } else {
+        send self.live_button(which)
+      }
+    }
+    send self.draw()
+  }
+
+  on live_button(which: whole) {
+    if which == 0 {
+      if card {
+        near.say("photo")
+        send self.tell("Taking a photo")
+      } else {
+        send self.save()
+      }
+    } else if which == 1 {
+      set glows = not glows
+      if glows {
+        near.say("glow 0.2")
+      } else {
+        near.say("glow 0")
+      }
+    } else if which == 2 {
+      set size = (size + 1) mod 4
+      near.say("wide {dots(size)}")
+    } else {
+      near.say("flip")
+    }
+  }
+
+  on photo_button(which: whole) {
+    if which == 0 and at > 0 {
+      send self.open(at - 1)
+    } else if which == 1 and at < length(photos) - 1 {
+      send self.open(at + 1)
+    } else if which == 2 {
+      send self.save()
+    } else if which == 3 and sure {
+      set sure = false
+      near.say("delete {photos[at]}")
+    } else if which == 3 {
+      set sure = true
+    }
+    if which < 3 {
+      set sure = false
+    }
+  }
+
+  on saved(done: truth) {
+    if done {
+      send self.tell("Saved")
+    }
+  }
+
+  on sized(w: real, h: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    crimson = canvas.color(243, 55, 75)
+    pale = canvas.color(241, 228, 228)
+    dim = canvas.color(150, 126, 130)
+    plate = canvas.color(26, 19, 21)
+    dark = canvas.color(9, 6, 7)
+    w = canvas.width()
+    h = canvas.height()
+    canvas.clear(dark)
+    title = "CAMERA"
+    if at >= 0 {
+      set title = "PHOTOS"
+    }
+    canvas.write(title, 20.0, 48.0, 28.0, pale)
+    canvas.box(0.0, 116.0, w, 2.0, crimson)
+    // As large as it fits, without changing its shape.
+    room = h - 118.0 - 92.0
+    canvas.box(0.0, 118.0, w, room, plate)
+    about = news
+    picture = near.picture(who_)
+    wide = canvas.picture_width(picture)
+    tall = canvas.picture_height(picture)
+    if here and there and wide > 0 and tall > 0 {
+      share = min(w / to_real(wide), room / to_real(tall))
+      a = to_real(wide) * share
+      b = to_real(tall) * share
+      canvas.picture(picture, (w - a) / 2.0, 118.0 + (room - b) / 2.0, a, b)
+      if news == "" {
+        set about = "{wide} x {tall}, {each} a second"
+      }
+    } else if here and news == "" {
+      set about = "Getting it"
+    }
+    if here and at >= 0 and news == "" {
+      set about = "{at + 1} of {length(photos)}: {photos[at]}"
+    }
+    canvas.write(about, 20.0, 88.0, 13.0, dim)
+    if not here {
+      canvas.ring(w / 2.0, 118.0 + room / 2.0, 26.0, 6.0, dark)
+      canvas.circle(w / 2.0 + cos(turn) * 26.0, 118.0 + room / 2.0 + sin(turn) * 26.0, 6.0, crimson)
+    } else {
+      // To the photos on the card, and back.
+      word = "CARD {length(photos)}"
+      if at >= 0 {
+        set word = "LIVE"
+      } else if not card {
+        set word = "NO CARD"
+      }
+      canvas.box(w - 116.0, 44.0, 100.0, 36.0, plate)
+      canvas.write(word, w - 66.0 - canvas.text_width(word, 14.0) / 2.0, 54.0, 14.0, pale)
+    }
+    names = ["PHOTO", "LIGHT", "{dots(size)}", "TURN"]
+    if at >= 0 {
+      set names = ["OLDER", "NEWER", "SAVE", "DELETE"]
+      if sure {
+        set names[3] = "SURE?"
+      }
+    }
+    for i in 0 to 3 {
+      left = to_real(i) * w / 4.0
+      color = plate
+      ink = dim
+      if here and not (at == 0 and i == 0) and not (at >= 0 and i == 1 and at == length(photos) - 1) {
+        set ink = pale
+      }
+      if here and (i == 1 and at < 0 and glows or i == 3 and at >= 0 and sure) {
+        set color = crimson
+        set ink = dark
+      }
+      canvas.box(left + 5.0, h - 76.0, w / 4.0 - 10.0, 56.0, color)
+      across = canvas.text_width(names[i], 14.0)
+      canvas.write(names[i], left + (w / 4.0 - across) / 2.0, h - 56.0, 14.0, ink)
+    }
+  }
+}
+
+// How wide the pictures are. Larger ones take longer.
+fn dots(size: whole) -> whole {
+  all = [320, 640, 800, 1280]
+  return all[size]
+}
+
+mission {
+  view = launch View
+  link near.found -> view.found
+  link near.joined -> view.met
+  link near.left -> view.gone
+  link near.heard -> view.heard
+  link near.showed -> view.showed
+  link near.failed -> view.failed
+  link phone.exported -> view.saved
+  link clock.rang -> view.rang
+  link canvas.touched -> view.touched
+  link canvas.sized -> view.sized
+  phone.stay_awake(true)
+  near.family("my camera")
+  near.search()
+  send view.draw()
+  clock.ring("search", 7.0)
+  clock.ring("turn", 0.05)
+}

@@ -301,7 +301,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     let program = check::check(&items)?;
     let app = how.system == System::Android;
     let only_phones = ["photos", "videos", "camera"].into_iter().find(|d| program.phone.contains(d));
-    if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
+    if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app && !how.system.small()) {
         eprintln!("Note: the {dock} dock only works in Android apps; on computers it's never allowed, and empty");
     }
     if let (true, Some(problem)) = (cmd == "run" || cmd == "build", chip_problem(&program, how.system)) {
@@ -389,13 +389,19 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 /// What is in the way of a program running on a small chip, or anywhere else.
 fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     let card = program.uses.contains("fl_card") || program.uses.contains("fl_format");
+    if program.uses.contains("cm_show") && !program.docks.iter().any(|d| d == "near") {
+        return Some("camera.show sends over the near dock\n\nTry: add near to its docks".into());
+    }
     if !system.small() {
+        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip")].into_iter().find(|w| program.uses.contains(w.0)) {
+            return Some(format!("only an ESP32 with a camera has camera.{}\n\nTry: perigree build <file> --for esp32", what.1));
+        }
         let dock = ["pins", "sensors", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
         return dock.or(card.then_some("files.card")).map(|what| {
             format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3, or --for esp32")
         });
     }
-    let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "files", "wifi", "near"];
+    let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "files", "wifi", "near", "camera"];
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
         return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
     }
@@ -405,6 +411,14 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     }
     if program.docks.iter().any(|d| d == "near") && !program.uses.contains("wf_join") {
         return Some("a small chip has to join a Wi-Fi before it can use near\n\nTry: add wifi to its docks, and begin with wifi.join(name, password)".into());
+    }
+    if program.docks.iter().any(|d| d == "camera") {
+        if system != System::Esp32 {
+            return Some("an ESP32-C3 has no place for a camera\n\nTry: an ESP32-CAM, with --for esp32".into());
+        }
+        if program.uses.contains("cm_picture") {
+            return Some("camera.picture is for a canvas, which a small chip doesn't have\n\nTry: camera.show(who), and near.picture(who) on the other side".into());
+        }
     }
     if system == System::Esp32 {
         if program.uses.contains("pn_heat") {

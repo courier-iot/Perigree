@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.46.0
+
+**Added**
+- The `camera` dock on the ESP32-CAM: it sends what it sees over Wi-Fi with `camera.show`, and saves photos to a memory card.
+  `camera.wide`, `camera.flip` and `camera.problem` belong to it
+- `near.show`, `near.picture`, `near.keep` and `near.showed`: devices show each other pictures, on every system
+- `examples/camera_board.peri` and `examples/camera_view.peri`: a camera board, live on phones and computers, whose photos can
+  be looked at, saved and deleted from there
+
+**Removed**
+- Nothing
+
+**Changed**
+- Memory cards at small chips are read and written about four times faster
+
 ## v0.45.1
 
 **Added**

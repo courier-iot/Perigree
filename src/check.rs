@@ -30,10 +30,10 @@ const DOCKS: &[(&str, &str)] = &[
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
     ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, open, close, title, colors, neighbors, begin_at, place, playing, subtitles, song, picture and keep"),
-    ("camera", "ask, allowed, open, close, picture, snap and light"),
+    ("camera", "ask, allowed, open, close, picture, snap, light, show, wide, flip and problem"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
-    ("near", "code, family, host, address, search, join, say, tell and leave"),
+    ("near", "code, family, host, address, search, join, say, tell, leave, show, picture and keep"),
     ("pins", "turn, read, watch, pulse, glow, tone, volts and heat"),
     ("cable", "open, tell and close"),
     ("wifi", "join, leave, address and strength"),
@@ -302,6 +302,10 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cm_picture", "camera", "picture", &[], Whole),
         ("cm_snap", "camera", "snap", &[Text], Nothing),
         ("cm_light", "camera", "light", &[Truth], Nothing),
+        ("cm_show", "camera", "show", &[Text], Nothing),
+        ("cm_wide", "camera", "wide", &[Whole], Nothing),
+        ("cm_flip", "camera", "flip", &[Truth], Nothing),
+        ("cm_problem", "camera", "problem", &[], Text),
         ("nr_code", "near", "code", &[], Text),
         ("nr_family", "near", "family", &[Text], Nothing),
         ("wf_join", "wifi", "join", &[Text, Text], Nothing),
@@ -315,6 +319,9 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("nr_say", "near", "say", &[Text], Nothing),
         ("nr_tell", "near", "tell", &[Text, Text], Nothing),
         ("nr_leave", "near", "leave", &[], Nothing),
+        ("nr_show", "near", "show", &[Text, Text], Truth),
+        ("nr_picture", "near", "picture", &[Text], Whole),
+        ("nr_keep", "near", "keep", &[Text, Text], Truth),
         ("fl_zip", "files", "zip", &[Text, Text], Whole),
         ("fl_unzip", "files", "unzip", &[Text, Text], Whole),
         // The third is a table here too.
@@ -417,6 +424,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("wifi", "joined", &[Type::Text]),
     ("wifi", "left", &[]),
     ("wifi", "failed", &[Type::Text]),
+    ("near", "showed", &[Type::Text, Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -1421,7 +1429,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors", "wifi"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors", "wifi", "camera"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),

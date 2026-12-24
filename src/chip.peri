@@ -367,6 +367,7 @@ fn ch_run() {
     if wf_look() {
       rt_deliver()
     }
+    cm_look()
     if nr_look() {
       rt_deliver()
     }

@@ -12,14 +12,14 @@ mission {
 }
 ```
 
-**What it does now (v0.45.1)**
+**What it does now (v0.46.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
   Windows, without using C, an assembler or a linker
 - Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
 - Makes programs for small chips, the ESP32 and the ESP32-C3, that need no operating system and only a few KB with
-  lights, buttons, sensors and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
+  lights, buttons, sensors, cameras and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
   goes along. Writes them to the board from a Linux computer or a phone
 - Builds for any of those systems from any other
 - Runs programs directly with an interpreter on Linux and Windows
@@ -212,4 +212,5 @@ libraries that Espressif only gives as finished machine code. `licenses/radio.tx
 program. To make it again: `radio/build.sh air src/radio.bin`.
 
 For the older ESP32 the same is `src/radio-esp32.bin`, from the folder `radio/esp32`. It stands on Espressif's
-[ESP-IDF](https://github.com/espressif/esp-idf) v5.5, with FreeRTOS and lwIP, and `licenses/radio-esp32.txt` belongs to it.
+[ESP-IDF](https://github.com/espressif/esp-idf) v5.5, with FreeRTOS and lwIP, and `licenses/radio-esp32.txt` belongs to it. Programs that use the camera get
+`src/radio-esp32-camera.bin` instead, with [esp32-camera](https://github.com/espressif/esp32-camera) in it too.

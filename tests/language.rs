@@ -850,7 +850,7 @@ fn canvas_programs() {
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
     fails("dock canvas\nmission { canvas.clear(canvas.linear(0.0, 0.0, 1.0, 1.0, [1.0])) }", "list of whole");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink", "house", "house_server"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink", "house", "house_server", "camera_view"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -1909,6 +1909,45 @@ mission {
     );
     let heard = String::from_utf8(running.finish().stdout).unwrap();
     assert_eq!(heard, "echo: echo one\necho: echo zwölf\necho 0\n");
+
+    // And the host shows it a file, in several parts. It isn't a picture, but arrives as it is.
+    let large: Vec<u8> = (0..150_000u32).map(|n| (n * n >> 7) as u8).collect();
+    std::fs::write(folder.join("large.bin"), &large).unwrap();
+    let host = make("host3", "dock screen, near
+body B {
+  on joined(who: text) {
+    screen.show(\"{near.show(who, \"none.bin\")} {near.show(\"Zed\", \"large.bin\")} {near.show(who, \"large.bin\")}\")
+  }
+  on left(who: text) {
+    near.leave()
+  }
+}
+mission {
+  b = launch B
+  link near.joined -> b.joined
+  link near.left -> b.left
+  near.host(\"Host\", \"abcd-2345\")
+}
+");
+    let guest = make("guest3", "dock screen, near
+body B {
+  on showed(who: text, name: text) {
+    screen.show(\"{who} {name} {near.keep(who, \"got.bin\")} {near.keep(\"Zed\", \"no.bin\")} {near.picture(who)}\")
+    near.leave()
+  }
+}
+mission {
+  b = launch B
+  link near.showed -> b.showed
+  near.join(\"127.0.0.1\", \"Ann\", \"ABCD 2345\")
+}
+");
+    let running = built_command(&host).current_dir(&folder).begin().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    let shown = built_command(&guest).current_dir(&folder).finish().unwrap().stdout;
+    assert_eq!(String::from_utf8(shown).unwrap(), "Host large.bin true false 0\n");
+    assert_eq!(String::from_utf8(running.finish().stdout).unwrap(), "false false true\n");
+    assert!(std::fs::read(folder.join("got.bin")).unwrap() == large);
     settle(|| std::fs::remove_dir_all(&folder));
     fails("dock near\nmission { near.host(\"a\") }", "near.host");
 }
@@ -2161,7 +2200,14 @@ fn small_chips() {
     assert_eq!((bytes[0x1000], bytes[0x100C], &bytes[0x8000..0x8002], bytes[0x10000]), (0xE9, 0, &[0xAA, 0x50][..], 0xE9));
     assert!(bytes[0xA0000..].starts_with(b"PERI") && bytes.len() < 800_000, "{}", bytes.len());
     assert!(!bytes.windows(7).any(|w| w == b"openeth"), "this radio-esp32.bin is the one for the emulator");
+    // A camera board gets another part, which runs its camera too.
+    let ((code, _, errors), bytes) = build(&folder.join("camera_board.peri"), "esp32");
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert!(bytes[0xA0000..].starts_with(b"PERI") && bytes.len() < 900_000, "{}", bytes.len());
+    assert!(!bytes.windows(7).any(|w| w == b"openeth"), "this radio-esp32-camera.bin is the one for the emulator");
     for (file, system, want) in [
+        ("camera_board", "esp32-c3", "no place for a camera"),
+        ("camera_board", "linux", "only an ESP32 with a camera"),
         ("house_light", "esp32", "can't tell how warm it is"),
         ("heat_card", "esp32", "can't tell how warm it is"),
         ("house_light", "linux", "only a small chip has pins"),
@@ -2292,6 +2338,7 @@ fn chips_and_their_parts() {
         ("dock near\nmission {\nnear.search()\n}\n", "a small chip has to join a Wi-Fi"),
         ("dock wifi, near\nmission {\nnear.family(\"a\")\nwifi.join(\"a\", \"b\")\nnear.join(\"1.2.3.4\", \"c\", \"d\")\n}\n", ""),
         ("dock files\nmission {\nfiles.save(\"a\", \"b\")\n}\n", ""),
+        ("dock wifi, near, files\nmission {\nwifi.join(\"a\", \"b\")\nif near.show(\"\", \"a\") {\nfiles.save(\"a\", \"b\")\n}\n}\n", ""),
         ("dock files\nmission {\nfiles.card(7, 4, 5, 6)\nfiles.move(\"a\", \"b\")\n}\n", "the files dock only has card"),
         ("dock files\nmission {\nfiles.format_card(7, 4, 5, 6)\nfiles.save(\"a\", \"b\")\n}\n", ""),
         ("dock sensors\nmission {\nsensors.dial(1)\n}\n", "2"),
