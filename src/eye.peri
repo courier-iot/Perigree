@@ -73,12 +73,20 @@ fn cm_wide(dots: whole) {
 }
 
 fn cm_flip(yes: truth) {
+  cm_change(1, yes)
+}
+
+fn cm_mirror(yes: truth) {
+  cm_change(3, yes)
+}
+
+fn cm_change(what: whole, yes: truth) {
   if cm_on() {
     cm_quit()
     if yes {
-      raw_call(ch_door(31), 1, 1)
+      raw_call(ch_door(31), what, 1)
     } else {
-      raw_call(ch_door(31), 1, 0)
+      raw_call(ch_door(31), what, 0)
     }
   }
 }

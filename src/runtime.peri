@@ -73,8 +73,7 @@ fn rt_alloc(size: whole) -> whole {
     return p
   }
   if raw_load(raw_global(1)) - raw_load(raw_global(0)) < room {
-    raw_store(raw_global(0), rt_map(4194304))
-    raw_store(raw_global(1), raw_load(raw_global(0)) + 4194304)
+    rt_more(room)
   }
   q = raw_load(raw_global(0))
   raw_store(raw_global(0), q + room)

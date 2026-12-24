@@ -10,6 +10,8 @@
 
 static bool on, large;
 static camera_fb_t *held;
+// Which way the program wants pictures: on their head, and left and right swapped.
+static bool down, mirrored;
 // A picture has to be from after this moment, in millionths of a second.
 static int64_t since;
 
@@ -21,6 +23,12 @@ static const struct {
   {1024, FRAMESIZE_XGA}, {1280, FRAMESIZE_SXGA}, {1600, FRAMESIZE_UXGA},
 };
 
+// The OV3660 sits upside down in its case, so as it is, its pictures can only be read in a mirror.
+static void turn(sensor_t *s) {
+  s->set_vflip(s, down != (s->id.PID == OV3660_PID));
+  s->set_hmirror(s, down != mirrored);
+}
+
 // Give the picture back, and wait for one from now on.
 void d_eye_new(void) {
   if (held) {
@@ -31,7 +39,8 @@ void d_eye_new(void) {
   since = since > now ? since : now;
 }
 
-// How wide pictures are (0), whether they stand on their head (1), and their quality (2).
+// How wide pictures are (0), whether they stand on their head (1), their quality (2), and whether
+// left and right are swapped (3).
 void d_eye_set(uint32_t what, int32_t value) {
   sensor_t *s = on ? esp_camera_sensor_get() : NULL;
   if (!s) {
@@ -44,8 +53,11 @@ void d_eye_set(uint32_t what, int32_t value) {
     }
     s->set_framesize(s, size);
   } else if (what == 1) {
-    s->set_vflip(s, value);
-    s->set_hmirror(s, value);
+    down = value;
+    turn(s);
+  } else if (what == 3) {
+    mirrored = value;
+    turn(s);
   } else {
     s->set_quality(s, value);
   }
@@ -90,6 +102,14 @@ int32_t d_eye_open(void) {
         why == ESP_ERR_CAMERA_NOT_SUPPORTED ? -1 : why == ESP_ERR_NO_MEM ? -2 : -3;
   }
   on = true;
+  down = mirrored = false;
+  sensor_t *s = esp_camera_sensor_get();
+  turn(s);
+  if (s->id.PID == OV3660_PID) {
+    // Its colors are too strong otherwise, and it is a little dark.
+    s->set_brightness(s, 1);
+    s->set_saturation(s, -2);
+  }
   d_eye_set(0, 640);
   // It needs a moment until it knows how bright it is.
   since = esp_timer_get_time() + 700000;

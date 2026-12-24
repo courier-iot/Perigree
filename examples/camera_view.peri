@@ -74,6 +74,10 @@ body View {
       for i in 1 to length(pieces) - 1 {
         add pieces[i] to photos
       }
+    } else if pieces[0] == "more" {
+      for i in 1 to length(pieces) - 1 {
+        add pieces[i] to photos
+      }
     } else if pieces[0] == "kept" {
       if not has(photos, pieces[1]) {
         add pieces[1] to photos
@@ -127,7 +131,7 @@ body View {
       set count = count + 1
       near.say("look")
     } else if at >= 0 and at < length(photos) {
-      set there = name == "photos/{photos[at]}"
+      set there = ends(name, "/{photos[at]}")
     }
     send self.draw()
   }

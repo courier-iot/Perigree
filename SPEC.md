@@ -1161,6 +1161,7 @@ On an ESP32-CAM, the `camera` dock takes pictures, which are JPEG files from the
 | `camera.snap(path)` | saves a photo, on a memory card. `camera.snapped(worked: truth)` follows |
 | `camera.wide(dots)` | how wide its pictures are at most: 320, 640, 800, 1024, 1280 or 1600. It begins with 640 |
 | `camera.flip(truth)` | turns them around, if the board hangs upside down |
+| `camera.mirror(truth)` | swaps left and right |
 | `camera.light(truth)` | the very bright light at pin 4. It gets hot; `pins.glow(4, 0.2)` is often enough |
 | `camera.close()` | stops it, which keeps the board cool |
 

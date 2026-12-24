@@ -393,7 +393,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         return Some("camera.show sends over the near dock\n\nTry: add near to its docks".into());
     }
     if !system.small() {
-        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip")].into_iter().find(|w| program.uses.contains(w.0)) {
+        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip"), ("cm_mirror", "mirror")].into_iter().find(|w| program.uses.contains(w.0)) {
             return Some(format!("only an ESP32 with a camera has camera.{}\n\nTry: perigree build <file> --for esp32", what.1));
         }
         let dock = ["pins", "sensors", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));

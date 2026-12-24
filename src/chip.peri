@@ -42,6 +42,136 @@ fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
   return 0
 }
 
+// Nothing is left at the end of our memory. But blocks that were given back only serve for others
+// of the same size, so there may be plenty. Join those that lie next to each other. The largest
+// piece becomes the new end, and the others go back to where they are looked for.
+//
+// While this goes on, a free block begins with where the next one is, and then its size.
+fn rt_more(room: whole) {
+  all = 0
+  for i in 1 to 64 {
+    set all = rt_gather(raw_global(16) + i * 8, i * 16, all)
+  }
+  size = 2048
+  shelf = raw_global(96)
+  while size < 1048576 {
+    set all = rt_gather(shelf, size, all)
+    set size = size * 2
+    set shelf = shelf + 8
+  }
+  end = raw_load(raw_global(0))
+  left = raw_and(raw_load(raw_global(1)) - end, -16)
+  if left >= 16 {
+    raw_store(end, all)
+    raw_store(end + 8, left)
+    set all = end
+  }
+  count = 0
+  p = all
+  while p != 0 {
+    set count = count + 1
+    set p = raw_load(p)
+  }
+  set all = rt_in_order(all, count)
+  best = 0
+  most = 0
+  set p = all
+  while p != 0 {
+    next = raw_load(p)
+    if next != 0 and p + raw_load(p + 8) == next {
+      raw_store(p + 8, raw_load(p + 8) + raw_load(next + 8))
+      raw_store(p, raw_load(next))
+    } else {
+      if raw_load(p + 8) > most {
+        set most = raw_load(p + 8)
+        set best = p
+      }
+      set p = next
+    }
+  }
+  set p = all
+  while p != 0 {
+    after = raw_load(p)
+    if p != best {
+      rt_put_back(p, raw_load(p + 8))
+    }
+    set p = after
+  }
+  raw_store(raw_global(0), best)
+  raw_store(raw_global(1), best + most)
+  if most < room {
+    rt_stop_with(raw_addr("Problem: this chip has run out of memory\n"))
+  }
+}
+
+// Put all blocks of one size in front of the others.
+fn rt_gather(shelf: whole, size: whole, others: whole) -> whole {
+  all = others
+  p = raw_load(shelf)
+  while p != 0 {
+    next = raw_load(p)
+    raw_store(p, all)
+    raw_store(p + 8, size)
+    set all = p
+    set p = next
+  }
+  raw_store(shelf, 0)
+  return all
+}
+
+// The first so many blocks, by where they are. Each half first, and then both into one.
+fn rt_in_order(all: whole, count: whole) -> whole {
+  if count < 2 {
+    if count == 1 {
+      raw_store(all, 0)
+    }
+    return all
+  }
+  middle = all
+  for i in 1 to count / 2 {
+    set middle = raw_load(middle)
+  }
+  b = rt_in_order(middle, count - count / 2)
+  a = rt_in_order(all, count / 2)
+  first = 0
+  last = 0
+  while a != 0 or b != 0 {
+    p = b
+    if b == 0 or a != 0 and a < b {
+      set p = a
+      set a = raw_load(a)
+    } else {
+      set b = raw_load(b)
+    }
+    if last == 0 {
+      set first = p
+    } else {
+      raw_store(last, p)
+    }
+    set last = p
+  }
+  raw_store(last, 0)
+  return first
+}
+
+// Give a piece of any size back, in sizes that are asked for.
+fn rt_put_back(p: whole, size: whole) {
+  at = p
+  left = size
+  while left > 0 {
+    each = left
+    if left > 1024 {
+      set each = 1024
+      while each * 2 <= left and each < 524288 {
+        set each = each * 2
+      }
+    }
+    rt_free(at, each)
+    set at = at + each
+    set left = left - each
+  }
+}
+
 // ---- time and chance ----
 
 fn ch_wait(steps: whole) {

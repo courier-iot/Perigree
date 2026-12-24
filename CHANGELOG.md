@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.46.2
+
+**Added**
+- `camera.mirror`, which swaps left and right in what a camera board shows
+
+**Removed**
+- Nothing
+
+**Changed**
+- Pictures from an OV3660 camera are the right way around now, instead of mirrored, and their colors are calmer
+- Small chips use freed memory for anything again, not only for pieces of the same size. Before, a board could run out of
+  memory and start anew after building long texts or lists
+- `examples/camera_board.peri` and `examples/camera_view.peri`: turning the picture goes through all four ways it can be, and a
+  memory card can have any number of photos, in folders of a hundred. The newest 250 can be looked at. Update both together
+
 ## v0.46.1
 
 **Added**

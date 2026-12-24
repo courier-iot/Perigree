@@ -1,12 +1,13 @@
 // In place of a camera: four pictures again and again, ten in a second, and two small ones. They
 // are in pictures.h, which isn't kept here; any JPEG files will do.
+#include <stdio.h>
 #include <string.h>
 #include "doors.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "pictures.h"
 
-static bool on, held, flipped;
+static bool on, held;
 static int64_t since;
 static int which, wide = 640;
 
@@ -29,8 +30,8 @@ void d_eye_close(void) {
 void d_eye_set(uint32_t what, int32_t value) {
   if (what == 0) {
     wide = value;
-  } else if (what == 1) {
-    flipped = value;
+  } else {
+    printf("eye %u is %d\n", (unsigned)what, (int)value);
   }
   d_eye_new();
   since += 300000;

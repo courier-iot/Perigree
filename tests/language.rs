@@ -269,6 +269,36 @@ fn step_fails(steps: &str, want: &str) {
     fails(&format!("dock screen\nmission {{\n{steps}\n}}\n"), want);
 }
 
+/// Memory that was given back serves for anything again, which matters on small chips.
+#[test]
+fn memory_goes_around() {
+    let p = temp("dock screen
+mission {
+  // Sixty texts of one length, then of another. On a small chip all of them wouldn't fit, so the
+  // next have to go where the last ones were.
+  sum = 0
+  for step in 1 to 16 {
+    words = \"+\"
+    for i in 1 to 300 + step * 32 {
+      set words = \"{words}+\"
+    }
+    many = [] of text
+    for i in 1 to 60 {
+      add \"{i}{words}\" to many
+    }
+    for one in many {
+      set sum = sum + length(one)
+    }
+  }
+  screen.show(sum)
+}
+");
+    let path = p.to_str().unwrap();
+    assert_eq!(perigree(&["run", path], ""), (0, "551856\n".to_string(), String::new()));
+    same_when_built(path, b"");
+    std::fs::remove_file(p).unwrap();
+}
+
 #[test]
 fn numbers() {
     shows("screen.show(2 + 3 * 4)", "14");
@@ -2224,7 +2254,7 @@ fn small_chips() {
         assert_eq!(code, 0, "{errors}");
         assert_eq!(bytes[..4], [0xE9, 2, 2, 0x20], "{name}");
         assert_eq!(bytes[12], 5, "{name}: the number of the chip");
-        assert!(bytes.len() < 60_000, "{name} has {} bytes", bytes.len());
+        assert!(bytes.len() < 64_000, "{name} has {} bytes", bytes.len());
         // Parts have to come one after the other, and a sum closes them.
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
         let (mut at, mut sum) = (24, 0xEF);

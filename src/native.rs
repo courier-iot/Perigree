@@ -368,6 +368,10 @@ fn attempt(
     } else {
         os.push("fn os_show_problem(t: whole) { }");
     }
+    // Where more memory comes from when what we have is used up; chip.peri has its own way.
+    if !small {
+        os.push("fn rt_more(room: whole) {\n  raw_store(raw_global(0), rt_map(4194304))\n  raw_store(raw_global(1), raw_load(raw_global(0)) + 4194304)\n}\n");
+    }
     // How much waits to be shown, or to be read by keyboard.ask.
     os.push(if small { "fn os_hold() -> whole {\n  return 1024\n}\n" } else { "fn os_hold() -> whole {\n  return 65536\n}\n" });
     let os = os.join("\n");
