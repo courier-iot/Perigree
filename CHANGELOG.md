@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.42.2
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- An app on a phone no longer freezes when a tool that it runs, such as the one that talks with a chip, takes long to end
+- An app on a phone no longer freezes while its next `clock.ring` is a second or more away
+- `perigree flash` lets go of a chip at a phone's cable by itself, instead of being stopped in the middle of something
+
 ## v0.42.1
 
 **Added**

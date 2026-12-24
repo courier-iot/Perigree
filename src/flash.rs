@@ -502,15 +502,22 @@ pub fn listen(port: &str, line: Option<line::Line>) -> Done<()> {
     let mut port = port.to_string();
     let typed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let more = typed.clone();
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let end = over.clone();
     std::thread::spawn(move || {
         let mut text = String::new();
         while std::io::stdin().read_line(&mut text).is_ok_and(|n| n > 0) {
             more.lock().unwrap().extend(std::mem::take(&mut text).into_bytes());
         }
+        end.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     let mut lost = false;
     let mut words = Words::default();
     loop {
+        // An app that started this ends it like that, in between two looks at the cable.
+        if port.starts_with("usb:") && over.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         let mut room = [0; 4096];
         match line.read(&mut room) {
             // Nothing for a tenth of a second. A port that is gone gives that at once.
@@ -610,6 +617,7 @@ pub mod line {
     const ORDER: std::ffi::c_ulong = 0xC0185500;
     const BULK: std::ffi::c_ulong = 0xC0185502;
     const CLAIM: std::ffi::c_ulong = 0x8004550F;
+    const RELEASE: std::ffi::c_ulong = 0x80045510;
     const INNER: std::ffi::c_ulong = 0xC0105512;
     const LET_GO: i32 = 0x5516;
     /// The most that comes at once.
@@ -740,6 +748,17 @@ pub mod line {
         let c3 = who(3, &c3);
         assert_eq!((c3.way, c3.own, c3.into, c3.from, c3.most), (Way::Plain, true, 1, 0x81, 64));
         assert!(who(3, b"").own);
+    }
+
+    impl Drop for Line {
+        /// Let other apps have the chip.
+        fn drop(&mut self) {
+            if let Line::Usb(usb) = self {
+                for part in 0..2u32 {
+                    unsafe { ioctl(usb.fd, RELEASE, &part) };
+                }
+            }
+        }
     }
 
     impl Line {

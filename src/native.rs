@@ -61,7 +61,7 @@ const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -
 const NO_SENSORS: &str = "fn sn_look() -> truth {\n  return false\n}\nfn sn_waits() -> truth {\n  return false\n}\n";
 /// And those without a memory card.
 const NO_CARD: &str = "fn os_open(path: whole, how: whole) -> whole {\n  return -2\n}\n\nfn os_get(file: whole, p: whole, size: whole) -> whole {\n  return -2\n}\n\nfn os_put(file: whole, p: whole, count: whole) -> whole {\n  return -2\n}\n\nfn os_close(file: whole) { }\n\nfn os_names(path: whole) -> whole {\n  return -2\n}\n";
-const NO_BOARD: &str = "fn cb_let_go() { }\nfn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
+const NO_BOARD: &str = "fn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
 
 /// What computers have instead of deck.peri, when there is no music.
 const QUIET: &str = "fn mu_feed() { }\nfn mu_stay() -> truth {\n  return false\n}\nfn mu_ahead(samples: whole) { }\nfn mu_fading() -> whole {\n  return -1\n}\nfn mu_fade() { }\nfn mu_heard() -> truth {\n  return false\n}\nfn mu_check() -> truth {\n  return false\n}\nfn mu_watched() -> truth {\n  return false\n}\nfn mu_allowed() -> truth {\n  return false\n}\nfn mu_background(yes: truth) { }\nfn mu_label(title: whole, artist: whole) { }\nfn mu_picture(path: whole) { }\n";

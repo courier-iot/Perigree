@@ -71,6 +71,7 @@ int main(int n,char**v){
   if(!strncmp(s,"shot=",5))shot(s+5);
   else if(sscanf(s,"tap=%f,%f",&x,&y)==2){touch(0,x,y);touch(1,x,y);run(60);}
   else if(sscanf(s,"down=%f,%f",&x,&y)==2){touch(0,x,y);}
+  else if(sscanf(s,"slide=%f,%f,%f",&x,&y,&x2)==3){touch(0,x,y);for(int k=1;k<=8;k++){touch(2,x+(x2-x)*k/8,y);run(12);}touch(1,x2,y);run(60);}
   else if(sscanf(s,"drag=%f,%f,%f",&x,&y,&y2)==3){touch(0,x,y);for(int k=1;k<=8;k++)touch(2,x,y+(y2-y)*k/8);touch(1,x,y2);run(60);}
   else if(sscanf(s,"wait=%f",&x)==1)run(x);
   else if(!strcmp(s,"turn")){int t=W;W=H;H=t;STRIDE=W+8;CHECKED(((void(*)(act*,void*))c.cb[8])(&a,(void*)0x7777));space(60,40,W-60,H-20);run(100);}

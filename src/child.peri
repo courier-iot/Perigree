@@ -377,27 +377,52 @@ fn os_tool(r: whole, tool: whole, values: whole, input: whole) {
 
 // Take in what a tool wrote. Says whether it has ended; its result goes to step 10.
 fn os_tool_look(r: whole) -> truth {
+  if raw_load(r + 624) != 0 and cv_nanoseconds() > raw_load(r + 624) {
+    // It was asked to end, but it doesn't.
+    raw_store(r + 624, 0)
+    raw_syscall(sys_kill(), raw_load(r + 64), 9, 0, 0, 0, 0)
+  }
+  if raw_load(r + 632) != 0 {
+    return os_tool_over(r)
+  }
   while os_ready(raw_load(r + 72), 0) {
     got = os_get(raw_load(r + 72), wb_room(r, 65536), 65536)
     if got <= 0 {
       os_close(raw_load(r + 72))
-      raw_store(raw_global(205), 0)
-      raw_syscall(sys_wait4(), raw_load(r + 64), raw_global(205), 0, 0, 0, 0)
-      code = raw_four(raw_global(205))
-      if raw_and(code, 127) != 0 {
-        // It was stopped by the system.
-        raw_store(r + 80, 128 + raw_and(code, 127))
-      } else {
-        raw_store(r + 80, raw_and(raw_shr(code, 8), 255))
-      }
-      return true
+      raw_store(r + 632, 1)
+      return os_tool_over(r)
     }
     raw_store(r + 32, raw_load(r + 32) + got)
   }
   return false
 }
 
+// It says nothing more, so it is about to end. That can take a moment when the system still
+// does something for it, such as with a USB device. We never wait for that, but look again.
+fn os_tool_over(r: whole) -> truth {
+  raw_store(raw_global(205), 0)
+  if raw_syscall(sys_wait4(), raw_load(r + 64), raw_global(205), 1, 0, 0, 0) == 0 {
+    return false
+  }
+  code = raw_four(raw_global(205))
+  if raw_and(code, 127) != 0 {
+    // It was stopped by the system.
+    raw_store(r + 80, 128 + raw_and(code, 127))
+  } else {
+    raw_store(r + 80, raw_and(raw_shr(code, 8), 255))
+  }
+  return true
+}
+
 fn os_tool_stop(r: whole) {
+  if cb_file() >= 0 and raw_load(r + 616) != 0 {
+    // This one uses the chip at the cable. When nobody tells it anything any more, it lets
+    // go of the chip and ends. If not, it gets stopped after a while.
+    os_close(raw_load(r + 616) - 1)
+    raw_store(r + 616, 0)
+    raw_store(r + 624, cv_nanoseconds() + 1500000000)
+    return
+  }
   raw_syscall(sys_kill(), raw_load(r + 64), 9, 0, 0, 0, 0)
 }
 

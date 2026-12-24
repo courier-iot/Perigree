@@ -1521,8 +1521,9 @@ fn pc_unpack(factory: whole, data: whole, size: whole, options: whole) -> whole 
 fn cv_wait(time: whole, listen: truth) -> truth {
   p = ui_get(75) + 64
   raw_store(p, ui_get(31) + 4294967296)
-  raw_store(p + 8, 0)
-  raw_store(p + 16, time * 1000000)
+  // Whole seconds, and the rest: Linux refuses more than a second of nanoseconds.
+  raw_store(p + 8, time / 1000)
+  raw_store(p + 16, time mod 1000 * 1000000)
   count = 0
   if listen {
     set count = 1

@@ -2,7 +2,7 @@
 // --tools; on a computer they are the ones that are installed.
 //
 // Slot 331 has 16 places, laid out like requests in web.peri, with the result at
-// step 10, at step 75 how much tools.wrote has told, at 76 whether we go on writing to
+// step 10, 78 when it gets stopped and 79 whether it said all it had to say, at step 75 how much tools.wrote has told, at 76 whether we go on writing to
 // it, and at 77 where that goes, plus one. Slot 332 says how many are running. child.peri and user32.peri have
 // os_tool, os_tool_look and os_tool_stop.
 
@@ -152,7 +152,6 @@ fn tl_look() -> truth {
           if raw_load(r + 616) != 0 {
             os_close(raw_load(r + 616) - 1)
           }
-          cb_let_go()
           raw_store(r, 0)
           ui_set(332, ui_get(332) - 1)
           cv_emit21(name, result, answer, ui_get(221))
