@@ -16,6 +16,8 @@ mod pretend;
 mod air;
 
 use core::ffi::c_void;
+use embedded_storage::{ReadStorage, nor_flash::NorFlash};
+use esp_storage::FlashStorage;
 use esp_hal::{clock::CpuClock, interrupt::software::SoftwareInterruptControl, timer::systimer::SystemTimer};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -54,6 +56,8 @@ struct Doors {
     rest: extern "C" fn(u32),
     free: extern "C" fn() -> u32,
     seen: extern "C" fn(u32, *mut u8, u32, *mut i32) -> i32,
+    load: extern "C" fn(u32, *mut u8, u32) -> i32,
+    store: extern "C" fn(u32, *const u8, u32) -> i32,
 }
 
 static DOORS: Doors = Doors {
@@ -81,6 +85,8 @@ static DOORS: Doors = Doors {
     rest,
     free,
     seen: net::seen,
+    load,
+    store,
 };
 
 /// Some parts at the pins can't wait. Nothing else happens until this is over.
@@ -101,6 +107,20 @@ extern "C" fn rest(milliseconds: u32) {
 
 extern "C" fn free() -> u32 {
     esp_alloc::HEAP.free() as u32
+}
+
+/// 4 KB of the flash, for what the program wants to keep. Nothing in the flash can run while it
+/// changes, which esp-storage sees to.
+extern "C" fn load(at: u32, p: *mut u8, size: u32) -> i32 {
+    // SAFETY: the program gives a real place and size, and only its one task comes here.
+    let (mut flash, room) = unsafe { (FlashStorage::new(esp_hal::peripherals::FLASH::steal()), core::slice::from_raw_parts_mut(p, size as usize)) };
+    ReadStorage::read(&mut flash, at, room).is_ok() as i32
+}
+
+extern "C" fn store(at: u32, p: *const u8, size: u32) -> i32 {
+    // SAFETY: as above.
+    let (mut flash, bytes) = unsafe { (FlashStorage::new(esp_hal::peripherals::FLASH::steal()), core::slice::from_raw_parts(p, size as usize)) };
+    (at >= 0x3F_0000 && NorFlash::erase(&mut flash, at, at + 4096).is_ok() && NorFlash::write(&mut flash, at, bytes).is_ok()) as i32
 }
 
 /// Show a line where screen.show does.

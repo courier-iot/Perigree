@@ -54,7 +54,7 @@ const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture
 /// The cable on Windows, which says that it can't be used there.
 const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, raw_addr(\"Windows can't talk with a chip yet; Linux and phones can\"))\n  return -1\n}\nfn os_wire_get(s: whole, p: whole, room: whole) -> whole {\n  return -1\n}\nfn os_wire_put(s: whole, p: whole, count: whole) -> whole {\n  return -1\n}\nfn os_wire_close(s: whole) { }\n";
 /// The same without Wi-Fi, and without near.
-const NO_WIFI: &str = "fn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
+const NO_WIFI: &str = "fn wf_doors() -> truth {\n  return false\n}\nfn ch_door(n: whole) -> whole {\n  return 0\n}\nfn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
 const NO_NEAR: &str = "fn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
 const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -> truth {\n  return false\n}\n";
 /// What programs on a small chip have that don't use the sensors dock.
@@ -268,7 +268,7 @@ fn attempt(
             if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if program.docks.iter().any(|d| d == "sensors") { include_str!("sensors.peri") } else { NO_SENSORS },
-            if has(&["fl_card", "fl_format"]) { include_str!("card.peri") } else { NO_CARD },
+            if has(&["fl_card", "fl_format"]) { include_str!("card.peri") } else if program.uses.contains("files") { include_str!("keep.peri") } else { NO_CARD },
             if air { include_str!("wifi.peri") } else { NO_WIFI },
             if !program.phone.contains(&"near") { NO_NEAR } else { &near },
         ],

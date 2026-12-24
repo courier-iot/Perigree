@@ -10,6 +10,10 @@ fn ch_door(n: whole) -> whole {
   return raw_four(raw_load(raw_global(752)) + n * 4)
 }
 
+fn wf_doors() -> truth {
+  return true
+}
+
 // Some parts can't wait, so nothing else happens until this is over.
 fn ch_quiet(yes: truth) {
   if yes {

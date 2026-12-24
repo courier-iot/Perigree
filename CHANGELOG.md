@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.45.0
+
+**Added**
+- Small chips keep files in their own flash, without a memory card: `files.save`, `read` and the others just work, up to
+  4 KB in all, and a power cut never damages what was there
+- `examples/house_server.peri`, a controller for the house on a computer or server, and ranks: a backup takes over within
+  about 15 seconds when the controller is gone, and hands back when it's there again
+
+**Removed**
+- Nothing
+
+**Changed**
+- The lights, the controller and the app of the house examples remember everything through a power cut
+- Programs for the ESP32-C3 without Wi-Fi have 6 KB less memory, which its own functions need
+
 ## v0.44.0
 
 **Added**

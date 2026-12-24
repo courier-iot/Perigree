@@ -37,9 +37,10 @@ const A5: u32 = 15;
 /// The chip's memory seen as data; as code it has other addresses.
 pub const MEMORY: i32 = 0x3FC80000;
 pub const MEMORY_CODE: i32 = 0x40380000;
-pub const MEMORY_END: i32 = 0x3FCE0000;
+/// Above this the chip's own functions in the ROM keep things.
+pub const MEMORY_END: i32 = 0x3FCDE700;
 /// The stack doesn't get below this.
-pub const STACK_END: i32 = 0x3FCD8000;
+pub const STACK_END: i32 = 0x3FCD6700;
 
 /// The memory that is left for a program with Wi-Fi; see radio/room.txt and radio/src/main.rs.
 pub const AIR: i32 = 0x3FCB5000;

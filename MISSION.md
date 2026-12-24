@@ -15,6 +15,7 @@ Each one counts when it has been shown to work, not when the code is written.
   controls something real. Shown in December 2026: an ESP32-C3 reads a knob and thermometers, and an app on a phone
   moves its light over Wi-Fi. Both programs were written to their devices from that phone.
 - [ ] **3. Constellation.** A phone, a PC, a server and several small chips work as one, and go on when one of them drops out.
+  Shown so far, in December 2026: a phone and three chips, with the controller and a light dropping out and coming back.
 - [ ] **4. Doctor Moon.** A guardian runs apart from the system it watches. It notices damage and crashes, repairs
   them from a copy known to be good, and writes down what it did. We test it by breaking things on purpose.
 - [ ] **5. Planetary shield.** Armor around the core that adapts. It learns what normal looks like, holds back what

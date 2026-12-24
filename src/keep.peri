@@ -1,0 +1,314 @@
+// Small files in a chip's own flash, for programs without a memory card: settings, or what a
+// light did before the power went away. card.peri has the same functions for a card.
+//
+// All files together are one block of up to 4 KB, which is in memory while we work with it.
+// Each time something changed, all of it goes to the next of 16 places at the end of the 4 MB,
+// and never to where the last one is. So a power cut in between only loses the newest change,
+// and no place wears out early: they stand about 100000 times each.
+//
+// A block begins with "KEEP", a number that grows each time, how many bytes follow, and a sum
+// of all that. Then come the files: how long the name is (1 byte), the name, how long the file
+// is (2 bytes), and the file.
+//
+// Globals: 710 the block, 711 which place it came from, 712 its number, 713 how many bytes the
+// files have, 714 whether something changed. The open file: 731 how it was opened plus one, 732
+// where it is, 733 how far we are. 715 whether something went wrong with it.
+
+fn kp_read(place: whole, p: whole, size: whole) -> truth {
+  if wf_doors() {
+    return raw_call(ch_door(24), 4128768 + place * 4096, p, size) == 1
+  }
+  return raw_and(raw_call(ch_flash_read(), 4128768 + place * 4096, p, size), 255) == 0
+}
+
+fn kp_write(place: whole, p: whole, size: whole) -> truth {
+  if wf_doors() {
+    return raw_call(ch_door(25), 4128768 + place * 4096, p, size) == 1
+  }
+  if raw_and(raw_call(ch_flash_erase(), 1008 + place), 255) != 0 {
+    return false
+  }
+  return raw_and(raw_call(ch_flash_write(), 4128768 + place * 4096, p, size), 255) == 0
+}
+
+fn kp_sum(p: whole, size: whole) -> whole {
+  sum = 5381
+  for i in 0 to size - 1 {
+    set sum = raw_and(sum * 33 + raw_byte(p + i), 4294967295)
+  }
+  return sum
+}
+
+// The newest block that is whole. Without any, begin with an empty one.
+fn kp_begin() {
+  p = raw_load(raw_global(710))
+  if p != 0 {
+    return
+  }
+  set p = rt_alloc(4096)
+  raw_store(raw_global(710), p)
+  if not wf_doors() {
+    // The ROM's functions want to know how large the flash is.
+    raw_call(ch_flash_size(), 0, 4194304, 65536, 4096, 256, 65535)
+  }
+  kp_load()
+}
+
+fn kp_load() {
+  p = raw_load(raw_global(710))
+  // Those that look newer may be broken, so go on with the next older one.
+  below = 4294967296
+  while true {
+    best = -1
+    newest = 0
+    for i in 0 to 15 {
+      if kp_read(i, p, 16) {
+        if raw_four(p) == 1346717003 and raw_four(p + 4) > newest and raw_four(p + 4) < below and raw_four(p + 8) <= 4080 {
+          set newest = raw_four(p + 4)
+          set best = i
+        }
+      }
+    }
+    raw_store(raw_global(711), max(0, best))
+    raw_store(raw_global(712), newest)
+    raw_store(raw_global(713), 0)
+    raw_store(raw_global(714), 0)
+    if best < 0 {
+      return
+    }
+    if kp_read(best, p, 4096) {
+      size = raw_four(p + 8)
+      if kp_sum(p + 16, size) == raw_four(p + 12) {
+        raw_store(raw_global(713), size)
+        return
+      }
+    }
+    set below = newest
+  }
+}
+
+fn kp_store() -> truth {
+  p = raw_load(raw_global(710))
+  if raw_load(raw_global(714)) == 0 {
+    return true
+  }
+  size = raw_load(raw_global(713))
+  sum = kp_sum(p + 16, size)
+  if raw_load(raw_global(712)) > 0 and raw_four(p + 12) == sum and raw_four(p + 8) == size {
+    // The same as before, so spare the flash.
+    raw_store(raw_global(714), 0)
+    return true
+  }
+  raw_set_four(p, 1346717003)
+  raw_set_four(p + 4, raw_load(raw_global(712)) + 1)
+  raw_set_four(p + 8, size)
+  raw_set_four(p + 12, sum)
+  for try_ in 1 to 3 {
+    place = raw_and(raw_load(raw_global(711)) + try_, 15)
+    if kp_write(place, p, 4096) {
+      room = rt_alloc(4096)
+      well = kp_read(place, room, 4096)
+      if well {
+        set well = rt_same_bytes(p, room, 4096)
+      }
+      rt_free(room, 4096)
+      if well {
+        raw_store(raw_global(711), place)
+        raw_store(raw_global(712), raw_load(raw_global(712)) + 1)
+        raw_store(raw_global(714), 0)
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// ---- finding ----
+
+// "./a" is the same as "a". Gives where the name begins, counted in the text.
+fn kp_name(path: whole) -> whole {
+  at = 0
+  while at + 1 < raw_load(path + 8) and raw_byte(path + 16 + at) == 46 and raw_byte(path + 17 + at) == 47 {
+    set at = at + 2
+  }
+  return at
+}
+
+// Where a file's entry is in the block, or -1.
+fn kp_find(path: whole) -> whole {
+  p = raw_load(raw_global(710)) + 16
+  size = raw_load(raw_global(713))
+  skip_ = kp_name(path)
+  count = raw_load(path + 8) - skip_
+  at = 0
+  while at < size {
+    long = raw_byte(p + at)
+    if long == count {
+      if rt_same_bytes(p + at + 1, path + 16 + skip_, count) {
+        return at
+      }
+    }
+    set at = at + long + 3 + kp_two(p + at + 1 + long)
+  }
+  return -1
+}
+
+fn kp_two(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256
+}
+
+fn kp_drop(at: whole) {
+  p = raw_load(raw_global(710)) + 16
+  size = raw_load(raw_global(713))
+  long = raw_byte(p + at)
+  gone = long + 3 + kp_two(p + at + 1 + long)
+  for i in at to size - gone - 1 {
+    raw_set_byte(p + i, raw_byte(p + i + gone))
+  }
+  raw_store(raw_global(713), size - gone)
+  raw_store(raw_global(714), 1)
+}
+
+// ---- what runtime.peri asks for; see linux.peri ----
+
+fn os_open(path: whole, how: whole) -> whole {
+  kp_begin()
+  p = raw_load(raw_global(710)) + 16
+  skip_ = kp_name(path)
+  count = raw_load(path + 8) - skip_
+  if count == 0 or count == 1 and raw_byte(path + 16 + skip_) == 46 {
+    return -21
+  }
+  if count > 100 {
+    return -1001
+  }
+  at = kp_find(path)
+  if how == 0 {
+    if at < 0 {
+      return -2
+    }
+  } else {
+    old = 0
+    held = 0
+    if at >= 0 and how == 2 {
+      // What is added to goes to the end, where it can grow.
+      long = raw_byte(p + at)
+      set old = kp_two(p + at + 1 + long)
+      set held = rt_alloc(old + 1)
+      raw_copy(held, p + at + 3 + long, old)
+    }
+    if at >= 0 {
+      kp_drop(at)
+    }
+    size = raw_load(raw_global(713))
+    if size + count + 3 + old > 4080 {
+      kp_load()
+      return -28
+    }
+    raw_set_byte(p + size, count)
+    raw_copy(p + size + 1, path + 16 + skip_, count)
+    raw_set_byte(p + size + 1 + count, raw_and(old, 255))
+    raw_set_byte(p + size + 2 + count, old / 256)
+    if held != 0 {
+      raw_copy(p + size + 3 + count, held, old)
+      rt_free(held, old + 1)
+    }
+    raw_store(raw_global(713), size + count + 3 + old)
+    raw_store(raw_global(714), 1)
+    set at = size
+  }
+  raw_store(raw_global(731), how + 1)
+  raw_store(raw_global(732), at)
+  raw_store(raw_global(733), 0)
+  raw_store(raw_global(715), 0)
+  return 1
+}
+
+fn os_get(file: whole, p: whole, room: whole) -> whole {
+  q = raw_load(raw_global(710)) + 16 + raw_load(raw_global(732))
+  long = raw_byte(q)
+  at = raw_load(raw_global(733))
+  count = min(room, kp_two(q + 1 + long) - at)
+  if count <= 0 {
+    return 0
+  }
+  raw_copy(p, q + 3 + long + at, count)
+  raw_store(raw_global(733), at + count)
+  return count
+}
+
+fn os_put(file: whole, p: whole, count: whole) -> whole {
+  size = raw_load(raw_global(713))
+  if size + count > 4080 {
+    // Rather keep what was there than half of the new one.
+    raw_store(raw_global(715), 1)
+    return -28
+  }
+  q = raw_load(raw_global(710)) + 16 + raw_load(raw_global(732))
+  long = raw_byte(q)
+  now = kp_two(q + 1 + long) + count
+  raw_copy(raw_load(raw_global(710)) + 16 + size, p, count)
+  raw_set_byte(q + 1 + long, raw_and(now, 255))
+  raw_set_byte(q + 2 + long, now / 256)
+  raw_store(raw_global(713), size + count)
+  if not kp_store() {
+    raw_store(raw_global(715), 1)
+    return -5
+  }
+  return count
+}
+
+fn os_close(file: whole) {
+  if raw_load(raw_global(731)) > 1 {
+    if raw_load(raw_global(715)) != 0 {
+      kp_load()
+    } else if not kp_store() {
+      kp_load()
+    }
+  }
+  raw_store(raw_global(731), 0)
+}
+
+fn os_exists(path: whole) -> truth {
+  kp_begin()
+  at = kp_name(path)
+  if raw_load(path + 8) - at == 1 and raw_byte(path + 16 + at) == 46 {
+    return true
+  }
+  return kp_find(path) >= 0
+}
+
+fn os_names(path: whole) -> whole {
+  kp_begin()
+  at = kp_name(path)
+  if raw_load(path + 8) > at and (raw_load(path + 8) - at != 1 or raw_byte(path + 16 + at) != 46) {
+    return -2
+  }
+  p = raw_load(raw_global(710)) + 16
+  size = raw_load(raw_global(713))
+  set at = 0
+  while at < size {
+    long = raw_byte(p + at)
+    rt_add_name(p + at + 1, p + at + 1 + long)
+    set at = at + long + 3 + kp_two(p + at + 1 + long)
+  }
+  return 0
+}
+
+fn os_make_folder(path: whole) -> whole {
+  return -1012
+}
+
+fn os_remove(path: whole) -> whole {
+  kp_begin()
+  at = kp_find(path)
+  if at < 0 {
+    return -2
+  }
+  kp_drop(at)
+  if not kp_store() {
+    kp_load()
+    return -5
+  }
+  return 0
+}

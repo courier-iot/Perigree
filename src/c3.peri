@@ -312,3 +312,20 @@ fn pn_heat() -> real {
   }
   return to_real(sum) / 16.0 * 0.4386 - 20.52 - to_real(off) / 10.0
 }
+
+// Functions in the ROM for the flash: how large it is, and read, write and erase.
+fn ch_flash_size() -> whole {
+  return 1073742132
+}
+
+fn ch_flash_read() -> whole {
+  return 1073742128
+}
+
+fn ch_flash_write() -> whole {
+  return 1073742124
+}
+
+fn ch_flash_erase() -> whole {
+  return 1073742120
+}

@@ -6,6 +6,7 @@
 #include "esp_eth_netif_glue.h"
 #include "esp_event.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -51,6 +52,10 @@ static void keep_going(void *nothing) {
           phy.reset_gpio_num = -1;
           esp_eth_config_t c = ETH_DEFAULT_CONFIG(esp_eth_mac_new_openeth(&mac), esp_eth_phy_new_dp83848(&phy));
           esp_eth_driver_install(&c, &card);
+          // Several can be in the same network.
+          uint32_t r = esp_random();
+          uint8_t own[6] = {2, 0, r, r >> 8, r >> 16, r >> 24};
+          esp_eth_ioctl(card, ETH_CMD_S_MAC_ADDR, own);
           esp_netif_attach(face, esp_eth_new_netif_glue(card));
         }
         esp_eth_start(card);

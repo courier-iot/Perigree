@@ -399,9 +399,6 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
         return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
     }
-    if program.uses.contains("files") && !card {
-        return Some("a small chip only has files on a memory card\n\nTry: begin with files.card(choose, beat, into, out), which are the pins of CS, SCK, MOSI and MISO".into());
-    }
     let more = ["fl_", "files.move"];
     if program.uses.iter().any(|u| !["fl_card", "fl_format"].contains(u) && more.iter().any(|m| u.starts_with(m))) {
         return Some("on a small chip the files dock only has card, format_card, exists, read, save, append, remove, list and make_folder\n\nTry: leave the others out".into());

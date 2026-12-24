@@ -1,0 +1,380 @@
+// A controller for the house on a computer or a server, for Linux and Windows. It is the same as
+// house_hub.peri has for a board. Leave it running and it is the backup: when the board with rank
+// 1 is gone it takes over within about 10 seconds, and hands back when that is there again.
+//   perigree build examples/house_server.peri
+//
+// There can be several. The one with the lowest rank runs the house, and the others are its
+// backups: they know all that it knows, and the next one takes over if it's gone.
+//
+// All of them need the same code, and the same family at the bottom.
+dock near, clock, files, screen
+
+shape Part {
+  name: text
+  // "light" or "plug"
+  kind: text
+  // From 0 to 1.
+  share: real
+  // Who it is here, and when it last said something.
+  who: text
+  last: whole
+  here: truth
+}
+
+body House {
+  // 1 runs the house. Give a backup 2, and the next one 3.
+  rank = 2
+  code = "STAR-2077"
+
+  parts = [] of Part
+  // "off", "look" for a better one, "guest" of it, or "lead"
+  role = "off"
+  joining = false
+  changed_ = false
+  // When the one in charge last said something.
+  heard_at = 0
+
+  on begin() {
+    // What was here before the power went away.
+    for line in split(files.read("house.txt") else "", "\n") {
+      pieces = split(line, " ")
+      if length(pieces) >= 3 {
+        add Part {
+          name = after(line, 2),
+          kind = pieces[0],
+          share = to_real(pieces[1]) else 0.0,
+          who = "",
+          last = 0,
+          here = false,
+        } to parts
+      }
+    }
+    clock.ring("count", 1.0)
+    clock.ring("tell", 5.0)
+    send self.start()
+  }
+
+  // ---- who runs the house ----
+
+  on start() {
+    if rank == 1 {
+      send self.lead()
+    } else {
+      send self.look()
+    }
+  }
+
+  on look() {
+    set role = "look"
+    set joining = false
+    near.search()
+    // If nobody better answers until then, it's our turn.
+    clock.ring("claim", 2.0 + 2.0 * to_real(rank - 1))
+  }
+
+  on lead() {
+    set role = "lead"
+    set joining = false
+    for i in 0 to length(parts) - 1 {
+      set parts[i].here = false
+    }
+    screen.show("{room_name(rank)} runs the house")
+    near.host(room_name(rank), code)
+    clock.ring("others", 5.0)
+    send self.show_health()
+  }
+
+  on found(room: text, address: text) {
+    their = room_rank(room)
+    own = near.address()
+    if their == 0 or address == own or joining {
+      return
+    }
+    if role == "look" or role == "lead" and (their < rank or their == rank and number(address) < number(own)) {
+      if role == "lead" {
+        screen.show("{room} is back, so it runs the house again")
+      }
+      set role = "look"
+      set joining = true
+      clock.forget("claim")
+      near.join(address, "Backup {rank}", code)
+    }
+  }
+
+  on trouble(why: text) {
+    if role == "look" {
+      send self.look()
+    } else if role == "lead" {
+      screen.show(why)
+    }
+  }
+
+  on met(who: text) {
+    if role == "lead" {
+      // A phone wants to know everything at once.
+      for one in parts {
+        near.tell(who, told(one))
+      }
+    } else {
+      set role = "guest"
+      set heard_at = clock.now()
+      set joining = false
+      clock.forget("claim")
+      screen.show("{who} runs the house. I am ready to take over")
+      // It may have been off, and not know what happened since.
+      for one in parts {
+        near.say("was {one.kind} {one.share} {one.name}")
+      }
+    }
+  }
+
+  on gone(who: text) {
+    if role == "guest" {
+      screen.show("{who} is gone")
+      send self.look()
+      return
+    }
+    for i in 0 to length(parts) - 1 {
+      if parts[i].who == who and parts[i].here {
+        send self.away(i)
+      }
+    }
+  }
+
+  // ---- lights and plugs ----
+
+  on away(i: whole) {
+    set parts[i].here = false
+    screen.show("{parts[i].name} dropped out")
+    near.say(told(parts[i]))
+    send self.show_health()
+  }
+
+  on heard(who: text, words: text) {
+    set heard_at = clock.now()
+    pieces = split(words, " ")
+    if length(pieces) >= 3 and pieces[0] == "set" {
+      // "set 0.5 Desk lamp", or "set 0 *" for all of them
+      send self.change(after(words, 2), to_real(pieces[1]) else 0.0, true)
+      return
+    }
+    if length(pieces) < 4 {
+      return
+    }
+    // "part light 0.5 Desk lamp"
+    what = pieces[0]
+    name = after(words, 3)
+    share = to_real(pieces[2]) else 0.0
+    at = place_of(parts, name)
+    if role != "lead" {
+      // What the one in charge says.
+      if what == "there" or what == "away" {
+        send self.learn(name, pieces[1], share, what == "there")
+      }
+      return
+    }
+    if what == "was" {
+      // From a backup. Whoever is here knows it better.
+      if at < 0 {
+        send self.learn(name, pieces[1], share, false)
+      } else if not parts[at].here {
+        send self.learn(name, pieces[1], share, false)
+      }
+      return
+    }
+    if what != "part" and what != "fresh" {
+      return
+    }
+    if at >= 0 and parts[at].here and parts[at].who != who and clock.now() - parts[at].last < 4000 {
+      near.tell(who, "taken")
+      return
+    }
+    if at < 0 {
+      set at = length(parts)
+      add Part {
+        name = name,
+        kind = pieces[1],
+        share = share,
+        who = who,
+        last = clock.now(),
+        here = false,
+      } to parts
+      send self.remember()
+    }
+    if what == "fresh" {
+      // It has just begun. So it goes on with what we know.
+      set share = parts[at].share
+      near.tell(who, "set {share}")
+    }
+    news = not parts[at].here or parts[at].share != share
+    if not parts[at].here {
+      screen.show("{name} is here")
+    }
+    if parts[at].share != share {
+      send self.remember()
+    }
+    set parts[at].who = who
+    set parts[at].share = share
+    set parts[at].last = clock.now()
+    set parts[at].here = true
+    if news {
+      near.say(told(parts[at]))
+      send self.show_health()
+    }
+  }
+
+  on learn(name: text, kind: text, share: real, here: truth) {
+    at = place_of(parts, name)
+    if at < 0 {
+      add Part { name = name, kind = kind, share = share, who = "", last = 0, here = here } to parts
+      send self.remember()
+    } else {
+      if parts[at].share != share {
+        send self.remember()
+      }
+      set parts[at].share = share
+      set parts[at].here = here
+    }
+  }
+
+  // Everyone gets told at once, and what really happens comes back from the part itself.
+  on change(name: text, share: real, plugs: truth) {
+    if role == "guest" {
+      near.say("set {share} {name}")
+      return
+    }
+    for i in 0 to length(parts) - 1 {
+      if parts[i].name == name or name == "*" and (plugs or parts[i].kind == "light") {
+        set parts[i].share = max(0.0, min(1.0, share))
+        if parts[i].here {
+          near.tell(parts[i].who, "set {parts[i].share}")
+        }
+        near.say(told(parts[i]))
+        send self.remember()
+      }
+    }
+  }
+
+  // Keep it, but not for each bit that a knob turns.
+  on remember() {
+    set changed_ = true
+    clock.ring("keep", 3.0)
+  }
+
+  on keep() {
+    if changed_ {
+      set changed_ = false
+      lines = [] of text
+      for one in parts {
+        add "{one.kind} {one.share} {one.name}" to lines
+      }
+      files.save("house.txt", join(lines, "\n")) else problem {
+        screen.show(problem)
+      }
+    }
+  }
+
+  on show_health() { }
+
+  on rang(name: text) {
+    if name == "claim" {
+      if role == "look" and not joining {
+        send self.lead()
+      }
+    } else if name == "others" {
+      if role == "lead" {
+        near.search()
+        clock.ring("others", 8.0)
+      }
+    } else if name == "keep" {
+      send self.keep()
+    } else if name == "count" {
+      if role == "guest" and clock.now() - heard_at > 10000 {
+        // The one in charge says something every 4 seconds.
+        near.leave()
+        send self.gone("The one in charge")
+      }
+      // Each part says every 3 seconds that it's here.
+      for i in 0 to length(parts) - 1 {
+        if role == "lead" and parts[i].here and clock.now() - parts[i].last > 10000 {
+          send self.away(i)
+        }
+      }
+      clock.ring("count", 1.0)
+    } else if name == "tell" {
+      if role == "lead" {
+        near.say("lead")
+        for one in parts {
+          near.say(told(one))
+        }
+      }
+      clock.ring("tell", 4.0)
+    }
+  }
+}
+
+fn room_name(rank: whole) -> text {
+  if rank == 1 {
+    return "House"
+  }
+  return "House {rank}"
+}
+
+// The rank of a controller by its room, or 0 if it isn't one.
+fn room_rank(room: text) -> whole {
+  if room == "House" {
+    return 1
+  }
+  if starts(room, "House ") {
+    return to_whole(part(room, 6, length(room))) else 0
+  }
+  return 0
+}
+
+// An address as one number, so that two with the same rank agree on who goes first.
+fn number(address: text) -> whole {
+  sum = 0
+  for piece in split(split(address, ":")[0], ".") {
+    set sum = sum * 256 + (to_whole(piece) else 0)
+  }
+  return sum
+}
+
+fn told(one: Part) -> text {
+  if one.here {
+    return "there {one.kind} {one.share} {one.name}"
+  }
+  return "away {one.kind} {one.share} {one.name}"
+}
+
+// All after the first words.
+fn after(words: text, count: whole) -> text {
+  pieces = split(words, " ")
+  rest = [] of text
+  for i in count to length(pieces) - 1 {
+    add pieces[i] to rest
+  }
+  return join(rest, " ")
+}
+
+fn place_of(parts: list of Part, name: text) -> whole {
+  for i in 0 to length(parts) - 1 {
+    if parts[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+mission {
+  house = launch House
+  link near.found -> house.found
+  link near.joined -> house.met
+  link near.left -> house.gone
+  link near.heard -> house.heard
+  link near.failed -> house.trouble
+  link clock.rang -> house.rang
+  // The same in all of them, or they don't find each other.
+  near.family("my house")
+  send house.begin()
+}

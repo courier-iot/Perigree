@@ -850,7 +850,7 @@ fn canvas_programs() {
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
     fails("dock canvas\nmission { canvas.clear(canvas.linear(0.0, 0.0, 1.0, 1.0, [1.0])) }", "list of whole");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink", "house"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink", "house", "house_server"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);
@@ -2169,7 +2169,6 @@ fn small_chips() {
         ("blink", "linux", "only a small chip has pins"),
         ("heat_card", "linux", "only a small chip has pins"),
         ("star_catch", "esp32-c3", "a small chip has no canvas dock"),
-        ("log_book", "esp32-c3", "a small chip only has files on a memory card"),
     ] {
         let ((code, _, errors), _) = build(&folder.join(format!("{file}.peri")), system);
         assert_eq!(code, 4);
@@ -2292,7 +2291,7 @@ fn chips_and_their_parts() {
         ("dock cable\nmission {\ncable.open()\ncable.tell(\"hi\")\n}\n", ""),
         ("dock near\nmission {\nnear.search()\n}\n", "a small chip has to join a Wi-Fi"),
         ("dock wifi, near\nmission {\nnear.family(\"a\")\nwifi.join(\"a\", \"b\")\nnear.join(\"1.2.3.4\", \"c\", \"d\")\n}\n", ""),
-        ("dock files\nmission {\nfiles.save(\"a\", \"b\")\n}\n", "begin with files.card"),
+        ("dock files\nmission {\nfiles.save(\"a\", \"b\")\n}\n", ""),
         ("dock files\nmission {\nfiles.card(7, 4, 5, 6)\nfiles.move(\"a\", \"b\")\n}\n", "the files dock only has card"),
         ("dock files\nmission {\nfiles.format_card(7, 4, 5, 6)\nfiles.save(\"a\", \"b\")\n}\n", ""),
         ("dock sensors\nmission {\nsensors.dial(1)\n}\n", "2"),

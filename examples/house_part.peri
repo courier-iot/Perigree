@@ -1,11 +1,12 @@
 // A light or a plug of the house. It joins the controller, which runs house_hub.peri, and does
 // what that says. If the controller is gone, it stays as it is, its BOOT button goes on working,
-// and it looks for the controller until it's back.
+// and it looks for that controller or a backup. It also remembers what it did when the power
+// goes away.
 //   perigree flash examples/house_part.peri
 //
 // Give each board a name of its own below, and write the name of your Wi-Fi and its password at
 // the bottom. Don't put this file on the internet.
-dock wifi, near, pins, clock, screen
+dock wifi, near, pins, clock, files, screen
 
 body Part {
   name = "Light 1"
@@ -21,9 +22,12 @@ body Part {
   fresh = true
   there = false
   joining = false
+  // When the controller last said something.
+  heard_at = 0
 
   on begin() {
     pins.watch(boot)
+    set share = to_real(trim(files.read("share.txt") else "0.0")) else 0.0
     send self.do_it()
   }
 
@@ -36,6 +40,13 @@ body Part {
       pins.turn(pin, now > 0.5)
     } else {
       pins.glow(pin, now)
+    }
+  }
+
+  // Keep it, but not for each bit that a finger or a knob moves.
+  on keep() {
+    files.save("share.txt", "{share}") else problem {
+      screen.show(problem)
     }
   }
 
@@ -55,15 +66,16 @@ body Part {
   }
 
   on found(room: text, address: text) {
-    if room == "House" and not there and not joining {
+    if is_controller(room) and not there and not joining {
       set joining = true
       near.join(address, name, "STAR-2077")
     }
   }
 
   on met(who: text) {
-    screen.show("The controller is there")
+    screen.show("{who} is there")
     set there = true
+    set heard_at = clock.now()
     set joining = false
     clock.forget("search")
     send self.tell_it()
@@ -71,7 +83,7 @@ body Part {
   }
 
   on gone(who: text) {
-    screen.show("The controller is gone. I go on alone")
+    screen.show("{who} is gone. I go on alone")
     set there = false
     set joining = false
     clock.ring("search", 1.0)
@@ -95,6 +107,7 @@ body Part {
   }
 
   on heard(who: text, words: text) {
+    set heard_at = clock.now()
     pieces = split(words, " ")
     if pieces[0] == "set" and length(pieces) == 2 {
       set share = max(0.0, min(1.0, to_real(pieces[1]) else 0.0))
@@ -102,6 +115,7 @@ body Part {
         set share = to_real(round(share))
       }
       set fresh = false
+      clock.ring("keep", 3.0)
       send self.do_it()
       send self.tell_it()
     } else if pieces[0] == "taken" {
@@ -118,20 +132,32 @@ body Part {
       }
       // Someone decided here, so that counts more than what was before.
       set fresh = false
+      clock.ring("keep", 3.0)
       send self.do_it()
       send self.tell_it()
     }
   }
 
   on rang(what: text) {
-    if what == "search" and not there and not joining {
+    if what == "keep" {
+      send self.keep()
+    } else if what == "search" and not there and not joining {
       near.search()
-      clock.ring("search", 8.0)
+      clock.ring("search", 6.5)
+    } else if what == "here" and there and clock.now() - heard_at > 10000 {
+      // It says something every 4 seconds, so it isn't there any more.
+      near.leave()
+      send self.gone("The controller")
     } else if what == "here" and there {
       send self.tell_it()
       clock.ring("here", 3.0)
     }
   }
+}
+
+// "House", or "House 2" and so on for a backup.
+fn is_controller(room: text) -> truth {
+  return room == "House" or starts(room, "House ") and is_whole(part(room, 6, length(room)))
 }
 
 mission {

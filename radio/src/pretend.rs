@@ -55,7 +55,9 @@ impl Device {
     }
 
     pub fn own(&self) -> [u8; 6] {
-        [2, 0, 0, 0, 0x12, 0x34]
+        // Several can be in the same network.
+        let r = esp_hal::rng::Rng::new().random().to_le_bytes();
+        [2, 0, r[0], r[1], r[2], r[3]]
     }
 }
 

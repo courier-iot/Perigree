@@ -315,3 +315,20 @@ fn pn_heat() -> real {
   rt_stop_with(raw_addr("Problem: this chip can't tell how warm it is; a sensor on a pin can\n"))
   return 0.0
 }
+
+// Functions in the ROM for the flash: how large it is, and read, write and erase.
+fn ch_flash_size() -> whole {
+  return 1074147896
+}
+
+fn ch_flash_read() -> whole {
+  return 1074147032
+}
+
+fn ch_flash_write() -> whole {
+  return 1074146640
+}
+
+fn ch_flash_erase() -> whole {
+  return 1074146508
+}

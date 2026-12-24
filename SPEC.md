@@ -1187,7 +1187,7 @@ mission {
 - **Whoever holds the chip can read the password out of it.** A Wi-Fi for guests is a good place for such devices, if it doesn't
   keep them apart.
 - After a problem that ends the program, a chip with Wi-Fi starts again after 10 seconds.
-- `examples/house_hub.peri`, `house_part.peri` and `house.peri` show how many devices work as one, and go on when some
+- `examples/house_hub.peri`, `house_part.peri`, `house_server.peri` and `house.peri` show how many devices work as one, and go on when some
   of them drop out.
 - Only `near` uses the Wi-Fi so far. `web` isn't there yet.
 - On an ESP32-C3, pins 0 to 4 can measure volts while the radio is on, but less steadily.
@@ -1214,6 +1214,11 @@ The `sensors` dock knows parts that speak in a way of their own. Most of these c
 Parts not named here usually need only `pins`: a button, relay or anything with one digital wire uses `pins.watch`,
 `pins.read` and `pins.turn`, and what gives a voltage uses `pins.volts`.
 
+On a chip the `files` dock keeps small files in the chip's own flash. `read`, `save`, `append`, `exists`, `list` and `remove` work
+as everywhere. All files together have about 4 KB, and there are no folders. A power cut in the middle of saving loses only
+the newest change. The flash stands about 1.6 million saves, so don't save many times a second. Writing another program
+to the chip leaves the files as they are, and that program can read them.
+
 `files.card(choose, beat, into, out)` makes a memory card the place for the `files` dock; it can fail. The pins are CS, SCK,
 MOSI and MISO of the reader. The card has to be FAT16 or FAT32, which those of up to 32 GB are when they are new. After that `read`,
 `save`, `append`, `exists`, `list`, `remove` and `make_folder` work as everywhere, and a computer can read the card. Nothing
@@ -1229,7 +1234,7 @@ there is a port. On computers it always gives `""`.
 
 What is different on a chip:
 
-- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors` and, with a memory card, `files`. `screen` and `keyboard` go over the USB cable, or over pins 20
+- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors`, `files`, `wifi` and `near`. `screen` and `keyboard` go over the USB cable, or over pins 20
   and 21 at 115200 baud if no computer is there
 - `clock.now()` gives the milliseconds since it started, because it doesn't know the date. There is no `clock.local`
 - There are about 350 KB for the program and all its values together, so lists of many thousands don't fit

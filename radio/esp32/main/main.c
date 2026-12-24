@@ -51,10 +51,20 @@ static uint32_t left(void) {
   return heap_caps_get_free_size(MALLOC_CAP_8BIT);
 }
 
+// 4 KB of the flash, for what the program wants to keep. Nothing in the flash can run while it
+// changes, which the kit sees to.
+static int32_t load(uint32_t at, void *p, uint32_t size) {
+  return esp_flash_read(NULL, p, at, size) == ESP_OK;
+}
+
+static int32_t store(uint32_t at, const void *p, uint32_t size) {
+  return at >= 0x3F0000 && esp_flash_erase_region(NULL, at, 4096) == ESP_OK && esp_flash_write(NULL, p, at, size) == ESP_OK;
+}
+
 static const void *const doors[] = {
   (void *)1, d_join, d_leave, d_state, d_address, d_strength, d_socket, d_close, d_connect, d_listen,
   d_accept, d_send, d_take, d_throw, d_catch, d_find, d_found, d_stretch, d_seal, d_reveal,
-  quiet, rest, left, d_seen,
+  quiet, rest, left, d_seen, load, store,
 };
 
 // While this happens nothing in the flash can be seen, so it may not become a part of go.
