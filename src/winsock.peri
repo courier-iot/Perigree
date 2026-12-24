@@ -15,6 +15,8 @@ fn os_net_quiet(s: whole) -> whole {
   if s == -1 or os_low(s) == 4294967295 {
     return -1
   }
+  // Programs that we start would keep it open too, and with it our port, even after our end.
+  win_SetHandleInformation(s, 1, 0)
   raw_store(raw_global(203), 1)
   win_ioctlsocket(s, 2147772030, raw_global(203))
   return s

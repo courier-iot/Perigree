@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.46.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- A device no longer hangs up on one that sends a large picture or text in the very moment it joins with `near`
+- On Windows, a program that yours started no longer keeps your place for `near` rooms after yours has ended
+
 ## v0.46.0
 
 **Added**

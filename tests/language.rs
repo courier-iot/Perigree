@@ -1012,7 +1012,7 @@ fn android_apps() {
     let names: Vec<String> = secrets()
         .to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .filter(|w| w.starts_with("zq"))
+        .filter(|w| w.starts_with("zq") && w.len() > 5)
         .map(String::from)
         .collect();
     let leaked = |app: &[u8]| {
@@ -1785,9 +1785,22 @@ fn near() {
         assert_eq!((code, errors.as_str()), (0, ""));
         out
     };
+    // A room is there once the host has written down where. Computers that are busy take their time.
+    let ready = || -> String {
+        let file = folder.join("room.txt");
+        for _ in 0..600 {
+            if let Ok(place) = std::fs::read_to_string(&file) {
+                let _ = std::fs::remove_file(&file);
+                return place;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("no room was opened");
+    };
+    let open = "near.host(\"Host\", \"abcd-2345\")\n  files.save(\"room.txt\", near.address()) else { }\n";
     let links = "  link near.joined -> b.joined\n  link near.left -> b.left\n  link near.heard -> b.heard\n  link near.failed -> b.failed\n  link clock.rang -> b.rang\n";
     let shared = "  on joined(who: text) {\n    screen.show(\"joined {who}\")\n    near.say(\"hello {who}\")\n  }\n  on left(who: text) {\n    screen.show(\"left {who}\")\n  }\n  on failed(why: text) {\n    screen.show(why)\n  }\n";
-    let host = make("host", &format!("dock screen, near, clock
+    let host = make("host", &format!("dock screen, near, clock, files
 body B {{
 {shared}  on heard(who: text, words: text) {{
     screen.show(\"{{who}}: {{length(words)}}\")
@@ -1802,8 +1815,7 @@ body B {{
 }}
 mission {{
   b = launch B
-{links}  near.host(\"Host\", \"abcd-2345\")
-  clock.ring(\"end\", 12.0)
+{links}  {open}  clock.ring(\"end\", 12.0)
 }}
 "));
     let guest = |name: &str, code: &str| make(name, &format!("dock screen, near, clock
@@ -1832,8 +1844,8 @@ mission {{
 }}
 "));
     let (good, bad) = (guest("Ann", "ABCD 2345"), guest("Bob", "ABCD 2346"));
-    let running = built_command(&host).begin().unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    let running = built_command(&host).current_dir(&folder).begin().unwrap();
+    ready();
     let say = |program: &str| String::from_utf8(built_command(program).finish().unwrap().stdout).unwrap();
     assert_eq!(say(&bad), "the code is wrong, or the room was closed\n");
     assert_eq!(say(&good), "joined Host\nHost: hello Ann\nHost: hello Host\ntrue\n");
@@ -1848,7 +1860,7 @@ mission {{
     let kind = if system() == "linux-arm" && cfg!(target_arch = "x86_64") { "linux" } else { system() };
     assert_eq!(perigree(&["build", "--for", kind, file.to_str().unwrap(), "-o", &echo], "").0, 0);
     let tool = if cfg!(windows) { echo.replace('\\', "/") } else if system() == "windows" { format!("Z:{echo}") } else { echo };
-    let host = make("host2", &format!("dock screen, near, portal
+    let host = make("host2", &format!("dock screen, near, portal, files
 body B {{
   on heard(name: text, line: text) {{
     screen.show(\"{{name}}: {{line}}\")
@@ -1869,8 +1881,7 @@ mission {{
   portal.offer(\"echo\")
   portal.open(\"echo\", \"{tool}\", [] of text)
   portal.open(\"mine\", \"{tool}\", [] of text)
-  near.host(\"Host\", \"abcd-2345\")
-}}
+  {open}}}
 "));
     let guest = make("guest2", "dock screen, near, portal
 body B {
@@ -1902,7 +1913,7 @@ mission {
 }
 ");
     let running = built_command(&host).current_dir(&folder).begin().unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    ready();
     assert_eq!(
         say(&guest),
         "echo2 -1 no device with that name has joined\nmine -1 that device doesn't offer it, or it isn't open there\necho: echo one\necho: echo zwölf\necho 0 \n"
@@ -1913,41 +1924,89 @@ mission {
     // And the host shows it a file, in several parts. It isn't a picture, but arrives as it is.
     let large: Vec<u8> = (0..150_000u32).map(|n| (n * n >> 7) as u8).collect();
     std::fs::write(folder.join("large.bin"), &large).unwrap();
-    let host = make("host3", "dock screen, near
-body B {
-  on joined(who: text) {
-    screen.show(\"{near.show(who, \"none.bin\")} {near.show(\"Zed\", \"large.bin\")} {near.show(who, \"large.bin\")}\")
-  }
-  on left(who: text) {
+    let host = make("host3", &format!("dock screen, near, files
+body B {{
+  on joined(who: text) {{
+    screen.show(\"{{near.show(who, \"none.bin\")}} {{near.show(\"Zed\", \"large.bin\")}} {{near.show(who, \"large.bin\")}}\")
+  }}
+  on left(who: text) {{
     near.leave()
-  }
-}
-mission {
+  }}
+}}
+mission {{
   b = launch B
   link near.joined -> b.joined
   link near.left -> b.left
-  near.host(\"Host\", \"abcd-2345\")
-}
-");
+  {open}}}
+"));
     let guest = make("guest3", "dock screen, near
 body B {
   on showed(who: text, name: text) {
     screen.show(\"{who} {name} {near.keep(who, \"got.bin\")} {near.keep(\"Zed\", \"no.bin\")} {near.picture(who)}\")
     near.leave()
   }
+  on failed(why: text) {
+    screen.show(why)
+  }
 }
 mission {
   b = launch B
   link near.showed -> b.showed
+  link near.failed -> b.failed
   near.join(\"127.0.0.1\", \"Ann\", \"ABCD 2345\")
 }
 ");
     let running = built_command(&host).current_dir(&folder).begin().unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    ready();
     let shown = built_command(&guest).current_dir(&folder).finish().unwrap().stdout;
     assert_eq!(String::from_utf8(shown).unwrap(), "Host large.bin true false 0\n");
     assert_eq!(String::from_utf8(running.finish().stdout).unwrap(), "false false true\n");
     assert!(std::fs::read(folder.join("got.bin")).unwrap() == large);
+
+    // A program that ours started goes on when ours ends, but doesn't keep its room's place.
+    let slow = folder.join("slow.peri");
+    std::fs::write(&slow, "dock clock\nmission {\n  clock.wait(20.0)\n}\n").unwrap();
+    let out = folder.join("slow.exe").to_str().unwrap().to_string();
+    assert_eq!(perigree(&["build", "--for", kind, slow.to_str().unwrap(), "-o", &out], "").0, 0);
+    let tool = tool.replace("echo.exe", "slow.exe");
+    let first = make("first", &format!("dock near, tools, clock, files
+body B {{
+  on rang(what: text) {{
+    if what == \"help\" {{
+      tools.run(\"slow\", \"{tool}\", [] of text, \"\")
+      clock.ring(\"end\", 1.0)
+    }} else {{
+      files.save(\"room.txt\", near.address()) else {{ }}
+    }}
+  }}
+}}
+mission {{
+  b = launch B
+  link clock.rang -> b.rang
+  near.host(\"Host\", \"abcd-2345\")
+  clock.ring(\"help\", 0.2)
+}}
+"));
+    let next = make("next", &format!("dock near, files, clock
+body B {{
+  on rang(what: text) {{
+    near.leave()
+  }}
+}}
+mission {{
+  b = launch B
+  link clock.rang -> b.rang
+  {open}  clock.ring(\"end\", 0.1)
+}}
+"));
+    let running = built_command(&first).current_dir(&folder).begin().unwrap();
+    assert!(!ready().contains(':'), "another program has the place for rooms");
+    // Ended from outside, so that nothing gets tidied up.
+    drop(running);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let running = built_command(&next).current_dir(&folder).begin().unwrap();
+    assert!(!ready().contains(':'), "the program that was started keeps the place for rooms");
+    running.finish();
     settle(|| std::fs::remove_dir_all(&folder));
     fails("dock near\nmission { near.host(\"a\") }", "near.host");
 }

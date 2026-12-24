@@ -771,9 +771,10 @@ fn nr_serve(s: whole, q: whole) -> truth {
     if got > 0 {
       raw_store(q + 24, raw_load(q + 24) + got)
       raw_store(q + 88, now)
-      // Strangers don't get to fill our memory.
+      // Strangers don't get to fill our memory. But this may also be someone whose first words
+      // and all that follows came at once, so look at it before reading on.
       if raw_load(q) != 4 and raw_load(q + 24) > 100000 {
-        set alive = false
+        set got = 0
       }
     }
   }
@@ -800,7 +801,7 @@ fn nr_serve(s: whole, q: whole) -> truth {
     }
     raw_store(q + 24, left)
   }
-  if used < 0 {
+  if used < 0 or raw_load(q) != 4 and raw_load(q + 24) > 1000 {
     set alive = false
   }
   step2 = raw_load(q)
