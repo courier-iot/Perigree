@@ -337,21 +337,32 @@ fn nr_ask(s: whole) -> truth {
     title = nr_title()
     raw_set_four(p, 1062358608)
     raw_copy(p + 4, title + 16, min(1000, raw_load(title + 8)))
+    size = min(1000, raw_load(title + 8)) + 4
     own = nr_own()
-    for i in 0 to 2 {
-      // Everyone, everyone near us, or without a Wi-Fi only this device.
-      address = 4294967295
-      if i == 1 {
-        set address = raw_and(own, 4294967040) + 255
-      } else if i == 2 {
-        set address = 2130706433
+    // Everyone, everyone near us, or without a Wi-Fi only this device.
+    nr_throw(s, 4294967295, size)
+    if own != 0 {
+      nr_throw(s, raw_and(own, 4294967040) + 255, size)
+    } else {
+      nr_throw(s, 2130706433, size)
+    }
+    // And everyone in the other networks that this device is in.
+    for i in 0 to 5 {
+      other = os_net_nth(i)
+      if other != 0 and other != own {
+        nr_throw(s, raw_and(other, 4294967040) + 255, size)
       }
-      if i == 0 or own != 0 and i == 1 or own == 0 and i == 2 {
-        nr_place(s + 1024, address, 47474)
-        os_net_throw(socket, p, min(1000, raw_load(title + 8)) + 4, s + 1024)
+    }
+    // Many firewalls don't let answers in unless we asked that one device. So if nobody
+    // answered in 2 seconds, ask each one by itself, but not all the time.
+    if raw_load(s + 88) == 3 and os_net_sweeps() and not nr_others(s) {
+      if raw_load(s + 1144) == 0 or now - raw_load(s + 1144) > 30000000000 {
+        raw_store(s + 1144, now)
+        raw_store(s + 1136, 1)
       }
     }
   }
+  nr_sweep(s, p)
   got = os_net_catch(socket, p, 2000, s + 1024)
   while got > 0 {
     if got >= 6 and raw_four(p) == 559042128 {
@@ -366,6 +377,51 @@ fn nr_ask(s: whole) -> truth {
     set got = os_net_catch(socket, p, 2000, s + 1024)
   }
   return found
+}
+
+fn nr_throw(s: whole, address: whole, size: whole) {
+  nr_place(s + 1024, address, 47474)
+  os_net_throw(raw_load(s + 72) - 1, s + 8192, size, s + 1024)
+}
+
+// Whether any room that was found isn't on this device.
+fn nr_others(s: whole) -> truth {
+  own = nr_own()
+  for i in 0 to raw_load(s + 96) - 1 {
+    address = raw_shr(raw_load(s + 104 + i * 8), 16)
+    if address != own and raw_shr(address, 24) != 127 {
+      return true
+    }
+  }
+  return false
+}
+
+// Ask the next few, a hundredth of a second later the next, and so on. Step 142 is who is
+// next, counted over all networks: 254 in each.
+fn nr_sweep(s: whole, p: whole) {
+  next = raw_load(s + 1136)
+  if next == 0 {
+    return
+  }
+  title = nr_title()
+  raw_set_four(p, 1062358608)
+  raw_copy(p + 4, title + 16, min(1000, raw_load(title + 8)))
+  which = (next - 1) / 254
+  net = os_net_nth(which)
+  if net == 0 and which == 0 {
+    set net = nr_own()
+  }
+  if net == 0 or which > 3 {
+    raw_store(s + 1136, 0)
+    return
+  }
+  for i in 0 to 7 {
+    if (next - 1) / 254 == which {
+      nr_throw(s, raw_and(net, 4294967040) + (next - 1) mod 254 + 1, min(1000, raw_load(title + 8)) + 4)
+      set next = next + 1
+    }
+  }
+  raw_store(s + 1136, next)
 }
 
 // The same room can answer more than once, also by way of this device's other

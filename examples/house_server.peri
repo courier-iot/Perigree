@@ -81,6 +81,7 @@ body House {
     screen.show("{room_name(rank)} runs the house")
     near.host(room_name(rank), code)
     clock.ring("others", 5.0)
+    clock.ring("alone", 40.0)
     send self.show_health()
   }
 
@@ -285,6 +286,16 @@ body House {
       if role == "lead" {
         near.search()
         clock.ring("others", 8.0)
+      }
+    } else if name == "alone" {
+      here = false
+      for one in parts {
+        if one.here {
+          set here = true
+        }
+      }
+      if role == "lead" and not here {
+        screen.show("No light or plug has come. If this computer has a firewall, it has to let in port 47474. On Linux: sudo ufw allow 47474")
       }
     } else if name == "keep" {
       send self.keep()

@@ -144,3 +144,11 @@ fn os_net_close(s: whole) {
 fn os_net_best() -> whole {
   return wf_own()
 }
+
+fn os_net_nth(n: whole) -> whole {
+  return 0
+}
+
+fn os_net_sweeps() -> truth {
+  return false
+}

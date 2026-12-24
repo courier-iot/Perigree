@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.45.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- `near.search` finds rooms from a computer with a firewall too, and in every network that the computer is in, by cable or
+  Wi-Fi. On phones and computers it asks each address by itself if nobody answers within 2 seconds
+- `examples/house_server.peri` says so when a firewall may keep the lights out
+
 ## v0.45.0
 
 **Added**

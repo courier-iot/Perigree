@@ -103,6 +103,14 @@ fn os_net_close(s: whole) {
   win_closesocket(s)
 }
 
+fn os_net_nth(n: whole) -> whole {
+  return 0
+}
+
+fn os_net_sweeps() -> truth {
+  return true
+}
+
 // Windows chooses well enough by itself.
 fn os_net_best() -> whole {
   return 0

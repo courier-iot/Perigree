@@ -78,6 +78,46 @@ fn os_net_close(s: whole) {
   os_close(s)
 }
 
+// The addresses of this device in networks at home or at work, one after the other, and 0 after
+// the last. A computer can have a cable, a Wi-Fi and networks that only programs use. Those of
+// a VPN such as Tailscale are not among them.
+fn os_net_nth(n: whole) -> whole {
+  one = os_net_socket(2)
+  if one < 0 {
+    return 0
+  }
+  room = rt_alloc(1296)
+  raw_store(room, 1280)
+  raw_store(room + 8, room + 16)
+  left = n
+  found = 0
+  if raw_syscall(sys_ioctl(), one, 35090, room, 0, 0, 0) == 0 {
+    for i in 0 to raw_four(room) / 40 - 1 {
+      p = room + 16 + i * 40
+      address = vl_big(p + 20)
+      a = raw_shr(address, 24)
+      b = raw_and(raw_shr(address, 16), 255)
+      private = a == 10 or a == 192 and b == 168 or a == 172 and b >= 16 and b <= 31
+      // Cables, Wi-Fi, hotspots and bridges. A phone's mobile internet is not ours to search.
+      c = raw_byte(p)
+      ours = c == 101 or c == 119 or c == 97 or c == 115 or c == 98
+      if private and ours and raw_four(p + 16) mod 65536 == 2 {
+        if left == 0 {
+          set found = address
+        }
+        set left = left - 1
+      }
+    }
+  }
+  rt_free(room, 1296)
+  os_net_close(one)
+  return found
+}
+
+fn os_net_sweeps() -> truth {
+  return true
+}
+
 // Our address on the Wi-Fi, in a hotspot of our own or on a cable, or 0 if there is no such
 // thing. Asks for the list of what this device is connected to: each has 16 bytes for its
 // name, like wlan0, and 24 for its address.
