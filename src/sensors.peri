@@ -8,25 +8,26 @@
 // Use a pin for a wire that both sides pull down and nobody pushes up.
 fn sn_wire(pin: whole) -> whole {
   ch_pin(pin)
+  ch_sends(pin)
   bit = raw_shl(1, pin)
   ch_use(pin, 0)
-  raw_set_four(1610629160, bit)
-  raw_set_four(1610629132, bit)
-  raw_set_four(1610630484 + pin * 4, 128)
-  raw_set_four(1610649604 + pin * 4, 6912)
+  ch_free(bit)
+  ch_low(bit)
+  ch_plain(pin)
+  ch_pad(pin, true)
   return bit
 }
 
 fn sn_down(bit: whole) {
-  raw_set_four(1610629156, bit)
+  ch_drive(bit)
 }
 
 fn sn_let_go(bit: whole) {
-  raw_set_four(1610629160, bit)
+  ch_free(bit)
 }
 
 fn sn_high(bit: whole) -> truth {
-  return raw_and(raw_four(1610629180), bit) != 0
+  return raw_and(ch_see(), bit) != 0
 }
 
 // Wait until a pin is high, or low. How many steps that took, or -1 if it took too long.
@@ -36,7 +37,7 @@ fn sn_until(bit: whole, high: truth, most: whole) -> whole {
     set want = bit
   }
   start = ch_steps()
-  while raw_and(raw_four(1610629180), bit) != want {
+  while raw_and(ch_see(), bit) != want {
     if ch_steps() - start > most {
       return -1
     }
@@ -153,6 +154,7 @@ fn sn_write(bit: whole, byte: whole) {
     ch_quiet(true)
     if raw_and(raw_shr(byte, i), 1) != 0 {
       sn_down(bit)
+      ch_moment()
       sn_let_go(bit)
       ch_wait(1040)
     } else {
@@ -171,12 +173,17 @@ fn sn_bit(bit: whole) -> whole {
   ch_quiet(true)
   start = ch_steps()
   sn_down(bit)
+  ch_moment()
   sn_let_go(bit)
-  while raw_and(raw_four(1610629180), bit) == 0 and ch_steps() - start < 960 { }
+  // How often it was still down. The first two looks come early enough in any case.
+  looks = 0
+  while raw_and(ch_see(), bit) == 0 and ch_steps() - start < 960 {
+    set looks = looks + 1
+  }
   time = ch_steps() - start
   ch_quiet(false)
   ch_wait(1120 - min(1000, time))
-  if time < 232 {
+  if time < 232 or looks <= 1 {
     return 1
   }
   return 0
@@ -379,31 +386,31 @@ fn sn_motion(data_pin: whole, beat_pin: whole) -> whole {
 // ---- clocks with a battery: DS3231, DS1307, and with a third wire DS1302 ----
 
 fn sn_three_write(data: whole, beat: whole, byte: whole) {
-  raw_set_four(1610629156, data)
+  ch_drive(data)
   for i in 0 to 7 {
     if raw_and(raw_shr(byte, i), 1) != 0 {
-      raw_set_four(1610629128, data)
+      ch_high(data)
     } else {
-      raw_set_four(1610629132, data)
+      ch_low(data)
     }
     ch_wait(32)
-    raw_set_four(1610629128, beat)
+    ch_high(beat)
     ch_wait(32)
-    raw_set_four(1610629132, beat)
+    ch_low(beat)
   }
 }
 
 fn sn_three_read(data: whole, beat: whole) -> whole {
-  raw_set_four(1610629160, data)
+  ch_free(data)
   byte = 0
   for i in 0 to 7 {
     ch_wait(32)
     if sn_high(data) {
       set byte = byte + raw_shl(1, i)
     }
-    raw_set_four(1610629128, beat)
+    ch_high(beat)
     ch_wait(32)
-    raw_set_four(1610629132, beat)
+    ch_low(beat)
   }
   return byte
 }
@@ -414,7 +421,7 @@ fn sn_three_begin(data_pin: whole, beat_pin: whole, rest_pin: whole, order: whol
   pn_turn(beat_pin, false)
   pn_turn(data_pin, false)
   // The data wire has to be heard too.
-  raw_set_four(1610649604 + data_pin * 4, 6656)
+  ch_pad(data_pin, false)
   ch_wait(64)
   pn_turn(rest_pin, true)
   ch_wait(64)
@@ -626,7 +633,7 @@ fn sn_dial(a: whole, b: whole) {
 
 // Both pins of a dial go down and up again, one a little before the other.
 fn sn_turning(p: whole) -> truth {
-  all = raw_four(1610629180)
+  all = ch_see()
   now = raw_and(raw_shr(all, raw_load(p)), 1) * 2 + raw_and(raw_shr(all, raw_load(p + 8)), 1)
   was = raw_load(p + 16)
   if now == was {
@@ -668,7 +675,7 @@ fn sn_look() -> truth {
     }
   }
   if raw_load(raw_global(687)) != 0 {
-    lit = raw_and(raw_load(raw_global(687)), raw_xor(raw_four(1610629180), 4294967295))
+    lit = raw_and(raw_load(raw_global(687)), raw_xor(ch_see(), 1099511627775))
     if lit != 0 {
       for pin in 0 to 21 {
         if raw_and(raw_shr(lit, pin), 1) != 0 {

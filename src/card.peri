@@ -24,26 +24,26 @@ fn cd_swap(byte: whole) -> whole {
   got = 0
   for i in 0 to 7 {
     if raw_and(byte, 128) != 0 {
-      raw_set_four(1610629128, into)
+      ch_high(into)
     } else {
-      raw_set_four(1610629132, into)
+      ch_low(into)
     }
     set byte = byte * 2
-    raw_set_four(1610629128, beat)
+    ch_high(beat)
     set got = got * 2
-    if raw_and(raw_four(1610629180), out) != 0 {
+    if raw_and(ch_see(), out) != 0 {
       set got = got + 1
     }
-    raw_set_four(1610629132, beat)
+    ch_low(beat)
   }
   return got
 }
 
 fn cd_choose(yes: truth) {
   if yes {
-    raw_set_four(1610629132, raw_load(raw_global(711)))
+    ch_low(raw_load(raw_global(711)))
   } else {
-    raw_set_four(1610629128, raw_load(raw_global(711)))
+    ch_high(raw_load(raw_global(711)))
     cd_swap(255)
   }
 }

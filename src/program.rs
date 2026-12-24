@@ -3,17 +3,20 @@
 
 use crate::asm::{Asm, Chip, Label};
 use crate::riscv;
+use crate::xtensa;
 use sha2::{Digest, Sha256};
 
 const CODE_AT: u64 = 0x400000;
 const PAGE: u64 = 0x1000;
 /// ARM systems may use pages of up to 64 KB.
 const ARM_PAGE: u64 = 0x10000;
-/// The most that an ESP32-C3's built-in program can put in its memory.
 /// The part of the flash that is the same for all programs with Wi-Fi, made by radio/build.sh.
 const RADIO: &[u8] = include_bytes!("radio.bin");
 /// Where the program itself comes after it; see radio/program_at.txt.
 pub const AFTER_RADIO: usize = 0xA0000;
+/// Where the older ESP32 looks for a program in its flash.
+pub const ESP32_START: usize = 0x1000;
+/// The most that an ESP32-C3's built-in program can put in its memory.
 const CHIP_ROOM: usize = 0x3FCD0000 - 0x3FC80000;
 /// ELF header plus three program headers.
 pub const HEADERS: usize = 64 + 3 * 56;
@@ -126,6 +129,36 @@ impl Asm {
         let hash = Sha256::digest(&f);
         f.extend(hash);
         Some(f)
+    }
+
+    /// The same for the older ESP32, whose built-in program looks 4 KB further. Everything goes to
+    /// memory: the code to its own part, the rest to another.
+    pub fn esp32_program(mut self, start: Label, fault: Label, global_bytes: usize) -> Vec<u8> {
+        self.r_finish();
+        self.data.resize(self.data.len().next_multiple_of(16) + xtensa::BEFORE, 0);
+        if self.data.len() + global_bytes + (16 << 10) > xtensa::STACK_END as usize - xtensa::DATA {
+            return vec![];
+        }
+        let Some(entry) = self.translate(start, fault) else { return vec![] };
+        self.code.resize(self.code.len().next_multiple_of(16), 0);
+        const DIO: u8 = 2;
+        const FOUR_MB: u8 = 2 << 4;
+        let mut f = vec![0xE9, 2, DIO, FOUR_MB];
+        f.extend((entry as u32).to_le_bytes());
+        f.extend([0xEE, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 1]);
+        for (at, part) in [(xtensa::DATA, &self.data), (xtensa::CODE, &self.code)] {
+            f.extend((at as u32).to_le_bytes());
+            f.extend((part.len() as u32).to_le_bytes());
+            f.extend(part);
+        }
+        let check = self.code.iter().chain(&self.data).fold(0xEF, |sum, b| sum ^ b);
+        f.resize((f.len() + 1).next_multiple_of(16) - 1, 0);
+        f.push(check);
+        let hash = Sha256::digest(&f);
+        f.extend(hash);
+        let mut all = vec![0xFF; ESP32_START];
+        all.extend(f);
+        all
     }
 
     /// The same for a program with Wi-Fi. The flash begins with the part for that, which is always

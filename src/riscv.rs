@@ -12,6 +12,7 @@
 
 use crate::asm::*;
 use crate::ast::BinOp;
+use crate::xtensa;
 
 const ZERO: u32 = 0;
 const RA: u32 = 1;
@@ -150,7 +151,16 @@ const GEU: u32 = 7;
 
 impl Asm {
     pub fn riscv(&self) -> bool {
-        self.chip == Chip::Riscv
+        matches!(self.chip, Chip::Riscv | Chip::Xtensa)
+    }
+    /// Whether xtensa.rs translates this afterwards.
+    fn older(&self) -> bool {
+        self.chip == Chip::Xtensa
+    }
+    /// Something that only xtensa.rs knows.
+    fn rv_order(&mut self, what: u32) {
+        self.compared = Compared::Nothing;
+        self.rv_long(what << 7 | xtensa::ORDER);
     }
 
     // ---- instructions ----
@@ -170,7 +180,7 @@ impl Asm {
                 self.compared = Compared::Nothing;
             }
         }
-        match short(i) {
+        match if self.older() { None } else { short(i) } {
             Some(half) => self.code.extend(half.to_le_bytes()),
             None => self.code.extend(i.to_le_bytes()),
         }
@@ -613,6 +623,15 @@ impl Asm {
         if air {
             return self.r_begin_after(global_bytes);
         }
+        if self.older() {
+            self.rv_order(xtensa::BEGIN);
+            self.address_of(Goal::Global(0));
+            self.rv_plus(GP, A0, MIDDLE);
+            self.rv_set(SP, xtensa::DATA_END);
+            self.rv_set(LIMIT, xtensa::STACK_END + 2048);
+            self.rv_set(FP, 0);
+            return self.r_clear(global_bytes, xtensa::STACK_END);
+        }
         self.rv(0x300 << 20 | 8 << 15 | 7 << 12 | 0x73); // no interruptions: csrci mstatus, 8
         self.rv_set(SP, MEMORY_END);
         self.rv_set(LIMIT, STACK_END + 2048);
@@ -622,7 +641,11 @@ impl Asm {
         self.rv(0x305 << 20 | A0 << 15 | 1 << 12 | 0x73); // csrw mtvec, a0
         self.address_of(Goal::Global(0));
         self.rv_plus(GP, A0, MIDDLE);
-        // The globals start as zero, and the rest of the memory is for use.
+        self.r_clear(global_bytes, STACK_END);
+    }
+
+    /// The globals start as zero, and the rest of the memory is for use.
+    fn r_clear(&mut self, global_bytes: usize, end: i32) {
         self.rv_set(T0, global_bytes as i32);
         self.rv_add(T0, T0, A0);
         let again = self.label();
@@ -631,7 +654,7 @@ impl Asm {
         self.rv_plus(A0, A0, 4);
         self.rv_jump_if(LTU, A0, T0, again);
         self.rv_store(A0, GP, -MIDDLE);
-        self.rv_set(T0, STACK_END);
+        self.rv_set(T0, end);
         self.rv_store(T0, GP, 8 - MIDDLE);
     }
 
@@ -981,6 +1004,7 @@ impl Asm {
             return self.rv_load_pair(to, base, at);
         }
         if size == 4 {
+            self.r_in_turn();
             self.rv_load(to.0, base, at);
         } else {
             self.rv((at as u32) << 20 | base << 15 | 4 << 12 | to.0 << 7 | 0x03);
@@ -992,7 +1016,10 @@ impl Asm {
         let (base, at) = self.r_spot(s, size);
         match size {
             8 => self.rv_store_pair(from, base, at),
-            4 => self.rv_store(from.0, base, at),
+            4 => {
+                self.r_in_turn();
+                self.rv_store(from.0, base, at);
+            }
             _ => self.rv_store_size(0, from.0, base, at),
         }
     }
@@ -1006,7 +1033,17 @@ impl Asm {
             self.rv_store_pair((T3, T4), base, at);
         }
     }
+    /// Things of 4 bytes are mostly parts of the chip, and those have to be reached in order.
+    /// Only the older chip needs to be told.
+    fn r_in_turn(&mut self) {
+        if self.older() {
+            self.rv_long(0x0F);
+        }
+    }
     pub fn r_store_small(&mut self, size: i32) {
+        if size == 4 {
+            self.r_in_turn();
+        }
         self.rv_store_size(if size == 4 { 2 } else { 0 }, A2, A0, 0);
     }
     pub fn r_call_reg(&mut self, reg: u8) {
@@ -1052,6 +1089,9 @@ impl Asm {
 
     /// Call a function in the chip's ROM.
     fn r_rom(&mut self, address: u32) {
+        if self.older() {
+            return self.rv_order(xtensa::ROM + address - 0x40000000);
+        }
         let low = (address << 20) as i32 >> 20;
         self.rv(address.wrapping_sub(low as u32) | T2 << 7 | 0x37);
         self.rv_long((low as u32) << 20 | T2 << 15 | RA << 7 | 0x67);
@@ -1278,12 +1318,17 @@ impl Asm {
     /// Where the chip goes when an instruction can't be done, such as reading memory
     /// that isn't there. VALUE = why, and the place on the stack.
     pub fn r_fault(&mut self, fault: Label, stop: Label) {
-        while !self.code.len().is_multiple_of(256) {
-            self.code.push(0);
+        if self.older() {
+            self.here(fault);
+            self.rv_order(xtensa::FAULT);
+        } else {
+            while !self.code.len().is_multiple_of(256) {
+                self.code.push(0);
+            }
+            self.here(fault);
+            self.rv(0x342 << 20 | 2 << 12 | A0 << 7 | 0x73); // csrr a0, mcause
+            self.rv(0x341 << 20 | 2 << 12 | A2 << 7 | 0x73); // csrr a2, mepc
         }
-        self.here(fault);
-        self.rv(0x342 << 20 | 2 << 12 | A0 << 7 | 0x73); // csrr a0, mcause
-        self.rv(0x341 << 20 | 2 << 12 | A2 << 7 | 0x73); // csrr a2, mepc
         self.rv_set(A1, 0);
         self.rv_set(A3, 0);
         self.r_push(SECOND);
@@ -1295,7 +1340,11 @@ impl Asm {
     pub fn r_rest(&mut self) {
         let again = self.label();
         self.here(again);
-        self.rv_long(0x10500073); // wfi
+        if self.older() {
+            self.rv_order(xtensa::REST);
+        } else {
+            self.rv_long(0x10500073); // wfi
+        }
         self.r_jump(again);
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "perigree"
-version = "0.41.3"
+version = "0.42.0"
 edition = "2021"
 license = "MIT"
 description = "A statically typed programming language based on independent objects that communicate by messages"

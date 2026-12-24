@@ -1,7 +1,8 @@
 // The cable of talk.peri on phones. There a chip is a USB device, see board.peri, and
 // what goes to it and comes from it are orders that Android's Linux carries out while we
 // go on: 8 that wait for something to come, at byte 1024 of slot 498, and one that sends.
-// Each has 64 bytes. What they carry is at 2048, 64 bytes each, and at 2560.
+// Each has 64 bytes. What they carry is at 2048, 64 bytes each, and at 2560. Steps 12 to 14
+// say where things come out of the device and go in, and how much comes at once.
 
 fn os_wire_open(s: whole) -> whole {
   t = tl_board()
@@ -14,7 +15,8 @@ fn os_wire_open(s: whole) -> whole {
     return -1
   }
   file = cb_file()
-  for i in 0 to 1 {
+  way = tk_ends(s, file)
+  for i in 0 to raw_load(s + 120) {
     // The phone's own part for such devices may have it.
     raw_set_four(s + 600, i)
     raw_store(s + 604, 0)
@@ -44,18 +46,114 @@ fn os_wire_open(s: whole) -> whole {
     }
   }
   raw_store(s + 72, 2)
+  tk_ready(s, file, way)
   for i in 0 to 8 {
     for n in 0 to 7 {
       raw_store(s + 1024 + i * 64 + n * 8, 0)
     }
   }
   for i in 0 to 7 {
-    if not tk_order(file, s + 1024 + i * 64, 129, s + 2048 + i * 64, 64) {
+    if not tk_order(file, s + 1024 + i * 64, raw_load(s + 96), s + 2048 + i * 64, raw_load(s + 112)) {
       tk_let_go()
       return -1
     }
   }
   return file
+}
+
+fn tk_pair(p: whole) -> whole {
+  return raw_byte(p) + raw_byte(p + 1) * 256
+}
+
+// Read what the device says about itself: who it is, then its parts and their ends. Gives
+// how to speak to it: 0 as an ESP32-C3, 1 as others that follow the rules for USB, 2 as a
+// CP210x, and 3 as a CH340. Leaves the number of its last part at step 15.
+fn tk_ends(s: whole, file: whole) -> whole {
+  raw_store(s + 96, 129)
+  raw_store(s + 104, 1)
+  raw_store(s + 112, 64)
+  raw_store(s + 120, 1)
+  p = s + 3072
+  size = raw_syscall(67, file, p, 512, 0, 0, 0)
+  if size < 27 {
+    return 0
+  }
+  if raw_byte(p + 1) != 1 {
+    return 0
+  }
+  vendor = tk_pair(p + 8)
+  raw_store(s + 120, max(0, min(1, raw_byte(p + 22) - 1)))
+  into = 0
+  from_ = 0
+  most = 0
+  at = 18
+  while at + 1 < size {
+    count = raw_byte(p + at)
+    if count < 2 or at + count > size {
+      set at = size
+      skip
+    }
+    if raw_byte(p + at + 1) == 4 and (into == 0 or from_ == 0) {
+      set into = 0
+      set from_ = 0
+    } else if raw_byte(p + at + 1) == 5 and raw_and(raw_byte(p + at + 3), 3) == 2 {
+      end = raw_byte(p + at + 2)
+      if end >= 128 and from_ == 0 {
+        set from_ = end
+        set most = tk_pair(p + at + 4)
+      } else if end < 128 and into == 0 {
+        set into = end
+      }
+    }
+    set at = at + count
+  }
+  if into != 0 and from_ != 0 {
+    raw_store(s + 96, from_)
+    raw_store(s + 104, into)
+    raw_store(s + 112, max(8, min(64, most)))
+  }
+  if vendor == 12346 {
+    return 0
+  }
+  if vendor == 4292 {
+    return 2
+  }
+  product = tk_pair(p + 10)
+  if vendor == 6790 and (product == 29987 or product == 29986 or product == 21795) {
+    return 3
+  }
+  return 1
+}
+
+fn tk_wish(s: whole, file: whole, kind: whole, what: whole, value: whole, index: whole, count: whole) {
+  raw_store(s + 544, kind + what * 256 + value * 65536 + raw_shl(index, 32) + raw_shl(count, 48))
+  raw_store(s + 552, 1000)
+  raw_store(s + 560, s + 568)
+  raw_syscall(29, file, 3222820096, s + 544, 0, 0, 0)
+}
+
+// 115200 signs a second, of 8 bits each. And let go of the chip's button and its reset.
+fn tk_ready(s: whole, file: whole, way: whole) {
+  raw_store(s + 568, 0)
+  if way == 1 {
+    raw_set_four(s + 568, 115200)
+    raw_set_byte(s + 574, 8)
+    tk_wish(s, file, 33, 32, 0, 0, 7)
+    tk_wish(s, file, 33, 34, 0, 0, 0)
+  } else if way == 2 {
+    tk_wish(s, file, 65, 0, 1, 0, 0)
+    raw_set_four(s + 568, 115200)
+    tk_wish(s, file, 65, 30, 0, 0, 4)
+    tk_wish(s, file, 65, 3, 2048, 0, 0)
+    tk_wish(s, file, 65, 7, 768, 0, 0)
+  } else if way == 3 {
+    tk_wish(s, file, 192, 95, 0, 0, 2)
+    tk_wish(s, file, 64, 161, 0, 0, 0)
+    tk_wish(s, file, 64, 154, 4882, 52355, 0)
+    tk_wish(s, file, 64, 154, 3884, 8, 0)
+    tk_wish(s, file, 64, 154, 9496, 195, 0)
+    tk_wish(s, file, 64, 164, 65535, 0, 0)
+  }
 }
 
 fn tk_order(file: whole, order: whole, end: whole, p: whole, count: whole) -> truth {
@@ -99,7 +197,7 @@ fn os_wire_get(s: whole, p: whole, room: whole) -> whole {
     } else {
       count = raw_four(order + 28)
       raw_copy(p, raw_load(order + 16), count)
-      if not tk_order(file, order, 129, raw_load(order + 16), 64) {
+      if not tk_order(file, order, raw_load(s + 96), raw_load(order + 16), raw_load(s + 112)) {
         return -1
       }
       if count > 0 {
@@ -124,7 +222,7 @@ fn os_wire_put(s: whole, p: whole, count: whole) -> whole {
   }
   size = min(count, 512)
   raw_copy(s + 2560, p, size)
-  if not tk_order(file, s + 1536, 1, s + 2560, size) {
+  if not tk_order(file, s + 1536, raw_load(s + 104), s + 2560, size) {
     return -1
   }
   raw_store(s + 1536 + 56, 1)

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.42.0
+
+**Added**
+- `--for esp32`: programs for the older ESP32, as on ESP-32U, ESP-32S and ESP32-CAM boards, with pins, sensors, memory cards
+  and the cable dock. Its processor is of another family, Xtensa, and speaks another language
+- `perigree flash` and the cable dock work through the USB parts of other boards: CP210x, CH340 and CH9102, also on phones
+
+**Removed**
+- Nothing
+
+**Changed**
+- `perigree flash file.peri` looks which chip is there, and builds for that
+
 ## v0.41.3
 
 **Added**

@@ -18,6 +18,7 @@ mod pack;
 mod parser;
 mod program;
 mod riscv;
+mod xtensa;
 mod run;
 mod steps;
 
@@ -32,7 +33,7 @@ Usage: perigree <command> <file.peri>
   run <file>              run a program
   build <file>            make a program that runs by itself on this kind of computer
                           add --for and linux, linux-arm, windows, android or
-                          esp32-c3 to choose
+                          esp32-c3 or esp32 to choose
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
                           for apps and programs with a window:
@@ -48,7 +49,7 @@ Usage: perigree <command> <file.peri>
                           --tools <folder>  programs for ARM Linux that it can run
                           --preview <folder>  for phone.preview instead of installing;
                                             it can only use files in that folder
-  flash <file>            put a program on an ESP32-C3 that is connected with a USB
+  flash <file>            put a program on an ESP32 or ESP32-C3 that is connected with a USB
                           cable, start it and show what it says
                           add --port <port> if there is more than one
                           add --steps, here or to build, for lines with a number from 0 to
@@ -110,8 +111,9 @@ fn command(args: &[String]) -> ExitCode {
             Some(&"windows") => System::Windows,
             Some(&"android") => System::Android,
             Some(&"esp32-c3") => System::Esp32C3,
+            Some(&"esp32") => System::Esp32,
             _ => {
-                eprintln!("Problem: --for needs linux, linux-arm, windows, android or esp32-c3 after it");
+                eprintln!("Problem: --for needs linux, linux-arm, windows, android, esp32-c3 or esp32 after it");
                 return ExitCode::from(2);
             }
         };
@@ -169,7 +171,11 @@ fn command(args: &[String]) -> ExitCode {
             with_file("build", file, &how)
         }
         ["listen"] => chip_done(flash::find(port).and_then(|port| flash::listen(&port, None))),
-        ["flash", file] => put_on_chip(file, port),
+        ["flash", file] => put_on_chip(file, port, match how.system {
+            System::Esp32C3 => Some(flash::Kind::Esp32C3),
+            System::Esp32 => Some(flash::Kind::Esp32),
+            _ => None,
+        }),
         ["decompile", program] => decompile(program, None),
         ["decompile", program, "-o", out] | ["decompile", "-o", out, program] => decompile(program, Some(out)),
         ["format", "--check", file] => with_file("format-check", file, &how),
@@ -190,12 +196,18 @@ fn chip_done(done: Result<(), String>) -> ExitCode {
 }
 
 /// Build a program for the chip unless that is done, write it, and listen.
-fn put_on_chip(file: &str, port: Option<&str>) -> ExitCode {
+fn put_on_chip(file: &str, port: Option<&str>, system: Option<flash::Kind>) -> ExitCode {
     let ready = Path::new(file).extension().is_some_and(|e| e == "bin");
     let mut made = PathBuf::from(file);
     if !ready {
         made = std::env::temp_dir().join(format!("perigree-{}.bin", std::process::id()));
-        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system: System::Esp32C3, app: [None; 13] };
+        // Build it for the chip that is there.
+        let kind = match system.map_or_else(|| flash::find(port).and_then(|port| flash::kind(&port)), Ok) {
+            Ok(kind) => kind,
+            Err(e) => return chip_done(Err(e)),
+        };
+        let system = if kind == flash::Kind::Esp32 { System::Esp32 } else { System::Esp32C3 };
+        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system, app: [None; 13] };
         let code = with_file("build", file, &how);
         if code != ExitCode::SUCCESS {
             return code;
@@ -206,7 +218,7 @@ fn put_on_chip(file: &str, port: Option<&str>) -> ExitCode {
         let _ = std::fs::remove_file(&made);
     }
     chip_done(program.map_err(|e| format!("I can't read {file}: {e}")).and_then(|program| {
-        if program.first() != Some(&0xE9) {
+        if flash::Kind::of(&program).is_none() {
             return Err(format!("{file} isn't a program for a chip"));
         }
         let port = flash::find(port)?;
@@ -292,11 +304,11 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
     if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app) {
         eprintln!("Note: the {dock} dock only works in Android apps; on computers it's never allowed, and empty");
     }
-    if let (true, Some(problem)) = (cmd == "run" || cmd == "build", chip_problem(&program, how.system == System::Esp32C3)) {
+    if let (true, Some(problem)) = (cmd == "run" || cmd == "build", chip_problem(&program, how.system)) {
         eprintln!("Problem: {problem}");
         return Ok(ExitCode::from(4));
     }
-    if let (true, Some(problem)) = (cmd == "check" && how.system == System::Esp32C3, chip_problem(&program, true)) {
+    if let (true, Some(problem)) = (cmd == "check" && how.system.small(), chip_problem(&program, how.system)) {
         // Point at the docks, which is where such a program differs.
         let line = source.lines().position(|l| l.starts_with("dock ")).map_or(1, |n| n as u32 + 1);
         let (message, hint) = problem.split_once("\n\n").unwrap_or((&problem, ""));
@@ -320,7 +332,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         System::Windows => "exe",
         System::Android if how.app[7].is_some() => "so",
         System::Android => "apk",
-        System::Esp32C3 => "bin",
+        System::Esp32C3 | System::Esp32 => "bin",
         _ => "",
     };
     let mut out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
@@ -375,11 +387,11 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 }
 
 /// What is in the way of a program running on a small chip, or anywhere else.
-fn chip_problem(program: &core::Program, small: bool) -> Option<String> {
-    if !small {
+fn chip_problem(program: &core::Program, system: System) -> Option<String> {
+    if !system.small() {
         let dock = ["pins", "sensors", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
         return dock.or(program.uses.contains("fl_card").then_some("files.card")).map(|what| {
-            format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3")
+            format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3, or --for esp32")
         });
     }
     let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "files", "wifi", "near"];
@@ -395,6 +407,14 @@ fn chip_problem(program: &core::Program, small: bool) -> Option<String> {
     }
     if program.docks.iter().any(|d| d == "near") && !program.uses.contains("wf_join") {
         return Some("a small chip has to join a Wi-Fi before it can use near\n\nTry: add wifi to its docks, and begin with wifi.join(name, password)".into());
+    }
+    if system == System::Esp32 {
+        if program.docks.iter().any(|d| d == "wifi") {
+            return Some("on an ESP32 Perigree has no wifi dock yet\n\nTry: an ESP32-C3, which has it".into());
+        }
+        if program.uses.contains("pn_heat") {
+            return Some("an ESP32 can't tell how warm it is, as an ESP32-C3 can\n\nTry: a sensor, like sensors.probe_heat(pin)".into());
+        }
     }
     program.uses.contains("clock.local").then(|| "a small chip doesn't know the date\n\nTry: clock.now(), which gives the milliseconds since it started".into())
 }

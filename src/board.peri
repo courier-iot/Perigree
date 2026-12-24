@@ -43,7 +43,19 @@ fn cb_dead() -> truth {
   return answer == -19 or answer == -5
 }
 
-// The first chip of Espressif that speaks USB by itself.
+// Chips of Espressif that speak USB by themselves, and the parts that do it for others:
+// Silicon Labs' CP210x, and WCH's CH340 and CH9102.
+fn cb_known(vendor: whole, product: whole) -> truth {
+  if vendor == 12346 {
+    return product == 4097
+  }
+  if vendor == 4292 {
+    return product == 60000
+  }
+  return vendor == 6790 and (product == 29987 or product == 29986 or product == 21795 or product == 21971 or product == 21972)
+}
+
+// The first of them that is at the cable.
 fn cb_find(usb: whole) -> whole {
   devices = jv_call(36, usb, raw_addr("getDeviceList"), raw_addr("()Ljava/util/HashMap;"))
   all = jv_call(36, devices, raw_addr("values"), raw_addr("()Ljava/util/Collection;"))
@@ -57,7 +69,7 @@ fn cb_find(usb: whole) -> whole {
     }
     one = jv_call(36, walk, raw_addr("next"), raw_addr("()Ljava/lang/Object;"))
     if one != 0 {
-      if jv_call(51, one, raw_addr("getVendorId"), raw_addr("()I")) == 12346 and jv_call(51, one, raw_addr("getProductId"), raw_addr("()I")) == 4097 {
+      if cb_known(jv_call(51, one, raw_addr("getVendorId"), raw_addr("()I")), jv_call(51, one, raw_addr("getProductId"), raw_addr("()I"))) {
         return one
       }
     }

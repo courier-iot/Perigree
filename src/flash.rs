@@ -1,15 +1,42 @@
 //! Puts a program on a chip that is connected with a USB cable, and shows what it says.
 //!
-//! Every ESP32-C3 has a small program built in that can write its flash memory. It is
+//! Every ESP32 and ESP32-C3 has a small program built in that can write its flash memory. It is
 //! spoken to in packets: a command, its values, and a sum to check them by.
 
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::program::ESP32_START;
 use crate::steps;
 
 type Done<T> = Result<T, String>;
+
+/// The chips that programs can be for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Esp32C3,
+    Esp32,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Esp32C3 => "an ESP32-C3",
+            Kind::Esp32 => "an ESP32",
+        }
+    }
+
+    /// Which chip a program is for, if it is for one.
+    pub fn of(program: &[u8]) -> Option<Kind> {
+        let start = |at: usize| program.get(at) == Some(&0xE9);
+        match () {
+            _ if start(0) => Some(Kind::Esp32C3),
+            _ if start(ESP32_START) && program[..ESP32_START].iter().all(|b| *b == 0xFF) => Some(Kind::Esp32),
+            _ => None,
+        }
+    }
+}
 
 const BLOCK: usize = 1024;
 /// How much is compared and erased at once.
@@ -36,7 +63,7 @@ pub fn find(asked: Option<&str>) -> Done<String> {
     }
     if !cfg!(target_os = "linux") {
         return Err("perigree can only write to a chip from Linux for now\n\n\
-            Try: build it with --for esp32-c3 and write the .bin file at address 0 with esptool"
+            Try: build it with --for esp32-c3 or --for esp32, and write the .bin file at address 0 with esptool"
             .into());
     }
     let mut ports = vec![];
@@ -70,9 +97,10 @@ fn is_own_usb(name: &str) -> bool {
 /// Write a program to the chip and start it. Gives the line, so that nothing it says is lost.
 pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
     steps::say(0, "looking for the chip");
-    let mut chip = Chip { line: line::Line::open(port)?, own: port.starts_with("usb:") || is_own_usb(port.trim_start_matches("/dev/")), waiting: vec![] };
+    let kind = Kind::of(program).ok_or("this isn't a program for a chip")?;
+    let mut chip = Chip::open(port)?;
     let mut tries = 1;
-    while let Err(problem) = chip.fill(program) {
+    while let Err(problem) = chip.fill(program, kind) {
         // An answer can get lost on the way. What is on the chip already stays there, so
         // beginning again only does the rest.
         if tries == 4 || !problem.lasting.is_empty() || chip.line.gone() {
@@ -99,14 +127,30 @@ impl From<String> for Trouble {
     }
 }
 
+/// Which kind of chip is at a port.
+pub fn kind(port: &str) -> Done<Kind> {
+    let mut chip = Chip::open(port)?;
+    chip.connect()?;
+    chip.about()
+}
+
 impl Chip {
+    fn open(port: &str) -> Done<Chip> {
+        let line = line::Line::open(port)?;
+        let own = line.own().unwrap_or_else(|| is_own_usb(port.trim_start_matches("/dev/")));
+        Ok(Chip { line, own, waiting: vec![] })
+    }
+
     /// Connect, and write what the chip doesn't have yet.
-    fn fill(&mut self, program: &[u8]) -> Result<(), Trouble> {
+    fn fill(&mut self, program: &[u8], kind: Kind) -> Result<(), Trouble> {
         let chip = self;
         let lasting = |lasting| Trouble { lasting, passing: String::new() };
         chip.connect().map_err(lasting)?;
-        chip.about().map_err(lasting)?;
-        steps::say(4, "found an ESP32-C3");
+        let found = chip.about().map_err(lasting)?;
+        if found != kind {
+            return Err(lasting(format!("this is {}, but the program is for {}", found.name(), kind.name())));
+        }
+        steps::say(4, &format!("found {}", kind.name()));
         if chip.own {
             // These would restart it in the middle of writing.
             for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
@@ -118,7 +162,7 @@ impl Chip {
         }
         chip.ask(ATTACH_FLASH, &[0; 8], 0, 3)?;
         chip.ask(SET_FLASH, &words(&[0, 4 << 20, 64 << 10, 4 << 10, 256, 0xFFFF]), 0, 3)?;
-        for (n, (at, size)) in parts(program).into_iter().enumerate() {
+        for (n, (at, size)) in parts(&program[if kind == Kind::Esp32 { ESP32_START } else { 0 }..]).into_iter().enumerate() {
             steps::say(6, &format!("part {n} goes to {at:#010x}, {size:#06x} bytes"));
         }
         // Much of it is often there already, above all the part for Wi-Fi, which is always the same.
@@ -142,7 +186,9 @@ impl Chip {
         for (at, piece) in &new {
             let room = piece.len().next_multiple_of(4096);
             steps::say(10 + done * 80 / all, &format!("erasing {} KB at {at:#07x}", room >> 10));
-            chip.ask(FLASH_BEGIN, &words(&[room as u32, piece.len().div_ceil(BLOCK) as u32, BLOCK as u32, *at as u32, 0]), 0, 30)?;
+            let begin = [room as u32, piece.len().div_ceil(BLOCK) as u32, BLOCK as u32, *at as u32, 0];
+            // The older chip doesn't know the last one.
+            chip.ask(FLASH_BEGIN, &words(&begin[..if kind == Kind::Esp32 { 4 } else { 5 }]), 0, 30)?;
             for (n, part) in piece.chunks(BLOCK).enumerate() {
                 let mut data = words(&[BLOCK as u32, n as u32, 0, 0]);
                 data.extend(part);
@@ -237,15 +283,20 @@ impl Chip {
             }
         }
         Err("the chip doesn't answer\n\n\
-            Try: hold the BOOT button on the board, press and let go of RESET, then let go of BOOT, and try again"
+            Try: hold the BOOT button on the board (some call it IO0), press and let go of RESET (or EN,\n\
+            or RST), then let go of BOOT, and try again"
             .into())
     }
 
-    /// Make sure that it is the right kind.
-    fn about(&mut self) -> Done<()> {
+    /// Which kind it is.
+    fn about(&mut self) -> Done<Kind> {
+        // Every kind has another number at this place. The older chip knows no other way.
+        if self.ask(READ_PLACE, &0x40001000u32.to_le_bytes(), 0, 3).is_ok_and(|a| a.0 == 0x00F01D83) {
+            return Ok(Kind::Esp32);
+        }
         let kind = self.ask(ABOUT, &[], 0, 3).ok().and_then(|a| Some(u32::from_le_bytes(a.1.get(12..16)?.try_into().ok()?)));
         let name = match kind {
-            Some(5) => return Ok(()),
+            Some(5) => return Ok(Kind::Esp32C3),
             Some(2) => "an ESP32-S2",
             Some(9) => "an ESP32-S3",
             Some(12) => "an ESP32-C2",
@@ -253,7 +304,7 @@ impl Chip {
             Some(16) => "an ESP32-H2",
             _ => "another kind of chip",
         };
-        Err(format!("this is {name}, but the program is for an ESP32-C3"))
+        Err(format!("this is {name}, and perigree only knows the ESP32 and the ESP32-C3"))
     }
 
     /// Whether its flash already has this at that place.
@@ -480,6 +531,7 @@ pub mod line {
         fn cfmakeraw(t: *mut Termios);
         fn cfsetspeed(t: *mut Termios, speed: u32) -> i32;
         fn ioctl(fd: i32, what: std::ffi::c_ulong, ...) -> i32;
+        fn pread(fd: i32, to: *mut u8, size: usize, at: i64) -> isize;
     }
 
     /// What Linux wants to know for sending something to a USB device or getting it.
@@ -514,25 +566,145 @@ pub mod line {
     const CLAIM: std::ffi::c_ulong = 0x8004550F;
     const INNER: std::ffi::c_ulong = 0xC0105512;
     const LET_GO: i32 = 0x5516;
-    /// The chip's USB part has its serial line at these ends, and sends 64 bytes at a time.
-    const INTO: u32 = 0x01;
-    const FROM: u32 = 0x81;
-    const MOST: usize = 64;
+    /// The most that comes at once.
+    const MOST: usize = 512;
 
     pub enum Line {
         Port(File),
         /// An open file for the whole USB device, from the app that started us.
-        Usb(i32),
+        Usb(Usb),
+    }
+
+    /// What turns USB into the two wires of a chip, each in a way of its own.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Way {
+        /// As the makers of USB describe it. So does the part inside an ESP32-C3.
+        Plain,
+        Cp210x,
+        Ch340,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct Usb {
+        fd: i32,
+        way: Way,
+        /// Whether that part is inside the chip itself.
+        own: bool,
+        /// Where things go in and come out, and how much comes at once.
+        into: u32,
+        from: u32,
+        most: usize,
+    }
+
+    /// Read what a USB device says about itself: first who it is, then its parts.
+    fn who(fd: i32, about: &[u8]) -> Usb {
+        // An ESP32-C3, if it doesn't say.
+        let mut usb = Usb { fd, way: Way::Plain, own: true, into: 0x01, from: 0x81, most: 64 };
+        if about.len() < 18 || about[1] != 1 {
+            return usb;
+        }
+        let two = |at: usize| u16::from_le_bytes([about[at], about[at + 1]]);
+        usb.own = two(8) == 0x303A;
+        usb.way = match (two(8), two(10)) {
+            (0x10C4, _) => Way::Cp210x,
+            (0x1A86, 0x7522 | 0x7523 | 0x5523) => Way::Ch340,
+            _ => Way::Plain,
+        };
+        let (mut into, mut from) = (None, None);
+        let mut at = 18;
+        while at + 2 <= about.len() && about[at] >= 2 && at + about[at] as usize <= about.len() {
+            match about[at + 1] {
+                4 if into.is_none() || from.is_none() => (into, from) = (None, None),
+                5 if about[at] >= 7 && about[at + 3] & 3 == 2 => {
+                    let end = about[at + 2] as u32;
+                    if end & 0x80 != 0 {
+                        from = from.or(Some((end, two(at + 4) as usize)));
+                    } else {
+                        into = into.or(Some(end));
+                    }
+                }
+                _ => {}
+            }
+            at += about[at] as usize;
+        }
+        if let (Some(into), Some((from, most))) = (into, from) {
+            (usb.into, usb.from, usb.most) = (into, from, most.clamp(8, MOST));
+        }
+        usb
+    }
+
+    impl Usb {
+        fn order(&self, kind: u8, what: u8, value: u16, index: u16, data: &mut [u8]) -> bool {
+            let mut order = Order { kind, what, value, index, size: data.len() as u16, time: 1000, data: data.as_mut_ptr() };
+            unsafe { ioctl(self.fd, ORDER, &mut order) >= 0 }
+        }
+
+        /// 115200 signs a second, of 8 bits each.
+        fn begin(&self) {
+            match self.way {
+                Way::Plain if self.own => {}
+                Way::Plain => {
+                    self.order(0x21, 0x20, 0, 0, &mut [0x00, 0xC2, 0x01, 0x00, 0, 0, 8]);
+                }
+                Way::Cp210x => {
+                    self.order(0x41, 0x00, 1, 0, &mut []);
+                    self.order(0x41, 0x1E, 0, 0, &mut 115200u32.to_le_bytes());
+                    self.order(0x41, 0x03, 0x0800, 0, &mut []);
+                }
+                Way::Ch340 => {
+                    self.order(0xC0, 0x5F, 0, 0, &mut [0; 2]);
+                    self.order(0x40, 0xA1, 0, 0, &mut []);
+                    self.order(0x40, 0x9A, 0x1312, 0xCC83, &mut []);
+                    self.order(0x40, 0x9A, 0x0F2C, 0x0008, &mut []);
+                    self.order(0x40, 0x9A, 0x2518, 0x00C3, &mut []);
+                }
+            }
+        }
+
+        fn hold(&self, button: bool, reset: bool) {
+            let both = button as u16 | (reset as u16) << 1;
+            match self.way {
+                Way::Plain => self.order(0x21, 0x22, both, 0, &mut []),
+                Way::Cp210x => self.order(0x41, 0x07, 0x0300 | both, 0, &mut []),
+                Way::Ch340 => self.order(0x40, 0xA4, !(both << 5), 0, &mut []),
+            };
+        }
+    }
+
+    #[test]
+    fn knows_what_is_at_the_cable() {
+        // What such devices say, shortened to what matters.
+        let device = |vendor: u16, product: u16| {
+            let mut d = vec![18, 1, 0, 2, 0, 0, 0, 64];
+            d.extend(vendor.to_le_bytes());
+            d.extend(product.to_le_bytes());
+            d.extend([0, 1, 0, 0, 0, 1]);
+            d.extend([9, 2, 0, 0, 1, 1, 0, 0x80, 50]);
+            d
+        };
+        let part = |ends: &[[u8; 7]]| [&[9, 4, 0, 0, 0, 0xFF, 0, 0, 0][..], &ends.concat()].concat();
+        let cp = [device(0x10C4, 0xEA60), part(&[[7, 5, 0x81, 2, 64, 0, 0], [7, 5, 1, 2, 64, 0, 0]])].concat();
+        let cp = who(3, &cp);
+        assert_eq!((cp.way, cp.own, cp.into, cp.from, cp.most), (Way::Cp210x, false, 1, 0x81, 64));
+        let ch = [device(0x1A86, 0x7523), part(&[[7, 5, 0x82, 2, 32, 0, 0], [7, 5, 2, 2, 32, 0, 0], [7, 5, 0x81, 3, 8, 0, 1]])].concat();
+        let ch = who(3, &ch);
+        assert_eq!((ch.way, ch.own, ch.into, ch.from, ch.most), (Way::Ch340, false, 2, 0x82, 32));
+        // One whose first part only gives notice.
+        let c3 = [device(0x303A, 0x1001), part(&[[7, 5, 0x82, 3, 64, 0, 1]]), part(&[[7, 5, 1, 2, 64, 0, 1], [7, 5, 0x81, 2, 64, 0, 1]])].concat();
+        let c3 = who(3, &c3);
+        assert_eq!((c3.way, c3.own, c3.into, c3.from, c3.most), (Way::Plain, true, 1, 0x81, 64));
+        assert!(who(3, b"").own);
     }
 
     impl Line {
         pub fn read(&mut self, room: &mut [u8]) -> Io<usize> {
-            let fd = match self {
+            let usb = match self {
                 Line::Port(file) => return file.read(room),
-                Line::Usb(fd) => *fd,
+                Line::Usb(usb) => *usb,
             };
+            let fd = usb.fd;
             let mut one = [0u8; MOST];
-            let mut order = Bulk { end: FROM, size: MOST as u32, time: 100, data: one.as_mut_ptr() };
+            let mut order = Bulk { end: usb.from, size: usb.most as u32, time: 100, data: one.as_mut_ptr() };
             let n = unsafe { ioctl(fd, BULK, &mut order) };
             if n < 0 {
                 let e = Error::last_os_error();
@@ -544,6 +716,14 @@ pub mod line {
             Ok(n)
         }
 
+        /// Whether the cable goes straight to the chip. Only known for USB devices.
+        pub fn own(&self) -> Option<bool> {
+            match self {
+                Line::Port(_) => None,
+                Line::Usb(usb) => Some(usb.own),
+            }
+        }
+
         /// Whether there is nothing at the cable any more.
         pub fn gone(&mut self) -> bool {
             const NO_DEVICE: i32 = 19;
@@ -551,16 +731,16 @@ pub mod line {
         }
 
         pub fn write(&mut self, data: &[u8]) -> Io<()> {
-            let fd = match self {
+            let usb = match self {
                 Line::Port(file) => return file.write_all(data),
-                Line::Usb(fd) => *fd,
+                Line::Usb(usb) => *usb,
             };
-            for part in data.chunks(MOST * 16) {
+            for part in data.chunks(1024) {
                 let mut sent = 0;
                 while sent < part.len() {
                     let left = &part[sent..];
-                    let mut order = Bulk { end: INTO, size: left.len() as u32, time: 1000, data: left.as_ptr() as *mut u8 };
-                    let n = unsafe { ioctl(fd, BULK, &mut order) };
+                    let mut order = Bulk { end: usb.into, size: left.len() as u32, time: 1000, data: left.as_ptr() as *mut u8 };
+                    let n = unsafe { ioctl(usb.fd, BULK, &mut order) };
                     if n <= 0 {
                         return Err(Error::last_os_error());
                     }
@@ -572,7 +752,12 @@ pub mod line {
 
         fn usb(number: &str) -> Result<Line, String> {
             let fd: i32 = number.parse().map_err(|_| "usb: needs the number of an open file after it".to_string())?;
-            for part in [0u32, 1] {
+            let mut about = [0u8; 1024];
+            let size = unsafe { pread(fd, about.as_mut_ptr(), about.len(), 0) };
+            let usb = who(fd, &about[..size.clamp(0, about.len() as isize) as usize]);
+            // Some have one part, others two.
+            let parts = if size >= 23 { about[22].clamp(1, 2) as u32 } else { 2 };
+            for part in 0..parts {
                 unsafe {
                     // The phone's own driver may have it. If not, this does nothing.
                     let mut inner = Inner { part: part as i32, what: LET_GO, data: std::ptr::null_mut() };
@@ -582,7 +767,8 @@ pub mod line {
                     }
                 }
             }
-            Ok(Line::Usb(fd))
+            usb.begin();
+            Ok(Line::Usb(usb))
         }
 
         pub fn open(port: &str) -> Result<Line, String> {
@@ -626,11 +812,7 @@ pub mod line {
                     let wires = button as i32 * 2 | reset as i32 * 4;
                     unsafe { ioctl(file.as_raw_fd(), SET_WIRES, &wires) };
                 }
-                Line::Usb(fd) => {
-                    let value = button as u16 | (reset as u16) << 1;
-                    let mut order = Order { kind: 0x21, what: 0x22, value, index: 0, size: 0, time: 1000, data: std::ptr::null_mut() };
-                    unsafe { ioctl(*fd, ORDER, &mut order) };
-                }
+                Line::Usb(usb) => usb.hold(button, reset),
             }
         }
 
@@ -671,6 +853,9 @@ pub mod line {
         }
         pub fn gone(&mut self) -> bool {
             false
+        }
+        pub fn own(&self) -> Option<bool> {
+            None
         }
         pub fn hold(&mut self, _: bool, _: bool) {}
         pub fn forget(&mut self) {}

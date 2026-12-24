@@ -1,0 +1,310 @@
+// The parts of the ESP32-C3 itself, by their places in memory. chip.peri stands on this, and
+// esp32.peri has the same functions for the older ESP32.
+
+// The chip starts with watchdogs on, which restart it unless something calms them. They
+// are made for programs loaded in several steps, so turn them off.
+fn os_begin() {
+  raw_set_four(1610645672, 1356348065)
+  raw_set_four(1610645648, 0)
+  raw_set_four(1610645680, 2401055018)
+  raw_set_four(1610645676, raw_four(1610645676) + 2147483648 * (1 - raw_shr(raw_four(1610645676), 31)))
+  raw_set_four(1610739812, 1356348065)
+  raw_set_four(1610739784, 0)
+}
+
+// Steps of the chip's timer since it started: 16 million in a second.
+fn ch_steps() -> whole {
+  raw_set_four(1610756100, 1073741824)
+  while raw_and(raw_four(1610756100), 536870912) == 0 { }
+  return raw_shl(raw_four(1610756160), 32) + raw_four(1610756164)
+}
+
+fn os_mix() -> whole {
+  return raw_shl(raw_four(1610768560), 31) + raw_four(1610768560)
+}
+
+fn os_random(p: whole, count: whole) -> truth {
+  for i in 0 to count - 1 {
+    ch_wait(100)
+    raw_set_byte(p + i, raw_and(raw_four(1610768560), 255))
+  }
+  return true
+}
+
+// ---- talking with a computer ----
+
+// Whether there is a computer at the other end of the USB cable. One sends a sign of
+// life every millisecond.
+fn ch_usb() -> truth {
+  now = ch_steps()
+  if raw_load(raw_global(576)) == 0 or now - raw_load(raw_global(576)) > 48000 {
+    raw_store(raw_global(576), now)
+    raw_store(raw_global(577), raw_and(raw_four(1610887176), 2))
+    raw_set_four(1610887188, 2)
+  }
+  return raw_load(raw_global(577)) != 0
+}
+
+// Whether there is room for a byte. Without anyone listening it never comes, so only
+// wait for that once.
+fn ch_room() -> truth {
+  if raw_and(raw_four(1610887172), 2) != 0 {
+    raw_store(raw_global(578), 0)
+    return true
+  }
+  if raw_load(raw_global(578)) != 0 {
+    return false
+  }
+  // Half a second, because a computer that has just started the chip may need a moment.
+  end = ch_steps() + 8000000
+  while ch_steps() < end {
+    if raw_and(raw_four(1610887172), 2) != 0 {
+      return true
+    }
+  }
+  raw_store(raw_global(578), 1)
+  return false
+}
+
+// What comes over USB waits until we take it.
+fn ch_between() { }
+
+// Everything goes over USB, or through pins 20 and 21 if there is no computer there.
+fn os_say(output: whole, p: whole, count: whole) -> whole {
+  if ch_usb() {
+    for i in 0 to count - 1 {
+      if not ch_room() {
+        return count
+      }
+      raw_set_four(1610887168, raw_byte(p + i))
+      if i mod 64 == 63 or i == count - 1 {
+        raw_set_four(1610887172, 1)
+      }
+    }
+    return count
+  }
+  for i in 0 to count - 1 {
+    while raw_and(raw_shr(raw_four(1610612764), 16), 1023) > 120 { }
+    raw_set_four(1610612736, raw_byte(p + i))
+  }
+  return count
+}
+
+fn ch_heard() -> whole {
+  if raw_and(raw_four(1610887172), 4) != 0 {
+    return raw_and(raw_four(1610887168), 255)
+  }
+  if raw_and(raw_four(1610612764), 1023) != 0 {
+    return raw_and(raw_four(1610612736), 255)
+  }
+  return -1
+}
+
+fn ch_pin(pin: whole) {
+  if pin >= 0 and pin <= 10 or pin == 20 or pin == 21 {
+    return
+  }
+  if pin == 18 or pin == 19 {
+    rt_stop_with(raw_addr("Problem: pins 18 and 19 are for the USB cable\n"))
+  }
+  if pin >= 11 and pin <= 17 {
+    rt_stop_with(raw_addr("Problem: pins 11 to 17 are for the chip's own memory\n"))
+  }
+  rt_stop_with(raw_addr("Problem: this chip only has pins 0 to 10, 20 and 21 to use\n"))
+}
+
+// Make pins high or low, by their bits. Then let them send, or only listen.
+fn ch_high(bits: whole) {
+  raw_set_four(1610629128, bits)
+}
+
+fn ch_low(bits: whole) {
+  raw_set_four(1610629132, bits)
+}
+
+fn ch_drive(bits: whole) {
+  raw_set_four(1610629156, bits)
+}
+
+fn ch_free(bits: whole) {
+  raw_set_four(1610629160, bits)
+}
+
+// A pin is held for more than a millionth of a second anyway, because this chip begins slowly.
+fn ch_moment() { }
+
+// All pins that are high now.
+fn ch_see() -> whole {
+  return raw_four(1610629180)
+}
+
+// No other part of the chip has this pin.
+fn ch_plain(pin: whole) {
+  raw_set_four(1610630484 + pin * 4, 128)
+}
+
+// Join the pin to the chip, maybe pulled up a little so that nothing connected means high.
+fn ch_pad(pin: whole, up: truth) {
+  if up {
+    raw_set_four(1610649604 + pin * 4, 6912)
+  } else {
+    raw_set_four(1610649604 + pin * 4, 6656)
+  }
+}
+
+// Every pin of this chip can send.
+fn ch_sends(pin: whole) { }
+
+// Begin with the part for that, and one beat of 2000 times a second.
+fn ch_beats() {
+  ch_bits(1611399184, 2048, 2048)
+  ch_bits(1611399192, 2048, 2048)
+  ch_bits(1611399192, 0, 2048)
+  raw_set_four(1610715344, 2147483651)
+  ch_beat(0, 12, 2500)
+}
+
+// What the beats are counted with.
+fn ch_clock() -> real {
+  return 80000000.0
+}
+
+// How often a beat comes: so many bits for each round, and the clock divided by this many
+// 256ths.
+fn ch_beat(timer: whole, bits: whole, part_: whole) {
+  place = 1610715296 + timer * 8
+  raw_set_four(place, bits + part_ * 16 + 8388608 + 33554432)
+  raw_set_four(place, bits + part_ * 16 + 33554432)
+}
+
+fn ch_glow(pin: whole, channel: whole, timer: whole, duty: whole) {
+  place = 1610715136 + channel * 20
+  raw_set_four(place + 4, 0)
+  raw_set_four(place + 8, duty * 16)
+  raw_set_four(place, 4 + timer)
+  raw_set_four(place + 12, 3222275072)
+  raw_set_four(place, 20 + timer)
+  if raw_four(1610630484 + pin * 4) != 45 + channel {
+    raw_set_four(1610630484 + pin * 4, 45 + channel)
+    raw_set_four(1610649604 + pin * 4, 6656)
+  }
+  raw_set_four(1610629156, raw_shl(1, pin))
+}
+
+// ---- measuring ----
+
+// Something that the factory found out about this very chip.
+fn ch_fact(at: whole, size: whole) -> whole {
+  place = 1610647644 + at / 32 * 4
+  both = raw_four(place) + raw_shl(raw_and(raw_four(place + 4), 65535), 32)
+  return raw_and(raw_shr(both, at mod 32), raw_shl(1, size) - 1)
+}
+
+// The measuring part has settings behind a wire of its own: change some bits of one.
+fn ch_tune(place: whole, last: whole, first: whole, value: whole) {
+  ch_quiet(true)
+  ch_bits(1610670148, 0, 262144)
+  ch_bits(1610670152, 65536, 65536)
+  now = ch_wire(67108864 + place * 256 + 105)
+  bits = raw_shl(raw_shl(1, last - first + 1) - 1, first)
+  set now = now - raw_and(now, bits) + raw_shl(value, first)
+  ch_wire(83886080 + now * 65536 + place * 256 + 105)
+  ch_quiet(false)
+}
+
+// Send one order over that wire, and give what comes back.
+fn ch_wire(order: whole) -> whole {
+  raw_set_four(1610670080, order)
+  end = ch_steps() + 16000
+  while raw_and(raw_four(1610670080), 33554432) != 0 and ch_steps() < end { }
+  return raw_and(raw_shr(raw_four(1610670080), 16), 255)
+}
+
+fn pn_volts(pin: whole) -> real {
+  if pin < 0 or pin > 4 {
+    rt_stop_with(raw_addr("Problem: only pins 0 to 4 can measure volts\n"))
+  }
+  known = ch_fact(128, 2) == 1
+  if raw_load(raw_global(679)) == 0 {
+    raw_store(raw_global(679), 1)
+    ch_bits(1611399184, 268435456, 268435456)
+    if not wf_on() {
+      ch_bits(1611399192, 268435456, 268435456)
+      ch_bits(1611399192, 0, 268435456)
+    }
+    raw_set_four(1610874964, 5243151)
+    // Power on, and its own steps not divided further.
+    ch_bits(1610874880, 402653184 + 64 + 128, 402653184 + 64 + 32640)
+    ch_tune(2, 6, 4, 1)
+    if known {
+      code = ch_fact(178, 10) + 1000
+      ch_tune(1, 3, 0, raw_shr(code, 8))
+      ch_tune(0, 7, 0, raw_and(code, 255))
+    }
+  }
+  bit = raw_shl(1, pin)
+  ch_use(pin, 0)
+  raw_set_four(1610629160, bit)
+  raw_set_four(1610649604 + pin * 4, 4096)
+  ch_wait(800)
+  // The middle of many tries is steadier than one.
+  sum = 0
+  for i in 1 to 16 {
+    sum_one = ch_measure(pin)
+    set sum = sum + sum_one
+  }
+  // 1.37 volts gave this number at the factory.
+  mark = 2000
+  if known {
+    set mark = ch_fact(218, 10)
+    if mark >= 512 {
+      set mark = 512 - mark
+    }
+    set mark = mark + 2000
+  }
+  return to_real(sum) / 16.0 * 1.37 / to_real(mark)
+}
+
+fn ch_measure(pin: whole) -> whole {
+  raw_set_four(1610874956, 2147483648)
+  // This pin, up to about 2.5 volts.
+  setting = 2147483648 + pin * 33554432 + 3 * 8388608
+  raw_set_four(1610874912, setting)
+  ch_wait(160)
+  raw_set_four(1610874912, setting + 536870912)
+  end = ch_steps() + 16000
+  while raw_and(raw_four(1610874948), 2147483648) == 0 and ch_steps() < end { }
+  number = raw_and(raw_four(1610874924), 4095)
+  raw_set_four(1610874912, setting - 2147483648)
+  return number
+}
+
+// How warm the chip itself is, in degrees Celsius.
+fn pn_heat() -> real {
+  if raw_load(raw_global(680)) == 0 {
+    raw_store(raw_global(680), 1)
+    ch_bits(1611399188, 1024, 1024)
+    // The radio looks at the heat too, so then only begin what isn't on yet.
+    if not wf_on() {
+      ch_bits(1611399196, 1024, 1024)
+      ch_bits(1611399196, 0, 1024)
+    }
+    ch_bits(1610874972, 32768, 32768)
+    ch_tune(6, 3, 0, 15)
+    ch_bits(1610874968, 4292608, 8372224)
+    ch_wait(16000)
+  }
+  sum = 0
+  for i in 1 to 16 {
+    set sum = sum + raw_and(raw_four(1610874968), 255)
+    ch_wait(1600)
+  }
+  off = 0
+  if ch_fact(128, 2) == 1 {
+    set off = ch_fact(131, 9)
+    if off >= 256 {
+      set off = 256 - off
+    }
+  }
+  return to_real(sum) / 16.0 * 0.4386 - 20.52 - to_real(off) / 10.0
+}

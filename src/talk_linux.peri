@@ -1,7 +1,7 @@
 // The cable of talk.peri on Linux, where a chip is a file such as /dev/ttyACM0.
 
 // PERIGREE_BOARD can say which one it is. Otherwise look for one with a USB part of
-// Espressif's own.
+// Espressif's own, and then for any other.
 fn os_wire_open(s: whole) -> whole {
   room = os_map(4096)
   own = os_setting(raw_addr("PERIGREE_BOARD="))
@@ -27,6 +27,20 @@ fn os_wire_open(s: whole) -> whole {
       name = rt_take(again)
       file = tk_port(s, name + 16)
       rt_text_free(name)
+      os_unmap(room, 4096)
+      return file
+    }
+  }
+  // Boards with another chip have a part for USB beside it, and that is a ttyUSB0 here.
+  for i in 0 to 9 {
+    mark = raw_load(raw_global(3))
+    rt_put(raw_addr("/dev/ttyUSB"))
+    rt_put_whole(i)
+    rt_put_byte(0)
+    name = rt_take(mark)
+    file = tk_port(s, name + 16)
+    rt_text_free(name)
+    if file >= 0 {
       os_unmap(room, 4096)
       return file
     }

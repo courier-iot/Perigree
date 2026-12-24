@@ -100,6 +100,7 @@ fn system() -> &'static str {
         Ok("windows") => "windows",
         Ok("linux-arm") => "linux-arm",
         Ok("esp32-c3") => "esp32-c3",
+        Ok("esp32") => "esp32",
         _ if cfg!(windows) => "windows",
         _ if cfg!(target_arch = "aarch64") => "linux-arm",
         _ => "linux",
@@ -2145,7 +2146,15 @@ fn small_chips() {
     assert!(text(b"libpp") || text(b"wifi"), "the radio");
     assert!(!text(b"Task stack range"), "the radio part must allow our own stack");
     assert!(!text(b"pretend"), "this radio.bin is the one for the emulator");
+    // For the older chip the program begins 4 KB later, and its code goes to another place.
+    let ((code, _, errors), bytes) = build(&folder.join("blink.peri"), "esp32");
+    assert_eq!(code, 0, "{errors}");
+    assert!(bytes[..0x1000].iter().all(|b| *b == 0xFF) && bytes[0x1000..0x1002] == [0xE9, 2] && bytes[0x100C] == 0);
+    assert_eq!(bytes[0x1018..0x101C], 0x3FFB0000u32.to_le_bytes());
+    assert!(bytes.len() < 40_000, "{}", bytes.len());
     for (file, system, want) in [
+        ("house_light", "esp32", "has no wifi dock yet"),
+        ("heat_card", "esp32", "can't tell how warm it is"),
         ("house_light", "linux", "only a small chip has pins"),
         ("house_remote", "esp32-c3", "a small chip has no canvas dock"),
         ("blink", "linux", "only a small chip has pins"),

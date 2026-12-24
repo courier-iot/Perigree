@@ -75,6 +75,8 @@ pub enum System {
     Android,
     /// A small chip without an operating system.
     Esp32C3,
+    /// The older ESP32, with another processor.
+    Esp32,
 }
 
 impl System {
@@ -89,10 +91,16 @@ impl System {
         }
     }
 
+    /// Whether it is a small chip without an operating system.
+    pub fn small(self) -> bool {
+        matches!(self, System::Esp32C3 | System::Esp32)
+    }
+
     pub fn chip(self) -> Chip {
         match self {
             System::LinuxArm | System::Android => Chip::Arm64,
             System::Esp32C3 => Chip::Riscv,
+            System::Esp32 => Chip::Xtensa,
             System::Linux | System::Windows => Chip::X64,
         }
     }
@@ -104,6 +112,7 @@ impl System {
             System::Windows => "64-bit Windows",
             System::Android => "64-bit Android phones",
             System::Esp32C3 => "the ESP32-C3 chip",
+            System::Esp32 => "the ESP32 chip",
         }
     }
 }
@@ -114,7 +123,9 @@ const GLOBAL_BYTES: usize = 256 * 8 + 2 * 65536 + 512 * 8;
 const DOCK_LINKS: usize = 16640 + 200;
 /// The same on a small chip; see chip.peri.
 const CHIP_LINKS: usize = 512;
-const CHIP_GLOBAL_BYTES: usize = 768 * 8;
+const CHIP_GLOBAL_BYTES: usize = 808 * 8;
+/// The older ESP32 also keeps what comes over the cable there.
+const ESP32_GLOBAL_BYTES: usize = (816 + 256) * 8;
 const STACK_BYTES: i64 = 512 << 20;
 /// The sizes of the fixed parts of a list and a body.
 const LIST: i32 = 24;
@@ -192,7 +203,7 @@ fn attempt(
         in_runtime: false,
     };
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
-    let small = system == System::Esp32C3;
+    let small = system.small();
     let air = small && has_dock(program, "wifi");
     let rich = system == System::Android || program.native && !small;
     // Songs take a lot of code, which most programs don't need.
@@ -252,8 +263,9 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
-        System::Esp32C3 => vec![
+        System::Esp32C3 | System::Esp32 => vec![
             include_str!("chip.peri"),
+            if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if program.docks.iter().any(|d| d == "sensors") { include_str!("sensors.peri") } else { NO_SENSORS },
             if has(&["fl_card"]) { include_str!("card.peri") } else { NO_CARD },
@@ -348,7 +360,7 @@ fn attempt(
     let arm = match system.chip() {
         Chip::X64 => "",
         Chip::Arm64 => include_str!("arm.peri"),
-        Chip::Riscv => concat!(include_str!("arm.peri"), include_str!("root.peri")),
+        Chip::Riscv | Chip::Xtensa => concat!(include_str!("arm.peri"), include_str!("root.peri")),
     };
     let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
@@ -362,11 +374,13 @@ fn attempt(
         created = Some(g.android_entries(&runtime));
         wake = g.names.get("entry_ui_wake").copied();
     }
+    let g_fault = g.names.get("fault").copied();
     let Gen { a, .. } = g;
     steps::say(86, &format!("joining {} bytes of code and {} of data", a.code.len(), a.data.len()));
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
         System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES, air),
+        System::Esp32 => Some(a.esp32_program(start, g_fault.expect("it has one"), ESP32_GLOBAL_BYTES)),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
     }
@@ -516,7 +530,7 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
     match chip {
         Chip::X64 => x64,
         Chip::Arm64 => arm64,
-        Chip::Riscv => unreachable!("there is no Linux in a small chip"),
+        Chip::Riscv | Chip::Xtensa => unreachable!("there is no Linux in a small chip"),
     }
 }
 
@@ -1040,15 +1054,15 @@ set i = i + 2
                 // Windows gives us the size asked for in the file. Keep 4 MB spare.
                 self.a.limit_below_top(STACK_BYTES as i32 - (4 << 20));
             }
-            System::Esp32C3 => {
+            System::Esp32C3 | System::Esp32 => {
                 let fault = self.name("fault");
-                self.a.r_begin(CHIP_GLOBAL_BYTES, fault, has_dock(self.p, "wifi"));
+                self.a.r_begin(if self.system == System::Esp32 { ESP32_GLOBAL_BYTES } else { CHIP_GLOBAL_BYTES }, fault, has_dock(self.p, "wifi"));
                 self.call("os_begin", 0);
             }
         }
         self.a.set(SELF, 0);
         self.call("rt_start", 0);
-        if self.system == System::Esp32C3 {
+        if self.system.small() {
             self.call("mission", 0);
             if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial", "wf_join"].iter().any(|n| self.p.uses.contains(n)) {
                 self.call("ch_run", 0);
@@ -1107,7 +1121,7 @@ set i = i + 2
 
     fn runtime(&mut self, runtime: &Program) {
         // Runtime code can't fail or use the program's types, so only names differ.
-        if self.system != System::Esp32C3 {
+        if !self.system.small() {
             for (n, f) in runtime.fns.iter().enumerate() {
                 steps::part(45, 85, n, runtime.fns.len(), || format!("runtime {} at {:#010x}", f.name, self.a.code.len()));
                 self.routine_with(&f.name, f, None, Some(runtime));
@@ -1160,7 +1174,7 @@ set i = i + 2
         match self.system.chip() {
             Chip::X64 => free.extend(KEPT_X64),
             Chip::Arm64 => free.extend(KEPT_ARM),
-            Chip::Riscv => free.extend(KEPT_RISCV),
+            Chip::Riscv | Chip::Xtensa => free.extend(KEPT_RISCV),
         }
         let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
         let params = r.params.len();
@@ -2027,7 +2041,7 @@ set i = i + 2
 
     /// Divide VALUE by a known number. Multiplying instead is several times faster.
     fn divide(&mut self, n: i32, rest: bool) {
-        if self.system.chip() == Chip::Riscv {
+        if self.system.small() {
             self.a.set(SECOND, n as i64);
             self.a.divide_pair();
             if rest {
@@ -2150,7 +2164,7 @@ set i = i + 2
             Ex::Builtin(Builtin::Sqrt, args, pos) => {
                 self.real(&args[0], r, rt);
                 let negative = self.problem(err(*pos, "a negative number has no square root"));
-                if self.system.chip() == Chip::Riscv {
+                if self.system.small() {
                     self.a.real_zero(r + 1);
                     self.a.real_jump(BinOp::Lt, r, r + 1, true, negative);
                     self.a.real_to(VALUE, r);
@@ -3414,7 +3428,7 @@ set i = i + 2
             }
             St::LinkDock(signal, to, h, pos) => {
                 let id = self.push_body(to, *pos);
-                let links = if self.system == System::Esp32C3 { CHIP_LINKS } else { DOCK_LINKS };
+                let links = if self.system.small() { CHIP_LINKS } else { DOCK_LINKS };
                 self.a.global_address((links + signal) * 8);
                 self.a.push(VALUE);
                 let l = self.name(&format!("deliver {id} {h}"));

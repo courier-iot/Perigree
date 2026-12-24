@@ -18,6 +18,8 @@ pub enum Chip {
     Arm64,
     /// 32-bit RISC-V, in small chips; see riscv.rs.
     Riscv,
+    /// The older ESP32; see xtensa.rs.
+    Xtensa,
 }
 
 pub type Label = usize;
@@ -136,7 +138,7 @@ pub struct Asm {
     pub data: Vec<u8>,
     pub imports: Vec<String>,
     labels: Vec<Option<usize>>,
-    fixes: Vec<(usize, Goal)>,
+    pub(crate) fixes: Vec<(usize, Goal)>,
     /// Whether the last sum was a multiplication, whose overflow ARM shows differently.
     multiplied: bool,
     /// ARM's conditional jumps reach 1 MB. This makes them reach 128 MB, with an

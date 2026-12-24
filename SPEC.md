@@ -1025,7 +1025,8 @@ program do is up to that program, so don't offer one that runs any command it is
 ## Small chips
 
 `perigree build file.peri --for esp32-c3` makes a program for the ESP32-C3, a chip that costs a few dollars and sits on
-boards such as the "SuperMini". Nothing else runs on it: no operating system and no library.
+boards such as the "SuperMini". Nothing else runs on it: no operating system and no library. `--for esp32` does the same for
+the older ESP32, which has another processor and more pins; what is different there is under The ESP32 below.
 
 ```
 dock pins, clock
@@ -1040,7 +1041,7 @@ mission {
 }
 ```
 
-`perigree flash file.peri` builds it, writes it to a board that is connected with a USB cable, starts it, and shows what it
+`perigree flash file.peri` looks which chip is there, builds the program for it, writes it to a board that is connected with a USB cable, starts it, and shows what it
 says until you press Ctrl+C. It also takes a finished `.bin`, and `--port /dev/ttyACM1` if there is more than one board.
 `perigree listen` only shows what the program says and sends what you type. Both work on Linux. Elsewhere, write the `.bin`
 at address 0 with another tool, or use Stellar Forge IDE on a phone. The program stays on the chip and starts whenever it gets power.
@@ -1122,6 +1123,23 @@ A chip takes texts of up to 2000 bytes. It reads them while its signals wait, so
 types in `perigree listen` or in Stellar Forge arrives as `cable.heard` too. On a chip, don't use `keyboard.ask` and
 `cable` together, because both read the same line. An app with the setting `PERIGREE_BOARD=/dev/ttyUSB0` in its
 environment uses that port instead of looking for one. On Windows, `cable` only says that it can't work there yet.
+
+### The ESP32
+
+Boards with an ESP32, such as those with an ESP32-WROOM, ESP-32S or ESP-32U, and the ESP32-CAM, run the same programs with
+other pins:
+
+- The pins to use are 0, 2, 4, 5, 12 to 19, 21 to 23, 25 to 27 and 32 to 39. Pins 34 to 39 can only be read, and nothing pulls
+  them up: a button there needs a resistor of its own. Pins 1 and 3 are for the cable, and 6 to 11 for the chip's own memory.
+- Many boards have a light at pin 2, which shines while that is high. The ESP32-CAM has a red one at pin 33, which shines
+  while that is low, and a very bright one at pin 4. The BOOT button, or IO0, is at pin 0.
+- Leave pin 12 alone while the board starts. If something pulls it high then, the chip can't read its own memory.
+- `pins.volts` works at pins 32 to 39, from about 0.15 to 3.1 volts.
+- There is no `pins.heat`, and no `wifi` or `near` yet.
+- The ESP32-CAM's slot for a memory card is `files.card(13, 14, 15, 2)`.
+- USB goes through a chip beside it, a CP210x, CH340 or CH9102. It can't tell whether anyone listens, so what the program
+  says while nobody does is lost.
+- It runs at 40 MHz for now, and could do 240.
 
 ### Wi-Fi
 
@@ -1288,7 +1306,7 @@ another, add one of these. Any of them can build for the others.
 | `--for linux-arm` | 64-bit Linux on ARM chips, such as a Raspberry Pi with a 64-bit system |
 | `--for windows` | 64-bit Windows on Intel or AMD chips |
 | `--for android` | an app (APK) for 64-bit phones and tablets with Android 7 or later |
-| `--for esp32-c3` | a small chip; see Small chips |
+| `--for esp32-c3`, `--for esp32` | small chips; see Small chips |
 
 The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigree run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
@@ -1296,7 +1314,7 @@ one difference is how deeply functions can call themselves before the program is
 With `--steps`, `build` and `flash` also write lines such as ` 42 wrote block 3 of 8`: a number from 0 to 100 in three places,
 a space, and what is being done. They are for programs that show it. What a chip says comes after the line with 100.
 
-`perigree check --for esp32-c3 file.peri` also says when a program uses something that a small chip doesn't have.
+`perigree check --for esp32-c3 file.peri` (or `esp32`) also says when a program uses something that a small chip doesn't have.
 
 ### Programs with a window
 
