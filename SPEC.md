@@ -1136,7 +1136,8 @@ other pins:
 - Leave pin 12 alone while the board starts. If something pulls it high then, the chip can't read its own memory.
 - `pins.volts` works at pins 32 to 39, from about 0.15 to 3.1 volts.
 - There is no `pins.heat`, and no `wifi` or `near` yet.
-- The ESP32-CAM's slot for a memory card is `files.card(13, 14, 15, 2)`.
+- The ESP32-CAM's slot for a memory card is `files.card(13, 14, 15, 2)`. A card that was in use holds pin 2 high until its
+  power goes away, and then the chip can't take a new program: take the card out, or pull the cable for a moment.
 - USB goes through a chip beside it, a CP210x, CH340 or CH9102. It can't tell whether anyone listens, so what the program
   says while nobody does is lost.
 - It runs at 40 MHz for now, and could do 240.
@@ -1213,6 +1214,9 @@ Parts not named here usually need only `pins`: a button, relay or anything with 
 MOSI and MISO of the reader. The card has to be FAT16 or FAT32, which those of up to 32 GB are when they are new. After that `read`,
 `save`, `append`, `exists`, `list`, `remove` and `make_folder` work as everywhere, and a computer can read the card. Nothing
 else of the `files` dock is there. Files that the chip writes have no date.
+
+`files.format_card(choose, beat, into, out)` **erases everything on the card**, makes it FAT32, and then does what `files.card`
+does. It takes cards from 40 MB on, also those above 32 GB, which are sold with exFAT. It can fail.
 
 An app for phones can do the same, if `perigree` is among its tools. `tools.board()` looks for a chip at the phone's USB
 cable. It gives `""` if there is none, `"?"` while the phone asks its owner, and then a port, for

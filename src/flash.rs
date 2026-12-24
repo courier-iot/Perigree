@@ -115,6 +115,23 @@ pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
     Ok(chip.line)
 }
 
+/// A memory card that was in use answers on that pin until its power goes away.
+const HELD: &str = "something holds pin 2 high, so the chip can't listen; most likely the memory card";
+
+/// The older chip's first words have "boot:0x13" in them.
+fn how_it_started(words: &[u8]) -> Option<u32> {
+    let words = String::from_utf8_lossy(words);
+    let how = words.rsplit_once("boot:0x")?.1;
+    u32::from_str_radix(how.split(|c: char| !c.is_ascii_hexdigit()).next()?, 16).ok()
+}
+
+#[test]
+fn it_knows_how_the_chip_started() {
+    assert_eq!(how_it_started(b"rst:0x1 (POWERON_RESET),boot:0xb (HSPI_FLASH_BOOT)\r\n"), Some(11));
+    assert_eq!(how_it_started(b"boot:0x3 (x)\nboot:0x13 (SPI_FAST_FLASH_BOOT)\r\n"), Some(19));
+    assert_eq!(how_it_started(b"Blink 1 from orbit"), None);
+}
+
 /// What went wrong: either something that trying again can't help, or something that it may.
 struct Trouble {
     lasting: String,
@@ -246,7 +263,9 @@ impl Chip {
     fn connect(&mut self) -> Done<()> {
         let mut hello = vec![7, 7, 0x12, 0x20];
         hello.extend([0x55; 32]);
-        for round in 0..6 {
+        let mut rounds = 6;
+        let mut round = 0;
+        while round < rounds {
             // The program on a chip doesn't listen to us, and what we send to it gets stuck. So
             // restart that first. A converter's chip may be listening already, because someone
             // held its button, and one with its own USB may not know our way of restarting it.
@@ -262,10 +281,18 @@ impl Chip {
                     self.line.hold(false, true);
                     pause(100);
                     self.line.hold(true, false);
-                    pause(if round % 2 == 0 { 550 } else { 50 });
+                    if round % 2 == 0 {
+                        pause(50);
+                    } else if self.held(Duration::from_millis(550)) && rounds == 6 {
+                        // Someone can do something about that, so give them time for it.
+                        rounds = 40;
+                        steps::note(HELD);
+                        steps::note("take the card out now; I keep trying for a minute");
+                    }
                     self.line.hold(false, false);
                 }
             }
+            round += 1;
             self.line.forget();
             self.waiting.clear();
             for _ in 0..4 {
@@ -282,10 +309,29 @@ impl Chip {
                 }
             }
         }
+        if rounds > 6 {
+            return Err(format!("{HELD}\n\nTry: take the memory card out, or pull the cable for a moment, and run it again"));
+        }
         Err("the chip doesn't answer\n\n\
             Try: hold the BOOT button on the board (some call it IO0), press and let go of RESET (or EN,\n\
             or RST), then let go of BOOT, and try again"
             .into())
+    }
+
+    /// Whether the older chip just started another way because of its pin 2. It says how it
+    /// started; there 16 is pin 0, which has to be low for it to listen, and 8 is pin 2, which
+    /// has to be low too.
+    fn held(&mut self, time: Duration) -> bool {
+        let start = Instant::now();
+        let mut heard = vec![];
+        let mut room = [0; 4096];
+        while start.elapsed() < time {
+            match self.line.read(&mut room) {
+                Ok(n) if n > 0 => heard.extend(&room[..n]),
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        how_it_started(&heard).is_some_and(|how| how & 0x18 == 8)
     }
 
     /// Which kind it is.

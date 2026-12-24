@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.42.1
+
+**Added**
+- `files.format_card` erases a memory card and makes it FAT32, whatever was on it and also above 32 GB
+- When an ESP32 can't take a new program because something holds its pin 2 high, `perigree flash` says so, and goes on by
+  itself when that ends. On a camera board, a memory card that was in use does this
+
+**Removed**
+- Nothing
+
+**Changed**
+- The problem with a card that isn't FAT names `files.format_card`
+
 ## v0.42.0
 
 **Added**

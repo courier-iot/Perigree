@@ -2285,6 +2285,7 @@ fn chips_and_their_parts() {
         ("dock wifi, near\nmission {\nnear.family(\"a\")\nwifi.join(\"a\", \"b\")\nnear.join(\"1.2.3.4\", \"c\", \"d\")\n}\n", ""),
         ("dock files\nmission {\nfiles.save(\"a\", \"b\")\n}\n", "begin with files.card"),
         ("dock files\nmission {\nfiles.card(7, 4, 5, 6)\nfiles.move(\"a\", \"b\")\n}\n", "the files dock only has card"),
+        ("dock files\nmission {\nfiles.format_card(7, 4, 5, 6)\nfiles.save(\"a\", \"b\")\n}\n", ""),
         ("dock sensors\nmission {\nsensors.dial(1)\n}\n", "2"),
     ] {
         let file = temp(source);

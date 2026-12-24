@@ -388,9 +388,10 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
 
 /// What is in the way of a program running on a small chip, or anywhere else.
 fn chip_problem(program: &core::Program, system: System) -> Option<String> {
+    let card = program.uses.contains("fl_card") || program.uses.contains("fl_format");
     if !system.small() {
         let dock = ["pins", "sensors", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
-        return dock.or(program.uses.contains("fl_card").then_some("files.card")).map(|what| {
+        return dock.or(card.then_some("files.card")).map(|what| {
             format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3, or --for esp32")
         });
     }
@@ -398,12 +399,12 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
         return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
     }
-    if program.uses.contains("files") && !program.uses.contains("fl_card") {
+    if program.uses.contains("files") && !card {
         return Some("a small chip only has files on a memory card\n\nTry: begin with files.card(choose, beat, into, out), which are the pins of CS, SCK, MOSI and MISO".into());
     }
     let more = ["fl_", "files.move"];
-    if program.uses.iter().any(|u| *u != "fl_card" && more.iter().any(|m| u.starts_with(m))) {
-        return Some("on a small chip the files dock only has card, exists, read, save, append, remove, list and make_folder\n\nTry: leave the others out".into());
+    if program.uses.iter().any(|u| !["fl_card", "fl_format"].contains(u) && more.iter().any(|m| u.starts_with(m))) {
+        return Some("on a small chip the files dock only has card, format_card, exists, read, save, append, remove, list and make_folder\n\nTry: leave the others out".into());
     }
     if program.docks.iter().any(|d| d == "near") && !program.uses.contains("wf_join") {
         return Some("a small chip has to join a Wi-Fi before it can use near\n\nTry: add wifi to its docks, and begin with wifi.join(name, password)".into());

@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, wait, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip, packed and card"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip, packed, card and format_card"),
     ("dice", "roll"),
     (
         "canvas",
@@ -162,6 +162,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("sn_remote", "sensors", "remote", &[Whole], Nothing),
         ("sn_dial", "sensors", "dial", &[Whole, Whole], Nothing),
         ("fl_card", "files", "card", &[Whole, Whole, Whole, Whole], Nothing),
+        ("fl_format", "files", "format_card", &[Whole, Whole, Whole, Whole], Nothing),
         ("tl_open", "tools", "open", &[Text, Text, Nothing], Nothing),
         ("tl_say", "tools", "say", &[Text, Text], Nothing),
         ("pn_volts", "pins", "volts", &[Whole], Real),
@@ -346,7 +347,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "fl_card"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "fl_card", "fl_format"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
@@ -1927,7 +1928,7 @@ impl Checker {
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 // Waiting needs nothing special, and pins mean another kind of program.
-                if *function != "tm_wait" && dock != "pins" && dock != "sensors" && dock != "wifi" && *function != "fl_card" {
+                if *function != "tm_wait" && dock != "pins" && dock != "sensors" && dock != "wifi" && *function != "fl_card" && *function != "fl_format" {
                     self.native.set(true);
                 }
                 self.uses.borrow_mut().insert(*function);

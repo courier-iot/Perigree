@@ -268,7 +268,7 @@ fn attempt(
             if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if program.docks.iter().any(|d| d == "sensors") { include_str!("sensors.peri") } else { NO_SENSORS },
-            if has(&["fl_card"]) { include_str!("card.peri") } else { NO_CARD },
+            if has(&["fl_card", "fl_format"]) { include_str!("card.peri") } else { NO_CARD },
             if air { include_str!("wifi.peri") } else { NO_WIFI },
             if !program.phone.contains(&"near") { NO_NEAR } else { &near },
         ],

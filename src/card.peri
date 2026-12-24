@@ -66,7 +66,11 @@ fn cd_order(order: whole, value: whole, check: whole) -> whole {
 }
 
 fn cd_ready() -> truth {
-  end = ch_steps() + 8000000
+  return cd_ready_in(8000000)
+}
+
+fn cd_ready_in(steps: whole) -> truth {
+  end = ch_steps() + steps
   while ch_steps() < end {
     if cd_swap(255) == 255 {
       return true
@@ -189,7 +193,7 @@ fn cd_awake() -> truth {
   return answer == 0
 }
 
-fn fl_card(choose: whole, beat: whole, into: whole, out: whole) {
+fn cd_begin(choose: whole, beat: whole, into: whole, out: whole) -> truth {
   raw_store(raw_global(710), 0)
   raw_store(raw_global(731), 0)
   pn_turn(choose, true)
@@ -210,13 +214,240 @@ fn fl_card(choose: whole, beat: whole, into: whole, out: whole) {
   ch_wait(16000)
   if not cd_awake() {
     rt_say(rt_kept(raw_addr("the card doesn't answer")))
+    return false
+  }
+  return true
+}
+
+fn fl_card(choose: whole, beat: whole, into: whole, out: whole) {
+  if not cd_begin(choose, beat, into, out) {
     return
   }
   if not cd_understand() {
-    rt_say(rt_kept(raw_addr("the card isn't FAT16 or FAT32; format it that way first")))
+    rt_say(rt_kept(raw_addr("the card isn't FAT16 or FAT32; files.format_card makes it FAT32, and erases it")))
     return
   }
   raw_store(raw_global(710), 1)
+}
+
+// ---- making a card new ----
+
+// Erase everything on it and make it FAT32, the way a computer would.
+fn fl_format(choose: whole, beat: whole, into: whole, out: whole) {
+  if not cd_begin(choose, beat, into, out) {
+    return
+  }
+  all = cd_blocks()
+  // Its one part begins after 4 MB, as on new cards.
+  size = all - 8192
+  per = 128
+  if size < 532480 {
+    set per = 1
+  } else if size < 16777216 {
+    set per = 8
+  } else if size < 33554432 {
+    set per = 16
+  } else if size < 67108864 {
+    set per = 32
+  }
+  each = 128 * per + 1
+  table = (size - 32 + each - 1) / each
+  // What is stored begins at a multiple of 64 KB.
+  front = 32 + (256 - (32 + 2 * table) mod 128) mod 128
+  if all < 8192 or (size - front - 2 * table) / per < 65525 {
+    rt_say(rt_kept(raw_addr("the card is too small for FAT32; it needs 40 MB")))
+    return
+  }
+  if size > 4294967295 {
+    set size = 4294967295
+  }
+  if not cd_clear(8192 + front + 2 * table + per) {
+    rt_say(rt_kept(raw_addr("the card can't be written; it may be locked or worn out")))
+    return
+  }
+  p = raw_load(raw_global(716))
+  well = true
+  // The tables begin with two that are taken, and the first folder's.
+  for i in 0 to 1 {
+    cd_blank(p)
+    cd_set_four(p, 268435448)
+    cd_set_four(p + 4, 268435455)
+    cd_set_four(p + 8, 268435455)
+    set well = cd_put(8192 + front + i * table, p) and well
+  }
+  // How it is laid out, and the note of how much is free. Both are there twice.
+  os_random(p, 8)
+  mark = raw_load(p)
+  for i in 0 to 1 {
+    cd_blank(p)
+    cd_set_four(p, 1096897106)
+    cd_set_four(p + 484, 1631679090)
+    cd_set_four(p + 488, 4294967295)
+    cd_set_four(p + 492, 4294967295)
+    cd_set_two(p + 510, 43605)
+    set well = cd_put(8193 + i * 6, p) and well
+    cd_blank(p)
+    cd_set_four(p, 1301305579)
+    raw_copy(p + 4, raw_addr("SDOS5.0") + 16, 7)
+    cd_set_two(p + 11, 512)
+    raw_set_byte(p + 13, per)
+    cd_set_two(p + 14, front)
+    raw_set_byte(p + 16, 2)
+    raw_set_byte(p + 21, 248)
+    cd_set_two(p + 24, 63)
+    cd_set_two(p + 26, 255)
+    cd_set_four(p + 28, 8192)
+    cd_set_four(p + 32, size)
+    cd_set_four(p + 36, table)
+    cd_set_four(p + 44, 2)
+    cd_set_two(p + 48, 1)
+    cd_set_two(p + 50, 6)
+    raw_set_byte(p + 64, 128)
+    raw_set_byte(p + 66, 41)
+    cd_set_four(p + 67, raw_and(mark, 4294967295))
+    raw_copy(p + 71, raw_addr("NO NAME    FAT32   ") + 16, 19)
+    cd_set_two(p + 510, 43605)
+    set well = cd_put(8192 + i * 6, p) and well
+  }
+  // Last of all the list of its parts, so that a card is never half done.
+  cd_blank(p)
+  raw_set_byte(p + 447, 254)
+  cd_set_two(p + 448, 65535)
+  raw_set_byte(p + 450, 12)
+  raw_set_byte(p + 451, 254)
+  cd_set_two(p + 452, 65535)
+  cd_set_four(p + 454, 8192)
+  cd_set_four(p + 458, size)
+  cd_set_two(p + 510, 43605)
+  set well = cd_put(0, p) and well
+  raw_store(raw_global(717), -1)
+  raw_store(raw_global(719), -1)
+  if not well or not cd_understand() {
+    rt_say(rt_kept(raw_addr("the card didn't keep it; it may be locked or worn out")))
+    return
+  }
+  raw_store(raw_global(710), 1)
+}
+
+fn cd_blank(p: whole) {
+  for i in 0 to 63 {
+    raw_store(p + i * 8, 0)
+  }
+}
+
+// How many blocks the card has, or 0.
+fn cd_blocks() -> whole {
+  p = raw_load(raw_global(716))
+  cd_choose(true)
+  well = cd_ready()
+  if well {
+    set well = cd_order(9, 0, 255) == 0
+  }
+  if well {
+    end = ch_steps() + 4800000
+    token = 255
+    while token == 255 and ch_steps() < end {
+      set token = cd_swap(255)
+    }
+    set well = token == 254
+  }
+  if well {
+    for i in 0 to 17 {
+      raw_set_byte(p + i, cd_swap(255))
+    }
+  }
+  cd_choose(false)
+  if not well {
+    return 0
+  }
+  if raw_byte(p) >= 64 {
+    return (raw_and(raw_byte(p + 7), 63) * 65536 + raw_byte(p + 8) * 256 + raw_byte(p + 9) + 1) * 1024
+  }
+  count = raw_and(raw_byte(p + 6), 3) * 1024 + raw_byte(p + 7) * 4 + raw_shr(raw_byte(p + 8), 6) + 1
+  more = raw_and(raw_byte(p + 9), 3) * 2 + raw_shr(raw_byte(p + 10), 7) + 2
+  return raw_shl(count, more + raw_and(raw_byte(p + 5), 15)) / 512
+}
+
+// Make the first blocks zeros. A card can do that by itself much faster than we can write
+// them. Not all do, and some make them ones, so put marks there first and see what
+// becomes of them.
+fn cd_clear(count: whole) -> truth {
+  p = raw_load(raw_global(716))
+  for i in 0 to 511 {
+    raw_set_byte(p + i, 90)
+  }
+  for i in 0 to 7 {
+    if not cd_put((count - 1) * i / 7, p) {
+      return false
+    }
+  }
+  times = raw_load(raw_global(715))
+  cd_choose(true)
+  well = cd_ready()
+  if well {
+    set well = cd_order(32, 0, 255) == 0 and cd_order(33, (count - 1) * times, 255) == 0 and cd_order(38, 0, 255) == 0
+  }
+  if well {
+    // This can take a while.
+    set well = cd_ready_in(960000000)
+  }
+  cd_choose(false)
+  for i in 0 to 7 {
+    if well {
+      set well = cd_get((count - 1) * i / 7, p)
+      for n in 0 to 63 {
+        if raw_load(p + n * 8) != 0 {
+          set well = false
+        }
+      }
+    }
+  }
+  if well {
+    return true
+  }
+  // Then write them, all in one go.
+  cd_choose(true)
+  set well = cd_ready()
+  if well {
+    set well = cd_order(25, 0, 255) == 0
+  }
+  if well {
+    cd_swap(255)
+    beat = raw_load(raw_global(712))
+    n = 0
+    while well and n < count {
+      cd_swap(252)
+      ch_low(raw_load(raw_global(713)))
+      for i in 1 to 514 {
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+        ch_high(beat)
+        ch_low(beat)
+      }
+      set well = raw_and(cd_swap(255), 31) == 5
+      if well {
+        set well = cd_ready()
+      }
+      set n = n + 1
+    }
+    cd_swap(253)
+    cd_swap(255)
+    set well = cd_ready() and well
+  }
+  cd_choose(false)
+  return well
 }
 
 fn cd_understand() -> truth {
