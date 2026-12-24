@@ -1,0 +1,234 @@
+// What is beside an ESP32 on its board, for "perigree board --closer" and pins.beside: more
+// memory, a camera and a memory card. Boards have these at the same pins most of the time.
+//
+// This only works while the program itself is in the chip's memory, as it is without Wi-Fi: the
+// memory beside the chip shares its wires with the flash.
+
+fn pn_beside() -> whole {
+  mark = raw_load(raw_global(3))
+  size = bs_memory()
+  if size > 0 {
+    rt_put(raw_addr("memory "))
+    rt_put_whole(size)
+    rt_put(raw_addr("\n"))
+  }
+  camera = bs_camera()
+  if camera != 0 {
+    rt_put(raw_addr("camera "))
+    rt_put(camera)
+    rt_put(raw_addr("\n"))
+    // Its board has a place for a card. The words of what is wrong with one don't matter here.
+    if cd_begin(13, 14, 15, 2) {
+      rt_put(raw_addr("card "))
+      rt_put_whole(cd_blocks() / 2048)
+      rt_put(raw_addr("\n"))
+    }
+    rt_say(0)
+  }
+  return rt_take(mark)
+}
+
+// ---- more memory ----
+//
+// It is chosen with pin 16 and counts with 17. Its four data wires are those of the flash, 8, 7,
+// 10 and 9 from the first to the last. The flash doesn't listen, because its own pin 11 stays high.
+
+// The names of the pins' places in the chip, so that they can be put back.
+fn bs_pin(n: whole) -> whole {
+  return raw_byte(raw_addr("HGJIPQ") + 16 + n) - 64
+}
+
+// How many MB there are, or 0.
+fn bs_memory() -> whole {
+  // Chips with a flash of their own inside have it at other pins, 16 and 17 among them.
+  about = raw_four(1073061900)
+  case = raw_and(raw_shr(about, 9), 7) + raw_and(about, 4) * 2
+  if case != 0 and case != 1 and case != 7 {
+    return 0
+  }
+  before = rt_alloc(96)
+  for n in 0 to 5 {
+    raw_store(before + n * 16, raw_four(bs_joint(bs_pin(n))))
+    raw_store(before + n * 16 + 8, raw_four(1072973104 + bs_pin(n) * 4))
+  }
+  choose = 65536
+  beat = 131072
+  ch_high(choose + 1024 + 512)
+  ch_low(beat)
+  for n in 0 to 5 {
+    ch_plain(bs_pin(n))
+    raw_set_four(bs_joint(bs_pin(n)), 11008)
+  }
+  ch_drive(choose + beat + 256 + 128 + 1024 + 512)
+  ch_wait(1600)
+  // A program may have told it to use all four wires, and it keeps doing so while there is power.
+  // F5 on four wires ends that; otherwise it means nothing.
+  ch_low(choose)
+  ch_high(256 + 128 + 1024 + 512)
+  bs_beat(beat)
+  ch_low(128 + 512)
+  bs_beat(beat)
+  ch_high(choose)
+  ch_high(1024 + 512)
+  ch_free(128)
+  ch_wait(160)
+  ch_low(choose)
+  bs_send(102)
+  ch_high(choose)
+  ch_wait(160)
+  ch_low(choose)
+  bs_send(153)
+  ch_high(choose)
+  ch_wait(3200)
+  ch_low(choose)
+  bs_send(159)
+  for i in 1 to 3 {
+    bs_send(0)
+  }
+  maker = bs_take()
+  good = bs_take()
+  kind = bs_take()
+  ch_high(choose)
+  ch_free(choose + beat + 256 + 128 + 1024 + 512)
+  for n in 0 to 5 {
+    raw_set_four(1072973104 + bs_pin(n) * 4, raw_load(before + n * 16 + 8))
+    raw_set_four(bs_joint(bs_pin(n)), raw_load(before + n * 16))
+  }
+  rt_free(before, 96)
+  if good != 93 or maker == 255 {
+    return 0
+  }
+  if kind == 38 {
+    return 8
+  }
+  size = raw_shr(kind, 5)
+  if size > 2 {
+    return 8
+  }
+  return raw_shl(2, size)
+}
+
+// Pins 7 to 10 aren't in the list of those that programs may use.
+fn bs_joint(pin: whole) -> whole {
+  if pin == 7 {
+    return 1072992352
+  }
+  if pin == 8 {
+    return 1072992356
+  }
+  if pin == 9 {
+    return 1072992340
+  }
+  if pin == 10 {
+    return 1072992344
+  }
+  return ch_joint(pin)
+}
+
+fn bs_beat(beat: whole) {
+  ch_moment()
+  ch_high(beat)
+  ch_moment()
+  ch_low(beat)
+}
+
+fn bs_send(byte: whole) {
+  for i in 0 to 7 {
+    if raw_and(raw_shr(byte, 7 - i), 1) != 0 {
+      ch_high(256)
+    } else {
+      ch_low(256)
+    }
+    bs_beat(131072)
+  }
+}
+
+fn bs_take() -> whole {
+  byte = 0
+  for i in 0 to 7 {
+    ch_moment()
+    ch_high(131072)
+    set byte = byte * 2
+    if raw_and(ch_see(), 128) != 0 {
+      set byte = byte + 1
+    }
+    ch_moment()
+    ch_low(131072)
+  }
+  return byte
+}
+
+// ---- a camera ----
+//
+// The ESP32-CAM has it at these pins: 32 turns it off, 0 gives it its beat, and 26 and 27 are for
+// asking it things, much like I2C. It only answers while it has a beat.
+
+fn bs_camera() -> whole {
+  pn_turn(32, false)
+  ch_beats()
+  // 20 million times a second.
+  ch_beat(3, 1, 256)
+  ch_glow(0, 7, 3, 1)
+  ch_wait(320000)
+  data = sn_wire(26)
+  beat = sn_wire(27)
+  name = 0
+  one = bs_ask(data, beat, 60, 12298, 2) * 256 + bs_ask(data, beat, 60, 12299, 2)
+  if one == 13920 {
+    set name = raw_addr("OV3660")
+  } else if one == 22080 {
+    set name = raw_addr("OV5640")
+  }
+  if name == 0 and bs_tell(data, beat, 48, 255, 1) {
+    if bs_ask(data, beat, 48, 10, 1) == 38 {
+      set name = raw_addr("OV2640")
+    }
+  }
+  if name == 0 {
+    if bs_ask(data, beat, 33, 10, 1) == 118 {
+      set name = raw_addr("OV7670")
+    }
+  }
+  ch_free(raw_shl(1, 0))
+  ch_plain(0)
+  ch_pad(0, true)
+  pn_turn(32, true)
+  ch_free(raw_shl(1, 32))
+  return name
+}
+
+// What is at a place in the camera, or 0 if it doesn't answer. The place is one byte or two. It
+// wants an end between saying the place and reading.
+fn bs_ask(data: whole, beat: whole, part_: whole, place: whole, bytes: whole) -> whole {
+  sn_i2c_start(data, beat)
+  here = sn_i2c_write(data, beat, part_ * 2)
+  if here and bytes == 2 {
+    set here = sn_i2c_write(data, beat, raw_shr(place, 8))
+  }
+  if here {
+    set here = sn_i2c_write(data, beat, raw_and(place, 255))
+  }
+  sn_i2c_stop(data, beat)
+  found = 0
+  if here {
+    sn_i2c_start(data, beat)
+    if sn_i2c_write(data, beat, part_ * 2 + 1) {
+      set found = sn_i2c_read(data, beat, false)
+    }
+    sn_i2c_stop(data, beat)
+  }
+  return found
+}
+
+fn bs_tell(data: whole, beat: whole, part_: whole, place: whole, value: whole) -> truth {
+  sn_i2c_start(data, beat)
+  here = sn_i2c_write(data, beat, part_ * 2)
+  if here {
+    set here = sn_i2c_write(data, beat, place)
+  }
+  if here {
+    set here = sn_i2c_write(data, beat, value)
+  }
+  sn_i2c_stop(data, beat)
+  return here
+}

@@ -24,6 +24,9 @@ body View {
   // Whether that one is here yet, and whether DELETE was touched once.
   there = false
   sure = false
+  // The buttons do nothing until then. When the view changes by itself, a finger may still be on its
+  // way to what was there before.
+  calm = 0
 
   on found(room: text, address: text) {
     if not here and not joining {
@@ -44,6 +47,7 @@ body View {
     set card = false
     set at = -1
     set there = false
+    set calm = 0
     near.say("wide {dots(size)}")
     near.say("look")
     clock.ring("second", 1.0)
@@ -67,6 +71,7 @@ body View {
     pieces = split(words, " ")
     set seen_at = clock.now()
     if pieces[0] == "trouble" {
+      set calm = 0
       send self.tell(part(words, 8, length(words)))
     } else if pieces[0] == "photos" {
       set card = true
@@ -84,6 +89,7 @@ body View {
       }
       send self.tell("{pieces[1]} is on the card")
     } else if pieces[0] == "deleted" {
+      set calm = clock.now() + 1500
       left = [] of text
       for one in photos {
         if one != pieces[1] {
@@ -208,6 +214,8 @@ body View {
       } else {
         send self.tell("The board has no memory card")
       }
+    } else if y > canvas.height() - 84.0 and clock.now() < calm {
+      set calm = max(calm, clock.now() + 900)
     } else if y > canvas.height() - 84.0 {
       which = floor(x / (canvas.width() / 4.0))
       if at >= 0 {
@@ -251,6 +259,8 @@ body View {
       send self.save()
     } else if which == 3 and sure {
       set sure = false
+      // Until the board says that it's gone.
+      set calm = clock.now() + 5000
       near.say("delete {photos[at]}")
     } else if which == 3 {
       set sure = true

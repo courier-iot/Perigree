@@ -52,6 +52,7 @@ void d_eye_set(uint32_t what, int32_t value) {
       size = value >= sizes[i].wide ? sizes[i].size : size;
     }
     s->set_framesize(s, size);
+    turn(s);
   } else if (what == 1) {
     down = value;
     turn(s);

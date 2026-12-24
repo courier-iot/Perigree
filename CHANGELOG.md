@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.47.0
+
+**Added**
+- `perigree board` says which board is connected: the chip and its revision, cores, memory, size and maker of its flash, address,
+  USB chip, what is on it now, and which pins to use. Nothing on it gets erased
+- `perigree board --closer` and `pins.beside()` also find a camera, a memory card and more memory beside an ESP32
+
+**Removed**
+- Nothing
+
+**Changed**
+- `examples/camera_view.peri`: more taps on DELETE than there are photos no longer turn the camera's picture. TURN is at the
+  same place, and took them
+- A camera keeps the way its picture is turned when its size changes
+
 ## v0.46.2
 
 **Added**

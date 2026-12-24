@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.46.2)**
+**What it does now (v0.47.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -73,6 +73,7 @@ perigree build <file>                 make a program that runs by itself
 perigree build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
 perigree build --for android <file>   make an app to install on a phone
 perigree flash <file>                 put a program on an ESP32 or ESP32-C3 board
+perigree board                        say which board is connected, without erasing anything
 perigree build --open <file>          the same, with the source packed inside
 perigree decompile <program>          get the source back from an open build
 perigree check <file>                 look for mistakes without running

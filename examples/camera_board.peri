@@ -196,6 +196,7 @@ body Camera {
       }
     } else if pieces[0] == "flip" {
       set turned = (turned + 1) mod 4
+      screen.show("{who} turned the picture to {turned}")
       send self.hold()
       if card {
         files.save("turned.txt", "{turned}") else problem {

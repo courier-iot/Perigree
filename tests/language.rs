@@ -2439,4 +2439,19 @@ fn chips_and_their_parts() {
         assert!(errors.contains(want), "{errors}");
         let _ = (std::fs::remove_file(file), std::fs::remove_file(out));
     }
+    for (source, chip, want) in [
+        ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32", ""),
+        ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32-c3", "only an ESP32 has"),
+        ("dock pins, wifi, screen\nmission {\nwifi.join(\"a\", \"b\")\nscreen.show(pins.beside())\n}\n", "esp32", "a program of its own"),
+        ("dock pins, sensors, files\nmission {\nfiles.card(13, 14, 15, 2)\nfiles.save(\"a\", \"{pins.beside()}{sensors.air_heat(4) else 0.0}\")\n}\n", "esp32", ""),
+    ] {
+        let file = temp(source);
+        let out = temp("");
+        let (code, _, errors) = perigree(&["build", "--for", chip, file.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+        assert_eq!(code == 0, want.is_empty(), "{source}{errors}");
+        assert!(errors.contains(want), "{errors}");
+        let _ = (std::fs::remove_file(file), std::fs::remove_file(out));
+    }
+    let (code, _, errors) = perigree(&["board", "--port", "/no/port"], "");
+    assert!(code != 0 && errors.contains("/no/port"), "{errors}");
 }

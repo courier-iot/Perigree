@@ -1048,8 +1048,13 @@ mission {
 ```
 
 `perigree flash file.peri` looks which chip is there, builds the program for it, writes it to a board that is connected with a USB cable, starts it, and shows what it
-says until you press Ctrl+C. It also takes a finished `.bin`, and `--port /dev/ttyACM1` if there is more than one board.
-`perigree listen` only shows what the program says and sends what you type. Both work on Linux. Elsewhere, write the `.bin`
+says until you press Ctrl+C. It also takes a finished `.bin`. Add `--port /dev/ttyACM1` to any of these commands if there is more than one board.
+`perigree board` says which board is connected: the chip and its revision, its memory, the size of its flash, its address, which
+chip its USB goes through, what is on it now, and which pins to use. Nothing gets erased, and what was on the board goes on
+afterwards. For an ESP32, `perigree board --closer` also looks for a camera, a memory card and more memory. That runs a small
+program from the chip's memory, without touching the flash, and it uses the pins where an ESP32-CAM has these parts: 0, 2, 13 to 17, 26,
+27 and 32. Take off what you connected to them before.
+`perigree listen` only shows what the program says and sends what you type. All of these work on Linux. Elsewhere, write the `.bin`
 at address 0 with another tool, or use Stellar Forge IDE on a phone. The program stays on the chip and starts whenever it gets power.
 
 | Action | What it does |
@@ -1146,6 +1151,9 @@ other pins:
   power goes away, and then the chip can't take a new program: take the card out, or pull the cable for a moment.
 - USB goes through a chip beside it, a CP210x, CH340 or CH9102. It can't tell whether anyone listens, so what the program
   says while nobody does is lost.
+- `pins.beside()` gives what is beside the chip on its board, as text with a line for each: `memory 8` for more memory in MB,
+  `camera OV2640`, and `card 30436` for a memory card in MB. It is `""` if nothing answers. It isn't for programs with Wi-Fi
+  or the `camera` dock.
 - It runs at 40 MHz, and at 240 with Wi-Fi.
 - With Wi-Fi or the camera a program can have 256 KB of code, and 111 KB of memory next to its stack. The radio needs more power at times,
   so a board that starts again and again then needs another cable or plug.

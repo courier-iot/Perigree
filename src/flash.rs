@@ -12,6 +12,9 @@ use crate::steps;
 
 type Done<T> = Result<T, String>;
 
+#[path = "look.rs"]
+pub mod look;
+
 /// The chips that programs can be for.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -49,6 +52,7 @@ const WRITE_PLACE: u8 = 0x09;
 const READ_PLACE: u8 = 0x0A;
 const SET_FLASH: u8 = 0x0B;
 const ATTACH_FLASH: u8 = 0x0D;
+const READ_FLASH: u8 = 0x0E;
 const CHECK_FLASH: u8 = 0x13;
 const ABOUT: u8 = 0x14;
 
@@ -169,13 +173,7 @@ impl Chip {
         }
         steps::say(4, &format!("found {}", kind.name()));
         if chip.own {
-            // These would restart it in the middle of writing.
-            for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
-                chip.put(place, value)?;
-            }
-            let calm = chip.ask(READ_PLACE, &0x600080ACu32.to_le_bytes(), 0, 3)?.0 | 1 << 31;
-            chip.put(0x600080AC, calm)?;
-            chip.put(0x600080B0, 0)?;
+            chip.stay()?;
         }
         chip.ask(ATTACH_FLASH, &[0; 8], 0, 3)?;
         chip.ask(SET_FLASH, &words(&[0, 4 << 20, 64 << 10, 4 << 10, 256, 0xFFFF]), 0, 3)?;
@@ -334,23 +332,40 @@ impl Chip {
         how_it_started(&heard).is_some_and(|how| how & 0x18 == 8)
     }
 
-    /// Which kind it is.
+    /// An ESP32-C3 would restart by itself after a while, in the middle of something.
+    fn stay(&mut self) -> Done<()> {
+        for (place, value) in [(0x600080A8, 0x50D83AA1), (0x60008090, 0), (0x600080A8, 0), (0x600080B0, 0x8F1D312A)] {
+            self.put(place, value)?;
+        }
+        let calm = self.ask(READ_PLACE, &0x600080ACu32.to_le_bytes(), 0, 3)?.0 | 1 << 31;
+        self.put(0x600080AC, calm)?;
+        self.put(0x600080B0, 0)
+    }
+
     fn about(&mut self) -> Done<Kind> {
+        self.kind_or_name()?.map_err(|name| format!("this is {name}, and perigree only knows the ESP32 and the ESP32-C3"))
+    }
+
+    /// Which kind it is, or its name if programs can't be for it.
+    fn kind_or_name(&mut self) -> Done<Result<Kind, &'static str>> {
         // Every kind has another number at this place. The older chip knows no other way.
         if self.ask(READ_PLACE, &0x40001000u32.to_le_bytes(), 0, 3).is_ok_and(|a| a.0 == 0x00F01D83) {
-            return Ok(Kind::Esp32);
+            return Ok(Ok(Kind::Esp32));
         }
         let kind = self.ask(ABOUT, &[], 0, 3).ok().and_then(|a| Some(u32::from_le_bytes(a.1.get(12..16)?.try_into().ok()?)));
         let name = match kind {
-            Some(5) => return Ok(Kind::Esp32C3),
+            Some(5) => return Ok(Ok(Kind::Esp32C3)),
             Some(2) => "an ESP32-S2",
             Some(9) => "an ESP32-S3",
             Some(12) => "an ESP32-C2",
             Some(13) => "an ESP32-C6",
             Some(16) => "an ESP32-H2",
+            Some(18) => "an ESP32-P4",
+            Some(20) => "an ESP32-C61",
+            Some(23) => "an ESP32-C5",
             _ => "another kind of chip",
         };
-        Err(format!("this is {name}, and perigree only knows the ESP32 and the ESP32-C3"))
+        Ok(Err(name))
     }
 
     /// Whether its flash already has this at that place.
@@ -389,6 +404,7 @@ impl Chip {
         // After what was asked for, if that is anything, comes 0 if all is well.
         let extra = match what {
             CHECK_FLASH => 32,
+            READ_FLASH => 64,
             ABOUT => 20,
             _ => 0,
         };
@@ -644,6 +660,7 @@ pub mod line {
         way: Way,
         /// Whether that part is inside the chip itself.
         own: bool,
+        maker: Option<(u16, u16)>,
         /// Where things go in and come out, and how much comes at once.
         into: u32,
         from: u32,
@@ -653,12 +670,13 @@ pub mod line {
     /// Read what a USB device says about itself: first who it is, then its parts.
     fn who(fd: i32, about: &[u8]) -> Usb {
         // An ESP32-C3, if it doesn't say.
-        let mut usb = Usb { fd, way: Way::Plain, own: true, into: 0x01, from: 0x81, most: 64 };
+        let mut usb = Usb { fd, way: Way::Plain, own: true, maker: None, into: 0x01, from: 0x81, most: 64 };
         if about.len() < 18 || about[1] != 1 {
             return usb;
         }
         let two = |at: usize| u16::from_le_bytes([about[at], about[at + 1]]);
         usb.own = two(8) == 0x303A;
+        usb.maker = Some((two(8), two(10)));
         usb.way = match (two(8), two(10)) {
             (0x10C4, _) => Way::Cp210x,
             (0x1A86, 0x7522 | 0x7523 | 0x5523) => Way::Ch340,
@@ -786,6 +804,21 @@ pub mod line {
             match self {
                 Line::Port(_) => None,
                 Line::Usb(usb) => Some(usb.own),
+            }
+        }
+
+        /// Who made what is at the cable, and which one it is.
+        pub fn maker(&self, name: &str) -> Option<(u16, u16)> {
+            let number = |what: &str| {
+                // One folder up for some, two for others.
+                ["..", "../.."].into_iter().find_map(|up| {
+                    let text = std::fs::read_to_string(format!("/sys/class/tty/{name}/device/{up}/{what}")).ok()?;
+                    u16::from_str_radix(text.trim(), 16).ok()
+                })
+            };
+            match self {
+                Line::Port(_) => Some((number("idVendor")?, number("idProduct")?)),
+                Line::Usb(usb) => usb.maker,
             }
         }
 
@@ -920,6 +953,9 @@ pub mod line {
             false
         }
         pub fn own(&self) -> Option<bool> {
+            None
+        }
+        pub fn maker(&self, _: &str) -> Option<(u16, u16)> {
             None
         }
         pub fn hold(&mut self, _: bool, _: bool) {}

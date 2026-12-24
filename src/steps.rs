@@ -37,3 +37,11 @@ pub fn part(from: usize, to: usize, n: usize, all: usize, words: impl FnOnce() -
         say(done, &words());
     }
 }
+
+/// Do something without saying its steps.
+pub fn quietly<T>(what: impl FnOnce() -> T) -> T {
+    let last = LAST.swap(0, Ordering::Relaxed);
+    let result = what();
+    LAST.store(last, Ordering::Relaxed);
+    result
+}

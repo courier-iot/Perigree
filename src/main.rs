@@ -54,6 +54,10 @@ Usage: perigree <command> <file.peri>
                           add --port <port> if there is more than one
                           add --steps, here or to build, for lines with a number from 0 to
                           100 and what is being done, for programs that show it
+  board                   say which board is connected: its chip, memory, flash, USB, what is
+                          on it now, and which pins to use. Nothing gets erased.
+                          add --closer to also look for a camera, a memory card and more
+                          memory; best with nothing else connected to its pins
   listen                  show what the program on a chip says, and send what you type
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
@@ -138,8 +142,8 @@ fn command(args: &[String]) -> ExitCode {
     }
     let mut port = None;
     if let Some(at) = args.iter().position(|a| *a == "--port") {
-        if at + 1 == args.len() || !["flash", "listen"].contains(&args[0]) {
-            eprintln!("Problem: --port needs a port after it, like /dev/ttyACM0, and only works with flash and listen");
+        if at + 1 == args.len() || !["flash", "listen", "board"].contains(&args[0]) {
+            eprintln!("Problem: --port needs a port after it, like /dev/ttyACM0, and only works with flash, listen and board");
             return ExitCode::from(2);
         }
         port = Some(args[at + 1]);
@@ -170,6 +174,8 @@ fn command(args: &[String]) -> ExitCode {
             how.out = Some(out);
             with_file("build", file, &how)
         }
+        ["board"] => chip_done(flash::find(port).and_then(|port| flash::look::look(&port, None))),
+        ["board", "--closer"] => chip_done(flash::find(port).and_then(|port| flash::look::look(&port, Some(&closer_program)))),
         ["listen"] => chip_done(flash::find(port).and_then(|port| flash::listen(&port, None))),
         ["flash", file] => put_on_chip(file, port, match how.system {
             System::Esp32C3 => Some(flash::Kind::Esp32C3),
@@ -193,6 +199,13 @@ fn chip_done(done: Result<(), String>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// The program that looks at what is beside an ESP32.
+fn closer_program() -> Result<Vec<u8>, String> {
+    let made = parser::parse(flash::look::CLOSER).ok().and_then(|items| check::check(&items).ok());
+    let bytes = made.map(|program| steps::quietly(|| native::build(&program, System::Esp32, None, &native::Extras::default())));
+    bytes.filter(|b| !b.is_empty()).ok_or_else(|| "the program for the closer look can't be made".into())
 }
 
 /// Build a program for the chip unless that is done, write it, and listen.
@@ -418,6 +431,14 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         }
         if program.uses.contains("cm_picture") {
             return Some("camera.picture is for a canvas, which a small chip doesn't have\n\nTry: camera.show(who), and near.picture(who) on the other side".into());
+        }
+    }
+    if program.uses.contains("pn_beside") {
+        if system != System::Esp32 {
+            return Some("only an ESP32 has usual places for what is beside it\n\nTry: --for esp32".into());
+        }
+        if program.docks.iter().any(|d| d == "wifi" || d == "camera") {
+            return Some("pins.beside needs the wires that a program with Wi-Fi or a camera runs from\n\nTry: a program of its own for it".into());
         }
     }
     if system == System::Esp32 {
