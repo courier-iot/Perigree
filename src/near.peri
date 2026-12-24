@@ -169,14 +169,28 @@ fn nr_set_code(code: whole) {
   rt_put(raw_addr("near "))
   rt_put(nr_title())
   salt = rt_take(mark)
+  // This takes a while, above all on small chips. Who joins again and again mostly has the
+  // same code, so the last key stays: at byte 1104, and at 1088 and 1096 what it is for.
+  s = nr_state()
+  if raw_load(s + 1088) != 0 {
+    if rt_text_same(raw_load(s + 1088), plain) and rt_text_same(raw_load(s + 1096), salt) {
+      raw_copy(s + 32, s + 1104, 32)
+      rt_text_free(plain)
+      rt_text_free(salt)
+      return
+    }
+    rt_text_free(raw_load(s + 1088))
+    rt_text_free(raw_load(s + 1096))
+  }
   // Long ones are keys rather than something to type, and can't be guessed.
   rounds = 100000
   if raw_load(plain + 8) >= 32 {
     set rounds = 1
   }
-  vl_stretch(plain, salt + 16, raw_load(salt + 8), rounds, nr_state() + 32)
-  rt_text_free(plain)
-  rt_text_free(salt)
+  vl_stretch(plain, salt + 16, raw_load(salt + 8), rounds, s + 32)
+  raw_copy(s + 1104, s + 32, 32)
+  raw_store(s + 1088, plain)
+  raw_store(s + 1096, salt)
 }
 
 // ---- having a room ----

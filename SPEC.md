@@ -1187,6 +1187,8 @@ mission {
 - **Whoever holds the chip can read the password out of it.** A Wi-Fi for guests is a good place for such devices, if it doesn't
   keep them apart.
 - After a problem that ends the program, a chip with Wi-Fi starts again after 10 seconds.
+- `examples/house_hub.peri`, `house_part.peri` and `house.peri` show how many devices work as one, and go on when some
+  of them drop out.
 - Only `near` uses the Wi-Fi so far. `web` isn't there yet.
 - On an ESP32-C3, pins 0 to 4 can measure volts while the radio is on, but less steadily.
 

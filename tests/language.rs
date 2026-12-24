@@ -850,7 +850,7 @@ fn canvas_programs() {
     fails("dock canvas, keyboard\nmission { }", "can't be used together yet");
     fails("dock canvas\nmission { canvas.circle(1, 2, 3, 4) }", "must be real");
     fails("dock canvas\nmission { canvas.clear(canvas.linear(0.0, 0.0, 1.0, 1.0, [1.0])) }", "list of whole");
-    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink"] {
+    for name in ["star_catch", "star_player", "scanner", "deep_radio", "fetcher", "speed", "nebula", "beacon_board", "uplink", "house"] {
         let file = format!("{}/examples/{name}.peri", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(perigree(&["format", "--check", &file], "").0, 0);
         assert_eq!(perigree(&["check", &file], "").0, 0);

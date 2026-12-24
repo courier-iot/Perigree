@@ -1,0 +1,154 @@
+// A light or a plug of the house. It joins the controller, which runs house_hub.peri, and does
+// what that says. If the controller is gone, it stays as it is, its BOOT button goes on working,
+// and it looks for the controller until it's back.
+//   perigree flash examples/house_part.peri
+//
+// Give each board a name of its own below, and write the name of your Wi-Fi and its password at
+// the bottom. Don't put this file on the internet.
+dock wifi, near, pins, clock, screen
+
+body Part {
+  name = "Light 1"
+  // "light" can be anything from dark to bright, and "plug" is on or off, such as a relay.
+  kind = "light"
+  pin = 8
+  // Whether it is on while its pin is low, as the light on a C3 board and many relays are.
+  low = true
+  boot = 9
+
+  share = 0.0
+  // Until the controller has told us what we did before.
+  fresh = true
+  there = false
+  joining = false
+
+  on begin() {
+    pins.watch(boot)
+    send self.do_it()
+  }
+
+  on do_it() {
+    now = share
+    if low {
+      set now = 1.0 - share
+    }
+    if kind == "plug" {
+      pins.turn(pin, now > 0.5)
+    } else {
+      pins.glow(pin, now)
+    }
+  }
+
+  on connected(address: text) {
+    screen.show("{name} is in the Wi-Fi at {address}")
+    clock.ring("search", 0.2)
+  }
+
+  on lost() {
+    screen.show("The Wi-Fi is gone. Trying again")
+    set there = false
+    near.leave()
+  }
+
+  on refused(why: text) {
+    screen.show("{why}. Trying again")
+  }
+
+  on found(room: text, address: text) {
+    if room == "House" and not there and not joining {
+      set joining = true
+      near.join(address, name, "STAR-2077")
+    }
+  }
+
+  on met(who: text) {
+    screen.show("The controller is there")
+    set there = true
+    set joining = false
+    clock.forget("search")
+    send self.tell_it()
+    clock.ring("here", 3.0)
+  }
+
+  on gone(who: text) {
+    screen.show("The controller is gone. I go on alone")
+    set there = false
+    set joining = false
+    clock.ring("search", 1.0)
+  }
+
+  on trouble(why: text) {
+    set joining = false
+    if not there {
+      clock.ring("search", 3.0)
+    }
+  }
+
+  on tell_it() {
+    if there {
+      word = "part"
+      if fresh {
+        set word = "fresh"
+      }
+      near.say("{word} {kind} {share} {name}")
+    }
+  }
+
+  on heard(who: text, words: text) {
+    pieces = split(words, " ")
+    if pieces[0] == "set" and length(pieces) == 2 {
+      set share = max(0.0, min(1.0, to_real(pieces[1]) else 0.0))
+      if kind == "plug" {
+        set share = to_real(round(share))
+      }
+      set fresh = false
+      send self.do_it()
+      send self.tell_it()
+    } else if pieces[0] == "taken" {
+      screen.show("Another board is called {name} already. Give this one another name")
+    }
+  }
+
+  on changed(which: whole, high: truth) {
+    if which == boot and not high {
+      if share > 0.0 {
+        set share = 0.0
+      } else {
+        set share = 1.0
+      }
+      // Someone decided here, so that counts more than what was before.
+      set fresh = false
+      send self.do_it()
+      send self.tell_it()
+    }
+  }
+
+  on rang(what: text) {
+    if what == "search" and not there and not joining {
+      near.search()
+      clock.ring("search", 8.0)
+    } else if what == "here" and there {
+      send self.tell_it()
+      clock.ring("here", 3.0)
+    }
+  }
+}
+
+mission {
+  one = launch Part
+  link wifi.joined -> one.connected
+  link wifi.left -> one.lost
+  link wifi.failed -> one.refused
+  link near.found -> one.found
+  link near.joined -> one.met
+  link near.left -> one.gone
+  link near.heard -> one.heard
+  link near.failed -> one.trouble
+  link pins.changed -> one.changed
+  link clock.rang -> one.rang
+  send one.begin()
+  // The same in all of them, or they don't find each other.
+  near.family("my house")
+  screen.show("Looking for the Wi-Fi")
+  wifi.join("YOUR WI-FI", "ITS PASSWORD")
+}

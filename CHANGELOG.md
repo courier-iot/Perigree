@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.44.0
+
+**Added**
+- `examples/house_hub.peri`, `house_part.peri` and `house.peri`: one board runs all lights and plugs of a house, and phones
+  and computers see them in one list. Each goes on alone when the others drop out, and catches up when they are back
+
+**Removed**
+- Nothing
+
+**Changed**
+- Joining a `near` room again with the same code no longer works out the key again, which took small chips seconds
+- The older ESP32 works out that key several times faster
+
 ## v0.43.0
 
 **Added**

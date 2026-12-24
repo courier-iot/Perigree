@@ -1,0 +1,270 @@
+// The whole house on one screen, for a phone or a computer in the same Wi-Fi. It joins the
+// controller, which runs house_hub.peri, and shows every light and plug that has ever joined
+// that. Slide for how bright, tap the switch for on and off.
+//   perigree build examples/house.peri --for android
+dock canvas, near, clock, phone
+
+shape Part {
+  name: text
+  kind: text
+  share: real
+  here: truth
+}
+
+body House {
+  code = "STAR-2077"
+  parts = [] of Part
+  here = false
+  joining = false
+  news = "Looking for the controller"
+  // Which one the finger is on, and what was last sent for it.
+  held = -1
+  sent = -1
+  busy = false
+  turn = 0.0
+
+  on found(room: text, address: text) {
+    if room == "House" and not here and not joining {
+      set joining = true
+      set news = "Joining"
+      near.join(address, "Phone", code)
+    }
+  }
+
+  on met(who: text) {
+    set here = true
+    set joining = false
+    set news = "Connected"
+    send self.draw()
+  }
+
+  on gone(who: text) {
+    set here = false
+    set joining = false
+    set news = "The controller is gone. Everything stays as it is"
+    near.search()
+    clock.ring("turn", 0.05)
+  }
+
+  on failed(why: text) {
+    set here = false
+    set joining = false
+    set news = why
+    clock.ring("turn", 0.05)
+  }
+
+  on heard(who: text, words: text) {
+    pieces = split(words, " ")
+    if length(pieces) < 4 or pieces[0] != "there" and pieces[0] != "away" {
+      return
+    }
+    name = part(words, find_nth(words, 3), length(words))
+    at = -1
+    for i in 0 to length(parts) - 1 {
+      if parts[i].name == name {
+        set at = i
+      }
+    }
+    if at < 0 {
+      set at = length(parts)
+      add Part { name = name, kind = pieces[1], share = 0.0, here = false } to parts
+    }
+    set parts[at].here = pieces[0] == "there"
+    // What the finger does right now counts more.
+    if at != held {
+      set parts[at].share = to_real(pieces[2]) else 0.0
+    }
+    send self.draw()
+  }
+
+  on rang(name: text) {
+    if name == "look" {
+      if not here and not joining {
+        near.search()
+      }
+      clock.ring("look", 7.0)
+    } else if name == "slow" {
+      set busy = false
+      send self.tell_it()
+    } else if name == "turn" {
+      if not here {
+        set turn = (turn + 12.0) mod 360.0
+        send self.draw()
+        clock.ring("turn", 0.05)
+      }
+    }
+  }
+
+  // Not more than ten times a second while the finger slides.
+  on tell_it() {
+    if held >= 0 and here and not busy {
+      now = round(parts[held].share * 100.0)
+      if now != sent {
+        set sent = now
+        set busy = true
+        near.say("set {to_real(now) / 100.0} {parts[held].name}")
+        clock.ring("slow", 0.1)
+      }
+    }
+  }
+
+  on touched(x: real, y: real) {
+    if not here {
+      return
+    }
+    if y >= canvas.height() - 84.0 {
+      near.say("set 0 *")
+      return
+    }
+    i = floor((y - top()) / high(length(parts)))
+    if y < top() or i >= length(parts) {
+      return
+    }
+    if not parts[i].here {
+      return
+    }
+    if x > canvas.width() - 104.0 or parts[i].kind == "plug" {
+      if parts[i].share > 0.0 {
+        set parts[i].share = 0.0
+      } else {
+        set parts[i].share = 1.0
+      }
+      near.say("set {parts[i].share} {parts[i].name}")
+    } else {
+      set held = i
+      set sent = -1
+      send self.slide(x, y)
+    }
+    send self.draw()
+  }
+
+  on slide(x: real, y: real) {
+    if held >= 0 {
+      set parts[held].share = max(0.0, min(1.0, (x - 24.0) / (canvas.width() - 140.0)))
+      send self.tell_it()
+      send self.draw()
+    }
+  }
+
+  on released(x: real, y: real) {
+    if held >= 0 {
+      // The last bit, however fast the finger was.
+      near.say("set {to_real(round(parts[held].share * 100.0)) / 100.0} {parts[held].name}")
+      set held = -1
+    }
+  }
+
+  on sized(w: real, h: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    crimson = canvas.color(243, 55, 75)
+    pale = canvas.color(241, 228, 228)
+    dim = canvas.color(150, 126, 130)
+    plate = canvas.color(26, 19, 21)
+    dark = canvas.color(9, 6, 7)
+    w = canvas.width()
+    h = canvas.height()
+    canvas.clear(dark)
+    canvas.write("HOUSE", 20.0, 48.0, 28.0, pale)
+    canvas.write(news, 20.0, 88.0, 13.0, dim)
+    canvas.box(0.0, 116.0, w, 2.0, crimson)
+    count = 0
+    for one in parts {
+      if one.here {
+        set count = count + 1
+      }
+    }
+    if here {
+      canvas.write("{count}/{length(parts)}", w - 70.0, 54.0, 18.0, crimson)
+    } else {
+      canvas.ring(w - 40.0, 62.0, 13.0, 4.0, plate)
+      canvas.circle(w - 40.0 + cos(turn) * 13.0, 62.0 + sin(turn) * 13.0, 4.0, crimson)
+    }
+    if length(parts) == 0 {
+      canvas.write("No light or plug has joined yet", 20.0, 150.0, 15.0, dim)
+    }
+    each = high(length(parts))
+    for i in 0 to length(parts) - 1 {
+      one = parts[i]
+      y = top() + to_real(i) * each
+      tall = each - 10.0
+      on_ = one.here and here
+      color = plate
+      ink = dim
+      if on_ {
+        set color = crimson
+        set ink = pale
+      }
+      canvas.box(16.0, y, w - 32.0, tall, plate)
+      if one.kind == "light" {
+        canvas.box(16.0, y + tall - 8.0, (w - 124.0) * one.share, 8.0, color)
+      }
+      canvas.write(one.name, 28.0, y + tall / 2.0 - 24.0, 18.0, ink)
+      about = "OFF"
+      if not one.here {
+        set about = "DROPPED OUT"
+      } else if one.kind == "light" and one.share > 0.0 {
+        set about = "{round(one.share * 100.0)} %"
+      } else if one.share > 0.0 {
+        set about = "ON"
+      }
+      canvas.write(about, 28.0, y + tall / 2.0 + 2.0, 12.0, dim)
+      // The switch.
+      canvas.box(w - 92.0, y + tall / 2.0 - 14.0, 60.0, 28.0, dark)
+      if one.share > 0.0 {
+        canvas.box(w - 58.0, y + tall / 2.0 - 11.0, 23.0, 22.0, color)
+      } else {
+        canvas.box(w - 89.0, y + tall / 2.0 - 11.0, 23.0, 22.0, dim)
+      }
+    }
+    if here and length(parts) > 0 {
+      canvas.box(16.0, h - 76.0, w - 32.0, 56.0, crimson)
+      canvas.write("EVERYTHING OFF", 40.0, h - 57.0, 17.0, dark)
+    }
+  }
+}
+
+fn top() -> real {
+  return 134.0
+}
+
+// How high each row is, so that all of them fit.
+fn high(count: whole) -> real {
+  return min(92.0, (canvas.height() - 230.0) / to_real(max(1, count)))
+}
+
+// Where the word after so many spaces begins.
+fn find_nth(words: text, count: whole) -> whole {
+  left = count
+  for i in 0 to length(words) - 1 {
+    if part(words, i, 1) == " " {
+      set left = left - 1
+      if left == 0 {
+        return i + 1
+      }
+    }
+  }
+  return length(words)
+}
+
+mission {
+  house = launch House
+  link near.found -> house.found
+  link near.joined -> house.met
+  link near.left -> house.gone
+  link near.heard -> house.heard
+  link near.failed -> house.failed
+  link clock.rang -> house.rang
+  link canvas.touched -> house.touched
+  link canvas.moved -> house.slide
+  link canvas.released -> house.released
+  link canvas.sized -> house.sized
+  phone.stay_awake(true)
+  near.family("my house")
+  near.search()
+  send house.draw()
+  clock.ring("look", 7.0)
+  clock.ring("turn", 0.05)
+}

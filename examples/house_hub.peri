@@ -1,0 +1,248 @@
+// The controller of a house: a board that all lights and plugs join, and phones too. It knows
+// what each of them does, notices when one drops out, and tells it what it did when it's back.
+// The rest goes on meanwhile, and each light keeps working by itself if this one is gone.
+//
+// The lights and plugs run house_part.peri, and the phone or computer house.peri.
+//   perigree flash examples/house_hub.peri
+//
+// First write the name of your Wi-Fi and its password at the bottom, and don't put this file on
+// the internet. A knob is not needed: with one, set 'knob' to its pin. Its outer legs go to 3.3
+// and GND. The BOOT button chooses what the knob turns: all lights, or one after the other.
+dock wifi, near, pins, clock, screen
+
+shape Part {
+  name: text
+  // "light" or "plug"
+  kind: text
+  // From 0 to 1.
+  share: real
+  // Who it is here, and when it last said something.
+  who: text
+  last: whole
+  here: truth
+}
+
+body House {
+  // The knob's pin, or -1.
+  knob = -1
+  // This light shines while everything is here.
+  lamp = 2
+  boot = 0
+  parts = [] of Part
+  chosen = -1
+  turned = -1.0
+  open = false
+
+  on connected(address: text) {
+    screen.show("In the Wi-Fi at {address}")
+    // All need the same code. Make one of your own with near.code().
+    near.host("House", "STAR-2077")
+    set open = true
+  }
+
+  on lost() {
+    screen.show("The Wi-Fi is gone. Trying again")
+    set open = false
+    near.leave()
+  }
+
+  on refused(why: text) {
+    screen.show("{why}. Trying again")
+  }
+
+  on trouble(why: text) {
+    screen.show(why)
+  }
+
+  on met(who: text) {
+    // A phone wants to know everything at once.
+    for one in parts {
+      near.tell(who, told(one))
+    }
+  }
+
+  on gone(who: text) {
+    for i in 0 to length(parts) - 1 {
+      if parts[i].who == who and parts[i].here {
+        send self.away(i)
+      }
+    }
+  }
+
+  on away(i: whole) {
+    set parts[i].here = false
+    screen.show("{parts[i].name} dropped out")
+    near.say(told(parts[i]))
+    send self.show_health()
+  }
+
+  on heard(who: text, words: text) {
+    pieces = split(words, " ")
+    if length(pieces) >= 4 and (pieces[0] == "part" or pieces[0] == "fresh") {
+      // "part light 0.5 Desk lamp"
+      name = after(words, 3)
+      share = to_real(pieces[2]) else 0.0
+      at = place_of(parts, name)
+      if at >= 0 and parts[at].here and parts[at].who != who and clock.now() - parts[at].last < 4000 {
+        near.tell(who, "taken")
+        return
+      }
+      if at < 0 {
+        set at = length(parts)
+        add Part {
+          name = name,
+          kind = pieces[1],
+          share = share,
+          who = who,
+          last = clock.now(),
+          here = false,
+        } to parts
+      }
+      if pieces[0] == "fresh" {
+        // It has just begun and knows nothing. So it goes on with what it did before.
+        set share = parts[at].share
+        near.tell(who, "set {share}")
+      }
+      news = not parts[at].here or parts[at].share != share
+      if not parts[at].here {
+        screen.show("{name} is here")
+      }
+      set parts[at].who = who
+      set parts[at].share = share
+      set parts[at].last = clock.now()
+      set parts[at].here = true
+      if news {
+        near.say(told(parts[at]))
+        send self.show_health()
+      }
+    } else if length(pieces) >= 3 and pieces[0] == "set" {
+      // "set 0.5 Desk lamp", or "set 0 *" for all of them
+      send self.change(after(words, 2), to_real(pieces[1]) else 0.0, true)
+    }
+  }
+
+  // Everyone gets told at once, and what really happens comes back from the part itself.
+  on change(name: text, share: real, plugs: truth) {
+    for i in 0 to length(parts) - 1 {
+      if parts[i].name == name or name == "*" and (plugs or parts[i].kind == "light") {
+        set parts[i].share = max(0.0, min(1.0, share))
+        if parts[i].here {
+          near.tell(parts[i].who, "set {parts[i].share}")
+        }
+        near.say(told(parts[i]))
+      }
+    }
+  }
+
+  on show_health() {
+    all = length(parts) > 0
+    for one in parts {
+      if not one.here {
+        set all = false
+      }
+    }
+    pins.turn(lamp, all)
+  }
+
+  on changed(pin: whole, high: truth) {
+    if pin == boot and not high {
+      set chosen = chosen + 1
+      if chosen >= length(parts) {
+        set chosen = -1
+      }
+      // Only go on once the knob is turned.
+      set turned = -1.0
+      if chosen < 0 {
+        screen.show("The knob turns all lights")
+      } else {
+        screen.show("The knob turns {parts[chosen].name}")
+      }
+    }
+  }
+
+  on rang(name: text) {
+    if name == "count" {
+      // Each part says every 3 seconds that it's here.
+      for i in 0 to length(parts) - 1 {
+        if parts[i].here and clock.now() - parts[i].last > 10000 {
+          send self.away(i)
+        }
+      }
+      clock.ring("count", 1.0)
+    } else if name == "tell" {
+      for one in parts {
+        near.say(told(one))
+      }
+      clock.ring("tell", 5.0)
+    } else if name == "knob" {
+      // The ends of a knob are never quite 0 and 3.1 volts.
+      share = max(0.0, min(1.0, (pins.volts(knob) - 0.15) / 2.8))
+      if turned < 0.0 {
+        set turned = share
+      } else if abs(share - turned) > 0.02 {
+        set turned = share
+        now = to_real(round(share * 100.0)) / 100.0
+        if chosen < 0 {
+          send self.change("*", now, false)
+        } else {
+          send self.change(parts[chosen].name, now, true)
+        }
+      }
+      clock.ring("knob", 0.1)
+    }
+  }
+
+  on begin() {
+    pins.turn(lamp, false)
+    pins.watch(boot)
+    clock.ring("count", 1.0)
+    clock.ring("tell", 5.0)
+    if knob >= 0 {
+      clock.ring("knob", 0.1)
+    }
+  }
+}
+
+fn told(one: Part) -> text {
+  if one.here {
+    return "there {one.kind} {one.share} {one.name}"
+  }
+  return "away {one.kind} {one.share} {one.name}"
+}
+
+// All after the first words.
+fn after(words: text, count: whole) -> text {
+  pieces = split(words, " ")
+  rest = [] of text
+  for i in count to length(pieces) - 1 {
+    add pieces[i] to rest
+  }
+  return join(rest, " ")
+}
+
+fn place_of(parts: list of Part, name: text) -> whole {
+  for i in 0 to length(parts) - 1 {
+    if parts[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+mission {
+  house = launch House
+  link wifi.joined -> house.connected
+  link wifi.left -> house.lost
+  link wifi.failed -> house.refused
+  link near.joined -> house.met
+  link near.left -> house.gone
+  link near.heard -> house.heard
+  link near.failed -> house.trouble
+  link pins.changed -> house.changed
+  link clock.rang -> house.rang
+  send house.begin()
+  // The same in all of them, or they don't find each other.
+  near.family("my house")
+  screen.show("Looking for the Wi-Fi")
+  wifi.join("YOUR WI-FI", "ITS PASSWORD")
+}
