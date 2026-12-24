@@ -1,0 +1,185 @@
+// The radio, which Espressif's library runs.
+#include <string.h>
+#include "doors.h"
+#include "esp_event.h"
+#include "esp_rom_sys.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static volatile int32_t strength;
+// 0 nothing new, 1 linked, or 1000 and why not.
+static volatile int news;
+static volatile bool linked;
+
+// The names of the Wi-Fis around, the strongest first. Only looked for if ours isn't there.
+static struct {
+  char name[33];
+  int8_t strong;
+} seen[8];
+static volatile int seen_count;
+
+int32_t d_strength(void) {
+  return strength;
+}
+
+// The name of a Wi-Fi that is around. Gives its length, or -1 after the last.
+int32_t d_seen(uint32_t which, uint8_t *p, uint32_t room, int32_t *strong) {
+  if (which >= (uint32_t)seen_count) {
+    return -1;
+  }
+  uint32_t size = strlen(seen[which].name);
+  size = size < room ? size : room;
+  memcpy(p, seen[which].name, size);
+  *strong = seen[which].strong;
+  return size;
+}
+
+static void heard(void *a, esp_event_base_t b, int32_t what, void *data) {
+  (void)a, (void)b;
+  if (what == WIFI_EVENT_STA_CONNECTED) {
+    linked = true;
+    news = 1;
+  } else if (what == WIFI_EVENT_STA_DISCONNECTED) {
+    linked = false;
+    net_lost();
+    news = 1000 + ((wifi_event_sta_disconnected_t *)data)->reason;
+  }
+}
+
+static int32_t reason(int why) {
+  switch (why - 1000) {
+    case WIFI_REASON_NO_AP_FOUND:
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+      return -1;
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+    case WIFI_REASON_AUTH_FAIL:
+      return -2;
+    default:
+      return -3;
+  }
+}
+
+// Find out what else is there, so that the program can say it.
+static void look_around(void) {
+  static wifi_ap_record_t all[16];
+  uint16_t count = 16;
+  if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, all) != ESP_OK) {
+    return;
+  }
+  seen_count = 0;
+  int n = 0;
+  // They come with the strongest first.
+  for (int i = 0; i < count && n < 8; i++) {
+    bool known = all[i].ssid[0] == 0;
+    for (int k = 0; k < n; k++) {
+      known |= !strcmp(seen[k].name, (char *)all[i].ssid);
+    }
+    if (!known) {
+      strlcpy(seen[n].name, (char *)all[i].ssid, sizeof seen[n].name);
+      seen[n++].strong = all[i].rssi;
+    }
+  }
+  seen_count = n;
+}
+
+static void stop_here(esp_err_t problem) {
+  esp_rom_printf("Problem: the radio didn't start: %d\n", problem);
+  state = -3;
+  vTaskDelay(portMAX_DELAY);
+}
+
+static void keep_going(void *nothing) {
+  (void)nothing;
+  // The radio only starts when the program asks for it, because it needs memory and power.
+  while (!wished().on) {
+    vTaskDelay(20);
+  }
+  esp_netif_create_default_wifi_sta();
+  wifi_init_config_t setup = WIFI_INIT_CONFIG_DEFAULT();
+  esp_err_t e = esp_wifi_init(&setup);
+  if (e == ESP_OK) {
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, heard, NULL);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_set_country_code("01", true);
+    // What comes in has to get here at once, not when the radio wakes up.
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    e = esp_wifi_start();
+  }
+  if (e != ESP_OK) {
+    stop_here(e);
+  }
+  uint32_t last = 0, tries = 0;
+  bool there = false;
+  for (;;) {
+    wish_t w = wished();
+    if (there && (!linked || w.number != last)) {
+      there = false;
+      if (w.on && w.number == last) {
+        // It was lost, so try again by ourselves.
+        state = 1;
+      }
+      esp_wifi_disconnect();
+      vTaskDelay(100);
+    }
+    if (w.on && !there) {
+      tries = w.number == last ? tries + 1 : 0;
+      last = w.number;
+      wifi_config_t c = {0};
+      memcpy(c.sta.ssid, w.name, 32);
+      memcpy(c.sta.password, w.password, 64);
+      c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+      c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+      c.sta.threshold.authmode = w.password[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+      c.sta.pmf_cfg.capable = true;
+      esp_wifi_set_config(WIFI_IF_STA, &c);
+      // The antenna of many small boards sends part of its power back, which then disturbs
+      // them. So every other try is a quieter one: 8.5 dBm, not 20.
+      esp_wifi_set_max_tx_power(tries % 2 ? 34 : 80);
+      news = 0;
+      esp_wifi_connect();
+      for (int i = 0; i < 1500 && news == 0; i++) {
+        vTaskDelay(10);
+      }
+      if (news == 1) {
+        there = true;
+        // If it is lost, begin with what worked.
+        tries--;
+      } else {
+        int32_t why = reason(news);
+        if (news == 0) {
+          esp_wifi_disconnect();
+          vTaskDelay(100);
+        }
+        if (why == -1 && state != -1) {
+          look_around();
+        }
+        // Only complain when a quiet try failed as well.
+        if ((tries > 0 || why == -1) && wished().number == last) {
+          state = why;
+        }
+        // Go on trying: the Wi-Fi may come back, or the program asks for another.
+        for (int i = 0; i < (tries == 0 ? 2 : 30) && wished().number == last; i++) {
+          vTaskDelay(100);
+        }
+      }
+    }
+    if (!w.on) {
+      last = w.number;
+    }
+    wifi_ap_record_t about;
+    if (there && esp_wifi_sta_get_ap_info(&about) == ESP_OK) {
+      strength = about.rssi;
+    }
+    vTaskDelay(100);
+  }
+}
+
+void air_begin(void) {
+  xTaskCreate(keep_going, "air", 4096, NULL, 3, NULL);
+}

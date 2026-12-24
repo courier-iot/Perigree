@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.43.0
+
+**Added**
+- The `wifi` and `near` docks for the older ESP32, as on ESP-32U and ESP-32S boards and camera boards. All small chips can
+  now talk with each other, with phones and with computers, without a cable
+
+**Removed**
+- The trial app `uplink-trial`, which GitHub made with each build. `examples/uplink.peri` stays
+
+**Changed**
+- A program with Wi-Fi runs the older ESP32 at 240 MHz. Without it, that stays at 40
+
 ## v0.42.2
 
 **Added**

@@ -1135,12 +1135,14 @@ other pins:
   while that is low, and a very bright one at pin 4. The BOOT button, or IO0, is at pin 0.
 - Leave pin 12 alone while the board starts. If something pulls it high then, the chip can't read its own memory.
 - `pins.volts` works at pins 32 to 39, from about 0.15 to 3.1 volts.
-- There is no `pins.heat`, and no `wifi` or `near` yet.
+- There is no `pins.heat`. `wifi` and `near` work as on the ESP32-C3.
 - The ESP32-CAM's slot for a memory card is `files.card(13, 14, 15, 2)`. A card that was in use holds pin 2 high until its
   power goes away, and then the chip can't take a new program: take the card out, or pull the cable for a moment.
 - USB goes through a chip beside it, a CP210x, CH340 or CH9102. It can't tell whether anyone listens, so what the program
   says while nobody does is lost.
-- It runs at 40 MHz for now, and could do 240.
+- It runs at 40 MHz, and at 240 with Wi-Fi.
+- With Wi-Fi a program can have 256 KB of code, and 111 KB of memory next to its stack. The radio needs more power at times,
+  so a board that starts again and again then needs another cable or plug.
 
 ### Wi-Fi
 
@@ -1186,7 +1188,7 @@ mission {
   keep them apart.
 - After a problem that ends the program, a chip with Wi-Fi starts again after 10 seconds.
 - Only `near` uses the Wi-Fi so far. `web` isn't there yet.
-- Pins 0 to 4 can measure volts while the radio is on, but less steadily.
+- On an ESP32-C3, pins 0 to 4 can measure volts while the radio is on, but less steadily.
 
 The radio needs about 640 KB of the chip's flash, so the first time `perigree flash` takes longer. This part runs before the
 program and beside it. It is the work of Espressif and others, and only its source outside of the radio itself is open; see

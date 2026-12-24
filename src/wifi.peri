@@ -29,7 +29,7 @@ fn ch_again(code: whole) {
   rt_print_line(mark)
   rt_flush()
   ch_wait(160000000)
-  raw_set_four(1610645504, 2147483648)
+  ch_restart()
 }
 
 fn wf_join(name: whole, password: whole) {

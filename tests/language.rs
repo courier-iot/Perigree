@@ -2152,8 +2152,17 @@ fn small_chips() {
     assert!(bytes[..0x1000].iter().all(|b| *b == 0xFF) && bytes[0x1000..0x1002] == [0xE9, 2] && bytes[0x100C] == 0);
     assert_eq!(bytes[0x1018..0x101C], 0x3FFB0000u32.to_le_bytes());
     assert!(bytes.len() < 40_000, "{}", bytes.len());
+    // With Wi-Fi it is as for the other chip: first the part for that.
+    let light = std::fs::read_to_string(folder.join("house_light.peri")).unwrap().replace("pins.heat()", "1.0");
+    let light = temp(&light);
+    let ((code, _, errors), bytes) = build(&light, "esp32");
+    std::fs::remove_file(light).unwrap();
+    assert_eq!(code, 0, "{errors}");
+    assert_eq!((bytes[0x1000], bytes[0x100C], &bytes[0x8000..0x8002], bytes[0x10000]), (0xE9, 0, &[0xAA, 0x50][..], 0xE9));
+    assert!(bytes[0xA0000..].starts_with(b"PERI") && bytes.len() < 800_000, "{}", bytes.len());
+    assert!(!bytes.windows(7).any(|w| w == b"openeth"), "this radio-esp32.bin is the one for the emulator");
     for (file, system, want) in [
-        ("house_light", "esp32", "has no wifi dock yet"),
+        ("house_light", "esp32", "can't tell how warm it is"),
         ("heat_card", "esp32", "can't tell how warm it is"),
         ("house_light", "linux", "only a small chip has pins"),
         ("house_remote", "esp32-c3", "a small chip has no canvas dock"),

@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.42.2)**
+**What it does now (v0.43.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -45,7 +45,7 @@ mission {
 
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
-- Run on other small chips than the ESP32 and ESP32-C3, use the Wi-Fi of the ESP32, or open websites from a chip
+- Run on other small chips than the ESP32 and ESP32-C3, or open websites from a chip
 - Run on web pages
 - Play videos or use the camera on Linux or Windows
 - Show letters like Japanese or emoji on the canvas
@@ -186,8 +186,8 @@ names of variables, functions and signals. It does still contain:
 
 - **Done** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Done** the ESP32-C3, a small chip, with its Wi-Fi
-- **Done** the older ESP32, with a processor of another family
-- **Now** its Wi-Fi, and more and more of the Wi-Fi in Perigree itself
+- **Done** the older ESP32, with a processor of another family, and its Wi-Fi
+- **Now** many devices that work as one, and more and more of the Wi-Fi in Perigree itself
 - **Later** a compiler written in Perigree, and an operating system
 
 [MISSION.md](MISSION.md) says where all of this is going.
@@ -210,3 +210,6 @@ Programs for the ESP32-C3 that use Wi-Fi contain `src/radio.bin`. It is made fro
 [esp-hal](https://github.com/esp-rs/esp-hal), [smoltcp](https://github.com/smoltcp-rs/smoltcp) and, for the radio itself, on
 libraries that Espressif only gives as finished machine code. `licenses/radio.txt` names them all; share it with such a
 program. To make it again: `radio/build.sh air src/radio.bin`.
+
+For the older ESP32 the same is `src/radio-esp32.bin`, from the folder `radio/esp32`. It stands on Espressif's
+[ESP-IDF](https://github.com/espressif/esp-idf) v5.5, with FreeRTOS and lwIP, and `licenses/radio-esp32.txt` belongs to it.

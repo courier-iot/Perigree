@@ -1,0 +1,3 @@
+config PRETEND
+    bool "For QEMU, which has a network card in place of a radio"
+    default n

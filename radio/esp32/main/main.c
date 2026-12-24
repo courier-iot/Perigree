@@ -1,0 +1,87 @@
+// The part of a Perigree program on an older ESP32 that uses Wi-Fi.
+//
+// It starts the chip, shows the Perigree program in the flash to the processor, and starts it
+// with a list of what it can ask for. Espressif's own kit does the rest: ESP-IDF, with FreeRTOS
+// and lwIP. radio/src has the same for the ESP32-C3. The Perigree side only knows the list, so
+// any part can be replaced by our own later.
+#include <string.h>
+#include "doors.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
+#include "esp_rom_sys.h"
+#include "esp_private/cache_utils.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "hal/cache_ll.h"
+#include "hal/mmu_hal.h"
+#include "heap_memory_layout.h"
+
+// Where the program lies in the flash. It begins with "PERI", the size of its data, where to
+// start, and how far on the data is. Its code comes right after that.
+#define PROGRAM_AT 0xA0000
+#define PAGE 0x10000
+#define PAGES 16
+// Where the processor sees it. xtensa.rs has the same numbers.
+#define CODE 0x40300000
+#define ROOM 0x3FFE4400
+#define ROOM_END 0x40000000
+// Its stack is elsewhere, because no single piece of memory is large enough for both. FreeRTOS
+// has the last KB of it for itself.
+#define STACK 0x3FFD8000
+#define STACK_END 0x3FFE0000
+SOC_RESERVE_MEMORY_REGION(ROOM, ROOM_END, perigree);
+SOC_RESERVE_MEMORY_REGION(STACK, STACK_END, perigree_stack);
+
+void enter(uint32_t where, const void *doors) __attribute__((noreturn));
+
+// Some parts at the pins can't wait. Nothing else happens until this is over.
+static void quiet(uint32_t yes) {
+  if (yes) {
+    portDISABLE_INTERRUPTS();
+  } else {
+    portENABLE_INTERRUPTS();
+  }
+}
+
+static void rest(uint32_t milliseconds) {
+  vTaskDelay(milliseconds < 1 ? 1 : milliseconds);
+}
+
+static uint32_t left(void) {
+  return heap_caps_get_free_size(MALLOC_CAP_8BIT);
+}
+
+static const void *const doors[] = {
+  (void *)1, d_join, d_leave, d_state, d_address, d_strength, d_socket, d_close, d_connect, d_listen,
+  d_accept, d_send, d_take, d_throw, d_catch, d_find, d_found, d_stretch, d_seal, d_reveal,
+  quiet, rest, left, d_seen,
+};
+
+// While this happens nothing in the flash can be seen, so it may not become a part of go.
+static IRAM_ATTR NOINLINE_ATTR void show(void) {
+  uint32_t seen;
+  spi_flash_disable_interrupts_caches_and_other_cpu();
+  mmu_hal_map_region(0, MMU_TARGET_FLASH0, CODE, PROGRAM_AT, PAGES * PAGE, &seen);
+  spi_flash_enable_interrupts_caches_and_other_cpu();
+}
+
+static void go(void *nothing) {
+  (void)nothing;
+  uint32_t head[4];
+  esp_flash_read(NULL, head, PROGRAM_AT, sizeof head);
+  if (head[0] != 0x49524550 || head[1] > ROOM_END - ROOM || head[3] + head[1] > PAGES * PAGE) {
+    esp_rom_printf("Problem: there is no program after the part for Wi-Fi\n");
+    vTaskDelay(portMAX_DELAY);
+  }
+  memset((void *)ROOM, 0, ROOM_END - ROOM);
+  esp_flash_read(NULL, (void *)ROOM, PROGRAM_AT + head[3], head[1]);
+  show();
+  enter(head[2], doors);
+}
+
+void app_main(void) {
+  static StaticTask_t task;
+  net_begin();
+  air_begin();
+  xTaskCreateStatic(go, "perigree", STACK_END - STACK, NULL, 2, (StackType_t *)STACK, &task);
+}

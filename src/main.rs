@@ -410,9 +410,6 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         return Some("a small chip has to join a Wi-Fi before it can use near\n\nTry: add wifi to its docks, and begin with wifi.join(name, password)".into());
     }
     if system == System::Esp32 {
-        if program.docks.iter().any(|d| d == "wifi") {
-            return Some("on an ESP32 Perigree has no wifi dock yet\n\nTry: an ESP32-C3, which has it".into());
-        }
         if program.uses.contains("pn_heat") {
             return Some("an ESP32 can't tell how warm it is, as an ESP32-C3 can\n\nTry: a sensor, like sensors.probe_heat(pin)".into());
         }

@@ -12,6 +12,8 @@ const PAGE: u64 = 0x1000;
 const ARM_PAGE: u64 = 0x10000;
 /// The part of the flash that is the same for all programs with Wi-Fi, made by radio/build.sh.
 const RADIO: &[u8] = include_bytes!("radio.bin");
+/// The same for the older ESP32, made by radio/esp32/build.sh.
+const RADIO_ESP32: &[u8] = include_bytes!("radio-esp32.bin");
 /// Where the program itself comes after it; see radio/program_at.txt.
 pub const AFTER_RADIO: usize = 0xA0000;
 /// Where the older ESP32 looks for a program in its flash.
@@ -133,13 +135,21 @@ impl Asm {
 
     /// The same for the older ESP32, whose built-in program looks 4 KB further. Everything goes to
     /// memory: the code to its own part, the rest to another.
-    pub fn esp32_program(mut self, start: Label, fault: Label, global_bytes: usize) -> Vec<u8> {
+    pub fn esp32_program(mut self, start: Label, fault: Label, global_bytes: usize, air: bool) -> Vec<u8> {
         self.r_finish();
         self.data.resize(self.data.len().next_multiple_of(16) + xtensa::BEFORE, 0);
-        if self.data.len() + global_bytes + (16 << 10) > xtensa::STACK_END as usize - xtensa::DATA {
+        let room = if air { xtensa::AIR_END as usize - xtensa::AIR } else { xtensa::STACK_END as usize - xtensa::DATA };
+        if self.data.len() + global_bytes + (16 << 10) > room {
             return vec![];
         }
-        let Some(entry) = self.translate(start, fault) else { return vec![] };
+        let Some(entry) = self.translate(start, fault, air) else { return vec![] };
+        if air {
+            let data_from = self.code.len() + 16;
+            if data_from + self.data.len() > xtensa::AIR_PAGES << 16 {
+                return vec![];
+            }
+            return self.after_radio(RADIO_ESP32, entry, data_from);
+        }
         self.code.resize(self.code.len().next_multiple_of(16), 0);
         const DIO: u8 = 2;
         const FOUR_MB: u8 = 2 << 4;
@@ -165,7 +175,6 @@ impl Asm {
     /// the same; it copies ours to the memory.
     fn chip_program_after(mut self, start: Label, global_bytes: usize) -> Option<Vec<u8>> {
         // The code stays in the flash, where the chip can run it, so more memory is left.
-        let start_of_code = AFTER_RADIO + 16;
         let data_from = self.code.len() + 16;
         if data_from + self.data.len() > riscv::AIR_PAGES << 16 {
             return Some(vec![]);
@@ -179,16 +188,21 @@ impl Asm {
         if !self.connect(code_at, data_at, 0) {
             return None;
         }
-        let mut f = RADIO.to_vec();
-        f.resize(start_of_code - 16, 0xFF);
+        let entry = code_at + self.place_of(start);
+        Some(self.after_radio(RADIO, entry, data_from))
+    }
+
+    fn after_radio(self, radio: &[u8], entry: usize, data_from: usize) -> Vec<u8> {
+        let mut f = radio.to_vec();
+        f.resize(AFTER_RADIO, 0xFF);
         f.extend(b"PERI");
-        for n in [size as u32, (code_at + self.place_of(start)) as u32, data_from as u32] {
+        for n in [self.data.len() as u32, entry as u32, data_from as u32] {
             f.extend(n.to_le_bytes());
         }
         f.extend(&self.code);
         f.extend(&self.data);
         f.resize(f.len().next_multiple_of(16), 0);
-        Some(f)
+        f
     }
 
     /// Put everything together as a complete Windows program (a PE file).

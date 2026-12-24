@@ -1,0 +1,66 @@
+// In place of the radio: the network card that QEMU has. The Wi-Fi is called "Pretend" and its
+// password is "pretend1".
+#include <string.h>
+#include "doors.h"
+#include "esp_eth.h"
+#include "esp_eth_netif_glue.h"
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+int32_t d_strength(void) {
+  return -42;
+}
+
+int32_t d_seen(uint32_t which, uint8_t *p, uint32_t room, int32_t *strong) {
+  (void)room;
+  if (which > 0) {
+    return -1;
+  }
+  memcpy(p, "Pretend", 7);
+  *strong = -42;
+  return 7;
+}
+
+static void keep_going(void *nothing) {
+  (void)nothing;
+  uint32_t last = 0;
+  bool there = false;
+  esp_eth_handle_t card = NULL;
+  for (;;) {
+    wish_t w = wished();
+    if (w.number != last) {
+      last = w.number;
+      if (there) {
+        esp_eth_stop(card);
+        net_lost();
+        there = false;
+      }
+      if (w.on && strcmp(w.name, "Pretend")) {
+        state = -1;
+      } else if (w.on && strcmp(w.password, "pretend1")) {
+        state = -2;
+      } else if (w.on) {
+        if (!card) {
+          esp_netif_config_t about = ESP_NETIF_DEFAULT_ETH();
+          esp_netif_t *face = esp_netif_new(&about);
+          eth_mac_config_t mac = ETH_MAC_DEFAULT_CONFIG();
+          eth_phy_config_t phy = ETH_PHY_DEFAULT_CONFIG();
+          phy.phy_addr = 1;
+          phy.reset_gpio_num = -1;
+          esp_eth_config_t c = ETH_DEFAULT_CONFIG(esp_eth_mac_new_openeth(&mac), esp_eth_phy_new_dp83848(&phy));
+          esp_eth_driver_install(&c, &card);
+          esp_netif_attach(face, esp_eth_new_netif_glue(card));
+        }
+        esp_eth_start(card);
+        there = true;
+      }
+    }
+    vTaskDelay(20);
+  }
+}
+
+void air_begin(void) {
+  xTaskCreate(keep_going, "air", 4096, NULL, 3, NULL);
+}

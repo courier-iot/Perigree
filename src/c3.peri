@@ -12,6 +12,10 @@ fn os_begin() {
   raw_set_four(1610739784, 0)
 }
 
+fn ch_restart() {
+  raw_set_four(1610645504, 2147483648)
+}
+
 // Steps of the chip's timer since it started: 16 million in a second.
 fn ch_steps() -> whole {
   raw_set_four(1610756100, 1073741824)

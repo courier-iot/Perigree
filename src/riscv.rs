@@ -604,16 +604,22 @@ impl Asm {
     /// With Wi-Fi another program has begun already. It gives the place of its doors in a0, keeps
     /// the rest of the memory for itself, and has cleared ours.
     fn r_begin_after(&mut self, global_bytes: usize) {
+        // Where the stack begins and ends, and where the memory for everything else ends.
+        let (top, low, end) = if self.older() {
+            (xtensa::AIR_STACK_END, xtensa::AIR_STACK, xtensa::AIR_END)
+        } else {
+            (AIR_END, AIR_END - AIR_STACK, AIR_END - AIR_STACK)
+        };
         self.rv_plus(T2, A0, 0);
-        self.rv_set(SP, AIR_END);
-        self.rv_set(LIMIT, AIR_END - AIR_STACK + 4096);
-        self.rv_set(FP, 0);
         self.address_of(Goal::Global(0));
         self.rv_plus(GP, A0, MIDDLE);
+        self.rv_set(SP, top);
+        self.rv_set(LIMIT, low + 4096);
+        self.rv_set(FP, 0);
         self.rv_set(T0, global_bytes as i32);
         self.rv_add(T0, T0, A0);
         self.rv_store(T0, GP, -MIDDLE);
-        self.rv_set(T0, AIR_END - AIR_STACK);
+        self.rv_set(T0, end);
         self.rv_store(T0, GP, 8 - MIDDLE);
         self.address_of(Goal::Global(DOORS * 8));
         self.rv_store(T2, A0, 0);
@@ -1062,7 +1068,11 @@ impl Asm {
         self.rv(((-16i32 as u32) & 0xFFF) << 20 | SP << 15 | 7 << 12 | SP << 7 | 0x13); // andi sp, sp, -16
         self.rv_plus(SP, SP, -16);
         self.rv_store(T0, SP, 0);
-        self.rv(T2 << 15 | RA << 7 | 0x67);
+        if self.older() {
+            self.rv_order(xtensa::DOOR);
+        } else {
+            self.rv(T2 << 15 | RA << 7 | 0x67);
+        }
         self.rv_load(SP, SP, 0);
         self.rv(0x41F << 20 | A0 << 15 | 5 << 12 | A1 << 7 | 0x13); // srai a1, a0, 31
         self.r_discard(count + 1);

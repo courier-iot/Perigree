@@ -2,12 +2,25 @@
 // and c3.peri has the same functions for the ESP32-C3.
 //
 // This chip runs as fast as its crystal swings, 40 million times a second. So does all that
-// belongs to it.
+// belongs to it. With Wi-Fi another program began before ours, which made it 240 million, and
+// 80 million for what belongs to it.
+fn ch_air() -> truth {
+  return raw_load(raw_global(752)) != 0
+}
 
 // The chip starts with watchdogs on, which restart it unless something calms them. They
 // are made for programs loaded in several steps, so turn them off. Then begin to count time:
 // 8 million steps in a second.
 fn os_begin() {
+  if ch_air() {
+    // All that is done, and more here uses this timer's neighbor.
+    raw_set_four(1073082368, 1073741824 + 10 * 8192)
+    raw_set_four(1073082392, 8000)
+    raw_set_four(1073082396, 0)
+    raw_set_four(1073082400, 1)
+    raw_set_four(1073082368, 3221225472 + 10 * 8192)
+    return
+  }
   raw_set_four(1072988324, 1356348065)
   raw_set_four(1072988300, 0)
   raw_set_four(1073082468, 1356348065)
@@ -20,6 +33,10 @@ fn os_begin() {
   raw_set_four(1073082396, 0)
   raw_set_four(1073082400, 1)
   raw_set_four(1073082368, 3221225472 + 5 * 8192)
+}
+
+fn ch_restart() {
+  ch_bits(1072988160, 2147483648, 2147483648)
 }
 
 // Steps of time since the chip started: 16 million in a second, as on the other chip.
@@ -190,11 +207,18 @@ fn ch_beats() {
   ch_bits(1072693440, 2048, 2048)
   ch_bits(1072693444, 2048, 2048)
   ch_bits(1072693444, 0, 2048)
-  ch_beat(0, 12, 1250)
+  if ch_air() {
+    ch_beat(0, 12, 2500)
+  } else {
+    ch_beat(0, 12, 1250)
+  }
 }
 
 // What the beats are counted with.
 fn ch_clock() -> real {
+  if ch_air() {
+    return 80000000.0
+  }
   return 40000000.0
 }
 
@@ -238,7 +262,8 @@ fn ch_input(pin: whole) -> whole {
 
 fn pn_volts(pin: whole) -> real {
   input = ch_input(pin)
-  if raw_load(raw_global(679)) == 0 {
+  // The radio uses this part too, and may leave it another way.
+  if raw_load(raw_global(679)) == 0 or ch_air() {
     raw_store(raw_global(679), 1)
     // Power on, 12 bits, and started from here. The amplifier isn't needed.
     ch_bits(1072990208, 196608 + 2, 134217728 + 268435456 + 196608 + 255)

@@ -18,6 +18,19 @@ pub const DATA: usize = 0x3FFB0000;
 pub const DATA_END: i32 = 0x3FFE0000;
 /// The stack doesn't get below this.
 pub const STACK_END: i32 = DATA_END - 0x8000;
+
+/// The same for a program with Wi-Fi: its code stays in the flash, where the chip sees it at
+/// CODE. See radio/esp32/main/main.c, which has the same numbers.
+pub const AIR_CODE: usize = 0x40300010;
+/// Big numbers are at most 256 KB before what needs them.
+const AIR_CODE_END: usize = AIR_CODE + (256 << 10);
+pub const AIR_PAGES: usize = 16;
+pub const AIR: usize = 0x3FFE4400;
+pub const AIR_END: i32 = 0x40000000;
+pub const AIR_STACK: i32 = 0x3FFD8000;
+/// Above this FreeRTOS keeps what it knows about the task.
+pub const AIR_STACK_END: i32 = 0x3FFDFC00;
+
 /// How much memory is before the globals: registers in memory, real registers, and more.
 pub const BEFORE: usize = 512;
 
@@ -43,6 +56,8 @@ pub const ORDER: u32 = 0x0B;
 pub const BEGIN: u32 = 0;
 pub const FAULT: u32 = 1;
 pub const REST: u32 = 2;
+/// Call something written elsewhere, whose place is in register t2.
+pub const DOOR: u32 = 3;
 /// From here on: a function in the ROM.
 pub const ROM: u32 = 16;
 
@@ -412,8 +427,10 @@ fn jump_bytes(over: i32) -> u32 {
 
 impl Asm {
     /// Turn the finished program into one for this chip, with all addresses filled in. Gives
-    /// where a label is, or nothing if it is too large.
-    pub fn translate(&mut self, start: usize, fault: usize) -> Option<usize> {
+    /// where a label is, or nothing if it is too large. With 'air', another program that has the
+    /// Wi-Fi began before it, and more run at the same time.
+    pub fn translate(&mut self, start: usize, fault: usize, air: bool) -> Option<usize> {
+        let (code_at, code_end, data_at) = if air { (AIR_CODE, AIR_CODE_END, AIR) } else { (CODE, CODE_END, DATA) };
         let old = std::mem::take(&mut self.code);
         let fixes: HashMap<usize, Goal> = std::mem::take(&mut self.fixes).into_iter().collect();
         let word = |at: usize| u32::from_le_bytes(old[at..at + 4].try_into().unwrap());
@@ -543,9 +560,30 @@ impl Asm {
                         w.long(0x03B140); // rsr a4, epc1
                         w.ready();
                     }
-                    REST => w.long(0x7F00), // waiti 15
+                    REST if air => w.long(0x7000), // waiti 0, so that others go on
+                    REST => w.long(0x7F00),        // waiti 15
+                    DOOR => {
+                        w.room_for_window();
+                        w.mov(S0, 12);
+                        for n in 0..4 {
+                            w.mov(10 + n, 2 + n);
+                        }
+                        for (own, taken) in [(X_FP, 6), (X_GP, 7)] {
+                            w.mov(S1, own);
+                            w.mov(own, taken);
+                            w.mov(taken, S1);
+                        }
+                        w.long(0xE0 | S0 << 8); // callx8
+                        w.mov(2, 10);
+                        w.mov(X_FP, 6);
+                        w.mov(X_GP, 7);
+                        w.add_number(1, 1, WINDOW);
+                    }
                     n => {
                         // The ROM's functions turn the window of registers by eight.
+                        if air {
+                            w.room_for_window();
+                        }
                         for n in 0..4 {
                             w.mov(10 + n, 2 + n);
                         }
@@ -557,6 +595,9 @@ impl Asm {
                         w.mov(3, 11);
                         w.mov(X_FP, 6);
                         w.mov(X_GP, 7);
+                        if air {
+                            w.add_number(1, 1, WINDOW);
+                        }
                     }
                 },
                 _ => unreachable!("{i:#010x} at {at:#x}"),
@@ -604,7 +645,7 @@ impl Asm {
             }
         }
         let size = *places.last().unwrap();
-        if CODE + size > CODE_END {
+        if code_at + size > code_end {
             return None;
         }
 
@@ -649,35 +690,49 @@ impl Asm {
                 }
             }
         }
-        let place = |l: usize| CODE + places[first[self.place_of(l) / 4]];
+        let place = |l: usize| code_at + places[first[self.place_of(l) / 4]];
         for (n, big) in w.big.iter().enumerate() {
             let value = match big {
                 Big::Number(n) => *n,
                 Big::Label(l) => place(*l) as u32,
-                Big::Data(n) => (DATA + n) as u32,
-                Big::Global(n) => (DATA + self.data.len() + n) as u32,
+                Big::Data(n) => (data_at + n) as u32,
+                Big::Global(n) => (data_at + self.data.len() + n) as u32,
             };
             out[n * 4..n * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
         // For ordinary programs, for the one who is in charge, and for a problem in a problem.
         for at in [0x300, 0x340, 0x3C0] {
             let at = vectors + at;
-            let step = (place(fault) - CODE) as i32 - at as i32 - 4;
+            let step = (place(fault) - code_at) as i32 - at as i32 - 4;
             out[at..at + 3].copy_from_slice(&((step as u32 & 0x3FFFF) << 6 | 6).to_le_bytes()[..3]);
         }
         // Where they are goes where 'vectors' left room.
-        let mark = w.known.get(&Big::Number(VECTORS)).expect("every program begins");
-        out[mark * 4..mark * 4 + 4].copy_from_slice(&((CODE + vectors) as u32).to_le_bytes());
+        if let Some(mark) = w.known.get(&Big::Number(VECTORS)) {
+            out[mark * 4..mark * 4 + 4].copy_from_slice(&((code_at + vectors) as u32).to_le_bytes());
+        }
         let start = place(start);
         self.code = out;
         Some(start)
     }
 }
 
+/// How much of the stack a call to a function with windows needs: see room_for_window.
+const WINDOW: i32 = 48;
+
 /// Stands for the place of the vectors until that is known.
 const VECTORS: u32 = 0x5EED_0001;
 
 impl Writer {
+    /// If the chip runs out of registers, it puts our first eight away: four right below the stack
+    /// of the one we call, and four below the stack of the one who called us. It looks for that
+    /// place right below our own stack. Nobody called us that way, so give it one: a10 and a11 are
+    /// free here.
+    fn room_for_window(&mut self) {
+        self.add_number(1, 1, -WINDOW);
+        self.add_number(10, 1, 32);
+        self.add_number(11, 1, -16);
+        self.store(10, 11, 4);
+    }
     fn vectors(&mut self) {
         self.load_big(2, Big::Number(VECTORS));
         self.long(0x13E720); // wsr a2, vecbase

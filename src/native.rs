@@ -380,7 +380,7 @@ fn attempt(
     match system {
         System::Linux | System::LinuxArm => a.linux_program(start, GLOBAL_BYTES),
         System::Esp32C3 => a.chip_program(start, CHIP_GLOBAL_BYTES, air),
-        System::Esp32 => Some(a.esp32_program(start, g_fault.expect("it has one"), ESP32_GLOBAL_BYTES)),
+        System::Esp32 => Some(a.esp32_program(start, g_fault.expect("it has one"), ESP32_GLOBAL_BYTES, air)),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
     }
