@@ -6,6 +6,8 @@
 // Write the name of your Wi-Fi and its password at the bottom, and don't put this file on the
 // internet then. Whoever knows the code below and is in your Wi-Fi can look, so change it in
 // both programs. The very bright light on the board gets hot: it only shines while someone wants it.
+//
+// It also runs on an ordinary ESP32 with an OV7670 camera at its pins; SPEC.md says which wire goes where.
 dock wifi, near, camera, pins, clock, files, screen
 
 body Camera {

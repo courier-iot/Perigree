@@ -23,7 +23,7 @@
 // and 9 they did, 10 their name, 11 when we last heard them, 12 to 15 their key,
 // 16 to 19 ours, 20 and 21 our bytes, 22 when we last said something, 23 how much of 5
 // has gone, 24 and 25 their address, 26 to 28 what they get
-// of a picture.
+// of a picture, and 30 whether they want another one after it.
 
 fn nr_state() -> whole {
   if ui_get(345) == 0 {
@@ -472,6 +472,7 @@ fn nr_begin(q: whole, socket: whole, step: whole) {
     raw_store(q + i * 8, 0)
   }
   raw_store(q + 208, 0)
+  raw_store(q + 240, 0)
   raw_store(q + 216, 0)
   raw_store(q, step)
   raw_store(q + 8, socket + 1)

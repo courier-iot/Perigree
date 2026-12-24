@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.48.0
+
+**Added**
+- The camera dock works with an OV7670 that is wired to an ESP32 board, without memory beside its chip: 320 x 240 dots, live
+  over Wi-Fi, with the same programs. SPEC.md has the wiring
+- `perigree board --closer` and `pins.beside()` find such a camera too
+
+**Removed**
+- Nothing
+
+**Changed**
+- Live pictures come faster: the next one is on its way while the last one arrives, and the camera takes another meanwhile. Update
+  `examples/camera_board.peri` and `examples/camera_view.peri` together for that; each also works with the older other one
+- `perigree board --closer` finds the memory beside an ESP32. It looked at the wrong pin before and never saw it
+
 ## v0.47.0
 
 **Added**

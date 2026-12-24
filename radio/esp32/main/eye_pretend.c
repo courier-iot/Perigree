@@ -1,4 +1,4 @@
-// In place of a camera: four pictures again and again, ten in a second, and two small ones. They
+// In place of a camera: four pictures again and again, fifteen in a second, and two small ones. They
 // are in pictures.h, which isn't kept here; any JPEG files will do.
 #include <stdio.h>
 #include <string.h>
@@ -8,7 +8,7 @@
 #include "pictures.h"
 
 static bool on, held;
-static int64_t since;
+static int64_t since, taken;
 static int which, wide = 640;
 
 void d_eye_new(void) {
@@ -28,6 +28,11 @@ void d_eye_close(void) {
 }
 
 void d_eye_set(uint32_t what, int32_t value) {
+  if (what == 4) {
+    held = false;
+    since = taken + 1;
+    return;
+  }
   if (what == 0) {
     wide = value;
   } else {
@@ -37,9 +42,13 @@ void d_eye_set(uint32_t what, int32_t value) {
   since += 300000;
 }
 
+// They come like those of a real one: each takes 1/15 of a second, and counts from its beginning.
+#define EACH 66667
 int32_t d_eye_look(void) {
-  if (on && !held && esp_timer_get_time() > since + 100000) {
+  int64_t start = (esp_timer_get_time() / EACH - 1) * EACH;
+  if (on && !held && start >= since) {
     held = true;
+    taken = start;
     which = wide < 320 ? 5 : wide < 640 ? 4 : (which + 1) % 4;
   }
   return held ? pictures[which].size : 0;

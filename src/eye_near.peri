@@ -3,6 +3,9 @@
 // so that little memory is enough. Place 26 of each of the others (see near.peri) has 0 nothing,
 // 1 a picture is wanted, or 2 and how much of it is on its way. A file (see near_file.peri) that
 // someone gets comes before the next picture.
+//
+// Whoever wants one while another is on its way gets the next right after it (place 30). So nobody
+// waits for a question to come back, and the camera takes the next one meanwhile.
 
 fn cm_show(who: whole) {
   if not cm_on() or not nr_open() {
@@ -17,11 +20,15 @@ fn cm_show(who: whole) {
   }
   for i in 0 to 15 {
     q = s + 2048 + i * 256
-    if raw_load(q) == 4 and raw_load(q + 208) == 0 {
+    if raw_load(q) == 4 {
+      place = 208
+      if raw_load(q + 208) != 0 {
+        set place = 240
+      }
       if raw_load(who + 8) == 0 {
-        raw_store(q + 208, 1)
+        raw_store(q + place, 1)
       } else if rt_text_same(raw_load(q + 80), who) {
-        raw_store(q + 208, 1)
+        raw_store(q + place, 1)
       }
     }
   }
@@ -98,7 +105,8 @@ fn cm_feed(s: whole, q: whole) -> truth {
   }
   rt_free(p, 2816)
   if count <= 0 or at + count >= size {
-    raw_store(q + 208, 0)
+    raw_store(q + 208, raw_load(q + 240))
+    raw_store(q + 240, 0)
     last = true
     for i in 0 to 15 {
       if raw_load(s + 2048 + i * 256) == 4 and raw_load(s + 2048 + i * 256 + 208) > 1 {
@@ -106,7 +114,9 @@ fn cm_feed(s: whole, q: whole) -> truth {
       }
     }
     if last {
-      cm_fresh()
+      // One that was taken while this one went out is new enough.
+      raw_store(raw_global(761), ch_steps())
+      raw_call(ch_door(31), 4, 0)
     }
   }
   return true

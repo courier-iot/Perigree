@@ -1196,14 +1196,31 @@ mission {
 ```
 
 On the other side `near.showed` arrives, and `near.picture(who)` is the picture. If that asks for the next one each time, it's
-live. `examples/camera_board.peri` and `examples/camera_view.peri` do all of this, with photos on the memory card too.
+live. Asking twice at the start is faster: then the next picture is always on its way while the last one arrives. `examples/camera_board.peri` and `examples/camera_view.peri` do all of this, with photos on the memory card too.
 
 - It takes a moment until the first picture, because the camera first finds out how bright it is.
 - The camera needs pins 0, 5, 18, 19, 21 to 23, 25 to 27, 32, 34 to 36 and 39. The BOOT button is at one of them, so a program
   can't use that. 13, 14, 15 and 2 are for the memory card, and 4 for the light.
 - Without the memory of 4 MB that most of these boards have beside the chip, pictures are 320 dots wide.
 - While `camera.snap` saves a large photo, nothing else happens for up to a few seconds.
-- It knows the cameras OV2640, OV3660 and OV5640. Others don't work yet, and neither do cameras at other boards.
+- It knows the cameras OV2640, OV3660, OV5640 and OV7670. Others don't work yet.
+
+An OV7670 can be wired to any board with an ESP32, not an ESP32-C3. It gets 3.3 volts, never 5, and short wires, 10 cm if possible:
+
+| OV7670 | Board | OV7670 | Board |
+|---|---|---|---|
+| 3V3, RESET | 3.3 | D0 | 5 |
+| GND, PWDN | GND | D1 | 18 |
+| SIOD (SDA) | 26 | D2 | 19 |
+| SIOC (SCL) | 27 | D3 | 21 |
+| VSYNC | 25 | D4 | 36 (VP) |
+| HREF | 23 | D5 | 39 (VN) |
+| PCLK | 22 | D6 | 34 |
+| XCLK | 0, or 33 if the board has no pin 0 | D7 | 35 |
+
+The same programs work with it. Its pictures are always 320 dots wide, because the board has little memory, and `camera.wide` does
+nothing. It makes no JPEG files, so the chip does, from every eight rows as they arrive. That comes to 12 pictures in a second
+at most, and fewer if the chip can't keep up. `perigree board --closer` says whether it answers.
 - The camera is run by a part from Espressif, like the radio.
 
 ### Wi-Fi

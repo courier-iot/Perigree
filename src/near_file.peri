@@ -27,6 +27,7 @@ fn nr_show(who: whole, path: whole) -> truth {
         raw_store(q + 216, path)
         raw_store(q + 224, 0)
         // The file is what they want last, so nothing may come after it.
+        raw_store(q + 240, 0)
         if raw_load(q + 208) == 1 {
           raw_store(q + 208, 0)
         }

@@ -9,7 +9,7 @@ set(eye)
 if("$ENV{EYE}" STREQUAL "pretend")
   list(APPEND also "eye_pretend.c")
 elseif("$ENV{EYE}" STREQUAL "real")
-  list(APPEND also "eye.c")
+  list(APPEND also "eye.c" "eye_small.c")
   set(eye esp32-camera)
 endif()
 idf_component_register(SRCS "main.c" "net.c" "crypt.c" "enter.S" ${also}
@@ -19,4 +19,8 @@ idf_component_register(SRCS "main.c" "net.c" "crypt.c" "enter.S" ${also}
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
 if(NOT "$ENV{EYE}" STREQUAL "")
   target_compile_definitions(${COMPONENT_LIB} PRIVATE EYE)
+endif()
+if("$ENV{EYE}" STREQUAL "real")
+  # See eye_small.c.
+  target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=heap_caps_aligned_alloc" "-Wl,--wrap=ll_cam_memcpy")
 endif()

@@ -49,6 +49,8 @@ body View {
     set there = false
     set calm = 0
     near.say("wide {dots(size)}")
+    // Twice, so that the board always has one to go on with while the answer to it is on its way.
+    near.say("look")
     near.say("look")
     clock.ring("second", 1.0)
     send self.draw()
@@ -145,6 +147,7 @@ body View {
   on live() {
     set at = -1
     set there = false
+    near.say("look")
     near.say("look")
   }
 

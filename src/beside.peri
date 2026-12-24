@@ -111,10 +111,10 @@ fn bs_memory() -> whole {
 // Pins 7 to 10 aren't in the list of those that programs may use.
 fn bs_joint(pin: whole) -> whole {
   if pin == 7 {
-    return 1072992352
+    return 1072992356
   }
   if pin == 8 {
-    return 1072992356
+    return 1072992360
   }
   if pin == 9 {
     return 1072992340
@@ -161,14 +161,25 @@ fn bs_take() -> whole {
 // ---- a camera ----
 //
 // The ESP32-CAM has it at these pins: 32 turns it off, 0 gives it its beat, and 26 and 27 are for
-// asking it things, much like I2C. It only answers while it has a beat.
+// asking it things, much like I2C. It only answers while it has a beat. An OV7670 that someone wired
+// to another board has the same pins, or its beat at 33, because some boards have no pin 0.
 
 fn bs_camera() -> whole {
+  name = bs_camera_at(0)
+  if name == 0 {
+    set name = bs_camera_at(33)
+  }
+  return name
+}
+
+fn bs_camera_at(clock_: whole) -> whole {
   pn_turn(32, false)
+  // The second time it was let go of in between.
+  ch_drive(raw_shl(1, 32))
   ch_beats()
   // 20 million times a second.
   ch_beat(3, 1, 256)
-  ch_glow(0, 7, 3, 1)
+  ch_glow(clock_, 7, 3, 1)
   ch_wait(320000)
   data = sn_wire(26)
   beat = sn_wire(27)
@@ -189,9 +200,9 @@ fn bs_camera() -> whole {
       set name = raw_addr("OV7670")
     }
   }
-  ch_free(raw_shl(1, 0))
-  ch_plain(0)
-  ch_pad(0, true)
+  ch_free(raw_shl(1, clock_))
+  ch_plain(clock_)
+  ch_pad(clock_, true)
   pn_turn(32, true)
   ch_free(raw_shl(1, 32))
   return name

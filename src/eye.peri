@@ -44,7 +44,7 @@ fn cm_open(front: truth) -> truth {
     return true
   }
   if result == -1 {
-    cm_wrong(raw_addr("no camera answers. Is its flat cable all the way in, and the little bar pressed down?"))
+    cm_wrong(raw_addr("no camera answers. Is its flat cable all the way in, and the little bar pressed down? With wires, are they all right?"))
   } else if result == -2 {
     cm_wrong(raw_addr("there is not enough memory left for the camera"))
   } else {

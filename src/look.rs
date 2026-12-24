@@ -62,6 +62,8 @@ pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> 
     }
     .to_string();
     let mut camera = false;
+    // Whether someone joined it to an ordinary board.
+    let mut wired = false;
     let mut more = false;
     match closer {
         Some(program) if kind == Kind::Esp32 => {
@@ -78,6 +80,7 @@ pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> 
                     }
                     Some(("camera", name)) => {
                         camera = true;
+                        wired = name == "OV7670";
                         found.add("camera", name);
                     }
                     Some(("card", size)) => {
@@ -87,10 +90,11 @@ pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> 
                     _ => {}
                 }
             }
-            if camera {
+            if camera && !(wired && card.starts_with("none")) {
                 found.add("card", card);
             }
             board = match (camera, more) {
+                (true, _) if wired => "An ESP32 board with an OV7670 camera, whose wires for asking it things are right.",
                 (true, _) => "An ESP32-CAM, or a board built like it.",
                 (_, true) => "An ESP32 board with more memory, but no camera answers. Maybe a WROVER, or an ESP32-CAM\nwhose camera isn't plugged in well.",
                 _ => "A plain ESP32 board, like the 32, 32U or 32D: no camera and no extra memory.",
@@ -108,7 +112,7 @@ pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> 
         println!("  {name:<10} {what}");
     }
     println!();
-    for line in pins(kind, camera, more || found.inside).lines() {
+    for line in pins(kind, camera, wired, more || found.inside).lines() {
         println!("  {line}");
     }
     println!("\nPrograms for it: --for {}", if kind == Kind::Esp32 { "esp32" } else { "esp32-c3" });
@@ -232,7 +236,7 @@ fn cable(maker: Option<(u16, u16)>, own: bool) -> String {
 }
 
 /// With more memory, or a flash of its own, pins 16 and 17 are taken.
-fn pins(kind: Kind, camera: bool, more: bool) -> String {
+fn pins(kind: Kind, camera: bool, wired: bool, more: bool) -> String {
     let free = match (kind, camera, more) {
         (Kind::Esp32C3, ..) => {
             return "Pins to use: 0, 1, 3 to 7, 10, 20 and 21\n\
@@ -241,6 +245,7 @@ fn pins(kind: Kind, camera: bool, more: bool) -> String {
                 Not:         18 and 19, which are the USB cable"
                 .into()
         }
+        (_, true, _) if wired => "4, 13, 14, 16 and 17",
         (_, true, _) => {
             return "Pins to use: 13 to 16 at most; 13, 14, 15 and 2 are the memory card's\n\
                 Often there: a very bright light at 4, and a small red one at 33 (on when low)\n\
@@ -250,6 +255,14 @@ fn pins(kind: Kind, camera: bool, more: bool) -> String {
         (_, _, true) => "4, 13, 14, 18, 19, 21 to 23, 25 to 27, 32 and 33",
         _ => "4, 13, 14, 16 to 19, 21 to 23, 25 to 27, 32 and 33",
     };
+    if wired {
+        return format!(
+            "Pins to use: {free}\n\
+            The camera has: 18, 19, 21, 34, 35, 36, 39 and 5 for its picture, 22, 23, 25 to 27, and 0 or 33\n\
+            With care:   2, 12 and 15, because they decide how it starts\n\
+            Not:         6 to 11, its flash, and 1 and 3, the USB cable"
+        );
+    }
     format!(
         "Pins to use: {free}\n\
         Only listen: 34, 35, 36 and 39\n\
