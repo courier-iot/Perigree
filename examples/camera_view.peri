@@ -14,6 +14,13 @@ body View {
   // Pictures in this second, and in the last one.
   count = 0
   each = 0
+  // Which version the board's program is, as far as we know, and how many seconds we have been here.
+  // Both programs grow together, and an older one makes pictures slower.
+  made = 0
+  stayed = 0
+  // How strong the board's Wi-Fi is, and since how many seconds it runs.
+  strong = 0
+  runs = 0
   glows = false
   size = 1
   turn = 0.0
@@ -39,6 +46,9 @@ body View {
   on met(who: text) {
     set here = true
     set joining = false
+    set made = 0
+    set stayed = 0
+    set strong = 0
     set who_ = who
     set news = "Waking the camera"
     set seen_at = clock.now()
@@ -72,7 +82,12 @@ body View {
   on heard(who: text, words: text) {
     pieces = split(words, " ")
     set seen_at = clock.now()
-    if pieces[0] == "trouble" {
+    if pieces[0] == "state" and length(pieces) == 3 {
+      set strong = to_whole(pieces[1]) else 0
+      set runs = to_whole(pieces[2]) else 0
+    } else if pieces[0] == "made" and length(pieces) == 2 {
+      set made = to_whole(pieces[1]) else 0
+    } else if pieces[0] == "trouble" {
       set calm = 0
       send self.tell(part(words, 8, length(words)))
     } else if pieces[0] == "photos" {
@@ -127,6 +142,24 @@ body View {
     send self.draw()
   }
 
+  // Out of sight nobody looks, so leave, and come back at once later.
+  on hidden() {
+    if here or joining {
+      near.leave()
+      set here = false
+      set joining = false
+      set there = false
+    }
+  }
+
+  on shown() {
+    if not here and not joining {
+      set news = "Looking for the camera"
+      near.search()
+      clock.ring("turn", 0.05)
+    }
+  }
+
   // Ask for the next one as soon as this one is here, so it goes as fast as the Wi-Fi can.
   // What the camera sees has no name, and a photo has its path on the card.
   on showed(who: text, name: text) {
@@ -166,6 +199,7 @@ body View {
       clock.ring("search", 7.0)
     } else if name == "second" and here {
       set each = count
+      set stayed = stayed + 1
       set count = 0
       quiet = clock.now() - seen_at
       if quiet > 12000 and not (at >= 0 and there) {
@@ -312,6 +346,11 @@ body View {
       canvas.picture(picture, (w - a) / 2.0, 118.0 + (room - b) / 2.0, a, b)
       if news == "" {
         set about = "{wide} x {tall}, {each} a second"
+        if stayed > 3 and made < 3 {
+          set about = "{about}. UPDATE THE BOARD"
+        } else if made > 3 {
+          set about = "{about}. UPDATE THIS APP"
+        }
       }
     } else if here and news == "" {
       set about = "Getting it"
@@ -320,6 +359,15 @@ body View {
       set about = "{at + 1} of {length(photos)}: {photos[at]}"
     }
     canvas.write(about, 20.0, 88.0, 13.0, dim)
+    if here and at < 0 and strong != 0 {
+      // From about -75 on it gets slow.
+      color = dim
+      if strong < -74 {
+        set color = crimson
+      }
+      state = "Wi-Fi {strong}, up {since(runs)}"
+      canvas.write(state, w - 16.0 - canvas.text_width(state, 13.0), 20.0, 13.0, color)
+    }
     if not here {
       canvas.ring(w / 2.0, 118.0 + room / 2.0, 26.0, 6.0, dark)
       canvas.circle(w / 2.0 + cos(turn) * 26.0, 118.0 + room / 2.0 + sin(turn) * 26.0, 6.0, crimson)
@@ -360,6 +408,17 @@ body View {
 }
 
 // How wide the pictures are. Larger ones take longer.
+// Seconds as people say them.
+fn since(seconds: whole) -> text {
+  if seconds < 60 {
+    return "{seconds} s"
+  }
+  if seconds < 3600 {
+    return "{seconds / 60} min"
+  }
+  return "{seconds / 3600} h {seconds / 60 mod 60} min"
+}
+
 fn dots(size: whole) -> whole {
   all = [320, 640, 800, 1280]
   return all[size]
@@ -377,6 +436,8 @@ mission {
   link clock.rang -> view.rang
   link canvas.touched -> view.touched
   link canvas.sized -> view.sized
+  link phone.hidden -> view.hidden
+  link phone.shown -> view.shown
   phone.stay_awake(true)
   near.family("my camera")
   near.search()

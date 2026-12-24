@@ -432,3 +432,34 @@ fn os_net_listen_all(yes: truth) {
   }
   jv_end()
 }
+
+// To save power, phones also let what comes wait for up to a tenth of a second or more. While we
+// talk with others the Wi-Fi stays awake, if the phone can do that. Slot 487 holds it.
+fn os_net_awake(yes: truth) {
+  jv_begin()
+  if yes and ui_get(487) == 0 {
+    wifi = jv_service(raw_addr("wifi"))
+    // 4 answers at once, from Android 10 on, and 3 is what older ones have.
+    for i in 0 to 1 {
+      if ui_get(487) == 0 {
+        jv_put(0, 4 - i)
+        jv_put(1, jv_text(raw_addr("near")))
+        held = jv_call(36, wifi, raw_addr("createWifiLock"), raw_addr("(ILjava/lang/String;)Landroid/net/wifi/WifiManager$WifiLock;"))
+        if jv_well() and held != 0 {
+          jv_put(0, 0)
+          jv_call(63, held, raw_addr("setReferenceCounted"), raw_addr("(Z)V"))
+          ui_set(487, jv_keep(held))
+        }
+      }
+    }
+  }
+  if ui_get(487) != 0 {
+    if yes {
+      jv_call(63, ui_get(487), raw_addr("acquire"), raw_addr("()V"))
+    } else {
+      jv_call(63, ui_get(487), raw_addr("release"), raw_addr("()V"))
+    }
+    jv_well()
+  }
+  jv_end()
+}

@@ -501,6 +501,7 @@ fn ch_run() {
     if nr_look() {
       rt_deliver()
     }
+    up_look()
     first = 0
     for i in 0 to 31 {
       p = raw_global(584) + i * 16

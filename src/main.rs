@@ -433,6 +433,12 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
             return Some("camera.picture is for a canvas, which a small chip doesn't have\n\nTry: camera.show(who), and near.picture(who) on the other side".into());
         }
     }
+    if program.uses.contains("nr_update") {
+        return Some("near.update is for the other side, a phone or computer\n\nTry: wifi.updates(name, code) on the board".into());
+    }
+    if program.uses.contains("wf_update") && !card {
+        return Some("wifi.update takes a program from a memory card\n\nTry: files.card first, or wifi.updates to get it over the Wi-Fi".into());
+    }
     if program.uses.contains("pn_beside") {
         if system != System::Esp32 {
             return Some("only an ESP32 has usual places for what is beside it\n\nTry: --for esp32".into());

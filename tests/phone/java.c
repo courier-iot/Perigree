@@ -192,6 +192,8 @@ static J call(void*e,obj*o,mid*m,J*v){
  else if(IS("java/util/List","get")&&o->data)r=(J)make("android/app/ApplicationExitInfo");
  else if(IS("android/net/wifi/WifiManager","createMulticastLock")){ok((obj*)v[0],n);r=(J)make("android/net/wifi/WifiManager$MulticastLock");}
  else if(IS("android/net/wifi/WifiManager$MulticastLock","acquire")||IS("android/net/wifi/WifiManager$MulticastLock","release"))printf("hearing everyone: %s\n",n);
+ else if(IS("android/net/wifi/WifiManager","createWifiLock")){ok((obj*)v[1],n);r=(J)make("android/net/wifi/WifiManager$WifiLock");}
+ else if(!strcmp(c,"android/net/wifi/WifiManager$WifiLock"))printf("wifi awake: %s\n",n);
  else if(IS(ACT,"getAssets"))r=(J)make("android/content/res/AssetManager");
  else if(IS(ACT,"getContentResolver"))r=(J)make("android/content/ContentResolver");
  else if(IS(ACT,"checkSelfPermission")&&strstr(ok((obj*)v[0],n)->data,"RECORD_AUDIO"))r=HI(granted_ears?0:-1);

@@ -177,3 +177,56 @@ fn nr_show(who: whole, path: whole) -> truth {
   os_unmap(start, ui_get(186))
   return found
 }
+
+// Send a program to a board that waits for one with wifi.updates. The board says how it goes: "at" and
+// how much of it is there, "done", or "no" and why not. See renew.peri.
+fn nr_update(who: whole, path: whole) -> truth {
+  if not nr_open() {
+    return false
+  }
+  size = pc_file(path)
+  if size < 1 {
+    return false
+  }
+  start = ui_get(185)
+  // The first 64 KB start the chip and stay as they are. In front of the program itself is "PERI".
+  all = size - 65536
+  found = false
+  if all > 589840 and all <= 1638400 {
+    set found = raw_four(start + 655360) == 1230128464
+  }
+  if found {
+    set found = false
+    box = os_map(8192)
+    raw_set_four(box, all)
+    s = ui_get(345)
+    for i in 0 to 15 {
+      q = s + 2048 + i * 256
+      wanted = raw_load(q) == 4
+      if wanted {
+        set wanted = rt_text_same(raw_load(q + 80), who)
+      }
+      if wanted {
+        set found = true
+        at = 0
+        while at < all {
+          count = min(4096, all - at)
+          raw_set_four(box + 4, at)
+          raw_copy(box + 8, start + 65536 + at, count)
+          nr_pass(q, 9, box, count + 8)
+          set at = at + count
+        }
+      }
+    }
+    os_unmap(box, 8192)
+  }
+  os_unmap(start, ui_get(186))
+  return found
+}
+
+// Only small chips take one.
+fn up_met(q: whole) { }
+
+fn up_take(q: whole, p: whole, count: whole) -> truth {
+  return true
+}

@@ -1,0 +1,84 @@
+// Puts a new program on a board over the Wi-Fi, from a computer in the same network. The program on the
+// board now has to have wifi.updates in it, and you need its code.
+//   perigree build my_light.peri --for esp32-c3 -o light.bin
+//   perigree run examples/update_boards.peri
+dock near, screen, keyboard, clock
+
+body Sender {
+  file = ""
+  code = ""
+  board = ""
+  sent = false
+
+  on begin() {
+    set file = keyboard.ask("Which .bin file? ")
+    set board = keyboard.ask("Which board, by its name? ")
+    set code = keyboard.ask("Its code? ")
+    near.family("Perigree boards")
+    near.search()
+    clock.ring("search", 6.0)
+    screen.show("Looking for {board}")
+  }
+
+  on found(name: text, address: text) {
+    if name == board {
+      screen.show("Found it at {address}")
+      near.join(address, "Computer", code)
+    } else {
+      screen.show("There is also {name}")
+    }
+  }
+
+  on met(who: text) {
+    clock.forget("search")
+  }
+
+  on heard(who: text, words: text) {
+    pieces = split(words, " ")
+    if pieces[0] == "board" {
+      if sent {
+        screen.show("It is back with program number {pieces[2]}")
+        near.leave()
+        clock.forget("again")
+      } else {
+        screen.show("It is a board for {pieces[1]}, with program number {pieces[2]}. Sending")
+        if not near.update(who, file) {
+          screen.show("{file} isn't a program with Wi-Fi for a small chip")
+          near.leave()
+        }
+      }
+    } else if pieces[0] == "at" {
+      screen.show("{to_whole(pieces[1]) / 1024} KB are there")
+    } else if words == "done" {
+      set sent = true
+      screen.show("All of it is there. The board starts it now")
+      clock.ring("again", 8.0)
+    } else if pieces[0] == "no" {
+      screen.show("It didn't work: {part(words, 3, length(words))}")
+      near.leave()
+    }
+  }
+
+  on failed(why: text) {
+    screen.show("Problem: {why}")
+  }
+
+  on rang(what: text) {
+    near.search()
+    if what == "again" {
+      clock.ring("again", 7.0)
+    } else {
+      clock.ring("search", 6.0)
+    }
+  }
+}
+
+mission {
+  me = launch Sender
+  link near.found -> me.found
+  link near.joined -> me.met
+  link near.heard -> me.heard
+  link near.failed -> me.failed
+  link clock.rang -> me.rang
+  send me.begin()
+}

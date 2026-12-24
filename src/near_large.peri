@@ -21,3 +21,12 @@ fn nr_piece() -> whole {
 fn nr_most() -> whole {
   return 16000000
 }
+
+// The last of the places for others.
+fn nr_last() -> whole {
+  return 15
+}
+
+fn nr_desk(s: whole) -> whole {
+  return s + 8192
+}

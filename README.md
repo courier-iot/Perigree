@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.48.0)**
+**What it does now (v0.49.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and

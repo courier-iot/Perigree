@@ -10,7 +10,13 @@
 #include "freertos/FreeRTOS.h"
 #include "lwip/dns.h"
 #include "lwip/sockets.h"
+#include "lwip/api.h"
+#include "lwip/priv/sockets_priv.h"
+#include "lwip/tcp.h"
 #include "lwip/tcpip.h"
+#if CONFIG_SPIRAM
+#include "esp_psram.h"
+#endif
 
 volatile int32_t state;
 static volatile uint32_t own;
@@ -87,6 +93,23 @@ static int at_socket(int32_t at) {
   return at >= 0 && at < 12 && slots[at].kind ? slots[at].socket : -1;
 }
 
+#if CONFIG_SPIRAM
+// Boards with memory beside the chip can have much on the way at once, which makes pictures faster:
+// a phone may take a tenth of a second to say that it has something. Others can't.
+#define LITTLE 8640
+static void less(int socket) {
+  if (esp_psram_is_initialized()) {
+    return;
+  }
+  LOCK_TCPIP_CORE();
+  struct lwip_sock *s = lwip_socket_dbg_get_socket(socket);
+  if (s && s->conn && s->conn->pcb.tcp && s->conn->pcb.tcp->snd_buf > TCP_SND_BUF - LITTLE) {
+    s->conn->pcb.tcp->snd_buf -= TCP_SND_BUF - LITTLE;
+  }
+  UNLOCK_TCPIP_CORE();
+}
+#endif
+
 static int32_t put(int socket, uint8_t kind, bool begun) {
   if (socket < 0) {
     return -1;
@@ -94,6 +117,9 @@ static int32_t put(int socket, uint8_t kind, bool begun) {
   fcntl(socket, F_SETFL, O_NONBLOCK);
   int yes = 1;
   if (kind == 1) {
+#if CONFIG_SPIRAM
+    less(socket);
+#endif
     int idle = 10, between = 5, count = 4;
     setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
     setsockopt(socket, SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof yes);

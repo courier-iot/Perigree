@@ -2444,6 +2444,11 @@ fn chips_and_their_parts() {
         ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32-c3", "only an ESP32 has"),
         ("dock pins, wifi, screen\nmission {\nwifi.join(\"a\", \"b\")\nscreen.show(pins.beside())\n}\n", "esp32", "a program of its own"),
         ("dock pins, sensors, files\nmission {\nfiles.card(13, 14, 15, 2)\nfiles.save(\"a\", \"{pins.beside()}{sensors.air_heat(4) else 0.0}\")\n}\n", "esp32", ""),
+        ("dock wifi\nmission {\nwifi.updates(\"Lamp\", \"a\")\nwifi.join(\"a\", \"b\")\n}\n", "esp32-c3", ""),
+        ("dock wifi, near\nmission {\nwifi.updates(\"Lamp\", \"a\")\nwifi.join(\"a\", \"b\")\nnear.host(\"a\", \"b\")\n}\n", "esp32", ""),
+        ("dock wifi, files\nmission {\nfiles.card(7, 4, 5, 6)\nwifi.update(\"new.bin\")\nwifi.join(\"a\", \"b\")\n}\n", "esp32-c3", ""),
+        ("dock wifi\nmission {\nwifi.update(\"new.bin\")\nwifi.join(\"a\", \"b\")\n}\n", "esp32", "from a memory card"),
+        ("dock wifi, near\nmission {\nwifi.join(\"a\", \"b\")\nif near.update(\"a\", \"b\") {\nnear.leave()\n}\n}\n", "esp32", "the other side"),
     ] {
         let file = temp(source);
         let out = temp("");

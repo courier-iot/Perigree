@@ -1233,6 +1233,8 @@ that an app finds, or join one.
 | `wifi.join(name, password)` | begins, with an empty password for an open Wi-Fi. It goes on trying until it works, and also when the Wi-Fi was lost |
 | `wifi.leave()` | ends it |
 | `wifi.address()` | the chip's address, like `192.168.1.23`, or empty |
+| `wifi.updates(name, code)` | from now on, whoever knows the code can put a new program on the board over the Wi-Fi; see below |
+| `wifi.update(path)` | takes a new program from the memory card; can fail. If it worked, the board starts it 1.5 seconds later |
 | `wifi.strength()` | how strong the Wi-Fi is: about -40 is very good, and -80 is weak |
 | `wifi.joined(address: text)` | it is connected and has an address |
 | `wifi.left()` | the Wi-Fi is gone. It is already looking for it again |
@@ -1274,6 +1276,37 @@ mission {
 The radio needs about 640 KB of the chip's flash, so the first time `perigree flash` takes longer. This part runs before the
 program and beside it. It is the work of Espressif and others, and only its source outside of the radio itself is open; see
 `radio` and `licenses/radio.txt`. The program itself stays all Perigree.
+
+
+### New programs without a cable
+
+```
+dock wifi, screen
+
+mission {
+  wifi.updates("Bed light", "MOON-1234")
+  wifi.join("my Wi-Fi", "its password")
+}
+```
+
+This is all that a board needs. Run in Stellar Forge IDE shows it then, and `examples/update_boards.peri` does the same on a
+computer. The code protects it, so make one of your own with `near.code()`; what is sent is locked with it.
+
+The flash has two halves for programs with Wi-Fi. A new one goes to the half that isn't running, gets checked there, and
+only then the board starts it. The one before stays, and the board goes back to it by itself in these cases:
+
+- the new one stops with a problem three times in a row,
+- or it didn't get as far as `wifi.updates` with a Wi-Fi within 4 minutes. So a program without that line doesn't stay.
+
+If the power goes away in the middle, nothing happened. A program for another kind of chip is refused.
+
+From a memory card, `wifi.update("update.bin")` takes a file that `perigree build` made or that the Forge saved. Remove the file after
+that, or it happens again with every start. Files that a program keeps in the flash stay as they are.
+
+On the other side, `near.family("Perigree boards")` and `near.search()` find the boards. After `near.join` a board says
+`board esp32 3`: what programs for it are built for, and a number that grows with each new program and goes back with an old
+one. `near.update(who, path)` sends a program; it gives `false` if the file isn't one with Wi-Fi. Then the board says `at 32768` and
+so on, and at the end `done`, or `no` and why not.
 
 ### Sensors and other parts
 

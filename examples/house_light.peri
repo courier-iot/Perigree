@@ -91,6 +91,8 @@ mission {
   pins.watch(9)
   // The app and the chip have to say the same here, or they don't find each other.
   near.family("my house")
+  // Whoever knows this code can put a new program on the chip over the Wi-Fi.
+  wifi.updates("House light", "STAR-2077")
   screen.show("Looking for the Wi-Fi")
   wifi.join("YOUR WI-FI", "ITS PASSWORD")
 }

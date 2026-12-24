@@ -46,6 +46,8 @@ body House {
   turned = -1.0
 
   on begin() {
+    // Whoever knows the code can put a new program on the board over the Wi-Fi.
+    wifi.updates("House controller {rank}", code)
     pins.turn(lamp, false)
     pins.watch(boot)
     if knob >= 0 {

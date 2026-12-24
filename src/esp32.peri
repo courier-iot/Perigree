@@ -4,6 +4,11 @@
 // This chip runs as fast as its crystal swings, 40 million times a second. So does all that
 // belongs to it. With Wi-Fi another program began before ours, which made it 240 million, and
 // 80 million for what belongs to it.
+// What programs for it are built for.
+fn ch_name() -> whole {
+  return raw_addr("esp32")
+}
+
 fn ch_air() -> truth {
   return raw_load(raw_global(752)) != 0
 }

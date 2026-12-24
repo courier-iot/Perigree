@@ -1,0 +1,51 @@
+// A new program for a small chip from a file on its memory card; see renew.peri.
+
+fn wf_update(path: whole) {
+  file = os_open(path, 0)
+  if file < 0 {
+    rt_say(rt_kept(raw_addr("there is no such file on the card")))
+    return
+  }
+  size = os_size(file)
+  room = rt_alloc(4096)
+  // What Perigree builds is all of the flash from its beginning, which stays as it is.
+  start = 65536
+  well = size > start and raw_call(ch_door(32), size - start) == 1
+  if well {
+    set well = os_skip(file, start)
+  }
+  why = raw_addr("that isn't a program with Wi-Fi for this kind of board")
+  at = start
+  while well and at < size {
+    count = 0
+    got = 1
+    while got > 0 and count < 4096 {
+      set got = os_get(file, room + count, 4096 - count)
+      set count = count + max(0, got)
+    }
+    if count == 0 {
+      set well = false
+      set why = raw_addr("the file can't be read to its end")
+    } else {
+      result = raw_call(ch_door(33), room, count)
+      if result != 1 {
+        set well = false
+        if result == 0 {
+          set why = raw_addr("the board's flash didn't take it")
+        }
+      }
+    }
+    set at = at + count
+  }
+  rt_free(room, 4096)
+  os_close(file)
+  if well and raw_call(ch_door(34)) != 1 {
+    set well = false
+    set why = raw_addr("the board's flash didn't take it")
+  }
+  if well {
+    up_soon()
+  } else {
+    rt_say(rt_kept(why))
+  }
+}

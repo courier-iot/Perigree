@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.49.0
+
+**Added**
+- `wifi.updates(name, code)`: a board takes a new program over the Wi-Fi from whoever knows the code, without a cable.
+  Stellar Forge IDE and `examples/update_boards.peri` can send one
+- `wifi.update(path)`: the same from a file on the board's memory card
+- `near.update(who, path)` sends a program to such a board from a phone or computer
+- A board goes back to its old program by itself if the new one stops, or can't be reached within 4 minutes
+
+**Removed**
+- Nothing
+
+**Changed**
+- Programs with Wi-Fi have two halves of the flash for that, so each board needs the cable once more to get this version
+- Phones keep their Wi-Fi awake while a `near` room is open or joined. Before, what came could wait for a tenth of a second
+- A camera board with memory beside its chip has more of a picture on the way at once, which makes large ones faster
+- An ESP32 tries twice with all its strength to join a Wi-Fi before it tries a quiet way, which it then keeps
+- A `near` room on a small chip takes 4 KB less memory, and long messages up to 18 KB less
+- `examples/camera_view.peri` leaves the camera while it's out of sight, comes back at once, and shows how strong the
+  board's Wi-Fi is and how long it has been running
+
 ## v0.48.0
 
 **Added**

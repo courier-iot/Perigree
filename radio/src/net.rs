@@ -90,6 +90,7 @@ pub fn begin() {
 
 extern "C" fn keep_going(_: *mut core::ffi::c_void) {
     loop {
+        crate::renew::look((rtos::now() / 1_000_000) as u32);
         let wait = with(Net::turn);
         rtos::usleep(wait);
     }

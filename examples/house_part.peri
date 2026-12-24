@@ -26,6 +26,8 @@ body Part {
   heard_at = 0
 
   on begin() {
+    // Whoever knows this code can put a new program on the board over the Wi-Fi.
+    wifi.updates(name, "STAR-2077")
     pins.watch(boot)
     set share = to_real(trim(files.read("share.txt") else "0.0")) else 0.0
     send self.do_it()

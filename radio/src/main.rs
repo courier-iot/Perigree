@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod crypt;
 mod net;
+mod renew;
 #[cfg(feature = "pretend")]
 mod pretend;
 #[cfg(feature = "air")]
@@ -22,9 +23,6 @@ use esp_hal::{clock::CpuClock, interrupt::software::SoftwareInterruptControl, ti
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Where the program lies in the flash. It begins with "PERI", the size of its data, where to start,
-/// and how far on the data is. Its code comes right after that.
-pub const PROGRAM_AT: u32 = include!("../program_at.txt");
 /// The memory for it, up to where the chip's own functions keep things.
 pub const ROOM: u32 = include!("../room.txt");
 pub const ROOM_END: u32 = 0x3FCD_E700;
@@ -58,6 +56,14 @@ struct Doors {
     seen: extern "C" fn(u32, *mut u8, u32, *mut i32) -> i32,
     load: extern "C" fn(u32, *mut u8, u32) -> i32,
     store: extern "C" fn(u32, *const u8, u32) -> i32,
+    /// The older chip has a camera here.
+    none: [u32; 6],
+    renew_open: extern "C" fn(u32) -> i32,
+    renew_put: extern "C" fn(*const u8, u32) -> i32,
+    renew_done: extern "C" fn() -> i32,
+    renew_restart: extern "C" fn(),
+    renew_well: extern "C" fn(),
+    renew_number: extern "C" fn() -> u32,
 }
 
 static DOORS: Doors = Doors {
@@ -87,6 +93,13 @@ static DOORS: Doors = Doors {
     seen: net::seen,
     load,
     store,
+    none: [0; 6],
+    renew_open: renew::open,
+    renew_put: renew::put,
+    renew_done: renew::done,
+    renew_restart: renew::restart,
+    renew_well: renew::well,
+    renew_number: renew::number,
 };
 
 /// Some parts at the pins can't wait. Nothing else happens until this is over.
@@ -177,16 +190,19 @@ fn main() -> ! {
     esp_rtos::start(clock.alarm0, software.software_interrupt0);
     #[cfg(feature = "pretend")]
     esp_rtos::start_with_idle_hook(clock.alarm0, software.software_interrupt0, pretend::idle);
+    // The program begins with "PERI", the size of its data, where to start, and how far on the data is.
+    // Its code comes right after that.
+    let program = renew::begin() + renew::PROGRAM;
     net::begin();
     #[cfg(feature = "air")]
     air::begin(chip.WIFI);
     #[cfg(feature = "pretend")]
     pretend::begin();
-    run()
+    run(program)
 }
 
 /// Copy the program's data to where it belongs, and go to its code, which stays in the flash.
-fn run() -> ! {
+fn run(program_at: u32) -> ! {
     const PAGE: u32 = 64 << 10;
     const PLACE: u32 = 0x3C00_0000;
     // Seen from 0x3C700000 as data, and from 0x42700000 as code.
@@ -196,7 +212,7 @@ fn run() -> ! {
     // room was kept free for this by the linker's list of memory.
     unsafe {
         for i in 0..PAGES {
-            ((0x600C_5000 + (FIRST + i) * 4) as *mut u32).write_volatile(PROGRAM_AT / PAGE + i);
+            ((0x600C_5000 + (FIRST + i) * 4) as *mut u32).write_volatile(program_at / PAGE + i);
         }
         let seen = (PLACE + FIRST * PAGE) as *const u32;
         let word = |n: u32| seen.add(n as usize).read_volatile();

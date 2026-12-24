@@ -139,8 +139,9 @@ static void keep_going(void *nothing) {
       c.sta.pmf_cfg.capable = true;
       esp_wifi_set_config(WIFI_IF_STA, &c);
       // The antenna of many small boards sends part of its power back, which then disturbs
-      // them. So every other try is a quieter one: 8.5 dBm, not 20.
-      esp_wifi_set_max_tx_power(tries % 2 ? 34 : 80);
+      // them. So every third try is a quieter one: 8.5 dBm, not 20. It isn't every other one, because
+      // it stays that quiet if that works, and then pictures take much longer.
+      esp_wifi_set_max_tx_power(tries % 3 == 2 ? 34 : 80);
       news = 0;
       esp_wifi_connect();
       for (int i = 0; i < 1500 && news == 0; i++) {
@@ -160,11 +161,11 @@ static void keep_going(void *nothing) {
           look_around();
         }
         // Only complain when a quiet try failed as well.
-        if ((tries > 0 || why == -1) && wished().number == last) {
+        if ((tries > 1 || why == -1) && wished().number == last) {
           state = why;
         }
         // Go on trying: the Wi-Fi may come back, or the program asks for another.
-        for (int i = 0; i < (tries == 0 ? 2 : 30) && wished().number == last; i++) {
+        for (int i = 0; i < (tries < 2 ? 2 : 30) && wished().number == last; i++) {
           vTaskDelay(100);
         }
       }

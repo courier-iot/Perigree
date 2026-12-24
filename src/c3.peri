@@ -12,6 +12,11 @@ fn os_begin() {
   raw_set_four(1610739784, 0)
 }
 
+// What programs for it are built for.
+fn ch_name() -> whole {
+  return raw_addr("esp32-c3")
+}
+
 fn ch_restart() {
   raw_set_four(1610645504, 2147483648)
 }

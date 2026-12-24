@@ -424,6 +424,9 @@ fn manifest(app: &App) -> Vec<u8> {
     let goes_on = has(Need::MusicGoesOn) || has(Need::WorkGoesOn);
     if goes_on {
         permission("FOREGROUND_SERVICE", None);
+    }
+    // Also to keep the Wi-Fi awake.
+    if goes_on || has(Need::Near) || has(Need::Look) {
         permission("WAKE_LOCK", None);
     }
     if has(Need::MusicGoesOn) {

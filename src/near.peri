@@ -16,8 +16,8 @@
 // wait for others, 2 where questions come in, 3 the port, 4 to 7 the key, 8 our
 // name, 9 where we ask, 10 when to ask again, 11 how often still, 12 how many rooms
 // were found, and 13 on: which. Sockets are kept as 1 more than they are.
-// From byte 2048 on come 16 others of 256 bytes, in steps: 0 where we are (0 free,
-// 1 connecting, 2 waiting for their bytes as a guest, 3 for something locked,
+// From byte nr_desk on there is room to work in. From byte 2048 on come 16 others of 256 bytes, or
+// fewer on small chips (nr_last), in steps: 0 where we are (0 free, 1 connecting, 2 waiting for their bytes as a guest, 3 for something locked,
 // 4 ready, 5 waiting for their bytes as the host), 1 socket, 2 what came in, 3 how
 // much, 4 room for it, 5 what goes out, 6 how much, 7 room, 8 how often we locked
 // and 9 they did, 10 their name, 11 when we last heard them, 12 to 15 their key,
@@ -56,7 +56,7 @@ fn nr_put_address(address: whole, port: whole) {
     }
     rt_put_whole(raw_and(raw_shr(address, 24 - i * 8), 255))
   }
-  if port != 47474 {
+  if port != nr_port() {
     rt_put_byte(58)
     rt_put_whole(port)
   }
@@ -67,7 +67,7 @@ fn nr_read_address(t: whole, p: whole) -> truth {
   address = 0
   parts = 0
   n = -1
-  port = 47474
+  port = nr_port()
   size = raw_load(t + 8)
   for i in 0 to size {
     byte = 0
@@ -126,6 +126,15 @@ fn nr_title() -> whole {
     return ui_get(486)
   }
   return raw_title()
+}
+
+// Boards that wait for a new program are at a port of their own, because the program on them may
+// have a room too.
+fn nr_port() -> whole {
+  if rt_text_same(nr_title(), raw_addr("Perigree boards")) {
+    return 47475
+  }
+  return 47474
 }
 
 fn nr_family(name: whole) {
@@ -213,7 +222,7 @@ fn nr_host(name: whole, code: whole) {
     return
   }
   os_net_option(door, 2)
-  nr_place(s + 1024, 0, 47474)
+  nr_place(s + 1024, 0, nr_port())
   if not os_net_bind(door, s + 1024) {
     // Another app has that one, so take any.
     nr_place(s + 1024, 0, 0)
@@ -230,7 +239,7 @@ fn nr_host(name: whole, code: whole) {
   asked = os_net_socket(2)
   if asked >= 0 {
     os_net_option(asked, 2)
-    nr_place(s + 1024, 0, 47474)
+    nr_place(s + 1024, 0, nr_port())
     if os_net_bind(asked, s + 1024) {
       raw_store(s + 16, asked + 1)
       os_net_listen_all(true)
@@ -240,6 +249,7 @@ fn nr_host(name: whole, code: whole) {
   }
   nr_set_code(code)
   raw_store(s, 1)
+  os_net_awake(true)
 }
 
 // Our own address on the Wi-Fi, or 0. Nothing is sent to find out.
@@ -282,7 +292,7 @@ fn nr_address() -> whole {
 // Answer those who look for rooms.
 fn nr_answer(s: whole) {
   socket = raw_load(s + 16) - 1
-  p = s + 8192
+  p = nr_desk(s)
   title = nr_title()
   for i in 1 to 20 {
     got = os_net_catch(socket, p, 2000, s + 1024)
@@ -325,7 +335,7 @@ fn nr_search() {
 fn nr_ask(s: whole) -> truth {
   found = false
   socket = raw_load(s + 72) - 1
-  p = s + 8192
+  p = nr_desk(s)
   now = cv_nanoseconds()
   if now >= raw_load(s + 80) {
     if raw_load(s + 88) == 0 {
@@ -381,8 +391,8 @@ fn nr_ask(s: whole) -> truth {
 }
 
 fn nr_throw(s: whole, address: whole, size: whole) {
-  nr_place(s + 1024, address, 47474)
-  os_net_throw(raw_load(s + 72) - 1, s + 8192, size, s + 1024)
+  nr_place(s + 1024, address, nr_port())
+  os_net_throw(raw_load(s + 72) - 1, nr_desk(s), size, s + 1024)
 }
 
 // Whether any room that was found isn't on this device.
@@ -464,6 +474,7 @@ fn nr_join(address: whole, name: whole, code: whole) {
   }
   nr_set_code(code)
   raw_store(s, 2)
+  os_net_awake(true)
   nr_begin(q, one, 1)
 }
 
@@ -484,7 +495,7 @@ fn nr_begin(q: whole, socket: whole, step: whole) {
 
 // Send our bytes in the open. Everything after them is locked.
 fn nr_greet(q: whole) {
-  p = nr_state() + 8192
+  p = nr_desk(nr_state())
   raw_set_four(p, 827477584)
   raw_copy(p + 4, q + 160, 16)
   nr_send(q, p, 20)
@@ -571,7 +582,7 @@ fn nr_give(t: whole, who: whole) {
     return
   }
   s = nr_state()
-  for i in 0 to 15 {
+  for i in 0 to nr_last() {
     q = s + 2048 + i * 256
     if raw_load(q) == 4 {
       if who == 0 {
@@ -638,7 +649,7 @@ fn nr_unique(s: whole, p: whole, count: whole) -> whole {
     }
     name = rt_take(mark)
     taken = false
-    for i in 0 to 15 {
+    for i in 0 to nr_last() {
       q = s + 2048 + i * 256
       if raw_load(q) == 4 {
         if rt_text_same(raw_load(q + 80), name) {
@@ -718,10 +729,16 @@ fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
     }
     rt_keep(their)
     cv_emit26(their, ui_get(226))
+    up_met(q)
   } else if kind == 1 {
     who = raw_load(q + 80)
     rt_keep(who)
     cv_emit28(who, rt_text(p + 5, length), ui_get(228))
+  } else if kind == 9 {
+    // A part of a new program.
+    if not up_take(q, p + 5, length) {
+      return -1
+    }
   } else if kind == 8 {
     // A part of a picture.
     if not nr_shown(s, q, p + 5, length) {
@@ -777,6 +794,12 @@ fn nr_serve(s: whole, q: whole) -> truth {
       if raw_load(q) != 4 and raw_load(q + 24) > 100000 {
         set got = 0
       }
+      // A small chip has little memory, so once a message is complete the rest can wait.
+      if nr_piece() < 4096 and raw_load(q + 24) >= 4 {
+        if raw_load(q) >= 3 and raw_load(q) != 5 and raw_load(q + 24) >= raw_four(raw_load(q + 16)) + 4 {
+          set got = 0
+        }
+      }
     }
   }
   if got < 0 {
@@ -795,10 +818,8 @@ fn nr_serve(s: whole, q: whole) -> truth {
   if at > 0 {
     left = raw_load(q + 24) - at
     if left > 0 {
-      fresh = nr_map(raw_load(q + 32))
-      raw_copy(fresh, raw_load(q + 16) + at, left)
-      nr_unmap(raw_load(q + 16), raw_load(q + 32))
-      raw_store(q + 16, fresh)
+      // To the front of the same place, from the beginning on, so nothing is lost.
+      raw_copy(raw_load(q + 16), raw_load(q + 16) + at, left)
     }
     raw_store(q + 24, left)
   }
@@ -838,6 +859,7 @@ fn nr_end(s: whole, q: whole, why: whole) {
   nr_drop(q, true)
   if raw_load(s) == 2 {
     raw_store(s, 0)
+    os_net_awake(false)
     if not ready {
       nr_failed(why)
     }
@@ -860,7 +882,7 @@ fn nr_look() -> truth {
     one = os_net_accept(raw_load(s + 8) - 1)
     if one >= 0 {
       place = 0
-      for i in 0 to 15 {
+      for i in 0 to nr_last() {
         if raw_load(s + 2048 + i * 256) == 0 {
           set place = s + 2048 + i * 256
         }
@@ -872,7 +894,7 @@ fn nr_look() -> truth {
       }
     }
   }
-  for i in 0 to 15 {
+  for i in 0 to nr_last() {
     if raw_load(s + 2048 + i * 256) != 0 {
       if nr_serve(s, s + 2048 + i * 256) {
         set found = true
@@ -890,7 +912,10 @@ fn nr_leave() {
 
 fn nr_stop(all: truth) {
   s = nr_state()
-  for i in 0 to 15 {
+  if raw_load(s) != 0 {
+    os_net_awake(false)
+  }
+  for i in 0 to nr_last() {
     nr_drop(s + 2048 + i * 256, false)
   }
   for i in 1 to 2 {

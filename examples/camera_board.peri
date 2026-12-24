@@ -29,10 +29,24 @@ body Camera {
   by = [] of text
 
   on begin() {
+    // Whoever knows the code can put a new program on the board over the Wi-Fi.
+    wifi.updates(name, code)
     set card = true
     files.card(13, 14, 15, 2) else problem {
       set card = false
       screen.show("No memory card, so photos can't stay here: {problem}")
+    }
+    if card and files.exists("update.bin") {
+      // Or from the card: a program that was saved as a file.
+      screen.show("Taking the new program from the card")
+      worked = true
+      wifi.update("update.bin") else problem {
+        set worked = false
+        screen.show("That didn't work: {problem}")
+      }
+      if worked {
+        files.remove("update.bin") else { }
+      }
     }
     if card {
       if not files.exists("photos") {
@@ -105,6 +119,13 @@ body Camera {
     near.tell(who, words)
   }
 
+  // How it goes, for everyone who looks: how strong the Wi-Fi is, and since how many seconds the board
+  // runs.
+  on tell_state() {
+    near.say("state {wifi.strength()} {clock.now() / 1000}")
+    clock.ring("state", 5.0)
+  }
+
   on connected(address: text) {
     screen.show("{name} is in the Wi-Fi at {address}")
     near.host(name, code)
@@ -136,6 +157,9 @@ body Camera {
     if not open_ {
       near.tell(who, "trouble {camera.problem()}")
     }
+    // Which version this is, so that the app can say if only one of the two was updated.
+    near.tell(who, "made 3")
+    send self.tell_state()
     send self.tell_photos(who)
   }
 
@@ -230,6 +254,9 @@ body Camera {
   }
 
   on rang(what: text) {
+    if what == "state" and guests > 0 {
+      send self.tell_state()
+    }
     if what == "rest" and guests == 0 and open_ {
       camera.close()
       set open_ = false

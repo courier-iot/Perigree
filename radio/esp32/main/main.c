@@ -15,10 +15,12 @@
 #include "hal/cache_ll.h"
 #include "hal/mmu_hal.h"
 #include "heap_memory_layout.h"
+#if CONFIG_SPIRAM
+#include "esp_psram.h"
+#endif
 
-// Where the program lies in the flash. It begins with "PERI", the size of its data, where to
+// Where the program lies in its half of the flash; see renew.c. It begins with "PERI", the size of its data, where to
 // start, and how far on the data is. Its code comes right after that.
-#define PROGRAM_AT 0xA0000
 #define PAGE 0x10000
 #define PAGES 16
 // Where the processor sees it. xtensa.rs has the same numbers.
@@ -68,33 +70,43 @@ static const void *const doors[] = {
 #ifdef EYE
   // From 26 on.
   d_eye_open, d_eye_close, d_eye_new, d_eye_look, d_eye_part, d_eye_set,
+#else
+  NULL, NULL, NULL, NULL, NULL, NULL,
 #endif
+  // From 32 on.
+  d_renew_open, d_renew_put, d_renew_done, d_renew_restart, d_renew_well, d_renew_number,
 };
 
 // While this happens nothing in the flash can be seen, so it may not become a part of go.
-static IRAM_ATTR NOINLINE_ATTR void show(void) {
+static IRAM_ATTR NOINLINE_ATTR void show(uint32_t program_at) {
   uint32_t seen;
   spi_flash_disable_interrupts_caches_and_other_cpu();
-  mmu_hal_map_region(0, MMU_TARGET_FLASH0, CODE, PROGRAM_AT, PAGES * PAGE, &seen);
+  mmu_hal_map_region(0, MMU_TARGET_FLASH0, CODE, program_at, PAGES * PAGE, &seen);
   spi_flash_enable_interrupts_caches_and_other_cpu();
 }
 
 static void go(void *nothing) {
   (void)nothing;
-  uint32_t head[4];
-  esp_flash_read(NULL, head, PROGRAM_AT, sizeof head);
+  uint32_t head[4], program_at = renew_begin() + PROGRAM;
+  esp_flash_read(NULL, head, program_at, sizeof head);
   if (head[0] != 0x49524550 || head[1] > ROOM_END - ROOM || head[3] + head[1] > PAGES * PAGE) {
     esp_rom_printf("Problem: there is no program after the part for Wi-Fi\n");
     vTaskDelay(portMAX_DELAY);
   }
   memset((void *)ROOM, 0, ROOM_END - ROOM);
-  esp_flash_read(NULL, (void *)ROOM, PROGRAM_AT + head[3], head[1]);
-  show();
+  esp_flash_read(NULL, (void *)ROOM, program_at + head[3], head[1]);
+  show(program_at);
   enter(head[2], doors);
 }
 
 void app_main(void) {
   static StaticTask_t task;
+#if CONFIG_SPIRAM
+  if (esp_psram_is_initialized()) {
+    // What waits to go out takes much room, so it may be in the memory beside the chip.
+    heap_caps_malloc_extmem_enable(400);
+  }
+#endif
   net_begin();
   air_begin();
   xTaskCreateStatic(go, "perigree", STACK_END - STACK, NULL, 2, (StackType_t *)STACK, &task);

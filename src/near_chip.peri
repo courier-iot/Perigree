@@ -4,6 +4,16 @@ fn ui_get(n: whole) -> whole {
   if n == 344 {
     return raw_load(raw_global(757))
   }
+  if raw_load(raw_global(765)) != 0 {
+    // The other room; see renew.peri.
+    if n == 345 {
+      return raw_load(raw_global(762))
+    }
+    if n == 486 {
+      return raw_addr("Perigree boards")
+    }
+    return 0
+  }
   if n == 345 {
     return raw_load(raw_global(753))
   }
@@ -17,6 +27,8 @@ fn ui_get(n: whole) -> whole {
 fn ui_set(n: whole, value: whole) {
   if n == 344 {
     raw_store(raw_global(757), value)
+  } else if n == 345 and raw_load(raw_global(765)) != 0 {
+    raw_store(raw_global(762), value)
   } else if n == 345 {
     raw_store(raw_global(753), value)
   } else {
@@ -48,8 +60,20 @@ fn nr_unmap(p: whole, size: whole) {
   rt_free(p, size)
 }
 
+// Nobody else has to fit in while a new program comes, so that room is smaller; see renew.peri.
+fn nr_last() -> whole {
+  if raw_load(raw_global(765)) != 0 {
+    return 1
+  }
+  return 15
+}
+
+fn nr_desk(s: whole) -> whole {
+  return s + 2048 + (nr_last() + 1) * 256
+}
+
 fn nr_room() -> whole {
-  return 12288
+  return 4096 + (nr_last() + 1) * 256
 }
 
 fn nr_piece() -> whole {
@@ -89,6 +113,8 @@ fn os_net_socket(kind: whole) -> whole {
 fn os_net_option(s: whole, option: whole) { }
 
 fn os_net_listen_all(yes: truth) { }
+
+fn os_net_awake(yes: truth) { }
 
 fn ch_port(at: whole) -> whole {
   return raw_byte(at + 2) * 256 + raw_byte(at + 3)

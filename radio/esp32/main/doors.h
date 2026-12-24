@@ -25,6 +25,16 @@ void d_seal(const uint8_t *key, const uint8_t *once, const uint8_t *about, uint3
 int32_t d_reveal(const uint8_t *key, const uint8_t *once, const uint8_t *about, uint32_t about_size, uint8_t *p, uint32_t size);
 int32_t d_seen(uint32_t which, uint8_t *p, uint32_t room, int32_t *strength);
 
+// A new program without a cable; see renew.c. How far the Perigree program is in its half of the flash.
+#define PROGRAM 0x90000
+uint32_t renew_begin(void);
+int32_t d_renew_open(uint32_t all);
+int32_t d_renew_put(const uint8_t *p, uint32_t count);
+int32_t d_renew_done(void);
+void d_renew_restart(void);
+void d_renew_well(void);
+uint32_t d_renew_number(void);
+
 // The camera, only in radio-esp32-camera.bin; see eye.c.
 int32_t d_eye_open(void);
 void d_eye_close(void);

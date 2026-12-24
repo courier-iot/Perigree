@@ -1,2 +1,5 @@
-# One part, up to where the Perigree program begins.
-factory, app, factory, 0x10000, 0x90000,
+# Which half to start from, and two halves for programs; see main/renew.c. In each the part for
+# Wi-Fi comes first, and the Perigree program 0x90000 further.
+renew, data, ota, 0x9000, 0x2000,
+one, app, ota_0, 0x10000, 0x190000,
+two, app, ota_1, 0x1A0000, 0x190000,

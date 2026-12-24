@@ -33,10 +33,10 @@ const DOCKS: &[(&str, &str)] = &[
     ("camera", "ask, allowed, open, close, picture, snap, light, show, wide, flip, mirror and problem"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
-    ("near", "code, family, host, address, search, join, say, tell, leave, show, picture and keep"),
+    ("near", "code, family, host, address, search, join, say, tell, leave, show, picture, keep and update"),
     ("pins", "turn, read, watch, pulse, glow, tone, volts, heat and beside"),
     ("cable", "open, tell and close"),
-    ("wifi", "join, leave, address and strength"),
+    ("wifi", "join, leave, address, strength, updates and update"),
     ("sensors", "air_heat, air_damp, probe_heat, distance, motion, time, set_time, remote and dial"),
 ];
 
@@ -314,6 +314,8 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("wf_leave", "wifi", "leave", &[], Nothing),
         ("wf_address", "wifi", "address", &[], Text),
         ("wf_strength", "wifi", "strength", &[], Whole),
+        ("wf_updates", "wifi", "updates", &[Text, Text], Nothing),
+        ("wf_update", "wifi", "update", &[Text], Nothing),
         ("nr_host", "near", "host", &[Text, Text], Nothing),
         ("nr_address", "near", "address", &[], Text),
         ("nr_search", "near", "search", &[], Nothing),
@@ -322,6 +324,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("nr_tell", "near", "tell", &[Text, Text], Nothing),
         ("nr_leave", "near", "leave", &[], Nothing),
         ("nr_show", "near", "show", &[Text, Text], Truth),
+        ("nr_update", "near", "update", &[Text, Text], Truth),
         ("nr_picture", "near", "picture", &[Text], Whole),
         ("nr_keep", "near", "keep", &[Text, Text], Truth),
         ("fl_zip", "files", "zip", &[Text, Text], Whole),
@@ -356,7 +359,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "fl_card", "fl_format"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "fl_card", "fl_format", "wf_update"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];

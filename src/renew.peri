@@ -1,0 +1,152 @@
+// A new program for a small chip without a cable: wifi.updates lets others send it over the Wi-Fi, and
+// wifi.update takes it from a file. radio/esp32/main/renew.c writes it to the other half of the flash
+// and starts it; its doors are 32 open, 33 the next 4 KB, 34 done, 35 restart, 36 it is well, and 37
+// the number, which grows with each new program.
+//
+// Others find a chip like a room of near.peri, but at a port of its own and in a family of its own.
+// That is a second room beside the one that the program may have, so all of near.peri works on
+// that one while global 765 is 1. Nothing that happens there reaches the program.
+//
+// Globals: 762 that room, like slot 345; 763 its name and 764 its code; 765 whether it's its turn;
+// 766 when to restart, or 0; 767 when to try again to open it. The place 1120 in the room has how
+// large what comes is, and 1128 how much is there. (See nr_state for the rest.)
+
+fn up_turn(yes: truth) {
+  if yes {
+    raw_store(raw_global(765), 1)
+  } else {
+    raw_store(raw_global(765), 0)
+  }
+}
+
+fn wf_updates(name: whole, code: whole) {
+  up_turn(true)
+  if raw_load(raw_global(762)) != 0 {
+    nr_stop(true)
+  }
+  up_turn(false)
+  rt_keep(name)
+  nr_let_go(raw_load(raw_global(763)))
+  raw_store(raw_global(763), name)
+  rt_keep(code)
+  nr_let_go(raw_load(raw_global(764)))
+  raw_store(raw_global(764), code)
+  raw_store(raw_global(767), 0)
+}
+
+fn up_look() -> truth {
+  if raw_load(raw_global(766)) != 0 and ch_steps() > raw_load(raw_global(766)) {
+    raw_call(ch_door(35))
+  }
+  if raw_load(raw_global(763)) == 0 {
+    return false
+  }
+  up_turn(true)
+  if os_net_begin() {
+    if not nr_open() and ch_steps() >= raw_load(raw_global(767)) {
+      raw_store(raw_global(767), ch_steps() + 80000000)
+      nr_host(raw_load(raw_global(763)), raw_load(raw_global(764)))
+      if nr_open() {
+        // From here on this program can be replaced again, so it is fine.
+        raw_call(ch_door(36))
+      }
+    }
+    nr_look()
+  } else if nr_open() {
+    nr_stop(true)
+  }
+  up_turn(false)
+  return false
+}
+
+// ---- over the Wi-Fi ----
+
+fn up_tell(q: whole, t: whole) {
+  nr_pass(q, 1, t + 16, raw_load(t + 8))
+}
+
+// Someone with the right code is here. Say what this is.
+fn up_met(q: whole) {
+  if raw_load(raw_global(765)) == 0 {
+    return
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("board "))
+  rt_put(ch_name())
+  rt_put(raw_addr(" "))
+  rt_put_whole(raw_call(ch_door(37)))
+  t = rt_take(mark)
+  up_tell(q, t)
+  rt_text_free(t)
+}
+
+fn up_refuse(q: whole, why: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("no "))
+  rt_put(why)
+  t = rt_take(mark)
+  up_tell(q, t)
+  rt_text_free(t)
+}
+
+// The next part: how large all is (4 bytes), where this goes (4 bytes), and 4 KB of it.
+fn up_take(q: whole, p: whole, count: whole) -> truth {
+  if raw_load(raw_global(765)) == 0 or count < 9 or raw_load(raw_global(766)) != 0 {
+    return raw_load(raw_global(765)) != 0
+  }
+  s = nr_state()
+  size = raw_four(p)
+  at = raw_four(p + 4)
+  if at == 0 {
+    raw_store(s + 1120, size)
+    raw_store(s + 1128, 0)
+    if raw_call(ch_door(32), size) != 1 {
+      up_refuse(q, raw_addr("it is too large, or not a program with Wi-Fi"))
+      raw_store(s + 1128, -1)
+    }
+  }
+  if raw_load(s + 1128) < 0 {
+    // It was refused. Let the rest pass, or the other side would never hear why.
+    return true
+  }
+  if size != raw_load(s + 1120) or at != raw_load(s + 1128) {
+    return false
+  }
+  result = raw_call(ch_door(33), p + 8, count - 8)
+  if result != 1 {
+    if result == 0 {
+      up_refuse(q, raw_addr("the board's flash didn't take it"))
+    } else {
+      up_refuse(q, raw_addr("it is for another kind of board, or without Wi-Fi"))
+    }
+    raw_store(s + 1128, -1)
+    return true
+  }
+  before = at / 32768
+  set at = at + count - 8
+  raw_store(s + 1128, at)
+  if at / 32768 != before {
+    mark = raw_load(raw_global(3))
+    rt_put(raw_addr("at "))
+    rt_put_whole(at)
+    t = rt_take(mark)
+    up_tell(q, t)
+    rt_text_free(t)
+  }
+  if at == size {
+    if raw_call(ch_door(34)) == 1 {
+      done = rt_text(raw_addr("done") + 16, 4)
+      up_tell(q, done)
+      rt_text_free(done)
+      up_soon()
+    } else {
+      up_refuse(q, raw_addr("it didn't arrive as it was sent. Try once more"))
+    }
+  }
+  return true
+}
+
+// Start again in 1.5 seconds, so that the last words get out and files can be put away.
+fn up_soon() {
+  raw_store(raw_global(766), ch_steps() + 24000000)
+}

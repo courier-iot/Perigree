@@ -56,6 +56,8 @@ const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, r
 /// The same without Wi-Fi, and without near.
 const NO_WIFI: &str = "fn wf_doors() -> truth {\n  return false\n}\nfn ch_door(n: whole) -> whole {\n  return 0\n}\nfn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
 const NO_NEAR: &str = "fn cm_quit() { }\nfn cm_look() -> truth {\n  return false\n}\nfn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
+/// And without wifi.updates and wifi.update.
+const NO_RENEW: &str = "fn up_look() -> truth {\n  return false\n}\nfn up_met(q: whole) { }\nfn up_take(q: whole, p: whole, count: whole) -> truth {\n  return true\n}\n";
 const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -> truth {\n  return false\n}\n";
 /// What small chips have without the camera dock, or without sending what it sees.
 const NO_EYE: &str = "fn cm_there() -> truth {\n  return false\n}\n";
@@ -263,6 +265,8 @@ fn attempt(
     g.type_helpers();
 
     let near = near_for_chips();
+    // Updates come to a room like those of near.
+    let close = program.phone.contains(&"near") || has(&["wf_updates", "wf_update"]);
     let linux = include_str!("linux.peri");
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
@@ -275,14 +279,16 @@ fn attempt(
             if program.docks.iter().any(|d| d == "sensors") || has(&["pn_beside"]) { include_str!("sensors.peri") } else { NO_SENSORS },
             if has(&["fl_card", "fl_format", "pn_beside"]) { include_str!("card.peri") } else if has(&["files", "nr_show"]) { include_str!("keep.peri") } else { NO_CARD },
             if air { include_str!("wifi.peri") } else { NO_WIFI },
-            if !program.phone.contains(&"near") { NO_NEAR } else { &near },
-            match program.phone.contains(&"near") {
+            if !close { NO_NEAR } else { &near },
+            match close {
                 true if has(&["nr_show"]) => include_str!("near_file.peri"),
                 true => "fn nr_feed_file(q: whole) -> truth {\n  return false\n}\n",
                 false => "",
             },
+            if has(&["wf_updates", "wf_update"]) { include_str!("renew.peri") } else { NO_RENEW },
+            if has(&["wf_update"]) { include_str!("renew_file.peri") } else { "" },
             if eye { include_str!("eye.peri") } else { NO_EYE },
-            match program.phone.contains(&"near") {
+            match close {
                 true if eye => include_str!("eye_near.peri"),
                 true => NO_SHOW,
                 false => "",
