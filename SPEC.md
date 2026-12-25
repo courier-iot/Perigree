@@ -1331,7 +1331,7 @@ The `sensors` dock knows parts that speak in a way of their own. Most of these c
 | `sensors.remote(pin)` | listens to a remote control with an infrared receiver. Then `sensors.pressed(button: whole, again: truth)` says which button; `again` is true while it is held. It knows the NEC way, which most small remotes use |
 | `sensors.dial(a, b)` | watches a rotary encoder, up to four of them. Then `sensors.turned(pin: whole, way: whole)` gives `a`, and `1` or `-1` for each step |
 | `sensors.loud(beat, side, data)` | how loud it was since the program last asked, in decibels, but at most in the last 60 milliseconds unless it also counts claps; can fail. For an INMP441, whose pins are SCK, WS and SD. **VDD goes to 3.3 volts, and both GND and L/R to ground** |
-| `sensors.claps(beat, side, data)` | listens for claps with the same microphone, one per chip. Then `sensors.clapped(times: whole)` says how many there were, half a second after the last one. What stays loud, like music, doesn't count |
+| `sensors.claps(beat, side, data)` | listens for claps with the same microphone, one per chip. Then `sensors.clapped(times: whole)` says how many there were, half a second after the last one. What stays loud, like music, doesn't count, and what is too low or too high for a clap, like a knock or a click, seldom does. If such noises are mixed in, it says nothing. More than nine don't count either |
 
 What a microphone hears stays on the chip; a program gets the loudness and the claps, not the sound. On the older ESP32 such a program goes
 on top of the part for Wi-Fi, also without Wi-Fi, because that part starts the fast clock that the microphone needs.

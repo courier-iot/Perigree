@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.52.2
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- `sensors.claps` has new rules, tried with recordings of real claps and of voices, dogs, doors, steps and dishes. It no longer
+  counts too many, and knocks, steps and barking count as claps much less often
+- Numbers from the microphone that are wrong because its wires disturb each other are left out, also from `sensors.loud`
+- A display changes the signals on its wires less abruptly, which disturbs wires beside them less
+- In `examples/sound_screen.peri` the line sweeps over the old ones, so much less has to be sent to the display
+
 ## v0.52.1
 
 **Added**

@@ -1,5 +1,6 @@
-// Shows on a small screen how loud it is, now and in the last seconds. Two claps turn black and
-// white around.
+// Shows on a small screen how loud it is, now and in the last seconds. The line sweeps over the old
+// ones, so little has to be sent, which would disturb the microphone's wires. Two claps turn black
+// and white around.
 //   perigree flash examples/sound_screen.peri
 //
 // The screen has 128 x 64 dots and four pins: SDA goes to pin 0, SCL to pin 1, VCC to 3.3, GND to G.
@@ -8,8 +9,9 @@
 dock display, sensors, clock, screen
 
 body Meter {
-  // How loud it was, the newest last.
+  // How loud it was, and where the next one goes.
   before = [] of real
+  at = 0
   loudest = 0.0
   dark = true
 
@@ -32,10 +34,12 @@ body Meter {
       display.show()
       return
     }
-    add loud to before
-    if length(before) > 64 {
-      remove before[0]
+    if length(before) < 64 {
+      add loud to before
+    } else {
+      set before[at] = loud
     }
+    set at = (at + 1) mod 64
     set loudest = max(loudest, loud)
     display.clear()
     if not dark {
@@ -49,6 +53,8 @@ body Meter {
       high = max(1, min(40, round((before[i] - 30.0) * 40.0 / 70.0)))
       display.box(i * 2, 64 - high, 1, high, dark)
     }
+    // A gap shows where it is.
+    display.box(at * 2, 24, 4, 40, not dark)
     display.show()
   }
 }

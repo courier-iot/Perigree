@@ -124,6 +124,9 @@ fn dp_open(data_pin: whole, beat_pin: whole) {
   }
   raw_store(raw_global(659), sn_wire(data_pin))
   raw_store(raw_global(660), sn_wire(beat_pin))
+  // Its beats shouldn't disturb the wires beside them.
+  ch_gentle(data_pin)
+  ch_gentle(beat_pin)
   raw_store(raw_global(662), -1)
   dp_clear()
   // Those that have just got their power need a moment.

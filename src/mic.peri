@@ -8,7 +8,7 @@
 // there were, 40 the loudness of those since the program last asked and 48 how many, 56 how quiet
 // it usually is, 64 the loudest of a clap, 72 how long it lasts, 80 how many claps there were and
 // 88 when the last one was, 96 how strong the piece before was,
-// 104 when we last looked.
+// 104 when we last looked, 112 to 144 more for mc_claps, and 152 to 168 for mc_power.
 
 fn mc_begin(beat: whole, side: whole, data: whole) -> whole {
   if raw_load(raw_global(650)) == 0 {
@@ -40,7 +40,7 @@ fn mc_start(p: whole) {
     raw_set_four(at + 4, p + i * 960)
     raw_set_four(at + 8, p + 7680 + raw_and(i + 1, 7) * 16)
   }
-  for i in 1 to 13 {
+  for i in 1 to 21 {
     raw_store(p + 7808 + i * 8, 0)
   }
   raw_store(p + 7808 + 16, ch_steps())
@@ -55,40 +55,65 @@ fn mc_start(p: whole) {
 // How strongly the numbers of one ear in a piece go up and down. Global 664 gets the same for
 // what changes from one to the next, which is mostly the high part of a sound: a clap has much of
 // it, and the humming, wind and rumbling of a room have little.
-fn mc_power(p: whole) -> whole {
+//
+// Wires side by side disturb each other, and then some numbers are quite wrong. One that lies far
+// from the middle of the five around it, compared with those before, is taken for that middle. So
+// this is always two numbers late. All of them go around in a ring.
+fn mc_power(s: whole, piece: whole) -> whole {
+  ring = s - 7808 + raw_load(s + 24) * 4
+  first = piece * 120 + 956
+  a = 0
+  b = mc_number(ring, first)
+  c = mc_number(ring, first + 1)
+  d = mc_number(ring, first + 2)
+  e = mc_number(ring, first + 3)
+  usual = raw_load(s + 152)
+  wrong = raw_load(s + 160)
   sum = 0
   squares = 0
-  most = 0
-  last = 0
   sharp = 0
-  sharpest = 0
+  last = raw_load(s + 168)
   for i in 0 to 119 {
-    v = raw_shr(raw_four(p + i * 8), 12)
-    if v >= 524288 {
-      set v = v - 1048576
+    set a = b
+    set b = c
+    set c = d
+    set d = e
+    set e = mc_number(ring, piece * 120 + i)
+    v = c
+    if abs(c - b) > 10000 or abs(c - d) > 10000 {
+      low = max(min(a, b), min(d, e))
+      high = min(max(a, b), max(d, e))
+      middle = max(min(low, high), min(max(low, high), c))
+      off = abs(c - middle)
+      if off > 20000 + usual * 8 and wrong < 3 {
+        set v = middle
+        set wrong = wrong + 1
+      } else {
+        set usual = usual + (off - usual) / 8
+        set wrong = 0
+      }
+    } else {
+      set usual = usual - usual / 8
+      set wrong = 0
     }
     set sum = sum + v
     set squares = squares + v * v
-    if abs(v) > abs(most) {
-      set most = v
-    }
-    if i > 0 {
-      step = (v - last) * (v - last)
-      set sharp = sharp + step
-      set sharpest = max(sharpest, step)
-    }
+    set sharp = sharp + (v - last) * (v - last)
     set last = v
   }
-  all = squares - sum * sum / 120
-  // Sound never sits in a single number. That is a wire that heard its neighbor, so leave it out.
-  rest = sum - most
-  others = squares - most * most - rest * rest / 119
-  if others * 3 < all {
-    raw_store(raw_global(664), max(0, sharp - sharpest * 2) / 119)
-    return others / 119
+  raw_store(s + 152, usual)
+  raw_store(s + 160, wrong)
+  raw_store(s + 168, last)
+  raw_store(raw_global(664), sharp / 120)
+  return (squares - sum * sum / 120) / 120
+}
+
+fn mc_number(ring: whole, at: whole) -> whole {
+  v = raw_shr(raw_four(ring + (at mod 960) * 8), 12)
+  if v >= 524288 {
+    return v - 1048576
   }
-  raw_store(raw_global(664), sharp / 119)
-  return all / 120
+  return v
 }
 
 // Look at the pieces that are full by now. Gives whether someone clapped.
@@ -111,7 +136,7 @@ fn mc_look(p: whole) -> truth {
       raw_store(s + 16, now)
     }
     while next != end {
-      if mc_piece(s, p + next * 960) {
+      if mc_piece(s, next) {
         set clapped = true
       }
       set next = raw_and(next + 1, 7)
@@ -125,14 +150,14 @@ fn mc_look(p: whole) -> truth {
   return clapped
 }
 
-fn mc_piece(s: whole, from: whole) -> truth {
+fn mc_piece(s: whole, piece: whole) -> truth {
   count = raw_load(s + 32) + 1
   raw_store(s + 32, count)
   // It takes a quarter of a second to wake up, and crackles then.
   if count < 60 {
     return false
   }
-  power = mc_power(from + raw_load(s + 24) * 4)
+  power = mc_power(s, piece)
   if power == 0 {
     // Nothing at all: maybe it's the other ear.
     raw_store(s + 24, 1 - raw_load(s + 24))
@@ -141,51 +166,99 @@ fn mc_piece(s: whole, from: whole) -> truth {
   }
   raw_store(s + 40, raw_load(s + 40) + power)
   raw_store(s + 48, raw_load(s + 48) + 1)
+  raw_store(raw_global(665), power)
   return mc_claps(s, count, raw_load(raw_global(664)))
 }
 
+// Count claps from the sharp part of each piece. A clap begins at once, is over soon, and has much of
+// what is high in it, but not only that: knocks and steps are too low, and clicks too high. Tried
+// with recordings of claps, voices, dogs, doors, steps and dishes.
+//
+// 56 is how strong the room itself is. It follows down fast and up slowly, always, so that it can't
+// stay wrong. 120 is how strong all of the clap was, 128 how sharp the last one was, 136 whether
+// other noises are mixed in, and 144 when the last other noise was.
 fn mc_claps(s: whole, count: whole, power: whole) -> truth {
   before = raw_load(s + 96)
   raw_store(s + 96, power)
   quiet = raw_load(s + 56)
   if quiet == 0 {
-    raw_store(s + 56, power)
+    raw_store(s + 56, max(1, power))
     return false
   }
+  if power < quiet {
+    set quiet = max(1, quiet - (quiet - power) / 8)
+  } else {
+    set quiet = min(power, quiet + quiet / 32 + 1)
+  }
+  raw_store(s + 56, quiet)
+  all = raw_load(raw_global(665))
   claps = raw_load(s + 80)
   peak = raw_load(s + 64)
   if peak == 0 {
-    // It begins at once. An echo of the one before only gets quieter, and nobody claps twice within a
-    // tenth of a second.
-    if power > quiet * 35 and power > before * 4 and power > 700000 and (claps == 0 or count - raw_load(s + 112) > 12) {
+    if power > quiet * 15 and power > before * 4 and power > 70000 and (claps == 0 or count - raw_load(s + 112) > 18) {
       raw_store(s + 112, count)
       raw_store(s + 64, power)
+      raw_store(s + 120, all)
       raw_store(s + 72, 0)
-    } else if claps == 0 {
-      raw_store(s + 56, max(1, quiet + (power - quiet) / 32))
-    } else if count - raw_load(s + 88) > 65 {
+    } else if claps > 0 and count - raw_load(s + 88) > 65 {
       // Half a second without another one.
+      mixed = raw_load(s + 136)
       raw_store(s + 80, 0)
-      if raw_load(raw_global(651)) != 0 {
+      raw_store(s + 136, 0)
+      // Nobody means more than nine.
+      if mixed == 0 and claps < 10 and raw_load(raw_global(651)) != 0 {
         cv_emit63(claps, raw_load(raw_global(575)))
         return true
       }
     }
     return false
   }
-  raw_store(s + 64, max(peak, power))
-  raw_store(s + 72, raw_load(s + 72) + 1)
-  if power < peak / 16 {
-    // It was short, as a clap is.
-    raw_store(s + 64, 0)
-    raw_store(s + 80, claps + 1)
-    raw_store(s + 88, count)
-  } else if raw_load(s + 72) > 32 {
-    // Something that stays loud, like music or a voice.
-    raw_store(s + 64, 0)
-    raw_store(s + 80, 0)
-    raw_store(s + 56, power)
+  if power > peak {
+    set peak = power
+    raw_store(s + 64, peak)
+    raw_store(s + 120, all)
   }
+  raw_store(s + 72, raw_load(s + 72) + 1)
+  if power >= peak / 12 {
+    if raw_load(s + 72) > 18 {
+      // Something that stays loud, like music or a voice.
+      raw_store(s + 64, 0)
+      raw_store(s + 80, 0)
+      raw_store(s + 136, 0)
+      raw_store(s + 144, count)
+    }
+    return false
+  }
+  // It was short, as a clap is.
+  raw_store(s + 64, 0)
+  if peak < 2000000 {
+    return false
+  }
+  whole_ = max(1, raw_load(s + 120))
+  last = raw_load(s + 128)
+  if peak * 5 < whole_ or peak * 5 > whole_ * 13 or raw_load(s + 72) < 3 and peak * 10 > whole_ * 17 {
+    // Too low for one, or too high, or a click.
+    if claps == 0 {
+      raw_store(s + 144, count)
+    } else if peak * 40 > last {
+      raw_store(s + 136, 1)
+    }
+    return false
+  }
+  if claps > 0 and peak * 40 < last {
+    // Far less than the one before, so it's only an echo.
+    return false
+  }
+  if claps > 0 and peak > last * 40 {
+    // The ones before were nothing.
+    set claps = 0
+  }
+  if claps == 0 and raw_load(s + 144) != 0 and count - raw_load(s + 144) < 65 {
+    raw_store(s + 136, 1)
+  }
+  raw_store(s + 80, claps + 1)
+  raw_store(s + 88, raw_load(s + 112))
+  raw_store(s + 128, peak)
   return false
 }
 
