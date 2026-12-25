@@ -1160,6 +1160,27 @@ other pins:
 - With Wi-Fi or the camera a program can have 256 KB of code, and 111 KB of memory next to its stack. The radio needs more power at times,
   so a board that starts again and again then needs another cable or plug.
 
+### Boards for an AI app
+
+`perigree connector` lets an AI app use the boards at a computer with Linux. It speaks MCP, an open standard that many AI apps know,
+as "streamable HTTP". The app can look at a board, run a program on it, read what the program says and send it a line, and read this
+guide. It can't see files, start other programs or use anything else on the computer, and programs that it sends can't `use` files.
+
+1. Install Tailscale on the computer, and allow yourself to use it once: `sudo tailscale up`, then
+   `sudo tailscale set --operator=$USER`.
+2. Plug a board in and run `perigree connector`. The first time, Tailscale shows a page where you allow a public address (Funnel).
+3. Give your AI app the address that appears, as a custom connector or MCP server without a sign-in.
+
+The address has a key in it, so whoever has it can use your boards: treat it like a password. The key stays the same next time;
+`--new-key` makes a new one and locks out the old. An app that can send a key by itself can use `https://…/mcp` with
+`Authorization: Bearer` and the key instead. Everything that is done shows in the terminal. It ends after 2 hours, or `--hours <n>`,
+or with Ctrl+C, and the public address with it. With a tunnel of your own, add `--no-tunnel` and let it lead to `127.0.0.1:8787`;
+`--at <number>` takes another number.
+
+A phone can lend the board at its cable: **Which board?** in Stellar Forge, then **Let an AI app use it**, with the address and the
+code that the connector shows. That goes over the Tailscale network only, so both need Tailscale. A computer lends with
+`perigree lend <address> <code>`.
+
 ### An Arduino Uno
 
 `--for uno` makes programs for an Arduino Uno and boards built like it, whose chip is an ATmega328P. It has 2 KB of memory and

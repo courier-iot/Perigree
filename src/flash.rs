@@ -67,6 +67,12 @@ const READ_FLASH: u8 = 0x0E;
 const CHECK_FLASH: u8 = 0x13;
 const ABOUT: u8 = 0x14;
 
+/// The names of all ports that can have a board.
+pub fn ports() -> Vec<String> {
+    let all = std::fs::read_dir("/dev").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    all.filter(|name| name.starts_with("ttyACM") || name.starts_with("ttyUSB")).collect()
+}
+
 /// Find the chip's port, or say what to do.
 pub fn find(asked: Option<&str>) -> Done<String> {
     if let Some(port) = asked {
@@ -82,13 +88,7 @@ pub fn find(asked: Option<&str>) -> Done<String> {
             For an Uno, build it with --for uno, and write the .hex file with avrdude"
             .into());
     }
-    let mut ports = vec![];
-    for entry in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("ttyACM") || name.starts_with("ttyUSB") {
-            ports.push((!is_own_usb(&name), name));
-        }
-    }
+    let mut ports: Vec<(bool, String)> = ports().into_iter().map(|name| (!is_own_usb(&name), name)).collect();
     ports.sort();
     let best = ports.iter().filter(|p| p.0 == ports[0].0).count();
     match ports.first() {

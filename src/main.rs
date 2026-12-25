@@ -5,6 +5,7 @@ mod asm;
 mod ast;
 mod avr;
 mod check;
+mod connector;
 mod core;
 mod dex;
 mod error;
@@ -60,6 +61,12 @@ Usage: perigree <command> <file.peri>
                           add --closer to also look for a camera, a memory card and more
                           memory; best with nothing else connected to its pins
   listen                  show what the program on a chip says, and send what you type
+  connector               let an AI app use the boards at this computer, over MCP: it can look at
+                          them, run programs on them and read what those say, nothing else.
+                          It gets a public address from Tailscale and ends after 2 hours
+                          add --hours <n> for another time, --new-key to lock out all who
+                          have the old address, --no-tunnel to use a tunnel of your own
+  lend <address> <code>   lend the board at this computer or phone to a connector elsewhere
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
@@ -144,8 +151,8 @@ fn command(args: &[String]) -> ExitCode {
     }
     let mut port = None;
     if let Some(at) = args.iter().position(|a| *a == "--port") {
-        if at + 1 == args.len() || !["flash", "listen", "board"].contains(&args[0]) {
-            eprintln!("Problem: --port needs a port after it, like /dev/ttyACM0, and only works with flash, listen and board");
+        if at + 1 == args.len() || !["flash", "listen", "board", "lend"].contains(&args[0]) {
+            eprintln!("Problem: --port needs a port after it, like /dev/ttyACM0, and only works with flash, listen, board and lend");
             return ExitCode::from(2);
         }
         port = Some(args[at + 1]);
@@ -178,6 +185,8 @@ fn command(args: &[String]) -> ExitCode {
         }
         ["board"] => chip_done(flash::find(port).and_then(|port| flash::look::look(&port, None))),
         ["board", "--closer"] => chip_done(flash::find(port).and_then(|port| flash::look::look(&port, Some(&closer_program)))),
+        ["connector", ..] => chip_done(connect(&args[1..])),
+        ["lend", address, code] => chip_done(flash::find(port).and_then(|port| connector::lend(address, code, "phone", &port))),
         ["listen"] => chip_done(flash::find(port).and_then(|port| flash::listen(&port, None))),
         ["flash", file] => put_on_chip(file, port, match how.system {
             System::Esp32C3 => Some(flash::Kind::Esp32C3),
@@ -194,6 +203,24 @@ fn command(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Read the options of the connector, and start it.
+fn connect(args: &[&str]) -> Result<(), String> {
+    let mut how = connector::How { hours: 2.0, new_key: false, tunnel: true, number: None, lend_at: None };
+    let mut args = args.iter();
+    while let Some(one) = args.next() {
+        let mut more = || args.next().copied().ok_or(format!("{one} needs something after it"));
+        match *one {
+            "--hours" => how.hours = more()?.parse().ok().filter(|h| (0.01..=24.0).contains(h)).ok_or("--hours needs a number up to 24")?,
+            "--new-key" => how.new_key = true,
+            "--no-tunnel" => how.tunnel = false,
+            "--at" => how.number = Some(more()?.parse().ok().filter(|n| (1024..65535).contains(n)).ok_or("--at needs a number from 1024 to 65534")?),
+            "--lend-at" => how.lend_at = Some(more()?),
+            other => return Err(format!("the connector doesn't know {other}\n\nIt knows: --hours, --new-key, --no-tunnel, --at and --lend-at")),
+        }
+    }
+    connector::connector(&how)
 }
 
 fn chip_done(done: Result<(), String>) -> ExitCode {

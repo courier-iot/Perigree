@@ -2556,3 +2556,40 @@ fn chips_and_their_parts() {
     let (code, _, errors) = perigree(&["board", "--port", "/no/port"], "");
     assert!(code != 0 && errors.contains("/no/port"), "{errors}");
 }
+
+/// The connector answers those with its key, and tells others nothing.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_connector() {
+    use std::io::{Read, Write};
+    let home = std::env::temp_dir().join(format!("perigree-connector-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let number = 20000 + std::process::id() % 20000;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_perigree"))
+        .args(["connector", "--no-tunnel", "--hours", "0.05", "--at", &number.to_string(), "--lend-at", &format!("127.0.0.1:{}", number + 1)])
+        .env("XDG_CONFIG_HOME", &home)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let ask = |path: &str, body: &str| {
+        for _ in 0..100 {
+            if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", number as u16)) {
+                write!(s, "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                let mut all = String::new();
+                s.read_to_string(&mut all).unwrap();
+                return all;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the connector doesn't answer");
+    };
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let locked = ask("/mcp", list);
+    let key = std::fs::read_to_string(home.join("perigree/connector.key")).unwrap();
+    let open = ask(&format!("/{key}/mcp"), list);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(locked.starts_with("HTTP/1.1 404") && !locked.contains("tools") && !locked.contains(&key), "{locked}");
+    assert!(key.len() == 40 && open.starts_with("HTTP/1.1 200") && open.contains(r#""name":"run""#), "{open}");
+}

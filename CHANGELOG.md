@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.54.0
+
+**Added**
+- `perigree connector`: lets an AI app use the boards at a computer, over the open standard MCP. It can look at a board, run a
+  program on it, read what that says and send it a line, and read this guide; nothing else on the computer. Tailscale gives it
+  a public address, everyone needs its key, all that is done shows on the screen, and it ends by itself after 2 hours
+- `perigree lend`: a phone or another computer lends the board at its cable to a connector, over the Tailscale network
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing
+
 ## v0.53.1
 
 **Added**
