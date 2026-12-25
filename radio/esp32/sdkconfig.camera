@@ -31,3 +31,5 @@ CONFIG_LWIP_TCP_SND_BUF_DEFAULT=34560
 CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX=20480
 # Rare kinds of Wi-Fi keys, left out because the camera needs the room.
 CONFIG_ESP_WIFI_ENABLE_SAE_PK=n
+# Neither is there room for a Wi-Fi of its own.
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n

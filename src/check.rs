@@ -36,7 +36,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("near", "code, family, host, address, search, join, say, tell, leave, show, picture, keep and update"),
     ("pins", "turn, read, watch, pulse, glow, tone, servo, volts, heat and beside"),
     ("cable", "open, tell and close"),
-    ("wifi", "join, leave, address, strength, updates and update"),
+    ("wifi", "join, host, guests, leave, address, strength, updates and update"),
     ("sensors", "air_heat, air_damp, probe_heat, distance, motion, time, set_time, remote, dial, loud and claps"),
 ];
 
@@ -314,6 +314,8 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("nr_code", "near", "code", &[], Text),
         ("nr_family", "near", "family", &[Text], Nothing),
         ("wf_join", "wifi", "join", &[Text, Text], Nothing),
+        ("wf_host", "wifi", "host", &[Text, Text], Nothing),
+        ("wf_guests", "wifi", "guests", &[], Whole),
         ("wf_leave", "wifi", "leave", &[], Nothing),
         ("wf_address", "wifi", "address", &[], Text),
         ("wf_strength", "wifi", "strength", &[], Whole),
@@ -434,6 +436,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("wifi", "failed", &[Type::Text]),
     ("near", "showed", &[Type::Text, Type::Text]),
     ("sensors", "clapped", &[Type::Whole]),
+    ("wifi", "opened", &[Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[

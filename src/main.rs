@@ -422,7 +422,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     if program.uses.iter().any(|u| !["fl_card", "fl_format"].contains(u) && more.iter().any(|m| u.starts_with(m))) {
         return Some("on a small chip the files dock only has card, format_card, exists, read, save, append, remove, list and make_folder\n\nTry: leave the others out".into());
     }
-    if program.docks.iter().any(|d| d == "near") && !program.uses.contains("wf_join") {
+    if program.docks.iter().any(|d| d == "near") && !program.uses.contains("wf_join") && !program.uses.contains("wf_host") {
         return Some("a small chip has to join a Wi-Fi before it can use near\n\nTry: add wifi to its docks, and begin with wifi.join(name, password)".into());
     }
     if program.docks.iter().any(|d| d == "camera") {
@@ -431,6 +431,14 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         }
         if program.uses.contains("cm_picture") {
             return Some("camera.picture is for a canvas, which a small chip doesn't have\n\nTry: camera.show(who), and near.picture(who) on the other side".into());
+        }
+    }
+    if program.uses.contains("wf_host") {
+        if system != System::Esp32 {
+            return Some("only an ESP32 can open a Wi-Fi of its own\n\nTry: --for esp32. An ESP32-C3 can join it, with wifi.join".into());
+        }
+        if program.docks.iter().any(|d| d == "camera") {
+            return Some("beside a camera there is no room left for a Wi-Fi of its own\n\nTry: wifi.host on another ESP32, and wifi.join on this one".into());
         }
     }
     if program.uses.contains("nr_update") {

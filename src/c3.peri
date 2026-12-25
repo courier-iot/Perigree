@@ -46,8 +46,8 @@ fn os_random(p: whole, count: whole) -> truth {
 // life every millisecond.
 fn ch_usb() -> truth {
   now = ch_steps()
-  if raw_load(raw_global(576)) == 0 or now - raw_load(raw_global(576)) > 48000 {
-    raw_store(raw_global(576), now)
+  if raw_load(raw_global(656)) == 0 or now - raw_load(raw_global(656)) > 48000 {
+    raw_store(raw_global(656), now)
     raw_store(raw_global(577), raw_and(raw_four(1610887176), 2))
     raw_set_four(1610887188, 2)
   }

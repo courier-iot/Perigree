@@ -2,7 +2,7 @@
 // There is no operating system, so this talks to the parts of the chip itself, by
 // writing to their places in memory. linux.peri has the same functions for Linux.
 //
-// Globals here: 512 on: links from docks, 576 when we last looked for a computer,
+// Globals here: 512 on: links from docks, 656 when we last looked for a computer,
 //   577 whether one is there, 578 whether it stopped listening, 579 pins that send,
 //   580 how many rings are waiting, 581 pins that listen, 582 the last byte that came, 583
 //   whether the input has ended, 584 on: 32 times a moment and a name, 648 on: see pins

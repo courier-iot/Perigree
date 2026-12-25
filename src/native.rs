@@ -1107,7 +1107,7 @@ set i = i + 2
         self.call("rt_start", 0);
         if self.system.small() {
             self.call("mission", 0);
-            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial", "sn_claps", "wf_join"].iter().any(|n| self.p.uses.contains(n)) {
+            if ["tm_ring", "pn_watch", "tk_open", "sn_remote", "sn_dial", "sn_claps", "wf_join", "wf_host"].iter().any(|n| self.p.uses.contains(n)) {
                 self.call("ch_run", 0);
             }
             self.call("rt_finish", 0);

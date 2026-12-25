@@ -18,9 +18,9 @@
 #include "esp_psram.h"
 #endif
 
-volatile int32_t state;
+volatile int32_t state, hosting, guests;
 static volatile uint32_t own;
-static wish_t wish;
+static wish_t wish, host;
 static portMUX_TYPE gate = portMUX_INITIALIZER_UNLOCKED;
 
 // What each number stands for. Kind 1 is a line, 2 loose packets and 3 a door for guests.
@@ -57,6 +57,13 @@ wish_t wished(void) {
   return now;
 }
 
+wish_t hosted(void) {
+  portENTER_CRITICAL(&gate);
+  wish_t now = host;
+  portEXIT_CRITICAL(&gate);
+  return now;
+}
+
 static void keep(char *to, size_t room, const uint8_t *from, uint32_t size) {
   size = size < room - 1 ? size : room - 1;
   memcpy(to, from, size);
@@ -77,8 +84,31 @@ void d_leave(void) {
   portENTER_CRITICAL(&gate);
   wish.on = false;
   wish.number++;
+  if (host.on) {
+    host.on = false;
+    host.number++;
+  }
   portEXIT_CRITICAL(&gate);
   state = 0;
+  hosting = 0;
+}
+
+void d_host(const uint8_t *name, uint32_t size, const uint8_t *password, uint32_t password_size) {
+  hosting = size > 0;
+  portENTER_CRITICAL(&gate);
+  host.on = size > 0;
+  keep(host.name, sizeof host.name, name, size);
+  keep(host.password, sizeof host.password, password, password_size);
+  host.number++;
+  portEXIT_CRITICAL(&gate);
+}
+
+int32_t d_hosting(void) {
+  return hosting;
+}
+
+int32_t d_guests(void) {
+  return hosting == 2 ? guests : 0;
 }
 
 int32_t d_state(void) {
@@ -86,7 +116,7 @@ int32_t d_state(void) {
 }
 
 uint32_t d_address(void) {
-  return state == 2 ? own : 0;
+  return state == 2 ? own : hosting == 2 ? OWN_ADDRESS : 0;
 }
 
 static int at_socket(int32_t at) {

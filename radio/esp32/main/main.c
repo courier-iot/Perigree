@@ -75,6 +75,8 @@ static const void *const doors[] = {
 #endif
   // From 32 on.
   d_renew_open, d_renew_put, d_renew_done, d_renew_restart, d_renew_well, d_renew_number,
+  // From 38 on.
+  d_host, d_hosting, d_guests,
 };
 
 // While this happens nothing in the flash can be seen, so it may not become a part of go.

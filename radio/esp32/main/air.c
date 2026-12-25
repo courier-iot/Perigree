@@ -1,11 +1,14 @@
 // The radio, which Espressif's library runs.
+#include <stdlib.h>
 #include <string.h>
 #include "doors.h"
 #include "esp_event.h"
+#include "esp_netif.h"
 #include "esp_rom_sys.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/inet.h"
 
 static volatile int32_t strength;
 // 0 nothing new, 1 linked, or 1000 and why not.
@@ -44,6 +47,10 @@ static void heard(void *a, esp_event_base_t b, int32_t what, void *data) {
     linked = false;
     net_lost();
     news = 1000 + ((wifi_event_sta_disconnected_t *)data)->reason;
+  } else if (what == WIFI_EVENT_AP_STACONNECTED) {
+    guests = guests + 1;
+  } else if (what == WIFI_EVENT_AP_STADISCONNECTED && guests > 0) {
+    guests = guests - 1;
   }
 }
 
@@ -93,10 +100,63 @@ static void stop_here(esp_err_t problem) {
   vTaskDelay(portMAX_DELAY);
 }
 
+#if CONFIG_ESP_WIFI_SOFTAP_SUPPORT
+// The channel with the least going on, of the three that don't disturb each other.
+static uint8_t quiet_channel(void) {
+  static wifi_ap_record_t all[20];
+  uint16_t count = 20;
+  int busy[3] = {0};
+  if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, all) != ESP_OK) {
+    return 1;
+  }
+  for (int i = 0; i < count; i++) {
+    for (int k = 0; k < 3; k++) {
+      if (abs(all[i].primary - (1 + k * 5)) < 4) {
+        busy[k] += all[i].rssi + 100;
+      }
+    }
+  }
+  int best = busy[1] < busy[0] ? 1 : 0;
+  return 1 + (busy[2] < busy[best] ? 2 : best) * 5;
+}
+
+// Open a Wi-Fi of our own beside the one that we may join. Both have to be on the same channel; if the
+// other one has another, ours moves there by itself.
+static void open_own(const wish_t *h, bool alone) {
+  static esp_netif_t *face;
+  if (!face) {
+    face = esp_netif_create_default_wifi_ap();
+    esp_netif_ip_info_t about = {0};
+    about.ip.addr = about.gw.addr = htonl(OWN_ADDRESS);
+    about.netmask.addr = htonl(0xFFFFFF00);
+    esp_netif_dhcps_stop(face);
+    esp_netif_set_ip_info(face, &about);
+    esp_netif_dhcps_start(face);
+  }
+  wifi_config_t c = {0};
+  memcpy(c.ap.ssid, h->name, 32);
+  c.ap.ssid_len = strlen(h->name);
+  memcpy(c.ap.password, h->password, 64);
+  c.ap.channel = alone ? quiet_channel() : 1;
+  c.ap.authmode = WIFI_AUTH_WPA2_PSK;
+  c.ap.max_connection = 10;
+  c.ap.beacon_interval = 100;
+  c.ap.pmf_cfg.capable = true;
+  guests = 0;
+  esp_err_t e = esp_wifi_set_mode(WIFI_MODE_APSTA);
+  if (e == ESP_OK) {
+    e = esp_wifi_set_config(WIFI_IF_AP, &c);
+  }
+  if (hosted().number == h->number) {
+    hosting = e == ESP_OK ? 2 : -3;
+  }
+}
+#endif
+
 static void keep_going(void *nothing) {
   (void)nothing;
   // The radio only starts when the program asks for it, because it needs memory and power.
-  while (!wished().on) {
+  while (!wished().on && !hosted().on) {
     vTaskDelay(20);
   }
   esp_netif_create_default_wifi_sta();
@@ -114,10 +174,21 @@ static void keep_going(void *nothing) {
   if (e != ESP_OK) {
     stop_here(e);
   }
-  uint32_t last = 0, tries = 0;
+  uint32_t last = 0, tries = 0, last_own = 0;
   bool there = false;
   for (;;) {
     wish_t w = wished();
+#if CONFIG_ESP_WIFI_SOFTAP_SUPPORT
+    wish_t h = hosted();
+    if (h.number != last_own) {
+      last_own = h.number;
+      if (h.on) {
+        open_own(&h, !w.on);
+      } else {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+      }
+    }
+#endif
     if (there && (!linked || w.number != last)) {
       there = false;
       if (w.on && w.number == last) {
@@ -165,7 +236,12 @@ static void keep_going(void *nothing) {
           state = why;
         }
         // Go on trying: the Wi-Fi may come back, or the program asks for another.
-        for (int i = 0; i < (tries < 2 ? 2 : 30) && wished().number == last; i++) {
+        // While others are in our own Wi-Fi, only once a minute: they hear nothing from us while we look.
+        int pause = tries < 2 ? 2 : hosting == 2 && guests > 0 ? 600 : 30;
+        if (hosting == 2) {
+          esp_wifi_set_max_tx_power(80);
+        }
+        for (int i = 0; i < pause && wished().number == last && hosted().number == last_own; i++) {
           vTaskDelay(100);
         }
       }

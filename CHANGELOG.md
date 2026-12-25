@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.51.0
+
+**Added**
+- `wifi.host(name, password)`: an ESP32 opens a Wi-Fi of its own, which up to 10 boards can join without a router. It can be
+  in another Wi-Fi at the same time
+- `wifi.opened(address)` says when it's open, and `wifi.guests()` how many are in it
+- `examples/servo_limits.peri`: mark how far two servos can go, then both swing between those places
+
+**Removed**
+- Nothing
+
+**Changed**
+- `examples/house_hub.peri` can open its own Wi-Fi for the lights and plugs: write a password for it at the top. A backup
+  opens the same one if the first controller is gone
+- `examples/camera_neck.peri` keeps to the places marked with `examples/servo_limits.peri`
+- Programs with Wi-Fi for the ESP32 are 40 KB larger, except those with a camera
+
 ## v0.50.0
 
 **Added**

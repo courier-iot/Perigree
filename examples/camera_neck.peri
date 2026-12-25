@@ -9,7 +9,7 @@
 //
 // Write the name of your Wi-Fi and its password at the bottom, and don't put this file on the
 // internet then.
-dock wifi, near, pins, clock, screen
+dock wifi, near, pins, clock, files, screen
 
 body Neck {
   code = "MOON-4185"
@@ -18,7 +18,13 @@ body Neck {
   // If it turns the wrong way, write -1.0 here.
   across_way = 1.0
   upward_way = 1.0
-  // Where they are and where they should be, in degrees.
+  // How far each may go, in degrees. After servo_limits.peri ran on this board, the places that you
+  // marked there count instead.
+  across_low = 5.0
+  across_high = 175.0
+  upward_low = 35.0
+  upward_high = 145.0
+  // Where they are and where they should be.
   across = 90.0
   upward = 90.0
   across_goal = 90.0
@@ -31,6 +37,19 @@ body Neck {
   on begin() {
     // Whoever knows the code can put a new program on the board over the Wi-Fi.
     wifi.updates("Neck", code)
+    ends = [] of real
+    for one in split(trim(files.read("limits.txt") else ""), " ") {
+      if is_number(one) {
+        add to_real(one) to ends
+      }
+    }
+    if length(ends) == 4 {
+      set across_low = ends[0]
+      set across_high = ends[1]
+      set upward_low = ends[2]
+      set upward_high = ends[3]
+      screen.show("Using the ends that you marked")
+    }
     // The middle is a good place to put the arms on.
     pins.servo(across_pin, across)
     pins.servo(upward_pin, upward)
@@ -94,9 +113,8 @@ body Neck {
       set across_goal = 90.0
       set upward_goal = 90.0
     } else {
-      set across_goal = max(5.0, min(175.0, across_goal + right * across_way))
-      // Not all the way, or the camera hits its own neck.
-      set upward_goal = max(35.0, min(145.0, upward_goal + up * upward_way))
+      set across_goal = max(across_low, min(across_high, across_goal + right * across_way))
+      set upward_goal = max(upward_low, min(upward_high, upward_goal + up * upward_way))
     }
     if not moving {
       set moving = true

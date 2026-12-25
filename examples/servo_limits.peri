@@ -1,0 +1,134 @@
+// Find out how far two servos can go, and then let both swing between those places at the same time.
+// Orange goes to pin 3, and to pin 4 for the second one. Red goes to 5V and never to 3.3, brown to G.
+//   perigree flash examples/servo_limits.peri
+//
+// One servo after the other goes slowly towards one end and then towards the other. Press BOOT each
+// time it is as far as it should go: when it touches something, hums or stops moving. The board keeps
+// the places, also without power, and the example Camera neck uses them too. To mark them again, press
+// BOOT while both swing.
+dock pins, clock, files, screen
+
+// Mark both ends of one servo.
+fn mark(pin: whole, boot: whole) -> list of real {
+  low = end_of(pin, 0.0, boot)
+  high = end_of(pin, 180.0, boot)
+  return [low, high]
+}
+
+// Both at once, each in its own time, until someone presses BOOT.
+fn swing(across: whole, upward: whole, boot: whole, ends: list of real) {
+  screen.show("Left and right: {ends[0]} to {ends[1]} degrees")
+  screen.show("Up and down: {ends[2]} to {ends[3]} degrees")
+  first = (ends[0] + ends[1]) / 2.0
+  second = (ends[2] + ends[3]) / 2.0
+  glide(across, 90.0, first)
+  glide(upward, 90.0, second)
+  screen.show("Both swing. Press BOOT to mark the ends again")
+  start = clock.now()
+  a = first
+  b = second
+  while pins.read(boot) {
+    // Once around is 360 degrees: 6 seconds for the first one, and 4 for the second.
+    time = to_real((clock.now() - start) mod 12000) / 1000.0
+    set a = first + sin(time * 60.0) * (ends[1] - ends[0]) / 2.0
+    set b = second + sin(time * 90.0) * (ends[3] - ends[2]) / 2.0
+    pins.servo(across, a)
+    pins.servo(upward, b)
+    clock.wait(0.02)
+  }
+  let_go(boot)
+  glide(across, a, 90.0)
+  glide(upward, b, 90.0)
+}
+
+// From the middle towards one end, 12 degrees in a second, until someone presses BOOT.
+fn end_of(pin: whole, goal: real, boot: whole) -> real {
+  place = 90.0
+  way = 0.24
+  if goal < place {
+    set way = -0.24
+  }
+  while pins.read(boot) and abs(goal - place) > 0.2 {
+    set place = place + way
+    pins.servo(pin, place)
+    clock.wait(0.02)
+  }
+  if pins.read(boot) {
+    screen.show("That is as far as a servo goes")
+    set place = goal
+  } else {
+    // A little back, because a finger is late, and a servo that pushes gets hot.
+    set place = place - way * 12.0
+  }
+  // Each end is on its own side of the middle.
+  if goal < 90.0 {
+    set place = min(88.0, place)
+  } else {
+    set place = max(92.0, place)
+  }
+  set place = to_real(round(max(0.0, min(180.0, place))))
+  pins.servo(pin, place)
+  screen.show("Marked at {place} degrees")
+  let_go(boot)
+  clock.wait(0.5)
+  glide(pin, place, 90.0)
+  return place
+}
+
+fn let_go(boot: whole) {
+  clock.wait(0.05)
+  while not pins.read(boot) {
+    clock.wait(0.02)
+  }
+  clock.wait(0.05)
+}
+
+fn glide(pin: whole, from: real, goal: real) {
+  steps = max(1, round(abs(goal - from) / 1.5))
+  for i in 1 to steps {
+    pins.servo(pin, from + (goal - from) * to_real(i) / to_real(steps))
+    clock.wait(0.02)
+  }
+}
+
+// The four places from last time, or nothing.
+fn kept() -> list of real {
+  out = [] of real
+  for one in split(trim(files.read("limits.txt") else ""), " ") {
+    if is_number(one) {
+      add to_real(one) to out
+    }
+  }
+  if length(out) == 4 and out[0] < out[1] and out[2] < out[3] {
+    return out
+  }
+  return [] of real
+}
+
+mission {
+  across = 3
+  upward = 4
+  boot = 9
+  pins.servo(across, 90.0)
+  pins.servo(upward, 90.0)
+  clock.wait(1.5)
+  // The lowest and highest place of the first one, and then of the second one, in degrees.
+  ends = kept()
+  if length(ends) == 4 {
+    screen.show("Using the ends from last time")
+  }
+  while true {
+    if length(ends) != 4 {
+      screen.show("LEFT AND RIGHT: press BOOT when it is far enough, on one side and then on the other")
+      one = mark(across, boot)
+      screen.show("UP AND DOWN: the same again")
+      two = mark(upward, boot)
+      set ends = [one[0], one[1], two[0], two[1]]
+      files.save("limits.txt", "{ends[0]} {ends[1]} {ends[2]} {ends[3]}") else problem {
+        screen.show(problem)
+      }
+    }
+    swing(across, upward, boot, ends)
+    set ends = [] of real
+  }
+}

@@ -4,7 +4,8 @@
 //
 // Globals: 753 slot 345 of near.peri, 754 what we last told about the Wi-Fi (0 nothing, 1 it
 // takes a while, 2 joined, or why not), 755 the port of what we last bound, 756 the last
-// address, 757 slot 344 and 758 slot 486.
+// address, 757 slot 344 and 758 slot 486, 655 what we last told about a Wi-Fi of our own (0 nothing,
+// 1 it takes a while, 2 open).
 
 fn ch_door(n: whole) -> whole {
   return raw_four(raw_load(raw_global(752)) + n * 4)
@@ -41,7 +42,50 @@ fn wf_join(name: whole, password: whole) {
   raw_call(ch_door(1), name + 16, raw_load(name + 8), password + 16, raw_load(password + 8))
 }
 
+// Open a Wi-Fi of our own, or close it with two empty texts. This works beside wifi.join.
+fn wf_host(name: whole, password: whole) {
+  if raw_load(name + 8) + raw_load(password + 8) == 0 {
+    raw_store(raw_global(655), 0)
+    raw_call(ch_door(38), 0, 0, 0, 0)
+    return
+  }
+  if raw_load(name + 8) < 1 or raw_load(name + 8) > 32 {
+    rt_stop_with(raw_addr("Problem: the name of a Wi-Fi has 1 to 32 letters\n"))
+  }
+  if raw_load(password + 8) < 8 or raw_load(password + 8) > 63 {
+    rt_stop_with(raw_addr("Problem: the password of a Wi-Fi has 8 to 63 letters\n"))
+  }
+  raw_store(raw_global(655), 1)
+  raw_call(ch_door(38), name + 16, raw_load(name + 8), password + 16, raw_load(password + 8))
+}
+
+fn wf_guests() -> whole {
+  if raw_load(raw_global(655)) == 0 {
+    return 0
+  }
+  return raw_call(ch_door(40))
+}
+
+fn wf_own_look() -> truth {
+  if raw_load(raw_global(655)) != 1 {
+    return false
+  }
+  state = raw_call(ch_door(39))
+  if state == 1 {
+    return false
+  }
+  raw_store(raw_global(655), max(0, state))
+  if state == 2 {
+    // 10.77.77.1, as in radio/esp32/main/doors.h
+    cv_emit64(wf_put_address(172838145), raw_load(raw_global(576)))
+  } else {
+    cv_emit61(rt_kept(raw_addr("the chip couldn't open its own Wi-Fi")), raw_load(raw_global(573)))
+  }
+  return true
+}
+
 fn wf_leave() {
+  raw_store(raw_global(655), 0)
   raw_call(ch_door(2))
   raw_store(raw_global(754), 0)
 }
@@ -72,7 +116,7 @@ fn wf_strength() -> whole {
 }
 
 fn wf_on() -> truth {
-  return raw_load(raw_global(754)) != 0
+  return raw_load(raw_global(754)) != 0 or raw_load(raw_global(655)) != 0
 }
 
 // Our Wi-Fi isn't there. Say which ones are, because most often a letter is wrong.
@@ -108,6 +152,9 @@ fn wf_around() -> whole {
 }
 
 fn wf_look() -> truth {
+  if wf_own_look() {
+    return true
+  }
   told = raw_load(raw_global(754))
   if told == 0 {
     return false

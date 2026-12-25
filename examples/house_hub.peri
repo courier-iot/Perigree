@@ -34,6 +34,13 @@ body House {
   // This light shines while everything is here.
   lamp = 2
   boot = 0
+  // With a password of 8 letters or more, this board opens a Wi-Fi of its own for the lights and
+  // plugs. Then write this name and password into them. The controller can be in your Wi-Fi at the
+  // same time, so phones find it there; without one at home, take out the line with wifi.join.
+  own_name = "Stellar House"
+  own_password = ""
+  own_open = false
+  inside = 0
 
   parts = [] of Part
   // "off", "look" for a better one, "guest" of it, or "lead"
@@ -50,6 +57,9 @@ body House {
     wifi.updates("House controller {rank}", code)
     pins.turn(lamp, false)
     pins.watch(boot)
+    if own_password != "" and rank == 1 {
+      wifi.host(own_name, own_password)
+    }
     if knob >= 0 {
       clock.ring("knob", 0.1)
     }
@@ -73,11 +83,25 @@ body House {
 
   on connected(address: text) {
     screen.show("In the Wi-Fi at {address}")
-    send self.start()
+    if role == "off" {
+      send self.start()
+    }
+  }
+
+  on opened(address: text) {
+    screen.show("The Wi-Fi {own_name} is open. In there I am {address}")
+    set own_open = true
+    if role == "off" {
+      send self.start()
+    }
   }
 
   on lost() {
     screen.show("The Wi-Fi is gone. Trying again")
+    if own_open {
+      // Those in our own don't notice.
+      return
+    }
     set role = "off"
     set joining = false
     near.leave()
@@ -112,6 +136,10 @@ body House {
       set parts[i].here = false
     }
     screen.show("{room_name(rank)} runs the house")
+    if own_password != "" and rank > 1 {
+      // The one that had this Wi-Fi is gone, so open it here.
+      wifi.host(own_name, own_password)
+    }
     near.host(room_name(rank), code)
     clock.ring("others", 5.0)
     send self.show_health()
@@ -126,6 +154,10 @@ body House {
     if role == "look" or role == "lead" and (their < rank or their == rank and number(address) < number(own)) {
       if role == "lead" {
         screen.show("{room} is back, so it runs the house again")
+        if own_password != "" and rank > 1 {
+          wifi.host("", "")
+          set own_open = false
+        }
       }
       set role = "look"
       set joining = true
@@ -373,6 +405,10 @@ body House {
           send self.away(i)
         }
       }
+      if own_open and wifi.guests() != inside {
+        set inside = wifi.guests()
+        screen.show("Boards in {own_name}: {inside}")
+      }
       clock.ring("count", 1.0)
     } else if name == "tell" {
       if role == "lead" {
@@ -445,6 +481,7 @@ fn place_of(parts: list of Part, name: text) -> whole {
 mission {
   house = launch House
   link wifi.joined -> house.connected
+  link wifi.opened -> house.opened
   link wifi.left -> house.lost
   link wifi.failed -> house.refused
   link pins.changed -> house.changed

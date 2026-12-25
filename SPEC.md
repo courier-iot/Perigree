@@ -1232,12 +1232,15 @@ that an app finds, or join one.
 | Action or signal | What it does |
 |---|---|
 | `wifi.join(name, password)` | begins, with an empty password for an open Wi-Fi. It goes on trying until it works, and also when the Wi-Fi was lost |
-| `wifi.leave()` | ends it |
+| `wifi.host(name, password)` | opens a Wi-Fi of the chip's own, with a password of 8 to 63 letters. Up to 10 devices can join it. It works alone or beside `wifi.join`. Two empty texts close it. Only on an ESP32, and not beside a camera |
+| `wifi.guests()` | how many devices are in it |
+| `wifi.leave()` | ends both |
 | `wifi.address()` | the chip's address, like `192.168.1.23`, or empty |
 | `wifi.updates(name, code)` | from now on, whoever knows the code can put a new program on the board over the Wi-Fi; see below |
 | `wifi.update(path)` | takes a new program from the memory card; can fail. If it worked, the board starts it 1.5 seconds later |
 | `wifi.strength()` | how strong the Wi-Fi is: about -40 is very good, and -80 is weak |
 | `wifi.joined(address: text)` | it is connected and has an address |
+| `wifi.opened(address: text)` | the chip's own Wi-Fi is open, and this is the chip's address in it, `10.77.77.1` |
 | `wifi.left()` | the Wi-Fi is gone. It is already looking for it again |
 | `wifi.failed(why: text)` | the name or the password is wrong, or something else. If there is no Wi-Fi with this name, it lists up to eight that the chip does see. It goes on trying |
 
@@ -1264,7 +1267,11 @@ mission {
 ```
 
 - The chip only knows Wi-Fi with 2.4 GHz, and WPA2 or newer. If a router gives 2.4 and 5 GHz the same name, that works.
-- Begin with `near` in `wifi.joined`, and not before.
+- Begin with `near` in `wifi.joined` or `wifi.opened`, and not before.
+- A chip that is in two Wi-Fis hears both, so a room that it opens is there for both. But those in one don't reach those in the
+  other through it, and its own Wi-Fi gives no way to the internet.
+- Both Wi-Fis are on the same channel. While the chip looks for the other one its own is silent for a few seconds, so it only
+  looks once a minute as long as someone is in its own.
 - One text can have up to 8000 bytes on a chip. A room on a chip has space for about 8 guests.
 - **Whoever holds the chip can read the password out of it.** A Wi-Fi for guests is a good place for such devices, if it doesn't
   keep them apart.

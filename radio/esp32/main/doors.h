@@ -35,6 +35,11 @@ void d_renew_restart(void);
 void d_renew_well(void);
 uint32_t d_renew_number(void);
 
+// A Wi-Fi of our own. Its state is 0 for none, 1 on the way, 2 open or -3 when that failed.
+void d_host(const uint8_t *name, uint32_t size, const uint8_t *password, uint32_t password_size);
+int32_t d_hosting(void);
+int32_t d_guests(void);
+
 // The camera, only in radio-esp32-camera.bin; see eye.c.
 int32_t d_eye_open(void);
 void d_eye_close(void);
@@ -53,6 +58,11 @@ typedef struct {
   uint32_t number;
 } wish_t;
 wish_t wished(void);
+// The same for our own.
+wish_t hosted(void);
+extern volatile int32_t hosting, guests;
+// Its address, 10.77.77.1, which home networks seldom have. wifi.peri has the same.
+#define OWN_ADDRESS 0x0A4D4D01u
 
 void net_begin(void);
 void net_lost(void);

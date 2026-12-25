@@ -103,7 +103,7 @@ fn vl_reveal(key: whole, once: whole, about: whole, about_size: whole, p: whole,
 // ---- the network; see net.peri ----
 
 fn os_net_begin() -> truth {
-  return raw_call(ch_door(3)) == 2
+  return raw_call(ch_door(3)) == 2 or raw_load(raw_global(655)) == 2
 }
 
 fn os_net_socket(kind: whole) -> whole {
