@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.52.1
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- `sensors.claps` counts right beside a display. Drawing took so long that parts of the sound got lost; now the chip goes on
+  listening while it draws
+- It also hears claps better in a loud room, because it listens for their sharp part, and a wire that disturbs its neighbor
+  no longer confuses it
+- `display.box` is many times faster
+- In `examples/little_screen.peri` the moon takes 60 seconds to go around, and the planet counts how often it did
+
 ## v0.52.0
 
 **Added**

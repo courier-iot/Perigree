@@ -4,27 +4,34 @@
 dock display, clock, screen
 
 body Sky {
-  turn = 0.0
+  // How many seconds the moon takes to go around once.
+  around = 60
 
   on rang(name: text) {
     if name != "draw" {
       return
     }
     clock.ring("draw", 0.05)
-    set turn = (turn + 3.0) mod 360.0
+    now = clock.now()
     display.clear()
     display.write("PERIGREE", 0, 0, 1, true)
-    seconds = clock.now() / 1000
+    seconds = now / 1000
     display.write("{two(seconds / 60)}:{two(seconds mod 60)}", 0, 18, 2, true)
     display.write("since start", 0, 42, 1, true)
-    // A planet, and a moon on its way around.
-    for i in 0 to 35 {
-      angle = to_real(i) * 10.0
-      display.dot(96 + round(cos(angle) * 10.0), 32 + round(sin(angle) * 10.0), true)
-      if i mod 3 == 0 {
+    // A planet, and the path of its moon.
+    for i in 0 to 47 {
+      angle = to_real(i) * 7.5
+      display.dot(96 + round(cos(angle) * 14.0), 32 + round(sin(angle) * 14.0), true)
+      if i mod 4 == 0 {
         display.dot(96 + round(cos(angle) * 27.0), 32 + round(sin(angle) * 27.0), true)
       }
     }
+    // How often the moon has been around, in the middle of the planet.
+    time = around * 1000
+    count = "{now / time}"
+    display.write(count, 97 - display.width(count, 1) / 2, 28, 1, true)
+    // It begins at the top.
+    turn = to_real(now mod time) * 360.0 / to_real(time) - 90.0
     display.box(94 + round(cos(turn) * 27.0), 30 + round(sin(turn) * 27.0), 5, 5, true)
     display.show()
   }

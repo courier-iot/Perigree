@@ -7,7 +7,8 @@
 // the piece to look at next, when the last one came, which ear has the microphone, 32 how many
 // there were, 40 the loudness of those since the program last asked and 48 how many, 56 how quiet
 // it usually is, 64 the loudest of a clap, 72 how long it lasts, 80 how many claps there were and
-// 88 when the last one was, 96 how strong the piece before was.
+// 88 when the last one was, 96 how strong the piece before was,
+// 104 when we last looked.
 
 fn mc_begin(beat: whole, side: whole, data: whole) -> whole {
   if raw_load(raw_global(650)) == 0 {
@@ -39,10 +40,11 @@ fn mc_start(p: whole) {
     raw_set_four(at + 4, p + i * 960)
     raw_set_four(at + 8, p + 7680 + raw_and(i + 1, 7) * 16)
   }
-  for i in 1 to 12 {
+  for i in 1 to 13 {
     raw_store(p + 7808 + i * 8, 0)
   }
   raw_store(p + 7808 + 16, ch_steps())
+  raw_store(p + 7808 + 104, ch_steps())
   ch_use(pins mod 100, 0)
   ch_use(pins / 100 mod 100, 0)
   ch_use(pins / 10000, 0)
@@ -50,10 +52,16 @@ fn mc_start(p: whole) {
   ch_hear(pins mod 100, pins / 100 mod 100, pins / 10000, p + 7680)
 }
 
-// How strongly the numbers of one ear in a piece go up and down.
+// How strongly the numbers of one ear in a piece go up and down. Global 664 gets the same for
+// what changes from one to the next, which is mostly the high part of a sound: a clap has much of
+// it, and the humming, wind and rumbling of a room have little.
 fn mc_power(p: whole) -> whole {
   sum = 0
   squares = 0
+  most = 0
+  last = 0
+  sharp = 0
+  sharpest = 0
   for i in 0 to 119 {
     v = raw_shr(raw_four(p + i * 8), 12)
     if v >= 524288 {
@@ -61,8 +69,26 @@ fn mc_power(p: whole) -> whole {
     }
     set sum = sum + v
     set squares = squares + v * v
+    if abs(v) > abs(most) {
+      set most = v
+    }
+    if i > 0 {
+      step = (v - last) * (v - last)
+      set sharp = sharp + step
+      set sharpest = max(sharpest, step)
+    }
+    set last = v
   }
-  return (squares - sum * sum / 120) / 120
+  all = squares - sum * sum / 120
+  // Sound never sits in a single number. That is a wire that heard its neighbor, so leave it out.
+  rest = sum - most
+  others = squares - most * most - rest * rest / 119
+  if others * 3 < all {
+    raw_store(raw_global(664), max(0, sharp - sharpest * 2) / 119)
+    return others / 119
+  }
+  raw_store(raw_global(664), sharp / 119)
+  return all / 120
 }
 
 // Look at the pieces that are full by now. Gives whether someone clapped.
@@ -73,6 +99,12 @@ fn mc_look(p: whole) -> truth {
   next = raw_load(s + 8)
   clapped = false
   // Each has 16 bytes. The first one of all is 0 until another is full.
+  // If nobody looked for longer than there is room, some are gone. Count them, so that the time is right.
+  away = (now - raw_load(s + 104)) / 983040
+  raw_store(s + 104, now)
+  if away > 0 {
+    raw_store(s + 32, raw_load(s + 32) + away * 8)
+  }
   if last >= 0 and last < 128 and (last != 0 or raw_load(s + 32) != 0) {
     end = raw_and(last / 16 + 1, 7)
     if next != end {
@@ -109,6 +141,10 @@ fn mc_piece(s: whole, from: whole) -> truth {
   }
   raw_store(s + 40, raw_load(s + 40) + power)
   raw_store(s + 48, raw_load(s + 48) + 1)
+  return mc_claps(s, count, raw_load(raw_global(664)))
+}
+
+fn mc_claps(s: whole, count: whole, power: whole) -> truth {
   before = raw_load(s + 96)
   raw_store(s + 96, power)
   quiet = raw_load(s + 56)
@@ -119,8 +155,10 @@ fn mc_piece(s: whole, from: whole) -> truth {
   claps = raw_load(s + 80)
   peak = raw_load(s + 64)
   if peak == 0 {
-    // It begins at once. An echo of the one before only gets quieter.
-    if power > quiet * 60 and power > before * 4 and power > 700000 {
+    // It begins at once. An echo of the one before only gets quieter, and nobody claps twice within a
+    // tenth of a second.
+    if power > quiet * 35 and power > before * 4 and power > 700000 and (claps == 0 or count - raw_load(s + 112) > 12) {
+      raw_store(s + 112, count)
       raw_store(s + 64, power)
       raw_store(s + 72, 0)
     } else if claps == 0 {
@@ -137,7 +175,7 @@ fn mc_piece(s: whole, from: whole) -> truth {
   }
   raw_store(s + 64, max(peak, power))
   raw_store(s + 72, raw_load(s + 72) + 1)
-  if power < peak / 25 {
+  if power < peak / 16 {
     // It was short, as a clap is.
     raw_store(s + 64, 0)
     raw_store(s + 80, claps + 1)
