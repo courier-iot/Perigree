@@ -18,26 +18,36 @@ pub struct Uno {
 }
 
 impl Uno {
-    /// Restart the board and wait for its loader. Gives the board, or the line if nobody there knows
-    /// what we say.
-    pub fn connect(mut line: Line, tries: usize) -> Result<Uno, Line> {
+    /// Restart the board and wait for its loader. Gives the board and which chip it has, or the line if
+    /// nobody there knows what we say.
+    ///
+    /// The loader first flashes the light for almost half a second. What comes meanwhile waits in the
+    /// chip, but only 3 bytes of it. If more comes it loses track, takes the wrong byte for a command,
+    /// and starts the board's program instead. So say hello once, and wait for the answer.
+    pub fn connect(mut line: Line, tries: usize) -> Result<(Uno, [u8; 3]), Line> {
         for n in 0..tries {
             // The board restarts when one of the wires goes down, whichever its cable has.
             line.hold(false, false);
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(100));
             line.hold(true, true);
-            // The loader needs a moment to begin, and some boards take longer than others.
-            std::thread::sleep(Duration::from_millis([80, 250, 40, 400][n % 4]));
+            // Most are ready after 450, and listen for a second or longer. A few are quicker.
+            std::thread::sleep(Duration::from_millis([500, 600, 250, 800][n % 4]));
             line.forget();
             let mut uno = Uno { line };
-            for _ in 0..5 {
-                // Answers to an earlier hello may still come in.
-                if uno.line.write(&HELLO).is_ok() && uno.answer(0, Duration::from_millis(120)).is_some() {
+            for _ in 0..3 {
+                if uno.line.write(&HELLO).is_ok() && uno.answer(0, Duration::from_millis(300)).is_some() {
                     while uno.answer(0, Duration::from_millis(60)).is_some() {}
-                    return Ok(uno);
+                    // Only when it also knows its chip do both sides understand each other.
+                    if let Some(chip) = uno.chip() {
+                        return Ok((uno, chip));
+                    }
+                    break;
                 }
             }
             line = uno.line;
+            if n == 2 && tries > 3 {
+                steps::note("the board doesn't answer yet; press its red button once, I keep trying");
+            }
             if line.gone() {
                 break;
             }
@@ -68,8 +78,9 @@ impl Uno {
     }
 
     /// Which chip it has, by the three numbers that its maker gave it.
-    pub fn chip(&mut self) -> Done<[u8; 3]> {
-        Ok(self.ask(&[0x75, 0x20], 3)?.try_into().unwrap())
+    fn chip(&mut self) -> Option<[u8; 3]> {
+        self.line.write(&[0x75, 0x20]).ok()?;
+        self.answer(3, Duration::from_millis(400))?.try_into().ok()
     }
 
     /// The version of its loader.
@@ -85,6 +96,26 @@ impl Uno {
     pub fn read(&mut self, at: usize) -> Done<Vec<u8>> {
         self.go_to(at)?;
         self.ask(&[0x74, 0, PAGE as u8, b'F', 0x20], PAGE)
+    }
+
+    /// Write all pages, and check them.
+    fn fill(&mut self, pages: &[Vec<u8>]) -> Done<()> {
+        let all = pages.len();
+        for (n, page) in pages.iter().enumerate() {
+            self.go_to(n * PAGE)?;
+            let mut what = vec![0x64, 0, PAGE as u8, b'F'];
+            what.extend(page);
+            what.push(0x20);
+            self.ask(&what, 0)?;
+            tell(10 + (n + 1) * 55 / all, &format!("wrote page {} of {all}", n + 1), "writing", (n + 1) * 100 / all);
+        }
+        for (n, page) in pages.iter().enumerate() {
+            if self.read(n * PAGE)? != *page {
+                return Err("the board didn't keep the program correctly\n\nTry: once more, maybe with another cable".into());
+            }
+            tell(65 + (n + 1) * 30 / all, &format!("checked page {} of {all}", n + 1), "checking", (n + 1) * 100 / all);
+        }
+        Ok(())
     }
 
     /// Start the program that is on it.
@@ -103,7 +134,7 @@ pub fn name(chip: [u8; 3]) -> Option<&'static str> {
 }
 
 const NOBODY: &str = "the Uno doesn't answer\n\n\
-    Try: press its red button right after starting this. Take off what is connected to pins 0 and 1,\n\
+    Try: press its red button while this looks for it. Take off what is connected to pins 0 and 1,\n\
     because those are the cable. If nothing helps, try another cable";
 
 /// Write a program to it and start it.
@@ -112,37 +143,34 @@ pub fn write(line: Line, program: &str) -> Done<Line> {
     if program.len() > ROOM {
         return Err("this program is too big for an Uno".into());
     }
-    let mut uno = Uno::connect(line, 10).map_err(|_| NOBODY)?;
-    let chip = uno.chip()?;
-    let name = name(chip).ok_or_else(|| format!("this board has another chip than an Uno ({:02x} {:02x} {:02x})", chip[0], chip[1], chip[2]))?;
-    steps::say(4, &format!("found an Uno with an {name}"));
     let pages: Vec<Vec<u8>> = program.chunks(PAGE).map(|p| {
         let mut p = p.to_vec();
         p.resize(PAGE, 0xFF);
         p
     }).collect();
-    let all = pages.len();
-    for (n, page) in pages.iter().enumerate() {
-        uno.go_to(n * PAGE)?;
-        let mut what = vec![0x64, 0, PAGE as u8, b'F'];
-        what.extend(page);
-        what.push(0x20);
-        uno.ask(&what, 0)?;
-        tell(10 + (n + 1) * 55 / all, &format!("wrote page {} of {all}", n + 1), "writing", (n + 1) * 100 / all);
-    }
-    for (n, page) in pages.iter().enumerate() {
-        if uno.read(n * PAGE)? != *page {
-            return Err("the board didn't keep the program correctly\n\nTry: once more, maybe with another cable".into());
+    let mut line = line;
+    let mut tries = 1;
+    loop {
+        let (mut uno, chip) = Uno::connect(line, 10).map_err(|_| NOBODY)?;
+        let name = name(chip).ok_or_else(|| format!("this board has another chip than an Uno ({:02x} {:02x} {:02x})", chip[0], chip[1], chip[2]))?;
+        steps::say(4, &format!("found an Uno with an {name}"));
+        match uno.fill(&pages) {
+            Ok(()) => {
+                if !steps::wanted() {
+                    println!();
+                }
+                steps::say(97, "starting it");
+                uno.leave();
+                steps::say(100, "on the board and running");
+                return Ok(uno.line);
+            }
+            // Something got lost on the way, so begin again.
+            Err(e) if tries == 3 || uno.line.gone() => return Err(e),
+            Err(e) => steps::note(&format!("{}, so I begin again", e.lines().next().unwrap_or_default())),
         }
-        tell(65 + (n + 1) * 30 / all, &format!("checked page {} of {all}", n + 1), "checking", (n + 1) * 100 / all);
+        tries += 1;
+        line = uno.line;
     }
-    if !steps::wanted() {
-        println!();
-    }
-    steps::say(97, "starting it");
-    uno.leave();
-    steps::say(100, "on the board and running");
-    Ok(uno.line)
 }
 
 fn tell(percent: usize, what: &str, short: &str, share: usize) {
@@ -155,9 +183,8 @@ fn tell(percent: usize, what: &str, short: &str, share: usize) {
 }
 
 /// Say what is known about the board.
-pub fn show(mut uno: Uno, maker: Option<(u16, u16)>) -> Done<()> {
+pub fn show(mut uno: Uno, chip: [u8; 3], maker: Option<(u16, u16)>) -> Done<()> {
     steps::say(40, "asking it about itself");
-    let chip = uno.chip()?;
     let (major, minor) = uno.version()?;
     let first = uno.read(0)?;
     let on_it = match () {

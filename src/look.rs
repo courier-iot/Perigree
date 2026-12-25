@@ -33,7 +33,7 @@ pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> 
     let maker = chip.line.maker(port.trim_start_matches("/dev/"));
     let mut chip = match chip.or_uno(port) {
         Ok(chip) => chip,
-        Err(uno) => return super::uno::show(uno, maker),
+        Err((uno, chip)) => return super::uno::show(uno, chip, maker),
     };
     chip.connect()?;
     steps::say(20, "asking it about itself");

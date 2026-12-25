@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.53.1
+
+**Added**
+- `perigree flash` begins again by itself if an Uno loses track, and says when to press the red button
+
+**Removed**
+- Nothing
+
+**Changed**
+- An Uno is spoken to only once its loader listens. Before, it got too much at once and started its old program, so
+  `perigree flash` said that the board stopped answering
+
 ## v0.53.0
 
 **Added**

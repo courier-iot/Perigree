@@ -179,7 +179,7 @@ impl Chip {
 
     /// See whether it is an Arduino Uno, which has another way of talking. Both kinds of boards can have
     /// the same part for USB, but what an Uno is asked does nothing to the others.
-    fn or_uno(mut self, port: &str) -> Result<Chip, uno::Uno> {
+    fn or_uno(mut self, port: &str) -> Result<Chip, (uno::Uno, [u8; 3])> {
         let tries = match self.line.maker(port.trim_start_matches("/dev/")) {
             // Only boards of Arduino and those built like them.
             Some((0x2341 | 0x2A03, _)) => 10,
@@ -188,7 +188,7 @@ impl Chip {
             _ => 2,
         };
         self.line = match uno::Uno::connect(self.line, tries) {
-            Ok(uno) => return Err(uno),
+            Ok(found) => return Err(found),
             Err(line) => line,
         };
         Ok(self)
