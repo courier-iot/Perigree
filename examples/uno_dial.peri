@@ -1,0 +1,34 @@
+// A dial that turns without an end, the rotary encoder. CLK goes to pin 2, DT to pin 3, SW to pin 4, + to
+// 5V and GND to GND. Turn it to dim a light, press it to switch it off. The light needs a resistor of 220
+// to 1000 ohms: pin 9, resistor, long leg, short leg, GND.
+dock sensors, pins, screen
+
+body Dial {
+  step = 0
+
+  on turned(pin: whole, way: whole) {
+    set step = max(0, min(20, step + way))
+    send self.shine()
+  }
+
+  on changed(pin: whole, high: truth) {
+    if not high {
+      set step = 0
+      send self.shine()
+    }
+  }
+
+  on shine() {
+    pins.glow(9, to_real(step) / 20.0)
+    screen.show("{step} of 20")
+  }
+}
+
+mission {
+  dial = launch Dial
+  link sensors.turned -> dial.turned
+  link pins.changed -> dial.changed
+  sensors.dial(2, 3)
+  pins.watch(4)
+  screen.show("Turn it")
+}

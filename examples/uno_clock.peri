@@ -1,0 +1,21 @@
+// A clock with a battery goes on while the board has no power. For a DS1302: VCC to 5V,
+// GND to GND, CLK to pin 5, DAT to pin 6 and RST to pin 7.
+// For a DS3231: SDA to pin 6, SCL to pin 5, and rest = -1.
+dock sensors, clock, screen
+
+mission {
+  rest = 7
+  while true {
+    now = sensors.time(6, 5, rest) else {
+      // A new one doesn't know the time yet. Change this to now, once.
+      screen.show("The clock doesn't know the time, so I set it")
+      sensors.set_time(6, 5, rest, "2026-12-24 12:00:00") else {
+        screen.show("It doesn't answer")
+      }
+      clock.wait(1.0)
+      skip
+    }
+    screen.show(now)
+    clock.wait(1.0)
+  }
+}

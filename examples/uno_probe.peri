@@ -1,0 +1,19 @@
+// An exact thermometer, the DS18B20. S goes to pin 7, the middle pin to 5V, and - to GND.
+// The kind in a steel tube with a cable can also go into water.
+dock sensors, clock, screen
+
+mission {
+  low = 1000.0
+  high = -1000.0
+  while true {
+    heat = sensors.probe_heat(7) else {
+      screen.show("No answer. Is S at pin 7?")
+      clock.wait(2.0)
+      skip
+    }
+    set low = min(low, heat)
+    set high = max(high, heat)
+    screen.show("{heat} °C, between {low} and {high} so far")
+    clock.wait(1.0)
+  }
+}

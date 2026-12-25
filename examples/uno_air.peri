@@ -1,0 +1,18 @@
+// How warm and how damp the air is, with the blue DHT11 of a sensor kit. A white DHT22
+// works too. S goes to pin 7, the middle pin to 5V, and - to GND.
+dock sensors, clock, screen
+
+mission {
+  clock.wait(1.0)
+  while true {
+    heat = sensors.air_heat(7) else {
+      // It misses a question now and then, so just ask again.
+      screen.show("No answer. Is S at pin 7?")
+      clock.wait(2.0)
+      skip
+    }
+    damp = sensors.air_damp(7) else 0.0
+    screen.show("{heat} degrees Celsius, {damp} percent damp")
+    clock.wait(2.0)
+  }
+}

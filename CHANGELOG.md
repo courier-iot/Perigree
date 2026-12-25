@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.55.0
+
+**Added**
+- Sensors on an Arduino Uno: DHT11, DHT22, DS18B20, HC-SR04, MPU6050, DS1302, DS3231, DS1307, infrared remotes and dials
+- The little screen on an Arduino Uno, with an SSD1306 or an SH1106, at any two pins
+- Ten examples for it, from `examples/uno_air.peri` to `examples/uno_station.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- Programs for an Uno take 28 bytes more
+
 ## v0.54.0
 
 **Added**

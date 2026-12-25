@@ -1,0 +1,1036 @@
+// Sensors and the little screen for an Arduino Uno. Everything here goes over wires that both sides pull
+// down and nobody pushes up. avr.asm has what must be quick: beam and hear for bytes over two wires, slot
+// for a bit over one, until to wait for a wire, and air for what a DHT11 says.
+//
+// Our own things: 52 and 54 the first remote control and the first dial, 56 to 60 the wires in use (the
+// port and bit of the data wire, the same of the beat wire, and how slow), 61 the number of the display (0
+// for none), 62 how many columns come before its first, 64 what is drawn, 66 and 67 the pins of the
+// display, 68 and 70 links from sensors.pressed and sensors.turned, 72 the last button, 74 whether there
+// was one, 76 what the air sensor said.
+
+// ---- wires ----
+
+fn sn_wire(place: whole, pin: whole) {
+  rt_pin(pin)
+  rt_plain(pin)
+  port = rt_port(pin)
+  bit = rt_bit(pin)
+  rt_change(port + 1, bit, false)
+  rt_change(port + 2, bit, false)
+  raw_set_byte(place, port)
+  raw_set_byte(place + 1, bit)
+}
+
+fn sn_wires(data: whole, beat: whole, slow: whole) {
+  sn_wire(raw_global(56), data)
+  sn_wire(raw_global(58), beat)
+  raw_set_byte(raw_global(60), slow)
+}
+
+// Pull a wire down, or let it go: 56 is the data wire, 58 the beat.
+fn sn_pull(place: whole, down: truth) {
+  rt_change(raw_byte(place) + 1, raw_byte(place + 1), down)
+}
+
+fn sn_silent(what: whole, pin: whole) {
+  before = raw_two(raw_global(0))
+  rt_fresh()
+  rt_put(what)
+  rt_put(raw_addr(" at pin "))
+  raw_digits(pin)
+  rt_put(raw_addr(" doesn't answer"))
+  rt_fail(rt_done())
+  raw_set_two(raw_global(0), before)
+}
+
+// ---- warmth and dampness of the air: DHT11 and DHT22 ----
+
+// What was said last is: the pin, when, how warm and how damp.
+fn sn_air(pin: whole) -> whole {
+  p = raw_two(raw_global(76))
+  if p != 0 {
+    if raw_byte(p) == pin and raw_steps() - raw_load(p + 1) < 500000 {
+      return p
+    }
+  } else {
+    set p = rt_alloc(25)
+    raw_set_two(raw_global(76), p)
+  }
+  raw_set_byte(p, 255)
+  sn_wire(raw_global(56), pin)
+  sn_pull(raw_global(56), true)
+  rt_wait(5000)
+  sn_pull(raw_global(56), false)
+  rt_change(raw_byte(raw_global(56)) + 2, raw_byte(raw_global(57)), true)
+  // It pulls the wire down and lets go once, to say that it is there. Then come 5 bytes.
+  well = raw_until(200, 0) >= 0
+  if well {
+    set well = raw_until(200, 1) >= 0
+  }
+  if well {
+    set well = raw_until(200, 0) >= 0
+  }
+  if well {
+    set well = raw_air(p + 1) == 1
+  }
+  a = raw_byte(p + 1)
+  b = raw_byte(p + 2)
+  c = raw_byte(p + 3)
+  d = raw_byte(p + 4)
+  if not well or raw_and(a + b + c + d, 255) != raw_byte(p + 5) or a + b + c + d == 0 {
+    sn_silent(raw_addr("the air sensor"), pin)
+    return 0
+  }
+  damp = 0
+  heat = 0
+  if a <= 3 {
+    // The larger one counts in tenths.
+    set damp = a * 256 + b
+    set heat = raw_and(c, 127) * 256 + d
+    set d = c
+  } else {
+    set damp = a * 10 + b
+    set heat = c * 10 + raw_and(d, 127)
+  }
+  if d >= 128 {
+    set heat = 0 - heat
+  }
+  raw_store(p + 1, raw_steps())
+  raw_store(p + 9, raw_bits(to_real(heat) / 10.0))
+  raw_store(p + 17, raw_bits(to_real(damp) / 10.0))
+  raw_set_byte(p, pin)
+  return p
+}
+
+fn sn_air_heat(pin: whole) -> real {
+  p = sn_air(pin)
+  if p == 0 {
+    return 0.0
+  }
+  return raw_real(raw_load(p + 9))
+}
+
+fn sn_air_damp(pin: whole) -> real {
+  p = sn_air(pin)
+  if p == 0 {
+    return 0.0
+  }
+  return raw_real(raw_load(p + 17))
+}
+
+// ---- a thermometer on one wire: DS18B20 ----
+
+fn sn_greet() -> truth {
+  port = raw_byte(raw_global(56))
+  bit = raw_byte(raw_global(57))
+  rt_change(port + 2, bit, false)
+  sn_pull(raw_global(56), true)
+  rt_wait(125)
+  sn_pull(raw_global(56), false)
+  rt_change(port + 2, bit, true)
+  // Until here the wire had time to go up. It may be down again already.
+  here = raw_until(200, 0) >= 0
+  rt_wait(125)
+  return here and raw_and(raw_byte(port), bit) != 0
+}
+
+fn sn_write(byte: whole) {
+  left = byte
+  for i in 0 to 7 {
+    raw_slot(raw_and(left, 1))
+    set left = raw_shr(left, 1)
+  }
+}
+
+fn sn_probe_heat(pin: whole) -> real {
+  sn_wire(raw_global(56), pin)
+  rt_change(raw_byte(raw_global(56)) + 2, raw_byte(raw_global(57)), true)
+  rt_wait(5)
+  well = sn_greet()
+  if well {
+    sn_write(204)
+    sn_write(68)
+    // It measures now, and gives only zeros until it is done.
+    end = raw_steps() + 250000
+    while raw_slot(1) == 0 and raw_steps() < end { }
+    set well = sn_greet()
+  }
+  number = 0
+  if well {
+    sn_write(204)
+    sn_write(190)
+    sum = 0
+    for i in 0 to 8 {
+      byte = 0
+      for n in 0 to 7 {
+        set byte = raw_shr(byte, 1)
+        // Their way to notice mistakes: it is 0 after all 9 bytes.
+        odd = raw_and(sum, 1)
+        set sum = raw_shr(sum, 1)
+        if raw_slot(1) != 0 {
+          set byte = byte + 128
+          set odd = 1 - odd
+        }
+        if odd != 0 {
+          set sum = sn_mixed(sum)
+        }
+      }
+      if i == 0 {
+        set number = byte
+      } else if i == 1 {
+        set number = number + byte * 256
+      }
+    }
+    set well = sum == 0
+  }
+  if not well {
+    sn_silent(raw_addr("the thermometer"), pin)
+    return 0.0
+  }
+  if number >= 32768 {
+    set number = number - 65536
+  }
+  return to_real(number) / 16.0
+}
+
+// A byte below 128 with the bits of 140 the other way around.
+fn sn_mixed(byte: whole) -> whole {
+  return raw_and(byte + 140 - raw_and(byte, 12) * 2, 255)
+}
+
+// ---- how far something is: HC-SR04 ----
+
+fn sn_distance(ping: whole, echo: whole) -> real {
+  sn_wire(raw_global(56), echo)
+  pn_turn(ping, false)
+  rt_wait(1)
+  pn_turn(ping, true)
+  rt_wait(3)
+  pn_turn(ping, false)
+  if raw_until(30000, 1) >= 0 {
+    start = raw_steps()
+    if raw_until(30000, 0) >= 0 {
+      // Sound goes there and back.
+      return to_real(raw_steps() - start) * 0.0686
+    }
+  }
+  rt_fail(raw_addr("nothing is close enough"))
+  return 0.0
+}
+
+// ---- two wires for many parts: I2C ----
+
+fn sn_start(number: whole) -> truth {
+  sn_pull(raw_global(56), false)
+  sn_pull(raw_global(58), false)
+  rt_wait(1)
+  sn_pull(raw_global(56), true)
+  sn_pull(raw_global(58), true)
+  return raw_beam(number) == 1
+}
+
+fn sn_end() {
+  sn_pull(raw_global(56), true)
+  sn_pull(raw_global(58), false)
+  rt_wait(1)
+  sn_pull(raw_global(56), false)
+}
+
+// Point at a place in a part. Whether the part is there.
+fn sn_at(part_: whole, place: whole) -> truth {
+  if sn_start(part_ * 2) {
+    return raw_beam(place) == 1
+  }
+  return false
+}
+
+// Read bytes from there on, into p.
+fn sn_get(part_: whole, place: whole, p: whole, count: whole) -> truth {
+  here = sn_at(part_, place)
+  if here {
+    set here = sn_start(part_ * 2 + 1)
+  }
+  if here {
+    for i in 1 to count {
+      more = 0
+      if i < count {
+        set more = 1
+      }
+      raw_set_byte(p + i - 1, raw_hear(more))
+    }
+  }
+  sn_end()
+  return here
+}
+
+// How something moves and turns: MPU6050. Three numbers in g, and three in degrees a second.
+fn sn_motion(data: whole, beat: whole) -> whole {
+  sn_wires(data, beat, 20)
+  rt_wait(5)
+  out = rt_list(6, 8)
+  room = out + 37
+  here = sn_get(104, 107, room, 1)
+  if here and raw_and(raw_byte(room), 64) != 0 {
+    // It sleeps at first.
+    sn_at(104, 107)
+    raw_beam(0)
+    sn_end()
+    rt_wait(25000)
+  }
+  if here {
+    set here = sn_get(104, 59, room, 14)
+  }
+  if not here {
+    rt_free(out)
+    sn_silent(raw_addr("the motion sensor"), data)
+    return 0
+  }
+  for i in 0 to 5 {
+    from = room + i * 2
+    unit = 16384.0
+    if i >= 3 {
+      set from = from + 2
+      set unit = 131.0
+    }
+    number = raw_byte(from) * 256 + raw_byte(from + 1)
+    if number >= 32768 {
+      set number = number - 65536
+    }
+    // What was read is behind these, and is only written over once it was used.
+    raw_store(out + 3 + i * 8, raw_bits(to_real(number) / unit))
+  }
+  return out
+}
+
+// ---- clocks with a battery: DS3231, DS1307, and with a third wire DS1302 ----
+
+fn sn_three_write(data: whole, beat: whole, byte: whole) {
+  left = byte
+  for i in 0 to 7 {
+    pn_turn(data, raw_and(left, 1) == 1)
+    set left = raw_shr(left, 1)
+    pn_turn(beat, true)
+    if i == 7 and byte == 191 {
+      // It answers as soon as the beat falls, so our side has to let go before.
+      sn_wire(raw_global(56), data)
+    }
+    pn_turn(beat, false)
+  }
+}
+
+fn sn_three_read(beat: whole) -> whole {
+  byte = 0
+  for i in 0 to 7 {
+    set byte = raw_shr(byte, 1)
+    if raw_and(raw_byte(raw_byte(raw_global(56))), raw_byte(raw_global(57))) != 0 {
+      set byte = byte + 128
+    }
+    pn_turn(beat, true)
+    pn_turn(beat, false)
+  }
+  return byte
+}
+
+// Begin to talk with a DS1302, after this order.
+fn sn_three_begin(data: whole, beat: whole, rest: whole, order: whole) {
+  pn_turn(rest, false)
+  pn_turn(beat, false)
+  pn_turn(rest, true)
+  sn_three_write(data, beat, order)
+}
+
+fn sn_two(sign: whole, byte: whole) {
+  rt_put_byte(sign)
+  rt_put_byte(48 + raw_shr(byte, 4))
+  rt_put_byte(48 + raw_and(byte, 15))
+}
+
+fn sn_fine(byte: whole, low: whole, high: whole) -> truth {
+  return byte >= low and byte <= high and raw_and(byte, 15) < 10
+}
+
+fn sn_time(data: whole, beat: whole, rest: whole) -> whole {
+  room = rt_alloc(8)
+  here = true
+  // In the end: seconds, minutes, hours, day, month, year. Each has its two digits in half a byte.
+  if rest >= 0 {
+    sn_three_begin(data, beat, rest, 191)
+    for i in 0 to 7 {
+      raw_set_byte(room + i, sn_three_read(beat))
+    }
+    pn_turn(rest, false)
+    raw_set_byte(room + 5, raw_byte(room + 6))
+  } else {
+    sn_wires(data, beat, 24)
+    rt_wait(5)
+    set here = sn_get(104, 0, room, 7)
+    raw_copy(room + 3, room + 4, 3)
+  }
+  second = raw_byte(room)
+  minute = raw_byte(room + 1)
+  hour = raw_and(raw_byte(room + 2), 63)
+  day = raw_and(raw_byte(room + 3), 63)
+  month = raw_and(raw_byte(room + 4), 31)
+  year = raw_byte(room + 5)
+  rt_free(room)
+  if not here {
+    sn_silent(raw_addr("the clock"), data)
+    return 0
+  }
+  if not (sn_fine(second, 0, 89) and sn_fine(minute, 0, 89) and sn_fine(hour, 0, 35) and sn_fine(day, 1, 49) and sn_fine(month, 1, 18) and sn_fine(year, 0, 153)) {
+    rt_fail(raw_addr("the clock doesn't know the time yet, or isn't there"))
+    return 0
+  }
+  before = raw_two(raw_global(0))
+  rt_fresh()
+  rt_put_byte(50)
+  sn_two(48, year)
+  sn_two(45, month)
+  sn_two(45, day)
+  sn_two(32, hour)
+  sn_two(58, minute)
+  sn_two(58, second)
+  out = rt_done()
+  raw_set_two(raw_global(0), before)
+  return out
+}
+
+// Two digits of a text like "2026-12-23 11:04:05", the way these clocks keep them, or 255.
+fn sn_digits(t: whole, at: whole, low: whole, high: whole) -> whole {
+  a = raw_byte(t + 3 + at) - 48
+  b = raw_byte(t + 4 + at) - 48
+  if a < 0 or a > 9 or b < 0 or b > 9 or a * 10 + b < low or a * 10 + b > high {
+    return 255
+  }
+  return a * 16 + b
+}
+
+fn sn_set_time(data: whole, beat: whole, rest: whole, t: whole) {
+  second = 255
+  minute = 255
+  hour = 255
+  day = 255
+  month = 255
+  year = 255
+  if raw_two(t + 1) == 19 {
+    set second = sn_digits(t, 17, 0, 59)
+    set minute = sn_digits(t, 14, 0, 59)
+    set hour = sn_digits(t, 11, 0, 23)
+    set day = sn_digits(t, 8, 1, 31)
+    set month = sn_digits(t, 5, 1, 12)
+    set year = sn_digits(t, 2, 0, 99)
+  }
+  if max(max(max(second, minute), max(hour, day)), max(month, year)) == 255 {
+    rt_fail(raw_addr("a time looks like 2026-12-23 11:04:05"))
+    return
+  }
+  if rest >= 0 {
+    sn_three_begin(data, beat, rest, 142)
+    sn_three_write(data, beat, 0)
+    sn_three_begin(data, beat, rest, 190)
+    sn_three_write(data, beat, second)
+    sn_three_write(data, beat, minute)
+    sn_three_write(data, beat, hour)
+    sn_three_write(data, beat, day)
+    sn_three_write(data, beat, month)
+    sn_three_write(data, beat, 1)
+    sn_three_write(data, beat, year)
+    sn_three_write(data, beat, 0)
+    pn_turn(rest, false)
+    return
+  }
+  sn_wires(data, beat, 24)
+  rt_wait(5)
+  here = sn_at(104, 0)
+  if here {
+    raw_beam(second)
+    raw_beam(minute)
+    raw_beam(hour)
+    raw_beam(1)
+    raw_beam(day)
+    raw_beam(month)
+    raw_beam(year)
+  }
+  sn_end()
+  if not here {
+    sn_silent(raw_addr("the clock"), data)
+  }
+}
+
+// ---- remote controls ----
+
+// Send the values at m to all who are linked.
+fn sn_tell(m: whole, count: whole, first: whole) {
+  links = first
+  while links != 0 {
+    rt_send(m, raw_two(links + 2), raw_two(links + 4), count)
+    set links = raw_two(links)
+  }
+  rt_free(m)
+}
+
+// Such a pin is: the next one, and its number.
+fn sn_remote(pin: whole) {
+  pn_read(pin)
+  p = raw_two(raw_global(52))
+  while p != 0 {
+    if raw_byte(p + 2) == pin {
+      return
+    }
+    set p = raw_two(p)
+  }
+  set p = rt_alloc(4)
+  raw_set_byte(p + 2, pin)
+  raw_set_two(p, raw_two(raw_global(52)))
+  raw_set_two(raw_global(52), p)
+}
+
+fn rt_remotes() {
+  p = raw_two(raw_global(52))
+  while p != 0 {
+    pin = raw_byte(p + 2)
+    if not pn_read(pin) {
+      raw_set_byte(raw_global(56), rt_port(pin))
+      raw_set_byte(raw_global(57), rt_bit(pin))
+      sn_button()
+    }
+    set p = raw_two(p)
+  }
+}
+
+// The receiver is low while there is light. A button begins with 9 thousandths of a second of light and
+// 4.5 without. Then come 32 bits: light, and a short or a long pause. While the button is held, there is
+// only the beginning again, with half the pause.
+fn sn_button() {
+  if raw_until(12000, 1) < 3000 {
+    return
+  }
+  pause = raw_until(6000, 0)
+  if pause < 1750 {
+    return
+  }
+  again = 1
+  if pause >= 3000 {
+    set again = 0
+    room = rt_alloc(4)
+    for i in 0 to 3 {
+      byte = 0
+      for n in 0 to 7 {
+        set byte = raw_shr(byte, 1)
+        if raw_until(1500, 1) < 0 {
+          rt_free(room)
+          return
+        }
+        time = raw_until(3000, 0)
+        if time < 0 {
+          rt_free(room)
+          return
+        }
+        if time > 1100 {
+          set byte = byte + 128
+        }
+      }
+      raw_set_byte(room + i, byte)
+    }
+    raw_until(1500, 1)
+    if raw_byte(room + 2) + raw_byte(room + 3) == 255 {
+      // Some don't repeat it the other way round, so give all of it then.
+      raw_set_byte(room + 3, 0)
+    }
+    raw_set_two(raw_global(72), raw_two(room + 2))
+    raw_set_byte(raw_global(74), 1)
+    rt_free(room)
+  } else if raw_byte(raw_global(74)) == 0 {
+    return
+  }
+  m = rt_alloc(9)
+  raw_set_byte(m, again)
+  raw_store(m + 1, raw_and(raw_two(raw_global(72)), 65535))
+  sn_tell(m, 9, raw_two(raw_global(68)))
+}
+
+// ---- dials ----
+
+// A dial is: the next one, its two pins, how they were, and how far it has turned (4 for not at all).
+fn sn_dial(a: whole, b: whole) {
+  p = rt_alloc(6)
+  raw_set_byte(p + 2, a)
+  raw_set_byte(p + 3, b)
+  raw_set_byte(p + 4, sn_both(a, b))
+  raw_set_byte(p + 5, 4)
+  raw_set_two(p, raw_two(raw_global(54)))
+  raw_set_two(raw_global(54), p)
+}
+
+fn sn_both(a: whole, b: whole) -> whole {
+  now = 0
+  if pn_read(a) {
+    set now = 2
+  }
+  if pn_read(b) {
+    set now = now + 1
+  }
+  return now
+}
+
+// Both pins of a dial go down and up again, one a little before the other.
+fn rt_dials() {
+  p = raw_two(raw_global(54))
+  while p != 0 {
+    now = sn_both(raw_byte(p + 2), raw_byte(p + 3))
+    was = raw_byte(p + 4)
+    if now != was {
+      raw_set_byte(p + 4, now)
+      far = raw_byte(p + 5)
+      // The way round is 3, 1, 0, 2. Two steps at once tell nothing.
+      if was + now != 3 {
+        if was == 3 and now == 1 or was == 1 and now == 0 or was == 0 and now == 2 or was == 2 and now == 3 {
+          set far = far + 1
+        } else {
+          set far = far - 1
+        }
+      }
+      raw_set_byte(p + 5, max(0, min(8, far)))
+      if now == 3 {
+        raw_set_byte(p + 5, 4)
+        if far >= 6 or far <= 2 {
+          m = rt_alloc(16)
+          raw_store(m, 1)
+          if far < 4 {
+            raw_store(m, -1)
+          }
+          raw_store(m + 8, raw_byte(p + 2))
+          sn_tell(m, 16, raw_two(raw_global(70)))
+        }
+      }
+    }
+    set p = raw_two(p)
+  }
+}
+
+// ---- the display: 128 x 64 dots, with an SSD1306 or an SH1106 ----
+//
+// A program draws into memory, kept as the screen wants it: 8 strips of 128 bytes, and each byte is 8 dots,
+// the highest one in its lowest bit. After those are 2 bytes for each strip: from where to where it was
+// drawn on since it was sent.
+
+fn dp_begin(first: whole) -> truth {
+  if sn_start(raw_byte(raw_global(61)) * 2) {
+    return raw_beam(first) == 1
+  }
+  return false
+}
+
+// Some orders, two letters each.
+fn dp_orders(list_: whole) -> truth {
+  sn_wires(raw_byte(raw_global(66)), raw_byte(raw_global(67)), 3)
+  well = dp_begin(0)
+  p = list_ + 3
+  while well and raw_byte(p) != 46 {
+    set well = raw_beam(dp_hex(raw_byte(p)) * 16 + dp_hex(raw_byte(p + 1))) == 1
+    set p = p + 2
+  }
+  sn_end()
+  return well
+}
+
+fn dp_hex(sign: whole) -> whole {
+  if sign > 57 {
+    return raw_and(sign - 87, 15)
+  }
+  return raw_and(sign - 48, 15)
+}
+
+fn dp_wake() -> truth {
+  sn_wires(raw_byte(raw_global(66)), raw_byte(raw_global(67)), 3)
+  // Screens that were interrupted may hold the wire. Nine beats free it.
+  for i in 0 to 8 {
+    sn_pull(raw_global(58), true)
+    rt_wait(2)
+    sn_pull(raw_global(58), false)
+    rt_wait(2)
+  }
+  sn_end()
+  dp_all()
+  // It says which kind it is when asked how it is.
+  room = rt_alloc(2)
+  here = sn_get(raw_byte(raw_global(61)), 0, room, 1)
+  state = raw_and(raw_byte(room), 15)
+  rt_free(room)
+  if not here {
+    return false
+  }
+  if raw_byte(raw_global(62)) == 255 {
+    raw_set_byte(raw_global(62), 0)
+    if state == 8 or state == 0 {
+      raw_set_byte(raw_global(62), 2)
+    }
+  }
+  // Off, how fast, 64 rows from the first on, turned so that the pins are above, how bright, and power
+  // from its own part: each kind has another way for that.
+  if raw_byte(raw_global(62)) == 2 {
+    return dp_orders(raw_addr("aed580a83fd30040ad8ba1c8da1281a0d922db40a4a6."))
+  }
+  return dp_orders(raw_addr("aed580a83fd300408d1420022ea1c8da1281cfd9f1db40a4a6."))
+}
+
+fn dp_open(data: whole, beat: whole) {
+  if data == beat {
+    rt_stop(raw_addr("a display needs two different pins"), 0, 0)
+  }
+  p = raw_two(raw_global(64))
+  if p == 0 {
+    set p = rt_alloc(1040)
+    raw_set_two(raw_global(64), p)
+  }
+  for i in 0 to 1023 {
+    raw_set_byte(p + i, 0)
+  }
+  rt_pin(data)
+  rt_pin(beat)
+  raw_set_byte(raw_global(66), data)
+  raw_set_byte(raw_global(67), beat)
+  raw_set_byte(raw_global(62), 255)
+  // Those that have just got their power need a moment.
+  rt_wait(25000)
+  for number in 60 to 61 {
+    raw_set_byte(raw_global(61), number)
+    if dp_wake() {
+      dp_show()
+      dp_orders(raw_addr("af."))
+      return
+    }
+  }
+  raw_set_byte(raw_global(61), 0)
+  sn_silent(raw_addr("the display"), data)
+}
+
+// Something was drawn in a strip.
+fn dp_mark(p: whole, strip: whole, from: whole, end: whole) {
+  at = p + 1024 + strip * 2
+  if raw_byte(at) > from {
+    raw_set_byte(at, from)
+  }
+  if raw_byte(at + 1) < end {
+    raw_set_byte(at + 1, end)
+  }
+}
+
+// Nothing on the screen is known, so send everything.
+fn dp_all() {
+  p = raw_two(raw_global(64))
+  if p != 0 {
+    for strip in 0 to 7 {
+      raw_set_two(p + 1024 + strip * 2, -32768)
+    }
+  }
+}
+
+fn dp_clear() {
+  p = raw_two(raw_global(64))
+  if p == 0 {
+    return
+  }
+  for strip in 0 to 7 {
+    from = 0
+    end = 0
+    for i in 0 to 127 {
+      at = p + i
+      if raw_byte(at) != 0 {
+        raw_set_byte(at, 0)
+        if end == 0 {
+          set from = i
+        }
+        set end = i + 1
+      }
+    }
+    if end > 0 {
+      dp_mark(raw_two(raw_global(64)), strip, from, end)
+    }
+    set p = p + 128
+  }
+}
+
+fn dp_show() {
+  if raw_byte(raw_global(61)) == 0 {
+    return
+  }
+  sn_wires(raw_byte(raw_global(66)), raw_byte(raw_global(67)), 3)
+  p = raw_two(raw_global(64))
+  for strip in 0 to 7 {
+    from = raw_byte(p + 1024 + strip * 2)
+    end = raw_byte(p + 1025 + strip * 2)
+    if from < end {
+      column = from + raw_byte(raw_global(62))
+      well = dp_begin(0)
+      if well {
+        raw_beam(176 + strip)
+        raw_beam(raw_and(column, 15))
+        raw_beam(16 + raw_shr(column, 4))
+        sn_end()
+        set well = dp_begin(64)
+      }
+      if not well {
+        // Its wire came loose. Look for it again with the next picture.
+        sn_end()
+        if dp_wake() {
+          dp_orders(raw_addr("af."))
+        }
+        return
+      }
+      for at in p + strip * 128 + from to p + strip * 128 + end - 1 {
+        raw_beam(raw_byte(at))
+      }
+      sn_end()
+      raw_set_byte(p + 1024 + strip * 2, 128)
+      raw_set_byte(p + 1025 + strip * 2, 0)
+    }
+  }
+}
+
+// ---- drawing ----
+
+fn dp_near(n: whole) -> whole {
+  return max(-8000, min(8000, n))
+}
+
+fn dp_dot(x: whole, y: whole, lit: truth) {
+  dp_column(dp_near(x), dp_near(y), 1, lit)
+}
+
+// Up to 16 dots below each other, the highest in the lowest bit.
+fn dp_column(x: whole, y: whole, dots: whole, lit: truth) {
+  p = raw_two(raw_global(64))
+  if p == 0 or x < 0 or x > 127 or y < -15 or y > 63 or dots == 0 {
+    return
+  }
+  strip = raw_shr(y + 16, 3) - 2
+  left = dots
+  for i in 1 to raw_and(y, 7) {
+    set left = raw_and(left * 2, 8388607)
+  }
+  while left != 0 and strip < 8 {
+    if strip >= 0 {
+      if lit {
+        raw_paint(p + raw_and(strip, 7) * 128 + x, raw_and(left, 255))
+      } else {
+        raw_wipe(p + raw_and(strip, 7) * 128 + x, raw_and(left, 255))
+      }
+      dp_mark(p, raw_and(strip, 7), x, x + 1)
+    }
+    set strip = strip + 1
+    set left = raw_shr(left, 8)
+  }
+}
+
+fn dp_box(x: whole, y: whole, w: whole, h: whole, lit: truth) {
+  p = raw_two(raw_global(64))
+  left = max(0, dp_near(x))
+  right = min(128, dp_near(x) + dp_near(w))
+  top = max(0, dp_near(y))
+  end = min(64, dp_near(y) + dp_near(h))
+  if p == 0 or top >= end or left >= right {
+    return
+  }
+  for strip in raw_shr(top, 3) to raw_shr(end - 1, 3) {
+    // Which of the eight dots in each byte of this strip.
+    dots = 0
+    bit = 1
+    for row in raw_and(strip, 7) * 8 to raw_and(strip, 7) * 8 + 7 {
+      if row >= top and row < end {
+        set dots = raw_and(dots + bit, 255)
+      }
+      set bit = raw_and(bit * 2, 255)
+    }
+    for at in p + strip * 128 + left to p + strip * 128 + right - 1 {
+      if lit {
+        raw_paint(at, dots)
+      } else {
+        raw_wipe(at, dots)
+      }
+    }
+    dp_mark(p, raw_and(strip, 7), left, right)
+  }
+}
+
+fn dp_line(x1: whole, y1: whole, x2: whole, y2: whole, lit: truth) {
+  x = dp_near(x1)
+  y = dp_near(y1)
+  wide = abs(dp_near(x2) - x)
+  high = abs(dp_near(y2) - y)
+  right = 1
+  if x2 < x1 {
+    set right = -1
+  }
+  down = 1
+  if y2 < y1 {
+    set down = -1
+  }
+  steps = max(wide, high)
+  if steps > 4096 {
+    return
+  }
+  dp_column(x, y, 1, lit)
+  // Half a step more rounds it.
+  a = steps
+  b = steps
+  for i in 1 to steps {
+    set a = raw_and(a + wide * 2, 32767)
+    set b = raw_and(b + high * 2, 32767)
+    if a >= steps * 2 {
+      set a = a - steps * 2
+      set x = dp_near(x + right)
+    }
+    if b >= steps * 2 {
+      set b = b - steps * 2
+      set y = dp_near(y + down)
+    }
+    dp_column(x, y, 1, lit)
+  }
+}
+
+// Size 1 is 6 x 9 dots for a letter. Size 2 is 10 x 20, 3 twice and 4 three times as large as that.
+fn dp_wide(size: whole) -> whole {
+  return (max(1, min(size, 4)) - 1) * 10
+}
+
+// How many letters a text has. Those that take more bytes count once.
+fn dp_text_width(words: whole, size: whole) -> whole {
+  count = rt_text_length(words)
+  if size < 2 {
+    return count * 6
+  }
+  return count * dp_wide(size)
+}
+
+// Which letter comes next at p, as the letters below are in order. dp_after says where the one after is.
+fn dp_which(p: whole) -> whole {
+  code = raw_byte(p)
+  if code >= 32 and code <= 126 {
+    return code - 32
+  }
+  if code == 194 or code == 195 {
+    set code = raw_and(code, 3) * 64 + raw_and(raw_byte(p + 1), 63)
+    if code >= 160 {
+      return code - 65
+    }
+  }
+  // A question mark for all others.
+  return 31
+}
+
+fn dp_after(p: whole) -> whole {
+  q = p + 1
+  if raw_byte(p) >= 192 {
+    while raw_and(raw_byte(q), 192) == 128 {
+      set q = q + 1
+    }
+  }
+  return q
+}
+
+fn dp_write(words: whole, x: whole, y: whole, size: whole, lit: truth) {
+  if size < 2 {
+    dp_write_small(words, x, y, lit)
+  } else {
+    dp_write_large(words, x, y, size, lit)
+  }
+}
+
+fn dp_write_small(words: whole, x: whole, y: whole, lit: truth) {
+  end = words + 3 + raw_two(words + 1)
+  p = words + 3
+  at = dp_near(x)
+  row = dp_near(y)
+  while p < end and at < 128 {
+    if at > -6 {
+      from = raw_letters(0) + dp_which(p) * 7
+      ends = raw_byte(from + 6)
+      for column in 0 to 5 {
+        dots = raw_byte(from + column)
+        if raw_and(ends, 1) != 0 {
+          set dots = raw_and(dots + 256, 511)
+        }
+        set ends = raw_shr(ends, 1)
+        dp_column(at + column, row, dots, lit)
+      }
+    }
+    set at = dp_near(at + 6)
+    set p = dp_after(p)
+  }
+}
+
+fn dp_write_large(words: whole, x: whole, y: whole, size: whole, lit: truth) {
+  end = words + 3 + raw_two(words + 1)
+  p = words + 3
+  at = dp_near(x)
+  row = dp_near(y)
+  times = dp_wide(size) / 10
+  while p < end and at < 128 {
+    if at > -30 {
+      from = raw_letters(1) + dp_which(p) * 25
+      for column in 0 to 9 {
+        dots = raw_and(raw_two(from + column * 2), 65535)
+        rest = raw_byte(from + 20 + raw_shr(column, 1))
+        if raw_and(column, 1) != 0 {
+          set rest = raw_shr(rest, 4)
+        }
+        set rest = raw_and(rest, 15)
+        if times == 1 {
+          dp_column(at + column, row, dots, lit)
+          dp_column(at + column, row + 16, rest, lit)
+        } else {
+          for i in 0 to 19 {
+            if i == 16 {
+              set dots = rest
+            }
+            if raw_and(dots, 1) != 0 {
+              dp_box(at + column * times, row + i * times, times, times, lit)
+            }
+            set dots = raw_shr(dots, 1)
+          }
+        }
+      }
+    }
+    set at = dp_near(at + times * 10)
+    set p = dp_after(p)
+  }
+}
+
+// ---- how it looks ----
+
+fn dp_bright(share: real) {
+  if raw_byte(raw_global(61)) == 0 {
+    return
+  }
+  if share <= 0.0 {
+    dp_orders(raw_addr("ae."))
+    return
+  }
+  n = raw_and(raw_trunc(min(1.0, share) * 254.0) + 1, 255)
+  sn_wires(raw_byte(raw_global(66)), raw_byte(raw_global(67)), 3)
+  if dp_begin(0) {
+    raw_beam(129)
+    raw_beam(n)
+    raw_beam(175)
+  }
+  sn_end()
+}
+
+fn dp_turn(over: truth) {
+  if raw_byte(raw_global(61)) == 0 {
+    return
+  }
+  if over {
+    dp_orders(raw_addr("a0c0."))
+  } else {
+    dp_orders(raw_addr("a1c8."))
+  }
+  // It only counts for what comes from now on.
+  dp_all()
+}
+
+fn dp_shift(columns: whole) {
+  raw_set_byte(raw_global(62), raw_and(max(0, min(4, columns)), 7))
+  dp_all()
+}

@@ -1,0 +1,31 @@
+// A small weather station: the air's warmth and dampness on the little screen. The DHT11's S goes to pin
+// 7, its middle pin to 5V and - to GND. The screen's SDA goes to A4, SCL to A5, VCC to 3.3V, GND to GND.
+dock display, sensors, clock, screen
+
+mission {
+  display.open(18, 19) else problem {
+    screen.show("{problem}. Look at its four wires")
+    return
+  }
+  low = 1000.0
+  high = -1000.0
+  while true {
+    clock.wait(2.0)
+    display.clear()
+    heat = sensors.air_heat(7) else problem {
+      display.write("No answer from", 0, 20, 1, true)
+      display.write("the air sensor", 0, 32, 1, true)
+      display.show()
+      screen.show(problem)
+      skip
+    }
+    damp = sensors.air_damp(7) else 0.0
+    set low = min(low, heat)
+    set high = max(high, heat)
+    display.write("{heat}°", 0, 0, 3, true)
+    display.write("{low}° to {high}°", 0, 42, 1, true)
+    display.write("{damp} percent damp", 0, 54, 1, true)
+    display.show()
+    screen.show("{heat} degrees Celsius, {damp} percent damp")
+  }
+}

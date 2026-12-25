@@ -1,0 +1,40 @@
+// A level: the bubble on the little screen shows which way it leans. The MPU6050 feels that. Both share
+// two wires: SDA goes to A4, which is pin 18 here, and SCL to A5, which is 19. The sensor's VCC goes to
+// 5V, the screen's to 3.3V, and both GND to GND. Without a screen it only tells how it lies.
+dock sensors, display, clock, screen
+
+mission {
+  seen = true
+  display.open(18, 19) else {
+    set seen = false
+  }
+  before = ""
+  while true {
+    // The first three numbers are the pull of the Earth, in g. The other three say how fast it turns, in
+    // degrees a second.
+    m = sensors.motion(18, 19) else {
+      screen.show("No answer. Is SDA at A4 and SCL at A5?")
+      clock.wait(2.0)
+      skip
+    }
+    lies = "somewhere in between"
+    if m[2] > 0.8 {
+      set lies = "flat"
+    } else if m[2] < -0.8 {
+      set lies = "upside down"
+    } else if abs(m[0]) > 0.8 or abs(m[1]) > 0.8 {
+      set lies = "on its side"
+    }
+    if lies != before {
+      set before = lies
+      screen.show("It is {lies}")
+    }
+    if seen {
+      display.clear()
+      display.box(63, 0, 2, 64, true)
+      display.box(0, 31, 128, 2, true)
+      display.box(60 + round(m[0] * 56.0), 28 + round(m[1] * 26.0), 8, 8, true)
+      display.show()
+    }
+  }
+}

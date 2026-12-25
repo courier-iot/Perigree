@@ -1879,3 +1879,258 @@
 .again:
   sleep
   rjmp .again
+
+; ---- wires that are pulled down and let go. Memory 312 to 316 has the port and bit of the data wire, the
+; same for the beat, and how long to wait in between ----
+
+; Send byte r18 over two wires. Then r18 is 1 if someone has taken it.
+@ beam
+  lds r26,312
+  clr r27
+  lds r20,313
+  lds r30,314
+  clr r31
+  lds r21,315
+  lds r24,316
+  adiw r26,1
+  adiw r30,1
+  ldi r22,8
+.bit:
+  ld r0,X
+  or r0,r20
+  sbrc r18,7
+  eor r0,r20
+  st X,r0
+  call .wait
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  call .wait
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  add r18,r18
+  dec r22
+  brne .bit
+  ld r0,X
+  or r0,r20
+  eor r0,r20
+  st X,r0
+  call .wait
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  call .wait
+  sbiw r26,1
+  ld r19,X
+  and r19,r20
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  ldi r18,1
+  cpse r19,r2
+  ldi r18,0
+  ret
+.wait:
+  mov r25,r24
+.more:
+  dec r25
+  brne .more
+  ret
+
+; Read a byte into r18. If r18 is 1 we want more after it.
+@ hear
+  mov r23,r18
+  lds r26,312
+  clr r27
+  lds r20,313
+  lds r30,314
+  clr r31
+  lds r21,315
+  lds r24,316
+  adiw r30,1
+  ldi r22,8
+.bit:
+  call .wait
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  call .wait
+  add r18,r18
+  ld r19,X
+  and r19,r20
+  cpse r19,r2
+  inc r18
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  dec r22
+  brne .bit
+  adiw r26,1
+  ld r0,X
+  sbrc r23,0
+  or r0,r20
+  st X,r0
+  call .wait
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  call .wait
+  ld r0,Z
+  eor r0,r21
+  st Z,r0
+  ld r0,X
+  or r0,r20
+  eor r0,r20
+  st X,r0
+  ret
+.wait:
+  mov r25,r24
+.more:
+  dec r25
+  brne .more
+  ret
+
+; One bit over one wire: 0 holds it down for 65 millionths of a second. 1 only for a moment, and then r18
+; says whether it went up, or someone else holds it.
+@ slot
+  lds r30,312
+  clr r31
+  lds r20,313
+  in r21,63
+  cli
+  ldd r0,2
+  or r0,r20
+  eor r0,r20
+  std 2,r0
+  ldd r0,1
+  or r0,r20
+  std 1,r0
+  tst r18
+  breq .zero
+  ldi r25,8
+  call .wait
+  call .free
+  ldi r25,42
+  call .wait
+  ld r19,Z
+  out 63,r21
+  and r19,r20
+  ldi r25,255
+  call .wait
+  ldi r18,0
+  cpse r19,r2
+  ldi r18,1
+  ret
+.zero:
+  out 63,r21
+  ldi r25,255
+  call .wait
+  ldi r25,90
+  call .wait
+  cli
+  call .free
+  out 63,r21
+  ldi r25,20
+.wait:
+  dec r25
+  brne .wait
+  ret
+.free:
+  ldd r0,1
+  eor r0,r20
+  std 1,r0
+  ldd r0,2
+  or r0,r20
+  std 2,r0
+  ret
+
+; Wait until the data wire is high (r18 is 1) or low, X millionths of a second at most. Gives how many it
+; took, or -1. Each round takes 16 steps of the chip.
+@ until
+  lds r30,312
+  clr r31
+  lds r20,313
+  cpse r18,r2
+  mov r18,r20
+  clr r22
+  clr r23
+.more:
+  ld r0,Z
+  and r0,r20
+  cp r0,r18
+  breq .there
+  subi r22,255
+  sbci r23,255
+  adiw r30,0
+  adiw r30,0
+  tst r0
+  cp r22,r26
+  cpc r23,r27
+  brcs .more
+  ldi r18,255
+  ldi r19,255
+  ret
+.there:
+  mov r18,r22
+  mov r19,r23
+  ret
+
+; The 5 bytes of a DHT11 or DHT22 go to X. Each bit is the wire going up, for 26 or 70 millionths of a
+; second. Gives 1, or 0 if it stopped before.
+@ air
+  lds r30,312
+  clr r31
+  lds r20,313
+  ldi r22,5
+.byte:
+  ldi r21,8
+.bit:
+  ldi r25,200
+.low:
+  dec r25
+  breq .lost
+  ld r0,Z
+  and r0,r20
+  breq .low
+  ldi r25,210
+.wait:
+  dec r25
+  brne .wait
+  add r19,r19
+  ld r0,Z
+  and r0,r20
+  breq .next
+  inc r19
+  ldi r25,200
+.high:
+  dec r25
+  breq .lost
+  ld r0,Z
+  and r0,r20
+  brne .high
+.next:
+  dec r21
+  brne .bit
+  st X+,r19
+  dec r22
+  brne .byte
+  ldi r18,1
+  ret
+.lost:
+  ldi r18,0
+  ret
+
+; Light the dots r18 in the byte at X, or make them dark.
+@ paint
+  ld r0,X
+  or r0,r18
+  st X,r0
+  ret
+
+@ wipe
+  ld r0,X
+  or r0,r18
+  eor r0,r18
+  st X,r0
+  ret

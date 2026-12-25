@@ -1,0 +1,34 @@
+// The little screen of 128 x 64 dots with four pins, 0.96 or 1.3 inches. SDA goes to A4, which is pin 18
+// here, SCL to A5, which is 19, VCC to 3.3V and GND to GND. Look at the order of its pins: some have VCC
+// first, others GND.
+dock display, clock, screen
+
+fn two(number: whole) -> text {
+  if number < 10 {
+    return "0{number}"
+  }
+  return "{number}"
+}
+
+mission {
+  display.open(18, 19) else problem {
+    screen.show("{problem}. Look at its four wires")
+    return
+  }
+  screen.show("The display is on")
+  // How many seconds the moon takes to go around once.
+  around = 20
+  while true {
+    now = clock.now()
+    display.clear()
+    display.write("PERIGREE", 0, 0, 1, true)
+    seconds = now / 1000
+    display.write("{two(seconds / 60 mod 60)}:{two(seconds mod 60)}", 0, 18, 2, true)
+    display.write("on an Uno", 0, 46, 1, true)
+    // A planet and its moon.
+    display.box(90, 26, 13, 13, true)
+    turn = to_real(now mod (around * 1000)) * 360.0 / to_real(around * 1000)
+    display.box(94 + round(cos(turn) * 24.0), 30 + round(sin(turn) * 24.0), 5, 5, true)
+    display.show()
+  }
+}

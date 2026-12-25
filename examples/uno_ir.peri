@@ -1,0 +1,23 @@
+// A remote control switches the light marked L. The receiver's S goes to pin 11, the middle pin to 5V,
+// and - to GND. Most small remotes work, and some of a television.
+dock sensors, pins, screen
+
+body Receiver {
+  lit = false
+
+  on pressed(button: whole, again: truth) {
+    // It comes again and again while the button is held.
+    if not again {
+      set lit = not lit
+      pins.turn(13, lit)
+      screen.show("Button {button}")
+    }
+  }
+}
+
+mission {
+  receiver = launch Receiver
+  link sensors.pressed -> receiver.pressed
+  sensors.remote(11)
+  screen.show("Point the remote at the receiver and press")
+}

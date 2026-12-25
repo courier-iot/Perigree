@@ -1184,14 +1184,21 @@ code that the connector shows. That goes over the Tailscale network only, so bot
 ### An Arduino Uno
 
 `--for uno` makes programs for an Arduino Uno and boards built like it, whose chip is an ATmega328P. It has 2 KB of memory and
-room for a program of 31 KB, so an Uno does less than the others: the docks are `pins`, `clock`, `dice` and `screen`, and there
-are no tables and no orbits. Everything else of the language works, also bodies, signals, lists, texts and reals.
+room for a program of 31 KB, so an Uno does less than the others: the docks are `pins`, `sensors`, `display`, `clock`, `dice` and
+`screen`, and there are no tables and no orbits. Everything else of the language works, also bodies, signals, lists, texts and reals.
 
 - Pins 2 to 13 have the numbers that are printed on the board, and A0 to A5 are 14 to 19. Pins 0 and 1 are the cable.
 - The light marked L is at pin 13, and shines while that is high. A button goes between a pin and GND, and reads as low while
   it is pressed; nothing else is needed.
 - `pins.glow` works at pins 3, 5, 6, 9, 10 and 11, `pins.volts` at 14 to 19 for 0 to 5 volts, and all others at any pin.
 - One pin can sound at a time, and meanwhile 3 and 11 can't glow. Up to 6 servos can move, and then 9 and 10 can't glow.
+- `sensors` has all but `loud` and `claps`, whose microphone needs a faster chip. Most parts of a sensor kit want 5V, and Echo of
+  an HC-SR04 goes straight to a pin here, without resistors.
+- `display` works with the same screens of 128 x 64 dots. Give those 3.3V, unless their paper says that 5 is fine. What is drawn
+  takes 1 KB, half of the memory, so keep lists and texts short beside it. Small letters take 1.3 KB of the program's room, and
+  larger ones 4.8 KB more; if the size is a plain number, only those that are used come along. All parts with SDA and SCL can
+  share two pins, like A4 and A5, which are 18 and 19. A DS3231 beside the screen gets 3.3V too, because it pulls both wires up to
+  what it gets.
 - `pins.heat` is missing. `clock.now` counts in milliseconds from the start, and time is measured in steps of 4 microseconds.
 - The pins work with 5 volts. That is too much for the pins of an ESP32 or of parts made for 3.3 volts.
 

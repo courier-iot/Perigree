@@ -488,7 +488,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         });
     }
     if system == System::Uno {
-        let can = ["screen", "clock", "dice", "pins"];
+        let can = ["screen", "clock", "dice", "pins", "sensors", "display"];
         return program.docks.iter().find(|d| !can.contains(&d.as_str())).map(|dock| {
             format!("an Arduino Uno has no {dock} dock yet\n\nIt has: {}", can.join(", "))
         }).or_else(|| program.uses.contains("clock.local").then(|| "an Uno doesn't know the date\n\nTry: clock.now(), which gives the milliseconds since it started".into()));

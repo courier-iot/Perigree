@@ -1,0 +1,24 @@
+// The light marked L goes on when it gets dark. The photoresistor's S goes to A0, which is pin 14 here,
+// the middle pin to 5V, and - to GND. The kit's analog temperature, Hall, sound, soil and water sensors
+// all speak like this: look at the volts and decide what they mean.
+dock pins, clock, screen
+
+mission {
+  // These learn how bright and how dark it gets. Cover it once, then light it.
+  low = 5.0
+  high = 0.0
+  last = -100
+  while true {
+    volts = pins.volts(14)
+    set low = min(low, volts)
+    set high = max(high, volts)
+    // On most of these boards more volts mean darker.
+    percent = round((volts - low) / max(0.2, high - low) * 100.0)
+    pins.turn(13, percent > 50)
+    if abs(percent - last) > 4 {
+      set last = percent
+      screen.show("{percent} percent dark, {round(volts * 1000.0)} thousandths of a volt")
+    }
+    clock.wait(0.05)
+  }
+}

@@ -1,0 +1,23 @@
+// How far something is, with the two eyes of an HC-SR04. VCC goes to 5V, GND to GND, Trig to pin 7 and
+// Echo to pin 8. A passive buzzer at pin 6 is optional: it beeps faster the closer you get, like a car
+// that parks.
+dock sensors, pins, clock, screen
+
+mission {
+  last = 0.0
+  while true {
+    far = sensors.distance(7, 8) else 400.0
+    if far < 60.0 {
+      pins.turn(13, true)
+      pins.tone(6, 880.0)
+      clock.wait(0.03)
+      pins.tone(6, 0.0)
+      pins.turn(13, false)
+    }
+    if abs(far - last) > 1.0 {
+      screen.show("{round(far)} centimeters")
+      set last = far
+    }
+    clock.wait(max(0.05, min(0.5, far / 100.0)))
+  }
+}

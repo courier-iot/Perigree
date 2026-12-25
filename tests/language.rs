@@ -2329,6 +2329,8 @@ fn an_uno() {
     };
     let runs = |out: &std::path::Path, more: &[&str]| -> Option<String> {
         let done = Command::new(simulator.as_ref()?).arg(out).args(more).output().unwrap();
+        let trouble = String::from_utf8(done.stderr).unwrap();
+        assert!(!trouble.contains("PART"), "{}: {trouble}", out.display());
         Some(String::from_utf8(done.stdout).unwrap())
     };
     let mut count = 0;
@@ -2343,7 +2345,7 @@ fn an_uno() {
         assert_eq!((code, errors.as_str()), (0, ""), "{name}");
         let hex = std::fs::read_to_string(&out).unwrap();
         // It begins with a jump, as all programs for this chip do.
-        assert!(hex.starts_with(":100000000C94") && hex.ends_with(":00000001FF\n") && hex.len() < 45_000, "{name}: {}", hex.len());
+        assert!(hex.starts_with(":100000000C94") && hex.ends_with(":00000001FF\n") && hex.len() < 72_000, "{name}: {}", hex.len());
         let (args, want): (&[&str], &str) = match name.as_str() {
             "uno_blink" => (&["-t", "2.5"], "Blink 1 from orbit\nBlink 2 from orbit\n"),
             "uno_button" => (&["-t", "3", "-p", "2=1@0", "-p", "2=0@1", "-p", "2=1@1.2"], "Press the button between pin 2 and GND\nPress 1: the light is on: true\n"),
@@ -2352,6 +2354,17 @@ fn an_uno() {
             "uno_beacon" => (&["-t", "1.5"], "Vega: 1\nRigel: 1\nRigel: 2\nRigel: 3\n"),
             "uno_morse" => (&["-t", "2"], "h ....\ne .\n"),
             "uno_tune" => (&["-t", "9"], "Lift-off\nLanded\n"),
+            // The simulator has these parts too, and says PART: if someone treats them wrongly.
+            "uno_air" => (&["-t", "2", "-s", "big@7=-3.4,45.6"], "-3.4 degrees Celsius, 45.6 percent damp\n"),
+            "uno_probe" => (&["-t", "2", "-s", "probe@7=-10.125"], "-10.125 °C, between -10.125 and -10.125 so far\n"),
+            "uno_clock" => (&["-t", "1", "-s", "ds1302@6,5,7"], "2026-12-31 23:59:57\n"),
+            "uno_ir" => (&["-t", "2", "-r", "11=69@1", "-r", "11=again@1.11"], "Point the remote at the receiver and press\nButton 69\n"),
+            "uno_dial" => (&["-t", "1", "-p", "2=1@0", "-p", "3=1@0", "-p", "4=1@0", "-p", "2=0@.5", "-p", "3=0@.51", "-p", "2=1@.52", "-p", "3=1@.53"], "Turn it\n1 of 20\n"),
+            "uno_distance" => (&["-t", "1", "-s", "echo@7,8=33"], "33 centimeters\n"),
+            "uno_night" => (&["-t", "1", "-a", "0=3000"], "0 percent dark, 2996 thousandths of a volt\n"),
+            "uno_motion" => (&["-t", "0.5", "-s", "motion@18,19", "-s", "display@18,19"], "It is flat\n[display on]\n"),
+            "uno_station" => (&["-t", "2.5", "-s", "air@7=23.4,45", "-s", "sh1106@18,19"], "23.4 degrees Celsius, 45.0 percent damp\n[display on]\n\n\n\n      ########            ########"),
+            "uno_screen" => (&["-t", "0.5", "-s", "display@18,19"], "The display is on\n[display on]\n ...   ....  ...   ...    ..   ...   ....  ....\n"),
             _ => (&["-t", "0.1"], ""),
         };
         if let Some(said) = runs(&out, args) {
@@ -2359,7 +2372,7 @@ fn an_uno() {
         }
         std::fs::remove_file(out).unwrap();
     }
-    assert_eq!(count, 10);
+    assert_eq!(count, 20);
     // The same answers as anywhere, although numbers only get the bytes they need.
     for steps in [
         "n = 1\nfor i in 1 to 62 {\nset n = n * 2\n}\nscreen.show(\"{n} {n / 7} {n mod 1000} {-n / 3}\")",

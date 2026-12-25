@@ -20,6 +20,9 @@ impl Gen<'_> {
         let (begin, stray) = (self.label(), self.label());
         let used = |g: &Self, name: &str| g.names.get(name).is_some_and(|n| g.runs.contains(&Who::Own(*n)));
         let (sounds, servos) = (used(self, "pn_tone"), used(self, "pn_servo"));
+        // Sensors and the display need some more of our own things.
+        let more = self.runs.iter().any(|w| matches!(w, Who::Own(n) if self.own.fns[*n].name.starts_with("sn_") || self.own.fns[*n].name.starts_with("dp_")));
+        let heap = GLOBALS + if more { 78 } else { 56 };
         for n in 0..17 {
             let to = match n {
                 0 => begin,
@@ -45,10 +48,10 @@ impl Gen<'_> {
         let again = self.label();
         self.here(again);
         self.op("st X+", 2, 0);
-        self.op("cpi", 26, HEAP & 255);
+        self.op("cpi", 26, heap & 255);
         self.branch("brne", again);
         // The end of what is in use, the clock's timer, and the cable: 115200 signs a second.
-        for (place, value) in [(GLOBALS + 4, HEAP & 255), (GLOBALS + 5, HEAP >> 8), (0x44, 3), (0x45, 3), (0x6E, 1), (0xC0, 2), (0xC5, 0), (0xC4, 16), (0xC1, 0x18)] {
+        for (place, value) in [(GLOBALS + 4, heap & 255), (GLOBALS + 5, heap >> 8), (0x44, 3), (0x45, 3), (0x6E, 1), (0xC0, 2), (0xC5, 0), (0xC4, 16), (0xC1, 0x18)] {
             self.op("ldi", 18, value);
             self.op("sts", 18, place);
         }
@@ -923,8 +926,8 @@ impl Gen<'_> {
                 None => match e {
                     Ex::Call(f, ..) => self.gives_size(if self.in_own() { Who::Own(*f) } else { Who::Fn(*f) }, &Type::Whole),
                     Ex::Builtin(Builtin::Raw(name), ..) => match *name {
-                        "raw_byte" | "raw_tenfold" => 1,
-                        "raw_two" | "raw_addr" | "raw_here" | "raw_global" => 2,
+                        "raw_byte" | "raw_tenfold" | "raw_beam" | "raw_hear" | "raw_slot" | "raw_air" => 1,
+                        "raw_two" | "raw_until" | "raw_letters" | "raw_addr" | "raw_here" | "raw_global" => 2,
                         "raw_four" => 4,
                         _ => 8,
                     },
@@ -1433,6 +1436,32 @@ impl Gen<'_> {
                 self.call(if name == "raw_run" { "run" } else { "copy" });
             }
             "raw_rest" => self.go("rest"),
+            "raw_beam" | "raw_hear" | "raw_slot" => {
+                self.val(&args[0], 1);
+                self.call(&name[4..]);
+            }
+            "raw_air" => {
+                to_x(self, &args[0]);
+                self.call("air");
+            }
+            "raw_until" => {
+                self.val(&args[0], 2);
+                self.push(2);
+                self.val(&args[1], 1);
+                self.pop_x();
+                self.call("until");
+            }
+            "raw_paint" | "raw_wipe" => {
+                self.val(&args[0], 2);
+                self.push(2);
+                self.val(&args[1], 1);
+                self.pop_x();
+                self.call(&name[4..]);
+            }
+            "raw_letters" => {
+                let at = self.letters(matches!(args[0], Ex::Whole(1)));
+                self.data_address(at);
+            }
             _ => unreachable!("uno.peri uses {name}"),
         }
     }

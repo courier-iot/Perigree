@@ -391,9 +391,11 @@ fn rt_deliver() {
 // After the mission: pass on what waits, what rings and what changes at a pin, until nothing will.
 fn rt_run() {
   rt_deliver()
-  while raw_two(raw_global(36)) != 0 or raw_two(raw_global(38)) != 0 {
+  while raw_two(raw_global(36)) != 0 or raw_two(raw_global(38)) != 0 or raw_two(raw_global(52)) != 0 or raw_two(raw_global(54)) != 0 {
     rt_rings()
     rt_changes()
+    rt_remotes()
+    rt_dials()
     rt_deliver()
   }
 }

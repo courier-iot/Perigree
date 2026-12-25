@@ -19,11 +19,11 @@ use crate::parser::parse;
 use std::collections::{BTreeMap, HashMap};
 
 const PIECES: &str = include_str!("avr.asm");
-const SUPPORT: &str = concat!(include_str!("uno.peri"), include_str!("root.peri"));
+const DISPLAY: &str = include_str!("display.peri");
+const SUPPORT: &str = concat!(include_str!("uno.peri"), include_str!("uno_parts.peri"), include_str!("root.peri"));
 
-/// Where our own things in memory begin. uno.peri tells what they are.
+/// Where our own things in memory begin. uno.peri and uno_parts.peri tell what they are.
 const GLOBALS: i32 = 0x100;
-const HEAP: i32 = GLOBALS + 56;
 const BUILD: i32 = GLOBALS;
 const FAILED: i32 = GLOBALS + 2;
 const READ: i32 = GLOBALS + 28;
@@ -527,7 +527,7 @@ impl<'p> Gen<'p> {
             match (what, &args[..]) {
                 ("ld" | "lpm", [reg, way]) => self.op(&format!("{what} {way}"), value(reg) as u8, 0),
                 ("st", [way, reg]) => self.op(&format!("st {way}"), value(reg) as u8, 0),
-                ("out" | "sts", [place, reg]) => self.op(what, value(reg) as u8, value(place)),
+                ("out" | "sts" | "std", [place, reg]) => self.op(what, value(reg) as u8, value(place)),
                 (_, [a, b]) => self.op(what, value(a) as u8, value(b)),
                 (_, [a]) => self.op(what, value(a) as u8, 0),
                 _ => self.op(what, 0, 0),
@@ -634,6 +634,33 @@ impl<'p> Gen<'p> {
         self.data.extend((s.len() as u16).to_le_bytes());
         self.data.extend(s.as_bytes());
         self.texts.insert(s.into(), n);
+        n
+    }
+
+    /// The letters of the little screen: 0 are the small ones, 7 bytes for each, and 1 the large ones with 25.
+    /// display.peri has them in rows, with 5 dots in each sign. Here they are in columns, as the screen wants
+    /// them: first the upper 8 or 16 dots of each, then what is left of all.
+    fn letters(&mut self, large: bool) -> usize {
+        let name = if large { "\0large" } else { "\0small" };
+        if let Some(n) = self.texts.get(name) {
+            return *n;
+        }
+        let from = DISPLAY.find(if large { "fn dp_large()" } else { "fn dp_small()" }).expect("letters");
+        let all: Vec<u32> = DISPLAY[from..].split('"').nth(1).expect("letters").bytes().map(|b| if b == 126 { 52 } else { b as u32 - 40 }).collect();
+        let (wide, high) = if large { (10, 20) } else { (6, 9) };
+        let n = self.data.len();
+        for letter in all.chunks(if large { 40 } else { 9 }) {
+            let rows: Vec<u32> = if large { letter.chunks(2).map(|r| r[0] + r[1] * 32).collect() } else { letter.to_vec() };
+            let columns: Vec<u32> = (0..wide).map(|x| (0..high).map(|y| (rows[y] >> x & 1) << y).sum()).collect();
+            if large {
+                columns.iter().for_each(|c| self.data.extend([*c as u8, (*c >> 8) as u8]));
+                columns.chunks(2).for_each(|c| self.data.push((c[0] >> 16 | c[1] >> 16 << 4) as u8));
+            } else {
+                columns.iter().for_each(|c| self.data.push(*c as u8));
+                self.data.push(columns.iter().enumerate().map(|(x, c)| (*c >> 8 << x) as u8).sum());
+            }
+        }
+        self.texts.insert(name.into(), n);
         n
     }
 
@@ -958,7 +985,7 @@ impl<'p> Gen<'p> {
             St::LinkDock(signal, to, h, _) => {
                 self.scan_ex(to);
                 if link_place(*signal).is_none() {
-                    self.cannot("an Uno has no signals but clock.rang and pins.changed\n\nTry: look at the pin yourself, in a loop");
+                    self.cannot("an Uno has no signals but clock.rang, pins.changed, sensors.pressed and sensors.turned\n\nTry: look at the pin yourself, in a loop");
                 }
                 self.scan_own("rt_link", &[PLACE; 3]);
                 if let Type::Body(b) = self.type_of(to) {
@@ -1150,6 +1177,8 @@ impl<'p> Gen<'p> {
             (true, "rt_rings") => "tm_ring",
             (true, "rt_changes") => "pn_watch",
             (true, "rt_deliver") => "rt_send",
+            (true, "rt_remotes") => "sn_remote",
+            (true, "rt_dials") => "sn_dial",
             _ => return false,
         };
         !self.runs.contains(&Who::Own(self.own(needs)))
@@ -1198,7 +1227,10 @@ impl<'p> Gen<'p> {
                 }
                 Raw(name) => match *name {
                     "raw_byte" => Some((0, 255)),
-                    "raw_tenfold" => Some((0, 255)),
+                    "raw_tenfold" | "raw_hear" => Some((0, 255)),
+                    "raw_beam" | "raw_slot" | "raw_air" => Some((0, 1)),
+                    "raw_until" => Some((-1, 32767)),
+                    "raw_letters" => PLACE,
                     "raw_two" | "raw_addr" | "raw_global" | "raw_here" => match (&**name, &args.first()) {
                         ("raw_global", Some(Ex::Whole(n))) => Some((GLOBALS as i64 + n, GLOBALS as i64 + n)),
                         _ => PLACE,
@@ -1246,6 +1278,16 @@ impl<'p> Gen<'p> {
                 Some(n) => ("rt_wait", vec![Ex::Whole((n.clamp(0.0, 1e9) * 250000.0) as i64)]),
                 None => ("tm_wait", args.clone()),
             },
+            // Large letters take much room, so they only come along if someone may need them.
+            Ex::Dock(Dock::Phone("dp_write", _), args, _) if matches!(args[3], Ex::Whole(_)) => {
+                let mut args = args.clone();
+                if matches!(args[3], Ex::Whole(n) if n < 2) {
+                    args.remove(3);
+                    ("dp_write_small", args)
+                } else {
+                    ("dp_write_large", args)
+                }
+            }
             Ex::Dock(Dock::Phone(name, _), args, _) => (name, args.clone()),
             Ex::Dock(Dock::ClockNow, args, _) => ("os_now", args.clone()),
             Ex::Dock(Dock::DiceRoll, args, _) => ("rt_roll", args.clone()),
@@ -1309,7 +1351,7 @@ impl<'p> Gen<'p> {
                 Join | Letter | Trim | Part => Type::Text,
                 IsWhole | IsNumber | Has | Starts | Ends => Type::Truth,
                 TextToReal | WholeToReal | Sin | Cos | Sqrt | AbsReal | MinReal | MaxReal | Raw("raw_real") => Type::Real,
-                Raw("raw_store" | "raw_set_byte" | "raw_set_two" | "raw_copy" | "raw_drop" | "raw_quiet" | "raw_digits" | "raw_run" | "raw_rest") => Type::Nothing,
+                Raw("raw_store" | "raw_set_byte" | "raw_set_two" | "raw_copy" | "raw_drop" | "raw_quiet" | "raw_digits" | "raw_run" | "raw_rest" | "raw_paint" | "raw_wipe") => Type::Nothing,
                 _ => Type::Whole,
             },
             Ex::Dock(d, ..) => match d {
@@ -1340,6 +1382,8 @@ fn link_place(signal: usize) -> Option<i32> {
     match crate::check::DOCK_SIGNALS[signal] {
         ("clock", "rang", _) => Some(GLOBALS + 40),
         ("pins", "changed", _) => Some(GLOBALS + 42),
+        ("sensors", "pressed", _) => Some(GLOBALS + 68),
+        ("sensors", "turned", _) => Some(GLOBALS + 70),
         _ => None,
     }
 }
@@ -1348,7 +1392,7 @@ fn link_place(signal: usize) -> Option<i32> {
 fn no_action(name: &str) -> String {
     let found = crate::check::action_named(name);
     let (dock, action) = found.unwrap_or(("this", name));
-    format!("an Uno has no {dock}.{action}\n\nIt has: pins.turn, read, watch, glow, volts, tone, servo and pulse, clock, dice and screen")
+    format!("an Uno has no {dock}.{action}\n\nIt has: pins.turn, read, watch, glow, volts, tone, servo and pulse, sensors without loud and claps, display, clock, dice and screen")
 }
 
 include!("avr_code.rs");
