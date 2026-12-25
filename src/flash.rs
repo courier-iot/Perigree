@@ -15,11 +15,15 @@ type Done<T> = Result<T, String>;
 #[path = "look.rs"]
 pub mod look;
 
+#[path = "flash_uno.rs"]
+mod uno;
+
 /// The chips that programs can be for.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Esp32C3,
     Esp32,
+    Uno,
 }
 
 impl Kind {
@@ -27,6 +31,7 @@ impl Kind {
         match self {
             Kind::Esp32C3 => "an ESP32-C3",
             Kind::Esp32 => "an ESP32",
+            Kind::Uno => "an Arduino Uno",
         }
     }
 
@@ -34,11 +39,17 @@ impl Kind {
     pub fn of(program: &[u8]) -> Option<Kind> {
         let start = |at: usize| program.get(at) == Some(&0xE9);
         match () {
+            _ if program.first() == Some(&b':') && uno_program(program).is_some() => Some(Kind::Uno),
             _ if start(0) => Some(Kind::Esp32C3),
             _ if start(ESP32_START) && program[..ESP32_START].iter().all(|b| *b == 0xFF) => Some(Kind::Esp32),
             _ => None,
         }
     }
+}
+
+/// Programs for an Uno are lines of numbers.
+fn uno_program(program: &[u8]) -> Option<&str> {
+    std::str::from_utf8(program).ok().filter(|text| crate::avr::unhex(text).is_some())
 }
 
 const BLOCK: usize = 1024;
@@ -67,7 +78,8 @@ pub fn find(asked: Option<&str>) -> Done<String> {
     }
     if !cfg!(target_os = "linux") {
         return Err("perigree can only write to a chip from Linux for now\n\n\
-            Try: build it with --for esp32-c3 or --for esp32, and write the .bin file at address 0 with esptool"
+            Try: build it with --for esp32-c3 or --for esp32, and write the .bin file at address 0 with esptool.\n\
+            For an Uno, build it with --for uno, and write the .hex file with avrdude"
             .into());
     }
     let mut ports = vec![];
@@ -102,6 +114,9 @@ fn is_own_usb(name: &str) -> bool {
 pub fn write(port: &str, program: &[u8]) -> Done<line::Line> {
     steps::say(0, "looking for the chip");
     let kind = Kind::of(program).ok_or("this isn't a program for a chip")?;
+    if let (Kind::Uno, Some(text)) = (kind, uno_program(program)) {
+        return uno::write(line::Line::open(port)?, text);
+    }
     let mut chip = Chip::open(port)?;
     let mut tries = 1;
     while let Err(problem) = chip.fill(program, kind) {
@@ -150,7 +165,7 @@ impl From<String> for Trouble {
 
 /// Which kind of chip is at a port.
 pub fn kind(port: &str) -> Done<Kind> {
-    let mut chip = Chip::open(port)?;
+    let Ok(mut chip) = Chip::open(port)?.or_uno(port) else { return Ok(Kind::Uno) };
     chip.connect()?;
     chip.about()
 }
@@ -160,6 +175,23 @@ impl Chip {
         let line = line::Line::open(port)?;
         let own = line.own().unwrap_or_else(|| is_own_usb(port.trim_start_matches("/dev/")));
         Ok(Chip { line, own, waiting: vec![] })
+    }
+
+    /// See whether it is an Arduino Uno, which has another way of talking. Both kinds of boards can have
+    /// the same part for USB, but what an Uno is asked does nothing to the others.
+    fn or_uno(mut self, port: &str) -> Result<Chip, uno::Uno> {
+        let tries = match self.line.maker(port.trim_start_matches("/dev/")) {
+            // Only boards of Arduino and those built like them.
+            Some((0x2341 | 0x2A03, _)) => 10,
+            Some((0x303A | 0x10C4, _)) => return Ok(self),
+            _ if self.own => return Ok(self),
+            _ => 2,
+        };
+        self.line = match uno::Uno::connect(self.line, tries) {
+            Ok(uno) => return Err(uno),
+            Err(line) => line,
+        };
+        Ok(self)
     }
 
     /// Connect, and write what the chip doesn't have yet.
@@ -765,6 +797,10 @@ pub mod line {
         let c3 = [device(0x303A, 0x1001), part(&[[7, 5, 0x82, 3, 64, 0, 1]]), part(&[[7, 5, 1, 2, 64, 0, 1], [7, 5, 0x81, 2, 64, 0, 1]])].concat();
         let c3 = who(3, &c3);
         assert_eq!((c3.way, c3.own, c3.into, c3.from, c3.most), (Way::Plain, true, 1, 0x81, 64));
+        // An Arduino Uno: its first part only gives notice too.
+        let uno = [device(0x2341, 0x0043), part(&[[7, 5, 0x82, 3, 8, 0, 255]]), part(&[[7, 5, 4, 2, 64, 0, 1], [7, 5, 0x83, 2, 64, 0, 1]])].concat();
+        let uno = who(3, &uno);
+        assert_eq!((uno.way, uno.own, uno.into, uno.from, uno.most), (Way::Plain, false, 4, 0x83, 64));
         assert!(who(3, b"").own);
     }
 

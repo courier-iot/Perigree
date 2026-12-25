@@ -1,0 +1,40 @@
+// The light sends your message in Morse code.
+dock pins, clock, screen
+
+fn code_of(letter_: text) -> text {
+  // An Uno has little memory, so all codes are in one text, each after its letter.
+  codes_ = "a.- b-... c-.-. d-.. e. f..-. g--. h.... i.. j.--- k-.- l.-.. m-- n-. o--- p.--. q--.- r.-. s... t- u..- v...- w.-- x-..- y-.-- z--.. "
+  at = find(codes_, letter_)
+  if letter_ == " " or at < 0 {
+    return ""
+  }
+  rest = part(codes_, at + 1, 5)
+  return part(rest, 0, find(rest, " "))
+}
+
+fn send_out(words: text) {
+  beat = 0.15
+  for i in 0 to length(words) - 1 {
+    letter_ = part(words, i, 1)
+    signs = code_of(letter_)
+    screen.show("{letter_} {signs}")
+    for sign in letters(signs) {
+      pins.turn(13, true)
+      if sign == "." {
+        clock.wait(beat)
+      } else {
+        clock.wait(beat * 3.0)
+      }
+      pins.turn(13, false)
+      clock.wait(beat)
+    }
+    clock.wait(beat * 2.0)
+  }
+}
+
+mission {
+  while true {
+    send_out("hello universe")
+    clock.wait(2.0)
+  }
+}

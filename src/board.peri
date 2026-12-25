@@ -34,13 +34,17 @@ fn cb_dead() -> truth {
 }
 
 // Chips of Espressif that speak USB by themselves, and the parts that do it for others:
-// Silicon Labs' CP210x, and WCH's CH340 and CH9102.
+// Silicon Labs' CP210x, WCH's CH340 and CH9102, and the ATmega16U2 on an Arduino Uno.
 fn cb_known(vendor: whole, product: whole) -> truth {
   if vendor == 12346 {
     return product == 4097
   }
   if vendor == 4292 {
     return product == 60000
+  }
+  // Arduino's own boards, and those built like them.
+  if vendor == 9025 or vendor == 10755 {
+    return true
   }
   return vendor == 6790 and (product == 29987 or product == 29986 or product == 21795 or product == 21971 or product == 21972)
 }

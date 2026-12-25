@@ -1,0 +1,1675 @@
+// What programs for an Arduino Uno stand on. There is nothing else on the board, so this talks to the
+// parts of the chip itself. Whole numbers here only get the bytes they need; see avr.rs. Places in
+// memory have 16 bits, and those in the flash are below 0.
+//
+// Our own things: 0 the text that is being put together, or -1 while all goes to the cable, 2 why
+// something failed, 4 the end of the memory in use, 6 the first free piece, 8 and 10 the first and
+// last message that waits, 12 how many bodies there are, 14 to 18 the clock, 20 to 27 the dice, 28 to
+// 35 the last number read from a text, 36 the first ring, 38 pins that are watched, 40 and 42 links from
+// clock.rang and pins.changed, 44 the servos, 46 which pins glow, 48 and 49 the pin that sounds, 50
+// which pins send.
+//
+// A text is: a byte for its uses, 2 for how long it is, and what it says. A list is the same with its
+// items. A shape is a byte for its uses, and its parts. 255 uses are as many as can be counted; what
+// had that many stays forever.
+//
+// A kind tells what something is: 0 a whole number, 1 a real, 2 a truth, 3 a text, 4 a list, 5 a
+// shape, 6 a body. The next byte is its size in a list. Then a list has the kind of its items, a body
+// its name, and a shape its name, how many parts, and for each a name and a kind.
+
+// ---- memory ----
+
+// Pieces have their size in the 2 bytes before them. Free ones have the place of the next free one
+// inside, and are in order.
+fn rt_alloc(count: whole) -> whole {
+  size = max(4, count + 2)
+  before = raw_global(6)
+  p = raw_two(before)
+  while p != 0 {
+    has_ = raw_two(p)
+    if has_ >= size {
+      if has_ - size < 4 {
+        raw_set_two(before, raw_two(p + 2))
+        return p + 2
+      }
+      raw_set_two(p, has_ - size)
+      raw_set_two(p + has_ - size, size)
+      return p + has_ - size + 2
+    }
+    set before = p + 2
+    set p = raw_two(before)
+  }
+  top = raw_two(raw_global(4))
+  // The stack comes from the other end, and needs some room.
+  if raw_here() - top < size + 100 {
+    rt_full()
+  }
+  raw_set_two(top, size)
+  raw_set_two(raw_global(4), top + size)
+  return top + 2
+}
+
+fn rt_full() {
+  rt_stop(raw_addr("an Uno's memory is full\nTry: shorter lists and texts, and functions that don't call themselves"), 0, 0)
+}
+
+fn rt_free(q: whole) {
+  p = q - 2
+  before = 0
+  next = raw_two(raw_global(6))
+  while next != 0 and next < p {
+    set before = next
+    set next = raw_two(next + 2)
+  }
+  if next == p + raw_two(p) {
+    raw_set_two(p, raw_two(p) + raw_two(next))
+    set next = raw_two(next + 2)
+  }
+  if before != 0 and before + raw_two(before) == p {
+    raw_set_two(before, raw_two(before) + raw_two(p))
+    set p = before
+  } else if before == 0 {
+    raw_set_two(raw_global(6), p)
+  } else {
+    raw_set_two(before + 2, p)
+  }
+  raw_set_two(p + 2, next)
+  if p + raw_two(p) == raw_two(raw_global(4)) {
+    // The last one, so the end moves down.
+    set before = raw_global(6)
+    while raw_two(before) != p {
+      set before = raw_two(before) + 2
+    }
+    raw_set_two(before, 0)
+    raw_set_two(raw_global(4), p)
+  }
+}
+
+// The same thing in a larger piece.
+fn rt_grow(p: whole, count: whole) -> whole {
+  size = raw_two(p - 2)
+  if p - 2 + size == raw_two(raw_global(4)) and raw_here() - p > count + 100 {
+    raw_set_two(p - 2, count + 2)
+    raw_set_two(raw_global(4), p + count)
+    return p
+  }
+  q = rt_alloc(count)
+  raw_copy(q, p, size - 2)
+  rt_free(p)
+  return q
+}
+
+// Nothing uses this any more: drop what is in it, and give it back.
+fn rt_end(p: whole, kind: whole) {
+  what = raw_byte(kind)
+  if what == 4 {
+    inside = raw_two(kind + 2)
+    if raw_byte(inside) >= 3 {
+      for i in 1 to raw_two(p + 1) {
+        raw_drop(raw_two(p + 1 + i * 2), inside)
+      }
+    }
+  } else if what == 5 {
+    rt_drop_parts(p + 1, kind)
+  }
+  rt_free(p)
+}
+
+fn rt_drop_parts(p: whole, kind: whole) {
+  at = p
+  for i in 1 to raw_byte(kind + 4) {
+    part_ = raw_two(kind + 3 + i * 4)
+    if rt_counts(part_) {
+      raw_drop(raw_two(at), part_)
+    }
+    set at = at + raw_byte(part_ + 1)
+  }
+}
+
+fn rt_counts(kind: whole) -> truth {
+  what = raw_byte(kind)
+  return what >= 3 and what <= 5
+}
+
+fn rt_keep(p: whole) {
+  if p > 0 {
+    n = raw_byte(p)
+    if n < 255 {
+      raw_set_byte(p, n + 1)
+    }
+  }
+}
+
+// ---- lists and shapes ----
+
+fn rt_list(count: whole, size: whole) -> whole {
+  p = rt_alloc(count * size + 3)
+  raw_set_byte(p, 1)
+  raw_set_two(p + 1, count)
+  return p
+}
+
+fn rt_list_of(from: whole, count: whole, all: whole) -> whole {
+  p = rt_list(all, 1)
+  raw_set_two(p + 1, count)
+  raw_copy(p + 3, from, all)
+  return p
+}
+
+// The list or shape at this place, as one that nothing else uses.
+fn rt_ours(slot: whole, kind: whole) -> whole {
+  p = raw_two(slot)
+  if raw_byte(p) == 1 {
+    return p
+  }
+  size = raw_two(p - 2) - 2
+  q = rt_alloc(size)
+  raw_copy(q, p, size)
+  raw_set_byte(q, 1)
+  if raw_byte(kind) == 4 {
+    inside = raw_two(kind + 2)
+    if rt_counts(inside) {
+      for i in 1 to raw_two(q + 1) {
+        rt_keep(raw_two(q + 1 + i * 2))
+      }
+    }
+  } else {
+    rt_keep_parts(q + 1, kind)
+  }
+  raw_drop(p, kind)
+  raw_set_two(slot, q)
+  return q
+}
+
+fn rt_keep_parts(p: whole, kind: whole) {
+  at = p
+  for i in 1 to raw_byte(kind + 4) {
+    part_ = raw_two(kind + 3 + i * 4)
+    if rt_counts(part_) {
+      rt_keep(raw_two(at))
+    }
+    set at = at + raw_byte(part_ + 1)
+  }
+}
+
+// Room for one more at the end of a list. Gives its place.
+fn rt_add(slot: whole, kind: whole) -> whole {
+  p = rt_ours(slot, kind)
+  size = raw_byte(raw_two(kind + 2) + 1)
+  count = raw_two(p + 1)
+  need = count * size + size + 3
+  if need > raw_two(p - 2) - 2 {
+    // Some more, so that this isn't needed each time.
+    set p = rt_grow(p, need + min(need / 4, 32))
+    raw_set_two(slot, p)
+  }
+  raw_set_two(p + 1, count + 1)
+  return p + need - size
+}
+
+// Take an item out of a list. Gives whether there was one.
+fn rt_cut(slot: whole, i: whole, kind: whole) -> truth {
+  count = raw_two(raw_two(slot) + 1)
+  if i < 0 or i >= count {
+    return false
+  }
+  p = rt_ours(slot, kind)
+  inside = raw_two(kind + 2)
+  size = raw_byte(inside + 1)
+  at = p + 3 + i * size
+  if rt_counts(inside) {
+    raw_drop(raw_two(at), inside)
+  }
+  raw_copy(at, at + size, (count - i - 1) * size)
+  raw_set_two(p + 1, count - 1)
+  return true
+}
+
+// Whether two lists, shapes or texts are the same.
+fn rt_same(p: whole, q: whole, kind: whole) -> truth {
+  what = raw_byte(kind)
+  if what == 3 {
+    return rt_text_same(p, q)
+  }
+  if what == 4 {
+    count = raw_two(p + 1)
+    if raw_two(q + 1) != count {
+      return false
+    }
+    inside = raw_two(kind + 2)
+    size = raw_byte(inside + 1)
+    for i in 0 to count - 1 {
+      if not rt_same_at(p + 3 + i * size, q + 3 + i * size, inside) {
+        return false
+      }
+    }
+    return true
+  }
+  at = 1
+  for i in 1 to raw_byte(kind + 4) {
+    part_ = raw_two(kind + 3 + i * 4)
+    if not rt_same_at(p + at, q + at, part_) {
+      return false
+    }
+    set at = at + raw_byte(part_ + 1)
+  }
+  return true
+}
+
+// The same for two places that hold something.
+fn rt_same_at(p: whole, q: whole, kind: whole) -> truth {
+  what = raw_byte(kind)
+  if what == 1 {
+    return raw_real(raw_load(p)) == raw_real(raw_load(q))
+  }
+  if what >= 3 and what <= 5 {
+    return rt_same(raw_two(p), raw_two(q), kind)
+  }
+  return rt_same_bytes(p, q, raw_byte(kind + 1))
+}
+
+fn rt_same_bytes(p: whole, q: whole, count: whole) -> truth {
+  for i in 0 to count - 1 {
+    if raw_byte(p + i) != raw_byte(q + i) {
+      return false
+    }
+  }
+  return true
+}
+
+fn rt_has(at: whole, list_: whole, kind: whole) -> truth {
+  size = raw_byte(kind + 1)
+  for i in 0 to raw_two(list_ + 1) - 1 {
+    if rt_same_at(list_ + 3 + i * size, at, kind) {
+      return true
+    }
+  }
+  return false
+}
+
+// The same for a whole number of 8 bytes, where those in the list have fewer.
+fn rt_has_wide(at: whole, list_: whole, kind: whole) -> truth {
+  size = raw_byte(kind + 1)
+  n = raw_load(at)
+  for i in 0 to raw_two(list_ + 1) - 1 {
+    if rt_whole_at(list_ + 3 + i * size, size) == n {
+      return true
+    }
+  }
+  return false
+}
+
+fn rt_whole_at(p: whole, size: whole) -> whole {
+  if size == 8 {
+    return raw_load(p)
+  } else if size == 4 {
+    return raw_four(p)
+  } else if size == 2 {
+    return raw_two(p)
+  }
+  n = raw_byte(p)
+  if n > 127 {
+    return n - 256
+  }
+  return n
+}
+
+// ---- bodies, links and messages ----
+
+// A body has its number, 2 bytes for the links of each signal, and its fields. It stays for good.
+fn rt_body(size: whole) -> whole {
+  p = rt_alloc(size)
+  for i in 0 to size - 1 {
+    raw_set_byte(p + i, 0)
+  }
+  n = raw_two(raw_global(12)) + 1
+  raw_set_two(raw_global(12), n)
+  raw_set_two(p, n)
+  return p
+}
+
+// A link is: the next one, the code to run, and the body. Code 1 and 2 stand for the screen.
+fn rt_link(slot: whole, code: whole, target: whole) {
+  p = rt_alloc(6)
+  raw_set_two(p, 0)
+  raw_set_two(p + 2, code)
+  raw_set_two(p + 4, target)
+  last = slot
+  while raw_two(last) != 0 {
+    set last = raw_two(last)
+  }
+  raw_set_two(last, p)
+}
+
+// A message is: the next one, code, body, how many bytes its values have, and those.
+fn rt_send(at: whole, code: whole, target: whole, count: whole) {
+  m = rt_alloc(count + 7)
+  raw_set_two(m, 0)
+  raw_set_two(m + 2, code)
+  raw_set_two(m + 4, target)
+  raw_set_byte(m + 6, count)
+  raw_copy(m + 7, at, count)
+  if raw_two(raw_global(8)) == 0 {
+    raw_set_two(raw_global(8), m)
+  } else {
+    raw_set_two(raw_two(raw_global(10)), m)
+  }
+  raw_set_two(raw_global(10), m)
+}
+
+// Send the same to all that are linked. The kind is that of a shape with these values.
+fn rt_emit(at: whole, links: whole, count: whole, kind: whole) {
+  p = links
+  while p != 0 {
+    code = raw_two(p + 2)
+    if code <= 2 {
+      building = raw_two(raw_global(0))
+      raw_set_two(raw_global(0), -1)
+      one = raw_two(kind + 7)
+      rt_put_at(at, one, false)
+      if code == 1 {
+        rt_put_byte(10)
+      }
+      raw_set_two(raw_global(0), building)
+    } else {
+      rt_keep_parts(at, kind)
+      rt_send(at, code, raw_two(p + 4), count)
+    }
+    set p = raw_two(p)
+  }
+  rt_drop_parts(at, kind)
+}
+
+fn rt_deliver() {
+  while raw_two(raw_global(8)) != 0 {
+    m = raw_two(raw_global(8))
+    raw_set_two(raw_global(8), raw_two(m))
+    raw_run(raw_two(m + 2), raw_two(m + 4), m)
+  }
+}
+
+// After the mission: pass on what waits, what rings and what changes at a pin, until nothing will.
+fn rt_run() {
+  rt_deliver()
+  while raw_two(raw_global(36)) != 0 or raw_two(raw_global(38)) != 0 {
+    rt_rings()
+    rt_changes()
+    rt_deliver()
+  }
+}
+
+// ---- texts ----
+
+fn rt_text(p: whole, count: whole) -> whole {
+  t = rt_alloc(count + 3)
+  raw_set_byte(t, 1)
+  raw_set_two(t + 1, count)
+  raw_copy(t + 3, p, count)
+  return t
+}
+
+// Begin to put a text together, and end that.
+fn rt_fresh() {
+  t = rt_alloc(14)
+  raw_set_byte(t, 1)
+  raw_set_two(t + 1, 0)
+  raw_set_two(raw_global(0), t)
+}
+
+fn rt_done() -> whole {
+  t = raw_two(raw_global(0))
+  // Give back what is too much.
+  size = raw_two(t - 2)
+  need = max(4, raw_two(t + 1) + 5)
+  if size - need >= 4 {
+    raw_set_two(t - 2, need)
+    raw_set_two(t - 2 + need, size - need)
+    rt_free(t + need)
+  }
+  return t
+}
+
+fn rt_put_byte(byte: whole) {
+  t = raw_two(raw_global(0))
+  if t < 0 {
+    // To the cable, as soon as the byte before is on its way.
+    while raw_and(raw_byte(192), 32) == 0 { }
+    raw_set_byte(198, byte)
+    return
+  }
+  count = raw_two(t + 1)
+  if count + 5 >= raw_two(t - 2) {
+    set t = rt_grow(t, count + 4 + min(count / 4 + 12, 48))
+    raw_set_two(raw_global(0), t)
+  }
+  raw_set_byte(t + 3 + count, byte)
+  raw_set_two(t + 1, count + 1)
+}
+
+fn rt_put(t: whole) {
+  for i in 3 to raw_two(t + 1) + 2 {
+    rt_put_byte(raw_byte(t + i))
+  }
+}
+
+fn rt_put_truth(t: truth) {
+  if t {
+    rt_put(raw_addr("true"))
+  } else {
+    rt_put(raw_addr("false"))
+  }
+}
+
+fn rt_put_whole(n: whole) {
+  raw_digits(n)
+}
+
+fn rt_put_quoted(t: whole) {
+  rt_put_byte(34)
+  for i in 3 to raw_two(t + 1) + 2 {
+    byte = raw_byte(t + i)
+    if byte == 10 {
+      rt_put(raw_addr("\\n"))
+    } else if byte == 9 {
+      rt_put(raw_addr("\\t"))
+    } else {
+      if byte == 34 or byte == 92 or byte == 123 or byte == 125 {
+        rt_put_byte(92)
+      }
+      rt_put_byte(byte)
+    }
+  }
+  rt_put_byte(34)
+}
+
+// What is at a place.
+fn rt_put_at(p: whole, kind: whole, quoted: truth) {
+  what = raw_byte(kind)
+  if what == 0 {
+    raw_digits(rt_whole_at(p, raw_byte(kind + 1)))
+  } else if what == 1 {
+    rt_put_real(raw_real(raw_load(p)))
+  } else if what == 2 {
+    rt_put_truth(raw_byte(p) != 0)
+  } else if what == 3 and quoted {
+    rt_put_quoted(raw_two(p))
+  } else if what == 3 {
+    rt_put(raw_two(p))
+  } else {
+    rt_put_inside(raw_two(p), kind)
+  }
+}
+
+// A list, shape or body.
+fn rt_put_inside(p: whole, kind: whole) {
+  what = raw_byte(kind)
+  if what == 6 {
+    rt_put(raw_two(kind + 2))
+    rt_put(raw_addr(" #"))
+    raw_digits(raw_two(p))
+    return
+  }
+  if what == 4 {
+    inside = raw_two(kind + 2)
+    size = raw_byte(inside + 1)
+    rt_put_byte(91)
+    for i in 0 to raw_two(p + 1) - 1 {
+      if i > 0 {
+        rt_put(raw_addr(", "))
+      }
+      rt_put_at(p + 3 + i * size, inside, true)
+    }
+    rt_put_byte(93)
+    return
+  }
+  rt_put(raw_two(kind + 2))
+  rt_put(raw_addr(" \{ "))
+  at = p + 1
+  for i in 1 to raw_byte(kind + 4) {
+    if i > 1 {
+      rt_put(raw_addr(", "))
+    }
+    rt_put(raw_two(kind + 1 + i * 4))
+    rt_put(raw_addr(" = "))
+    part_ = raw_two(kind + 3 + i * 4)
+    rt_put_at(at, part_, true)
+    set at = at + raw_byte(part_ + 1)
+  }
+  if raw_byte(kind + 4) > 0 {
+    rt_put_byte(32)
+  }
+  rt_put_byte(125)
+}
+
+fn rt_text_same(a: whole, b: whole) -> truth {
+  count = raw_two(a + 1)
+  return count == raw_two(b + 1) and rt_same_bytes(a + 3, b + 3, count)
+}
+
+// How many bytes the letter has that begins with this one.
+fn rt_letter_size(first: whole) -> whole {
+  if first < 192 {
+    return 1
+  } else if first < 224 {
+    return 2
+  } else if first < 240 {
+    return 3
+  }
+  return 4
+}
+
+fn rt_letter_count(p: whole, end: whole) -> whole {
+  n = 0
+  for i in p to end - 1 {
+    if raw_and(raw_byte(i), 192) != 128 {
+      set n = n + 1
+    }
+  }
+  return n
+}
+
+fn rt_text_length(t: whole) -> whole {
+  return rt_letter_count(t + 3, t + 3 + raw_two(t + 1))
+}
+
+fn rt_code(t: whole) -> whole {
+  if raw_two(t + 1) == 0 {
+    return 0
+  }
+  first = raw_byte(t + 3)
+  if first < 128 {
+    return first
+  }
+  size = rt_letter_size(first)
+  code = raw_and(first, 63)
+  if size == 3 {
+    set code = raw_and(first, 15)
+  } else if size == 4 {
+    set code = raw_and(first, 7)
+  } else {
+    set code = raw_and(first, 31)
+  }
+  for i in 1 to size - 1 {
+    set code = raw_and(code, 1048575) * 64 + raw_and(raw_byte(t + 3 + i), 63)
+  }
+  return raw_and(code, 2097151)
+}
+
+fn rt_letter(code: whole) -> whole {
+  c = code
+  if c < 0 or c > 1114111 or c >= 55296 and c < 57344 {
+    set c = 65533
+  }
+  before = raw_two(raw_global(0))
+  rt_fresh()
+  if c < 128 {
+    rt_put_byte(raw_and(c, 127))
+  } else {
+    if c < 2048 {
+      rt_put_byte(192 + raw_and(raw_shr(c, 6), 31))
+    } else {
+      if c < 65536 {
+        rt_put_byte(224 + raw_and(raw_shr(c, 12), 15))
+      } else {
+        rt_put_byte(240 + raw_and(raw_shr(c, 18), 7))
+        rt_put_byte(128 + raw_and(raw_shr(c, 12), 63))
+      }
+      rt_put_byte(128 + raw_and(raw_shr(c, 6), 63))
+    }
+    rt_put_byte(128 + raw_and(c, 63))
+  }
+  t = rt_done()
+  raw_set_two(raw_global(0), before)
+  return t
+}
+
+// Where one text is in another, in bytes, or -1.
+fn rt_find(t: whole, part_: whole, from: whole) -> whole {
+  count = raw_two(part_ + 1)
+  for i in from to raw_two(t + 1) - count {
+    if rt_same_bytes(t + 3 + i, part_ + 3, count) {
+      return i
+    }
+  }
+  return -1
+}
+
+fn rt_find_letters(t: whole, part_: whole) -> whole {
+  at = rt_find(t, part_, 0)
+  if at < 0 {
+    return -1
+  }
+  return rt_letter_count(t + 3, t + 3 + at)
+}
+
+fn rt_starts(t: whole, part_: whole) -> truth {
+  count = raw_two(part_ + 1)
+  return count <= raw_two(t + 1) and rt_same_bytes(t + 3, part_ + 3, count)
+}
+
+fn rt_ends(t: whole, part_: whole) -> truth {
+  count = raw_two(part_ + 1)
+  gap = raw_two(t + 1) - count
+  return gap >= 0 and rt_same_bytes(t + 3 + gap, part_ + 3, count)
+}
+
+fn rt_blank(byte: whole) -> truth {
+  return byte == 32 or byte >= 9 and byte <= 13
+}
+
+fn rt_first(t: whole) -> whole {
+  p = t + 3
+  end = p + raw_two(t + 1)
+  while p < end and rt_blank(raw_byte(p)) {
+    set p = p + 1
+  }
+  return p
+}
+
+fn rt_last(t: whole, from: whole) -> whole {
+  end = t + 3 + raw_two(t + 1)
+  while end > from and rt_blank(raw_byte(end - 1)) {
+    set end = end - 1
+  }
+  return end
+}
+
+fn rt_trim(t: whole) -> whole {
+  p = rt_first(t)
+  return rt_text(p, rt_last(t, p) - p)
+}
+
+fn rt_part(t: whole, start: whole, count: whole) -> whole {
+  p = t + 3
+  end = p + raw_two(t + 1)
+  skip_ = max(0, min(2047, start))
+  // What is before the text doesn't count.
+  left = max(0, min(2047, count))
+  if start < 0 {
+    set left = max(0, left + max(-2047, start))
+  }
+  while skip_ > 0 and p < end {
+    set p = p + rt_letter_size(raw_byte(p))
+    set skip_ = skip_ - 1
+  }
+  from = p
+  while left > 0 and p < end {
+    set p = p + rt_letter_size(raw_byte(p))
+    set left = left - 1
+  }
+  return rt_text(from, p - from)
+}
+
+fn rt_letters(t: whole) -> whole {
+  all = rt_list(rt_text_length(t), 2)
+  p = t + 3
+  for i in 1 to raw_two(all + 1) {
+    size = rt_letter_size(raw_byte(p))
+    raw_set_two(all + 1 + i * 2, rt_text(p, size))
+    set p = p + size
+  }
+  return all
+}
+
+// Gives 0 if there is nothing to split on.
+fn rt_split(t: whole, part_: whole) -> whole {
+  size = raw_two(part_ + 1)
+  if size == 0 {
+    return 0
+  }
+  count = 1
+  at = rt_find(t, part_, 0)
+  while at >= 0 {
+    set count = count + 1
+    set at = rt_find(t, part_, at + size)
+  }
+  all = rt_list(count, 2)
+  from = 0
+  for i in 1 to count {
+    set at = rt_find(t, part_, from)
+    if at < 0 {
+      set at = raw_two(t + 1)
+    }
+    raw_set_two(all + 1 + i * 2, rt_text(t + 3 + from, at - from))
+    set from = at + size
+  }
+  return all
+}
+
+fn rt_join(all: whole, between: whole) -> whole {
+  before = raw_two(raw_global(0))
+  rt_fresh()
+  for i in 1 to raw_two(all + 1) {
+    if i > 1 {
+      rt_put(between)
+    }
+    rt_put(raw_two(all + 1 + i * 2))
+  }
+  t = rt_done()
+  raw_set_two(raw_global(0), before)
+  return t
+}
+
+// ---- reading numbers ----
+
+fn rt_read_whole(t: whole) -> truth {
+  p = rt_first(t)
+  end = rt_last(t, p)
+  negative = p < end and raw_byte(p) == 45
+  if p < end and (raw_byte(p) == 45 or raw_byte(p) == 43) {
+    set p = p + 1
+  }
+  if p == end {
+    return false
+  }
+  // Counting downwards leaves room for the smallest number.
+  smallest = -9223372036854775807 - 1
+  n = 0
+  while p < end {
+    digit = raw_byte(p) - 48
+    if digit < 0 or digit > 9 or n < -922337203685477580 {
+      return false
+    }
+    set n = n * 10
+    if n < smallest + digit {
+      return false
+    }
+    set n = n - digit
+    set p = p + 1
+  }
+  if not negative {
+    if n == smallest {
+      return false
+    }
+    set n = -n
+  }
+  raw_store(raw_global(28), n)
+  return true
+}
+
+// Exact for up to 15 digits. With more, the last digit can be another one than on a computer.
+fn rt_read_real(t: whole) -> truth {
+  p = rt_first(t)
+  end = rt_last(t, p)
+  negative = p < end and raw_byte(p) == 45
+  if p < end and (raw_byte(p) == 45 or raw_byte(p) == 43) {
+    set p = p + 1
+  }
+  n = 0
+  power_ = 0
+  any = false
+  dot = false
+  while p < end {
+    byte = raw_byte(p)
+    if byte == 46 and not dot {
+      set dot = true
+    } else if byte >= 48 and byte <= 57 {
+      set any = true
+      if n < 100000000000000000 {
+        set n = n * 10 + byte - 48
+        if dot {
+          set power_ = power_ - 1
+        }
+      } else if not dot {
+        set power_ = power_ + 1
+      }
+    } else {
+      stop
+    }
+    set p = p + 1
+  }
+  if any and p < end and (raw_byte(p) == 101 or raw_byte(p) == 69) {
+    set p = p + 1
+    down = p < end and raw_byte(p) == 45
+    if p < end and (raw_byte(p) == 45 or raw_byte(p) == 43) {
+      set p = p + 1
+    }
+    if p == end {
+      return false
+    }
+    more = 0
+    while p < end {
+      digit = raw_byte(p) - 48
+      if digit < 0 or digit > 9 {
+        return false
+      }
+      set more = min(400, more * 10 + digit)
+      set p = p + 1
+    }
+    if down {
+      set power_ = power_ - more
+    } else {
+      set power_ = power_ + more
+    }
+  }
+  if not any or p != end {
+    return false
+  }
+  value = to_real(n)
+  if n != 0 {
+    while power_ > 0 {
+      set value = value * rt_ten(min(22, power_))
+      set power_ = power_ - min(22, power_)
+    }
+    if value - value != 0.0 {
+      return false
+    }
+    while power_ < 0 {
+      set value = value / rt_ten(min(22, 0 - power_))
+      set power_ = power_ + min(22, 0 - power_)
+    }
+  }
+  if negative {
+    set value = -value
+  }
+  raw_store(raw_global(28), raw_bits(value))
+  return true
+}
+
+fn rt_ten(times: whole) -> real {
+  n = 1.0
+  for i in 1 to times {
+    set n = n * 10.0
+  }
+  return n
+}
+
+// ---- writing reals: the fewest digits that read back as the same number ----
+
+fn rt_put_real(n: real) {
+  value = n
+  if value != value {
+    rt_put(raw_addr("NaN"))
+    return
+  }
+  if raw_bits(value) < 0 {
+    rt_put_byte(45)
+    set value = -value
+  }
+  if value - value != 0.0 {
+    rt_put(raw_addr("inf"))
+    return
+  }
+  if value >= 1000000000000000.0 {
+    rt_put_large(value)
+    return
+  }
+  if to_real(raw_trunc(value)) == value {
+    raw_digits(raw_trunc(value))
+    rt_put(raw_addr(".0"))
+    return
+  }
+  // Most numbers have few digits, and then this is exact and quick.
+  scale = 1.0
+  for places in 1 to 6 {
+    set scale = scale * 10.0
+    n_ = raw_trunc(value * scale + 0.5)
+    if n_ >= 1000000000000000 {
+      stop
+    }
+    if to_real(n_) / scale == value {
+      rt_put_digits(n_, places)
+      return
+    }
+  }
+  rt_put_exact(raw_bits(value))
+}
+
+// Write n with this many decimal places.
+fn rt_put_digits(n: whole, places: whole) {
+  power_ = 1
+  for i in 1 to places {
+    set power_ = power_ * 10
+  }
+  raw_digits(n / power_)
+  rt_put_byte(46)
+  left = n mod power_
+  while power_ > 1 {
+    set power_ = power_ / 10
+    rt_put_byte(raw_and(left / power_, 15) + 48)
+    set left = left mod power_
+  }
+}
+
+fn rt_put_large(value: real) {
+  n = value
+  zeros = 0
+  while n >= 1000000000000000000.0 {
+    set n = n / 10.0
+    set zeros = zeros + 1
+  }
+  digits = raw_trunc(n)
+  // Leave out digits at the end as long as it stays the same number.
+  by = 1000
+  while by > 1 {
+    short = (digits + by / 2) / by * by
+    if to_real(short) == n {
+      set digits = short
+      stop
+    }
+    set by = by / 10
+  }
+  raw_digits(digits)
+  for i in 1 to zeros {
+    rt_put_byte(48)
+  }
+  rt_put(raw_addr(".0"))
+}
+
+// With numbers as long as needed: what is left of the number after each digit, and how far off it may
+// be. Both are fractions, and one byte longer than that. After Steele and White.
+fn rt_put_exact(bits: whole) {
+  power_ = raw_and(raw_shr(bits, 52), 2047)
+  digits = raw_and(bits, 4503599627370495)
+  edge = digits == 0 and power_ > 1
+  if power_ == 0 {
+    set power_ = 1
+  } else {
+    set digits = digits + 4503599627370496
+  }
+  even = raw_and(digits, 1) == 0
+  // The number is digits / 2 to the power of this. One bit more is for how far off it may be.
+  down = 1077 - power_
+  size = down / 8 + 1
+  left = rt_alloc(size + 8)
+  off = rt_alloc(size + 8)
+  for i in 0 to size + 7 {
+    raw_set_byte(left + i, 0)
+    raw_set_byte(off + i, 0)
+  }
+  // So that the dot is between two bytes.
+  shift = size * 8 - down
+  raw_store(left, raw_shl(digits, 2))
+  raw_store(off, 2)
+  if edge {
+    raw_store(off, 1)
+  }
+  for i in 1 to shift {
+    rt_twice(left, size + 8)
+    rt_twice(off, size + 8)
+  }
+  // What is before the dot.
+  whole_ = raw_load(left + size)
+  raw_digits(whole_)
+  rt_put_byte(46)
+  again = true
+  while again {
+    digit = raw_tenfold(left, size)
+    raw_set_byte(off + size, 0)
+    over = raw_tenfold(off, size)
+    // Is it as good with this digit, or with one more?
+    low = over > 0 or rt_below(left, off, size, even)
+    high = over > 0 or rt_beyond(left, off, size, even)
+    if low or high {
+      if high and (not low or raw_byte(left + size - 1) >= 128) {
+        set digit = digit + 1
+      }
+      set again = false
+    }
+    rt_put_byte(digit + 48)
+  }
+  rt_free(left)
+  rt_free(off)
+}
+
+fn rt_twice(p: whole, size: whole) {
+  more = 0
+  for i in p to p + size - 1 {
+    n = raw_byte(i) * 2 + more
+    raw_set_byte(i, n)
+    set more = 0
+    if n > 255 {
+      set more = 1
+    }
+  }
+}
+
+fn rt_below(p: whole, q: whole, size: whole, equal: truth) -> truth {
+  for i in 1 to size {
+    a = raw_byte(p + size - i)
+    b = raw_byte(q + size - i)
+    if a != b {
+      return a < b
+    }
+  }
+  return equal
+}
+
+// Whether both together are more than 1.
+fn rt_beyond(p: whole, q: whole, size: whole, equal: truth) -> truth {
+  more = 0
+  rest = 0
+  for i in 0 to size - 1 {
+    n = raw_byte(p + i) + raw_byte(q + i) + more
+    set more = 0
+    if n > 255 {
+      set more = 1
+    }
+    if raw_and(n, 255) != 0 {
+      set rest = 1
+    }
+  }
+  return more > 0 and (equal or rest > 0)
+}
+
+// ---- calculating with reals ----
+
+fn rt_round(n: real) -> whole {
+  near_ = raw_trunc(n)
+  gap = n - to_real(near_)
+  if gap >= 0.5 {
+    return near_ + 1
+  }
+  if gap <= -0.5 {
+    return near_ - 1
+  }
+  return near_
+}
+
+fn rt_square_root(n: real) -> real {
+  return raw_real(rt_root(raw_bits(n)))
+}
+
+fn rt_min_real(a: real, b: real) -> real {
+  if a != a or b < a {
+    return b
+  }
+  return a
+}
+
+fn rt_max_real(a: real, b: real) -> real {
+  if a != a or b > a {
+    return b
+  }
+  return a
+}
+
+// Sine and cosine, in degrees. run.rs does the same steps in the same order.
+fn rt_sin(degrees: real) -> real {
+  return rt_wave(degrees, 0)
+}
+
+fn rt_cos(degrees: real) -> real {
+  return rt_wave(degrees, 1)
+}
+
+fn rt_wave(degrees: real, ahead: whole) -> real {
+  if degrees - degrees != 0.0 {
+    return degrees - degrees
+  }
+  turn = degrees mod 360.0
+  nudge = 0.5
+  if turn < 0.0 {
+    set nudge = -0.5
+  }
+  quarter = raw_trunc(turn / 90.0 + nudge)
+  a = (turn - to_real(quarter) * 90.0) * 0.017453292519943295
+  square = a * a
+  which = raw_and(quarter + ahead + 8, 3)
+  if raw_and(which, 1) == 0 {
+    sum = 1.0 / 1307674368000.0 * -1.0
+    set sum = sum * square + 1.0 / 6227020800.0
+    set sum = sum * square - 1.0 / 39916800.0
+    set sum = sum * square + 1.0 / 362880.0
+    set sum = sum * square - 1.0 / 5040.0
+    set sum = sum * square + 1.0 / 120.0
+    set sum = sum * square - 1.0 / 6.0
+    set sum = a + a * square * sum
+    if which == 2 {
+      return 0.0 - sum
+    }
+    return sum + 0.0
+  }
+  sum = 1.0 / 20922789888000.0
+  set sum = sum * square - 1.0 / 87178291200.0
+  set sum = sum * square + 1.0 / 479001600.0
+  set sum = sum * square - 1.0 / 3628800.0
+  set sum = sum * square + 1.0 / 40320.0
+  set sum = sum * square - 1.0 / 720.0
+  set sum = sum * square + 1.0 / 24.0
+  set sum = sum * square - 0.5
+  set sum = 1.0 + square * sum
+  if which == 3 {
+    return 0.0 - sum
+  }
+  return sum
+}
+
+// A whole number from low to high, any of them as likely as the others.
+fn rt_roll(low: whole, high: whole) -> whole {
+  if low > high {
+    rt_fail(raw_addr("the first number for the dice must not be larger than the second"))
+    return low
+  }
+  now = raw_load(raw_global(20))
+  if now == 0 {
+    // The last bits of pins that nothing holds are never the same.
+    for i in 0 to 31 {
+      set now = now * 3 + rt_measure(raw_and(i, 5)) + raw_and(raw_steps(), 255)
+    }
+  }
+  set now = now + 7046029254386353131
+  raw_store(raw_global(20), now)
+  n = raw_xor(now, raw_shr(now, 30)) * 4354685564936845355
+  set n = raw_xor(n, raw_shr(n, 27)) * 3935559000370003845
+  set n = raw_shr(raw_xor(n, raw_shr(n, 31)), 1)
+  span = high - low + 1
+  if span > 0 {
+    return low + n mod span
+  }
+  return n
+}
+
+// ---- problems ----
+
+fn rt_fail(t: whole) {
+  raw_set_two(raw_global(2), t)
+}
+
+// Say what went wrong and where, and stop. The words end at the first new line; a hint can follow.
+fn rt_stop(what: whole, line: whole, column: whole) {
+  raw_set_two(raw_global(0), -1)
+  t = what
+  if t == 0 {
+    set t = raw_two(raw_global(2))
+  }
+  rt_put(raw_addr("Problem: "))
+  end = 3 + raw_two(t + 1)
+  i = 3
+  while i < end and raw_byte(t + i) != 10 {
+    rt_put_byte(raw_byte(t + i))
+    set i = i + 1
+  }
+  rt_put_place(line, column)
+  while i < end - 1 {
+    set i = i + 1
+    rt_put_byte(raw_byte(t + i))
+  }
+  if what != 0 {
+    rt_put_byte(10)
+  }
+  raw_rest()
+}
+
+fn rt_put_place(line: whole, column: whole) {
+  if line > 0 {
+    rt_put(raw_addr("\n  at line "))
+    raw_digits(line)
+    rt_put(raw_addr(", column "))
+    raw_digits(column)
+  }
+  rt_put_byte(10)
+}
+
+fn rt_put_no_item(i: whole, list_: whole) {
+  rt_put(raw_addr("there is no item "))
+  raw_digits(i)
+  if raw_two(list_ + 1) == 0 {
+    rt_put(raw_addr(", because this list is empty"))
+  } else {
+    rt_put(raw_addr(" in this list"))
+  }
+}
+
+fn rt_stop_item(i: whole, list_: whole, line: whole, column: whole) {
+  raw_set_two(raw_global(0), -1)
+  rt_put(raw_addr("Problem: "))
+  rt_put_no_item(i, list_)
+  rt_put_place(line, column)
+  count = raw_two(list_ + 1)
+  if count > 0 {
+    rt_put(raw_addr("Try: it has "))
+    raw_digits(count)
+    rt_put(raw_addr(" item"))
+    if count > 1 {
+      rt_put_byte(115)
+    }
+    rt_put(raw_addr(", numbered 0 to "))
+    raw_digits(count - 1)
+    rt_put_byte(10)
+  }
+  raw_rest()
+}
+
+// Keep what went wrong for the program itself, instead of stopping.
+fn rt_say_item(i: whole, list_: whole) {
+  before = raw_two(raw_global(0))
+  rt_fresh()
+  rt_put_no_item(i, list_)
+  rt_fail(rt_done())
+  raw_set_two(raw_global(0), before)
+}
+
+fn rt_say_read(t: whole, is_whole_: whole) {
+  before = raw_two(raw_global(0))
+  rt_fresh()
+  rt_put_byte(34)
+  rt_put(t)
+  if is_whole_ == 1 {
+    rt_put(raw_addr("\" isn't a whole number"))
+  } else {
+    rt_put(raw_addr("\" isn't a number"))
+  }
+  rt_fail(rt_done())
+  raw_set_two(raw_global(0), before)
+}
+
+// ---- the clock: 250000 steps a second ----
+
+fn os_now() -> whole {
+  return raw_steps() / 250
+}
+
+fn rt_wait(steps: whole) {
+  end = raw_steps() + steps
+  while raw_steps() < end { }
+}
+
+fn tm_wait(seconds: real) {
+  rt_wait(raw_trunc(max(0.0, min(1000000000.0, seconds)) * 250000.0))
+}
+
+// A ring is: the next one, when (8 bytes), and its name.
+fn tm_ring(name: whole, seconds: real) {
+  tm_stop(name)
+  p = rt_alloc(12)
+  rt_keep(name)
+  raw_store(p + 2, raw_steps() + raw_trunc(max(0.0, min(1000000000.0, seconds)) * 250000.0))
+  raw_set_two(p + 10, name)
+  // In order of time, after those with the same.
+  before = raw_global(36)
+  while raw_two(before) != 0 {
+    if raw_load(raw_two(before) + 2) > raw_load(p + 2) {
+      stop
+    }
+    set before = raw_two(before)
+  }
+  raw_set_two(p, raw_two(before))
+  raw_set_two(before, p)
+}
+
+fn tm_stop(name: whole) {
+  before = raw_global(36)
+  while raw_two(before) != 0 {
+    p = raw_two(before)
+    if rt_text_same(raw_two(p + 10), name) {
+      raw_set_two(before, raw_two(p))
+      raw_drop(raw_two(p + 10), raw_addr(""))
+      rt_free(p)
+    } else {
+      set before = p
+    }
+  }
+}
+
+fn rt_rings() {
+  p = raw_two(raw_global(36))
+  if p != 0 {
+    if raw_load(p + 2) <= raw_steps() {
+      raw_set_two(raw_global(36), raw_two(p))
+      name = raw_two(p + 10)
+      rt_free(p)
+      links = raw_two(raw_global(40))
+      m = rt_alloc(2)
+      raw_set_two(m, name)
+      while links != 0 {
+        rt_keep(name)
+        rt_send(m, raw_two(links + 2), raw_two(links + 4), 2)
+        set links = raw_two(links)
+      }
+      rt_free(m)
+      raw_drop(name, raw_addr(""))
+    }
+  }
+}
+
+// ---- pins: 0 to 13 as they are numbered, and 14 to 19 for A0 to A5 ----
+
+fn rt_pin(pin: whole) {
+  if pin < 2 or pin > 19 {
+    raw_set_two(raw_global(0), -1)
+    rt_put(raw_addr("Problem: an Uno has no free pin "))
+    raw_digits(pin)
+    rt_put(raw_addr("\nTry: 2 to 13, or 14 to 19 for A0 to A5. 0 and 1 are the cable\n"))
+    raw_rest()
+  }
+}
+
+// Where a pin is: the place to see it. The next one says whether it sends, and the one after what.
+fn rt_port(pin: whole) -> whole {
+  if pin < 8 {
+    return 41
+  } else if pin < 14 {
+    return 35
+  }
+  return 38
+}
+
+fn rt_bit(pin: whole) -> whole {
+  n = pin
+  if n >= 14 {
+    set n = n - 14
+  } else if n >= 8 {
+    set n = n - 8
+  }
+  bit = 1
+  for i in 1 to n {
+    set bit = raw_and(bit * 2, 255)
+  }
+  return bit
+}
+
+// Set or clear a bit. What happens in between, like a servo's pulse, must not get lost.
+fn rt_change(place: whole, bit: whole, high: truth) {
+  raw_quiet(true)
+  now = raw_byte(place)
+  if high {
+    raw_set_byte(place, now + bit - raw_and(now, bit))
+  } else {
+    raw_set_byte(place, now - raw_and(now, bit))
+  }
+  raw_quiet(false)
+}
+
+// Whatever a pin did before ends: glowing, sounding or being a servo.
+fn rt_plain(pin: whole) {
+  if pin == 3 {
+    rt_change(176, 32, false)
+  } else if pin == 5 {
+    rt_change(68, 32, false)
+  } else if pin == 6 {
+    rt_change(68, 128, false)
+  } else if pin == 9 {
+    rt_change(128, 128, false)
+  } else if pin == 10 {
+    rt_change(128, 32, false)
+  } else if pin == 11 {
+    rt_change(176, 128, false)
+  }
+  if raw_byte(raw_global(49)) == rt_bit(pin) and raw_byte(raw_global(48)) == rt_port(pin) {
+    raw_set_byte(112, 0)
+    raw_set_byte(raw_global(49), 0)
+  }
+}
+
+fn pn_turn(pin: whole, high: truth) {
+  rt_pin(pin)
+  rt_plain(pin)
+  port = rt_port(pin)
+  bit = rt_bit(pin)
+  rt_change(port + 2, bit, high)
+  rt_change(port + 1, bit, true)
+}
+
+// A pin that nothing is connected to reads as high.
+fn pn_read(pin: whole) -> truth {
+  rt_pin(pin)
+  port = rt_port(pin)
+  bit = rt_bit(pin)
+  if raw_and(raw_byte(port + 1), bit) == 0 and raw_and(raw_byte(port + 2), bit) == 0 {
+    rt_change(port + 2, bit, true)
+    rt_wait(5)
+  }
+  return raw_and(raw_byte(port), bit) != 0
+}
+
+// The volts at one of the pins A0 to A5, which are 14 to 19.
+fn pn_volts(pin: whole) -> real {
+  if pin < 14 or pin > 19 {
+    raw_set_two(raw_global(0), -1)
+    rt_put(raw_addr("Problem: pin "))
+    raw_digits(pin)
+    rt_put(raw_addr(" can't measure volts\nTry: A0 to A5, which are 14 to 19\n"))
+    raw_rest()
+  }
+  rt_change(39, rt_bit(pin), false)
+  rt_change(40, rt_bit(pin), false)
+  sum = rt_measure(raw_and(pin - 14, 7))
+  set sum = 0
+  for i in 1 to 4 {
+    set sum = raw_and(sum + rt_measure(raw_and(pin - 14, 7)), 4095)
+  }
+  return to_real(sum) * 5.0 / 4092.0
+}
+
+fn rt_measure(which: whole) -> whole {
+  raw_set_byte(124, 64 + which)
+  raw_set_byte(122, 199)
+  while raw_and(raw_byte(122), 64) != 0 { }
+  low = raw_byte(120)
+  return low + raw_and(raw_byte(121), 3) * 256
+}
+
+fn pn_glow(pin: whole, share: real) {
+  // Two pins of each of the three timers: which place says how long, and which bit lets it.
+  length_ = 0
+  how = 176
+  bit = 32
+  if pin == 3 {
+    set length_ = 180
+  } else if pin == 11 {
+    set length_ = 179
+    set bit = 128
+  } else if pin == 5 {
+    set length_ = 72
+    set how = 68
+  } else if pin == 6 {
+    set length_ = 71
+    set how = 68
+    set bit = 128
+  } else if pin == 9 {
+    set length_ = 136
+    set how = 128
+    set bit = 128
+  } else if pin == 10 {
+    set length_ = 138
+    set how = 128
+  } else {
+    raw_set_two(raw_global(0), -1)
+    rt_put(raw_addr("Problem: pin "))
+    raw_digits(pin)
+    rt_put(raw_addr(" can't glow\nTry: 3, 5, 6, 9, 10 or 11, the ones with a wave beside them\n"))
+    raw_rest()
+  }
+  n = raw_trunc(max(0.0, min(1.0, share)) * 255.0 + 0.5)
+  if n == 0 or n == 255 {
+    pn_turn(pin, n == 255)
+    return
+  }
+  if how == 128 {
+    if raw_two(raw_global(44)) != 0 {
+      rt_stop(raw_addr("pins 9 and 10 can't glow beside servos\nTry: 3, 5, 6 or 11"), 0, 0)
+    }
+    // Timer 1: 976 times a second, as the others.
+    raw_set_byte(129, 11)
+    rt_change(128, 1, true)
+    raw_set_byte(length_ + 1, 0)
+  } else if how == 176 {
+    if raw_byte(raw_global(49)) != 0 {
+      rt_stop(raw_addr("pins 3 and 11 can't glow while another pin sounds\nTry: 5, 6, 9 or 10"), 0, 0)
+    }
+    raw_set_byte(177, 4)
+    rt_change(176, 3, true)
+  }
+  raw_set_byte(length_, raw_and(n, 255))
+  rt_change(rt_port(pin) + 1, rt_bit(pin), true)
+  rt_change(how, bit, true)
+}
+
+// Sound at a buzzer without a sound of its own. 0.0 is silence. One pin at a time.
+fn pn_tone(pin: whole, hertz: real) {
+  rt_pin(pin)
+  if hertz < 5.0 {
+    pn_turn(pin, false)
+    return
+  }
+  port = rt_port(pin)
+  bit = rt_bit(pin)
+  if raw_byte(raw_global(49)) != bit or raw_byte(raw_global(48)) != port {
+    if raw_byte(raw_global(49)) != 0 {
+      rt_stop(raw_addr("only one pin can sound at the same time\nTry: pins.tone(pin, 0.0) for the other one first"), 0, 0)
+    }
+    pn_turn(pin, false)
+    rt_change(176, 163, false)
+  }
+  // Timer 2 counts to 255 at most, so it has to count slower for low sounds.
+  half = raw_trunc(8000000.0 / max(31.0, min(20000.0, hertz)))
+  slow = 1
+  by = 1
+  while half >= 256 * by {
+    set slow = slow + 1
+    set by = rt_slower(slow)
+  }
+  raw_set_byte(raw_global(48), port)
+  raw_set_byte(raw_global(49), bit)
+  raw_set_byte(176, 2)
+  raw_set_byte(177, slow)
+  raw_set_byte(179, raw_and((half + by / 2) / by - 1, 255))
+  if raw_byte(178) > raw_byte(179) {
+    raw_set_byte(178, 0)
+  }
+  raw_set_byte(112, 2)
+}
+
+fn rt_slower(slow: whole) -> whole {
+  if slow == 2 {
+    return 8
+  } else if slow == 3 {
+    return 32
+  } else if slow == 4 {
+    return 64
+  } else if slow == 5 {
+    return 128
+  } else if slow == 6 {
+    return 256
+  }
+  return 1024
+}
+
+// Servos want to hear 50 times a second where to be: a pulse of 0.544 milliseconds is one end and
+// one of 2.4 the other. Timer 1 counts half microseconds for up to 6 of them, one after the other.
+fn pn_servo(pin: whole, degrees: real) {
+  rt_pin(pin)
+  time = raw_trunc(1088.5 + max(0.0, min(180.0, degrees)) * 3712.0 / 180.0)
+  port = rt_port(pin) + 2
+  bit = rt_bit(pin)
+  p = raw_two(raw_global(44))
+  if p == 0 {
+    set p = rt_alloc(26)
+    raw_set_two(p, 255)
+    raw_quiet(true)
+    raw_set_two(raw_global(44), p)
+    raw_set_byte(128, 0)
+    raw_set_byte(129, 2)
+    raw_set_byte(133, 0)
+    raw_set_byte(132, 0)
+    raw_set_byte(137, 16)
+    raw_set_byte(136, 0)
+    raw_set_byte(54, 2)
+    raw_set_byte(111, 2)
+    raw_quiet(false)
+  }
+  count = raw_byte(p + 1)
+  at = p + 2
+  n = 0
+  while n < count {
+    if raw_byte(at) == port and raw_byte(at + 1) == bit {
+      stop
+    }
+    set at = at + 4
+    set n = n + 1
+  }
+  if n == 6 {
+    rt_stop(raw_addr("an Uno can move 6 servos at most"), 0, 0)
+  }
+  if n == count {
+    pn_turn(pin, false)
+    raw_set_byte(at, port)
+    raw_set_byte(at + 1, bit)
+  }
+  raw_quiet(true)
+  raw_set_two(at + 2, time)
+  if n == count {
+    raw_set_byte(p + 1, count + 1)
+  }
+  raw_quiet(false)
+}
+
+// How long the next time lasts that the pin is high, or low, in seconds. 0.0 if it doesn't begin or
+// end soon enough.
+fn pn_pulse(pin: whole, high: truth, seconds: real) -> real {
+  end = raw_steps() + raw_trunc(max(0.0, min(1000.0, seconds)) * 250000.0)
+  // One that began already doesn't count.
+  while pn_read(pin) == high {
+    if raw_steps() > end {
+      return 0.0
+    }
+  }
+  port = rt_port(pin)
+  bit = rt_bit(pin)
+  want = 0
+  if high {
+    set want = bit
+  }
+  while raw_and(raw_byte(port), bit) != want {
+    if raw_steps() > end {
+      return 0.0
+    }
+  }
+  start = raw_steps()
+  while raw_and(raw_byte(port), bit) == want {
+    if raw_steps() > end {
+      return 0.0
+    }
+  }
+  return to_real(raw_steps() - start) / 250000.0
+}
+
+// ---- pins that tell when they change ----
+
+// A watched pin is: the next one, its number, whether it was high, and until when it is left alone,
+// because the parts of a button bounce for some milliseconds.
+fn pn_watch(pin: whole) {
+  state = 0
+  if pn_read(pin) {
+    set state = 1
+  }
+  last = raw_global(38)
+  while raw_two(last) != 0 {
+    set last = raw_two(last)
+    if raw_byte(last + 2) == pin {
+      return
+    }
+  }
+  p = rt_alloc(12)
+  raw_set_two(p, 0)
+  raw_set_byte(p + 2, pin)
+  raw_set_byte(p + 3, state)
+  raw_store(p + 4, 0)
+  raw_set_two(last, p)
+}
+
+fn rt_changes() {
+  p = raw_two(raw_global(38))
+  while p != 0 {
+    state = 0
+    if pn_read(raw_byte(p + 2)) {
+      set state = 1
+    }
+    if state != raw_byte(p + 3) and raw_steps() >= raw_load(p + 4) {
+      raw_set_byte(p + 3, state)
+      raw_store(p + 4, raw_steps() + 5000)
+      // The pin and whether it is high, the last one lowest.
+      m = rt_alloc(9)
+      raw_set_byte(m, state)
+      raw_store(m + 1, raw_byte(p + 2))
+      links = raw_two(raw_global(42))
+      while links != 0 {
+        rt_send(m, raw_two(links + 2), raw_two(links + 4), 9)
+        set links = raw_two(links)
+      }
+      rt_free(m)
+    }
+    set p = raw_two(p)
+  }
+}

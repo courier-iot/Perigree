@@ -50,6 +50,14 @@ jobs:
           fi
           PERIGREE_FOR=linux-arm PERIGREE_RUNNER=qemu-aarch64 \
             cargo +stable test --release --locked --target ${{ matrix.target }}
+      - name: Run programs for an Arduino Uno on a simulated one
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if sudo apt-get install -y libsimavr-dev libelf-dev && gcc -O2 tests/uno/sim.c -o "$RUNNER_TEMP/uno" -lsimavr -lelf -lm; then
+            PERIGREE_UNO="$RUNNER_TEMP/uno" cargo +stable test --release --locked --target ${{ matrix.target }} an_uno
+          else
+            echo "::warning::The simulated Uno could not be made, so programs for it were only built"
+          fi
       - run: cargo +stable build --release --locked --target ${{ matrix.target }}
       - name: Check an Android app with Android's own tool
         if: matrix.os == 'ubuntu-latest'

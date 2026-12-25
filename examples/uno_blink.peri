@@ -1,0 +1,16 @@
+// The first program for every board: the light goes on and off.
+dock pins, clock, screen
+
+mission {
+  // The small light on an Uno, marked L. It shines while its pin is high.
+  light = 13
+  blinks = 0
+  while true {
+    pins.turn(light, true)
+    clock.wait(0.1)
+    pins.turn(light, false)
+    clock.wait(0.9)
+    set blinks = blinks + 1
+    screen.show("Blink {blinks} from orbit")
+  }
+}

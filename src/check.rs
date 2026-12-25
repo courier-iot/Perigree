@@ -364,6 +364,11 @@ pub fn carries(signal: usize) -> Vec<Type> {
     what.iter().map(|t| if *t == Type::Nothing { words(Type::Text) } else { t.clone() }).collect()
 }
 
+/// The dock and the name of the action that a function is for.
+pub fn action_named(function: &str) -> Option<(&'static str, &'static str)> {
+    PHONE.iter().find(|p| p.0 == function).map(|p| (p.1, p.2))
+}
+
 /// What one of those functions gives.
 pub fn phone_result(function: &str) -> Type {
     match function {
@@ -460,6 +465,15 @@ const BUILTINS: &[&str] = &[
 const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_load", Type::Whole, 1, Type::Whole),
     ("raw_store", Type::Whole, 2, Type::Nothing),
+    // The next ones are only for uno.peri.
+    ("raw_two", Type::Whole, 1, Type::Whole),
+    ("raw_set_two", Type::Whole, 2, Type::Nothing),
+    ("raw_here", Type::Whole, 0, Type::Whole),
+    ("raw_steps", Type::Whole, 0, Type::Whole),
+    ("raw_quiet", Type::Truth, 1, Type::Nothing),
+    ("raw_digits", Type::Whole, 1, Type::Nothing),
+    ("raw_drop", Type::Whole, 2, Type::Nothing),
+    ("raw_tenfold", Type::Whole, 2, Type::Whole),
     ("raw_byte", Type::Whole, 1, Type::Whole),
     ("raw_set_byte", Type::Whole, 2, Type::Nothing),
     ("raw_copy", Type::Whole, 3, Type::Nothing),

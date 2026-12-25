@@ -1,0 +1,39 @@
+// Bodies and signals work on an Uno too: two beacons share one light, each at its own pace.
+dock pins, clock, screen
+
+body Beacon {
+  name = ""
+  pace = 1.0
+  flashes = 0
+  emits flash(name: text, count: whole)
+
+  on rang(which: text) {
+    // Every beacon hears every ring, and only answers to its own.
+    if which == name {
+      set flashes = flashes + 1
+      emit flash(name, flashes)
+      clock.ring(name, pace)
+    }
+  }
+}
+
+body Light {
+  on flash(name: text, count: whole) {
+    pins.turn(13, true)
+    clock.wait(0.05)
+    pins.turn(13, false)
+    screen.show("{name}: {count}")
+  }
+}
+
+mission {
+  light = launch Light
+  slow = launch Beacon { name = "Vega", pace = 1.7 }
+  fast = launch Beacon { name = "Rigel", pace = 0.6 }
+  link clock.rang -> slow.rang
+  link clock.rang -> fast.rang
+  link slow.flash -> light.flash
+  link fast.flash -> light.flash
+  clock.ring("Vega", 0.1)
+  clock.ring("Rigel", 0.1)
+}

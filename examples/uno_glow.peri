@@ -1,0 +1,27 @@
+// Every press of a button makes a light shine more, and after full light it is dark again. Nothing has to
+// look at the button all the time: the board tells. The button goes between pin 2 and GND, and the light
+// from pin 9 over a resistor of 220 to 1000 ohms to GND, with its long leg towards the pin.
+dock pins, screen
+
+body Lamp {
+  light = 9
+  step = 0
+
+  on changed(pin: whole, high: truth) {
+    // The pin is low while the button is pressed.
+    if not high {
+      set step = (step + 1) mod 6
+      share = to_real(step) / 5.0
+      pins.glow(light, share * share)
+      screen.show("Step {step} of 5")
+    }
+  }
+}
+
+mission {
+  lamp = launch Lamp
+  link pins.changed -> lamp.changed
+  pins.glow(9, 0.0)
+  pins.watch(2)
+  screen.show("Press the button between pin 2 and GND")
+}

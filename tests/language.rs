@@ -2316,6 +2316,91 @@ fn small_chips() {
     assert!(code == 1 && errors.contains("I can't read no_such.bin"), "{errors}");
 }
 
+/// Programs for an Arduino Uno. With PERIGREE_UNO set to what tests/uno/sim.c makes, they also run.
+#[test]
+fn an_uno() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let simulator = std::env::var("PERIGREE_UNO").ok();
+    let built = |path: &std::path::Path| {
+        let out = temp("").with_extension("hex");
+        let done = perigree(&["build", "--for", "uno", path.to_str().unwrap(), "-o", out.to_str().unwrap()], "");
+        let _ = std::fs::remove_file(out.with_extension("peri"));
+        (done, out)
+    };
+    let runs = |out: &std::path::Path, more: &[&str]| -> Option<String> {
+        let done = Command::new(simulator.as_ref()?).arg(out).args(more).output().unwrap();
+        Some(String::from_utf8(done.stdout).unwrap())
+    };
+    let mut count = 0;
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        if !name.starts_with("uno_") {
+            continue;
+        }
+        count += 1;
+        let ((code, _, errors), out) = built(&path);
+        assert_eq!((code, errors.as_str()), (0, ""), "{name}");
+        let hex = std::fs::read_to_string(&out).unwrap();
+        // It begins with a jump, as all programs for this chip do.
+        assert!(hex.starts_with(":100000000C94") && hex.ends_with(":00000001FF\n") && hex.len() < 45_000, "{name}: {}", hex.len());
+        let (args, want): (&[&str], &str) = match name.as_str() {
+            "uno_blink" => (&["-t", "2.5"], "Blink 1 from orbit\nBlink 2 from orbit\n"),
+            "uno_button" => (&["-t", "3", "-p", "2=1@0", "-p", "2=0@1", "-p", "2=1@1.2"], "Press the button between pin 2 and GND\nPress 1: the light is on: true\n"),
+            "uno_glow" => (&["-t", "2", "-p", "2=1@0", "-p", "2=0@1", "-p", "2=1@1.2"], "Press the button between pin 2 and GND\nStep 1 of 5\n"),
+            "uno_knob" => (&["-t", "0.3", "-a", "0=5000"], "100 percent, 5000 thousandths of a volt\n"),
+            "uno_beacon" => (&["-t", "1.5"], "Vega: 1\nRigel: 1\nRigel: 2\nRigel: 3\n"),
+            "uno_morse" => (&["-t", "2"], "h ....\ne .\n"),
+            "uno_tune" => (&["-t", "9"], "Lift-off\nLanded\n"),
+            _ => (&["-t", "0.1"], ""),
+        };
+        if let Some(said) = runs(&out, args) {
+            assert!(said.starts_with(want), "{name}: {said}");
+        }
+        std::fs::remove_file(out).unwrap();
+    }
+    assert_eq!(count, 10);
+    // The same answers as anywhere, although numbers only get the bytes they need.
+    for steps in [
+        "n = 1\nfor i in 1 to 62 {\nset n = n * 2\n}\nscreen.show(\"{n} {n / 7} {n mod 1000} {-n / 3}\")",
+        "sum = 0\nfor i in 125 to 130 {\nset sum = sum + i * i * i\nscreen.show(\"{i} {sum}\")\n}",
+        "screen.show([1.0 / 3.0, 0.1 + 0.2, sqrt(2.0), sin(30.0), cos(60.0), 1234567.875, 0.000001])",
+        "screen.show([round(2.5), round(-2.5), to_whole(-1.9), 7 / -2, 7 mod -2, -7 mod 2])",
+        "words = split(\"a,bb,,ccc\", \",\")\nadd \"é€\" to words\nset words[0] = \"x\\ny\"\nscreen.show(\"{words} {length(words[4])} {find(join(words, \"-\"), \"ccc\")}\")",
+        "a = [[1], [2, 3]]\nb = a\nadd 300 to a[1]\nremove a[0]\nscreen.show(\"{a} {b} {a == b} {has(b, [1])}\")",
+        "x = to_whole(\"12a\") else -1\ny = to_real(\" 2.5e3 \") else 0.0\nscreen.show(\"{x} {y}\")",
+        "n = 9223372036854775807\nscreen.show(n)\nscreen.show(n + 1)",
+        "a = [1, 2]\ni = 2\nscreen.show(a[i])",
+        "a = [1]\nset a[-1] = 2",
+        "n = 5\nscreen.show(1)\nscreen.show(n / (n - 5))",
+    ] {
+        let path = temp(&format!("dock screen\nmission {{\n{steps}\n}}\n"));
+        let (_, shown, errors) = perigree(&["run", path.to_str().unwrap()], "");
+        let ((code, _, trouble), out) = built(&path);
+        assert_eq!((code, trouble.as_str()), (0, ""), "{steps}");
+        if let Some(said) = runs(&out, &["-t", "10"]) {
+            let problem = errors.lines().next().unwrap_or("");
+            assert!(said.starts_with(&format!("{shown}{problem}")), "{steps}\nwanted: {shown}{problem}\ngot: {said}");
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(out).unwrap();
+    }
+    for (source, want) in [
+        ("dock screen\nmission {\nscreen.show([\"a\" to 1])\n}\n", "too little memory for tables"),
+        ("mission {\norbit { }\n}\n", "too little memory for orbits"),
+        ("dock wifi\nmission { }\n", "has no wifi dock yet"),
+        ("dock pins, screen\nmission {\nscreen.show(pins.heat())\n}\n", "an Uno has no pins.heat"),
+        ("dock screen, clock\nmission {\nscreen.show(clock.local())\n}\n", "doesn't know the date"),
+    ] {
+        let path = temp(source);
+        let ((code, _, errors), _) = built(&path);
+        assert!(code == 4 && errors.contains(want), "{errors}");
+        let (code, _, errors) = perigree(&["check", "--for", "uno", path.to_str().unwrap()], "");
+        assert!(code == 1 && errors.contains(want), "{errors}");
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 #[test]
 fn steps_and_checking_for_chips() {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");

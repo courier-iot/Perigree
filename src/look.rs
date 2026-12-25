@@ -29,7 +29,12 @@ impl Found {
 /// Look, and show it. The program is for the closer look, if that is wanted.
 pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> {
     steps::say(0, "looking for the chip");
-    let mut chip = Chip::open(port)?;
+    let chip = Chip::open(port)?;
+    let maker = chip.line.maker(port.trim_start_matches("/dev/"));
+    let mut chip = match chip.or_uno(port) {
+        Ok(chip) => chip,
+        Err(uno) => return super::uno::show(uno, maker),
+    };
     chip.connect()?;
     steps::say(20, "asking it about itself");
     let cable = cable(chip.line.maker(port.trim_start_matches("/dev/")), chip.own);
@@ -38,7 +43,7 @@ pub fn look(port: &str, closer: Option<&dyn Fn() -> Done<Vec<u8>>>) -> Done<()> 
         Err(name) => {
             println!("{name}\n");
             println!("  USB        {cable}");
-            println!("\nPerigree can't make programs for this chip yet, only for the ESP32 and the ESP32-C3.");
+            println!("\nPerigree can't make programs for this chip yet, only for the ESP32, the ESP32-C3 and the Arduino Uno.");
             chip.restart();
             return Ok(());
         }
@@ -220,9 +225,10 @@ fn flash_size(power: u32) -> String {
 }
 
 /// What turns USB into the wires of the chip, by its two numbers.
-fn cable(maker: Option<(u16, u16)>, own: bool) -> String {
+pub fn cable(maker: Option<(u16, u16)>, own: bool) -> String {
     match maker {
         Some((0x303A, _)) => "straight to the chip, which has its own".into(),
+        Some((0x2341 | 0x2A03, _)) => "through a chip that Arduino programmed, an ATmega16U2".into(),
         Some((0x10C4, _)) => "through a CP2102".into(),
         Some((0x1A86, 0x7522 | 0x7523)) => "through a CH340".into(),
         Some((0x1A86, 0x5523)) => "through a CH341".into(),

@@ -1,0 +1,26 @@
+// A button switches the light. One leg goes to pin 2, the other one to GND, and nothing else is needed.
+dock pins, clock, screen
+
+mission {
+  light = 13
+  button = 2
+  shining = false
+  presses = 0
+  pins.turn(light, false)
+  screen.show("Press the button between pin 2 and GND")
+  while true {
+    // The pin is low while the button is pressed.
+    if not pins.read(button) {
+      set shining = not shining
+      set presses = presses + 1
+      pins.turn(light, shining)
+      screen.show("Press {presses}: the light is on: {shining}")
+      // A button shakes a little, so wait a moment, and then until it is let go.
+      clock.wait(0.03)
+      while not pins.read(button) {
+        clock.wait(0.01)
+      }
+      clock.wait(0.03)
+    }
+  }
+}

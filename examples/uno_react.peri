@@ -1,0 +1,32 @@
+// How fast is your thumb? Press the button between pin 2 and GND when the light goes on.
+dock pins, clock, dice, screen
+
+fn wait_for_button(down: truth) {
+  while pins.read(2) == down {
+    clock.wait(0.001)
+  }
+}
+
+mission {
+  best = 100000
+  pins.turn(13, false)
+  while true {
+    screen.show("Ready... wait for the light")
+    // Some time between 1 and 4 seconds, and nobody knows which.
+    clock.wait(to_real(dice.roll(1000, 4000)) / 1000.0)
+    if not pins.read(2) {
+      screen.show("Too early!")
+      wait_for_button(false)
+      skip
+    }
+    pins.turn(13, true)
+    start = clock.now()
+    wait_for_button(true)
+    time = clock.now() - start
+    pins.turn(13, false)
+    set best = min(best, time)
+    screen.show("{time} ms. Your best: {best} ms")
+    wait_for_button(false)
+    clock.wait(1.0)
+  }
+}

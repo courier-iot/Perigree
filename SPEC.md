@@ -1032,7 +1032,8 @@ program do is up to that program, so don't offer one that runs any command it is
 
 `perigree build file.peri --for esp32-c3` makes a program for the ESP32-C3, a chip that costs a few dollars and sits on
 boards such as the "SuperMini". Nothing else runs on it: no operating system and no library. `--for esp32` does the same for
-the older ESP32, which has another processor and more pins; what is different there is under The ESP32 below.
+the older ESP32, which has another processor and more pins; what is different there is under The ESP32 below. `--for uno` is
+for an Arduino Uno, which is much smaller; see An Arduino Uno.
 
 ```
 dock pins, clock
@@ -1158,6 +1159,28 @@ other pins:
 - It runs at 40 MHz, and at 240 with Wi-Fi.
 - With Wi-Fi or the camera a program can have 256 KB of code, and 111 KB of memory next to its stack. The radio needs more power at times,
   so a board that starts again and again then needs another cable or plug.
+
+### An Arduino Uno
+
+`--for uno` makes programs for an Arduino Uno and boards built like it, whose chip is an ATmega328P. It has 2 KB of memory and
+room for a program of 31 KB, so an Uno does less than the others: the docks are `pins`, `clock`, `dice` and `screen`, and there
+are no tables and no orbits. Everything else of the language works, also bodies, signals, lists, texts and reals.
+
+- Pins 2 to 13 have the numbers that are printed on the board, and A0 to A5 are 14 to 19. Pins 0 and 1 are the cable.
+- The light marked L is at pin 13, and shines while that is high. A button goes between a pin and GND, and reads as low while
+  it is pressed; nothing else is needed.
+- `pins.glow` works at pins 3, 5, 6, 9, 10 and 11, `pins.volts` at 14 to 19 for 0 to 5 volts, and all others at any pin.
+- One pin can sound at a time, and meanwhile 3 and 11 can't glow. Up to 6 servos can move, and then 9 and 10 can't glow.
+- `pins.heat` is missing. `clock.now` counts in milliseconds from the start, and time is measured in steps of 4 microseconds.
+- The pins work with 5 volts. That is too much for the pins of an ESP32 or of parts made for 3.3 volts.
+
+Whole numbers and reals give the same answers as everywhere, with all their 64 bits. The chip works with 8 bits at a time, so
+Perigree looks how large each whole number can ever get, and uses fewer bytes for those that stay small. A loop from 1 to 100
+is therefore much quicker than a number that keeps growing. Adding two reals takes about 35 microseconds, and `sin` 2.5
+milliseconds. Reading a text with more than 15 digits as a real can give another last digit than on a computer.
+
+The finished program is a `.hex` file, which other tools for an Uno can write too. `perigree flash` does that itself, with the
+small loader that every Uno has. That one starts a new program whenever the board restarts, also when someone opens its port.
 
 ### A camera board
 
@@ -1473,7 +1496,7 @@ another, add one of these. Any of them can build for the others.
 | `--for linux-arm` | 64-bit Linux on ARM chips, such as a Raspberry Pi with a 64-bit system |
 | `--for windows` | 64-bit Windows on Intel or AMD chips |
 | `--for android` | an app (APK) for 64-bit phones and tablets with Android 7 or later |
-| `--for esp32-c3`, `--for esp32` | small chips; see Small chips |
+| `--for esp32-c3`, `--for esp32`, `--for uno` | small chips; see Small chips |
 
 The program is named `file`, `file.exe` for Windows or `file.apk` for Android, unless you add `-o name`. It behaves the same as `perigree run` and needs nothing else installed. The
 one difference is how deeply functions can call themselves before the program is stopped.
@@ -1481,7 +1504,8 @@ one difference is how deeply functions can call themselves before the program is
 With `--steps`, `build` and `flash` also write lines such as ` 42 wrote block 3 of 8`: a number from 0 to 100 in three places,
 a space, and what is being done. They are for programs that show it. What a chip says comes after the line with 100.
 
-`perigree check --for esp32-c3 file.peri` (or `esp32`) also says when a program uses something that a small chip doesn't have.
+`perigree check --for esp32-c3 file.peri` (or `esp32` or `uno`) also says when a program uses something that a small chip
+doesn't have. For an Uno it also says if the program is too big.
 
 ### Programs with a window
 

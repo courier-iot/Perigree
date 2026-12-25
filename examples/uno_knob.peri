@@ -1,0 +1,19 @@
+// A knob sets how much a light shines. The knob is a potentiometer of 10 kilo-ohms: its outer legs go to
+// 5V and GND, the middle one to A0, which is pin 14 here. The light needs a resistor of 220 to 1000 ohms:
+// pin 9, resistor, long leg, short leg, GND.
+dock pins, clock, screen
+
+mission {
+  last = -100
+  while true {
+    volts = pins.volts(14)
+    share = volts / 5.0
+    pins.glow(9, share * share)
+    percent = round(share * 100.0)
+    if abs(percent - last) > 1 {
+      set last = percent
+      screen.show("{percent} percent, {round(volts * 1000.0)} thousandths of a volt")
+    }
+    clock.wait(0.05)
+  }
+}

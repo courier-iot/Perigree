@@ -84,6 +84,8 @@ pub enum System {
     Esp32C3,
     /// The older ESP32, with another processor.
     Esp32,
+    /// An Arduino Uno. It has a way of its own to machine code: avr.rs.
+    Uno,
 }
 
 impl System {
@@ -100,7 +102,7 @@ impl System {
 
     /// Whether it is a small chip without an operating system.
     pub fn small(self) -> bool {
-        matches!(self, System::Esp32C3 | System::Esp32)
+        matches!(self, System::Esp32C3 | System::Esp32 | System::Uno)
     }
 
     pub fn chip(self) -> Chip {
@@ -108,6 +110,7 @@ impl System {
             System::LinuxArm | System::Android => Chip::Arm64,
             System::Esp32C3 => Chip::Riscv,
             System::Esp32 => Chip::Xtensa,
+            System::Uno => unreachable!("avr.rs makes programs for it"),
             System::Linux | System::Windows => Chip::X64,
         }
     }
@@ -120,6 +123,7 @@ impl System {
             System::Android => "64-bit Android phones",
             System::Esp32C3 => "the ESP32-C3 chip",
             System::Esp32 => "the ESP32 chip",
+            System::Uno => "an Arduino Uno",
         }
     }
 }
@@ -283,6 +287,7 @@ fn attempt(
     let mut os = match system {
         System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
         System::Windows => vec![include_str!("windows.peri")],
+        System::Uno => unreachable!("avr.rs makes programs for it"),
         System::Esp32C3 | System::Esp32 => vec![
             include_str!("chip.peri"),
             if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
@@ -427,6 +432,7 @@ fn attempt(
         System::Esp32 => Some(a.esp32_program(start, g_fault.expect("it has one"), ESP32_GLOBAL_BYTES, air, eye)),
         System::Windows => Some(a.windows_program(start, GLOBAL_BYTES, STACK_BYTES as u64, program.canvas)),
         System::Android => a.android_library(created.unwrap(), wake, GLOBAL_BYTES),
+        System::Uno => None,
     }
 }
 
@@ -1098,7 +1104,7 @@ set i = i + 2
                 // Windows gives us the size asked for in the file. Keep 4 MB spare.
                 self.a.limit_below_top(STACK_BYTES as i32 - (4 << 20));
             }
-            System::Esp32C3 | System::Esp32 => {
+            System::Esp32C3 | System::Esp32 | System::Uno => {
                 let fault = self.name("fault");
                 self.a.r_begin(if self.system == System::Esp32 { ESP32_GLOBAL_BYTES } else { CHIP_GLOBAL_BYTES }, fault, needs_radio(self.p, self.system));
                 self.call("os_begin", 0);

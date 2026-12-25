@@ -1,0 +1,41 @@
+// A tune for the passive buzzer, the one without a sticker. S goes to pin 8 and - to GND.
+// The other buzzer has a sound of its own: use pins.turn for that one.
+dock pins, clock, screen
+
+// How often a note swings in a second. 0 is the A of a tuning fork, 1 the next key on a
+// piano, black or white, and so on.
+fn note(steps: whole) -> real {
+  hertz = 440.0
+  for i in 1 to abs(steps) {
+    if steps > 0 {
+      set hertz = hertz * 1.0594631
+    } else {
+      set hertz = hertz / 1.0594631
+    }
+  }
+  return hertz
+}
+
+fn play(steps: whole, seconds: real) {
+  pins.tone(8, note(steps))
+  clock.wait(seconds * 0.9)
+  pins.tone(8, 0.0)
+  clock.wait(seconds * 0.1)
+}
+
+mission {
+  // Our own tune: up into orbit, once around, and home again.
+  tune = [-9, -5, -2, 3, 5, 3, 5, 7, 5, 3, 0, -2, -5, -9]
+  long = [1, 1, 1, 3, 1, 1, 1, 2, 1, 1, 2, 1, 1, 4]
+  screen.show("Lift-off")
+  for i in 0 to length(tune) - 1 {
+    play(tune[i], to_real(long[i]) * 0.15)
+  }
+  // And a siren, once.
+  for i in 0 to 60 {
+    pins.tone(8, 500.0 + sin(to_real(i) * 12.0) * 200.0)
+    clock.wait(0.02)
+  }
+  pins.tone(8, 0.0)
+  screen.show("Landed")
+}

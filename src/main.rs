@@ -3,6 +3,7 @@
 mod apk;
 mod asm;
 mod ast;
+mod avr;
 mod check;
 mod core;
 mod dex;
@@ -33,7 +34,7 @@ Usage: perigree <command> <file.peri>
   run <file>              run a program
   build <file>            make a program that runs by itself on this kind of computer
                           add --for and linux, linux-arm, windows, android or
-                          esp32-c3 or esp32 to choose
+                          esp32-c3, esp32 or uno to choose
                           add -o <name> to choose the program's name
                           add --open to pack the source inside
                           for apps and programs with a window:
@@ -49,8 +50,8 @@ Usage: perigree <command> <file.peri>
                           --tools <folder>  programs for ARM Linux that it can run
                           --preview <folder>  for phone.preview instead of installing;
                                             it can only use files in that folder
-  flash <file>            put a program on an ESP32 or ESP32-C3 that is connected with a USB
-                          cable, start it and show what it says
+  flash <file>            put a program on an ESP32, an ESP32-C3 or an Uno that is connected
+                          with a USB cable, start it and show what it says
                           add --port <port> if there is more than one
                           add --steps, here or to build, for lines with a number from 0 to
                           100 and what is being done, for programs that show it
@@ -116,8 +117,9 @@ fn command(args: &[String]) -> ExitCode {
             Some(&"android") => System::Android,
             Some(&"esp32-c3") => System::Esp32C3,
             Some(&"esp32") => System::Esp32,
+            Some(&"uno") => System::Uno,
             _ => {
-                eprintln!("Problem: --for needs linux, linux-arm, windows, android, esp32-c3 or esp32 after it");
+                eprintln!("Problem: --for needs linux, linux-arm, windows, android, esp32-c3, esp32 or uno after it");
                 return ExitCode::from(2);
             }
         };
@@ -180,6 +182,7 @@ fn command(args: &[String]) -> ExitCode {
         ["flash", file] => put_on_chip(file, port, match how.system {
             System::Esp32C3 => Some(flash::Kind::Esp32C3),
             System::Esp32 => Some(flash::Kind::Esp32),
+            System::Uno => Some(flash::Kind::Uno),
             _ => None,
         }),
         ["decompile", program] => decompile(program, None),
@@ -210,7 +213,7 @@ fn closer_program() -> Result<Vec<u8>, String> {
 
 /// Build a program for the chip unless that is done, write it, and listen.
 fn put_on_chip(file: &str, port: Option<&str>, system: Option<flash::Kind>) -> ExitCode {
-    let ready = Path::new(file).extension().is_some_and(|e| e == "bin");
+    let ready = Path::new(file).extension().is_some_and(|e| e == "bin" || e == "hex");
     let mut made = PathBuf::from(file);
     if !ready {
         made = std::env::temp_dir().join(format!("perigree-{}.bin", std::process::id()));
@@ -219,7 +222,14 @@ fn put_on_chip(file: &str, port: Option<&str>, system: Option<flash::Kind>) -> E
             Ok(kind) => kind,
             Err(e) => return chip_done(Err(e)),
         };
-        let system = if kind == flash::Kind::Esp32 { System::Esp32 } else { System::Esp32C3 };
+        let system = match kind {
+            flash::Kind::Esp32 => System::Esp32,
+            flash::Kind::Esp32C3 => System::Esp32C3,
+            flash::Kind::Uno => {
+                made.set_extension("hex");
+                System::Uno
+            }
+        };
         let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system, app: [None; 13] };
         let code = with_file("build", file, &how);
         if code != ExitCode::SUCCESS {
@@ -321,7 +331,11 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         eprintln!("Problem: {problem}");
         return Ok(ExitCode::from(4));
     }
-    if let (true, Some(problem)) = (cmd == "check" && how.system.small(), chip_problem(&program, how.system)) {
+    // Whether it fits an Uno only shows when it is made.
+    let in_the_way = |p: &core::Program| {
+        chip_problem(p, how.system).or_else(|| (how.system == System::Uno && !part).then(|| avr::build(p).err()).flatten())
+    };
+    if let (true, Some(problem)) = (cmd == "check" && how.system.small(), in_the_way(&program)) {
         // Point at the docks, which is where such a program differs.
         let line = source.lines().position(|l| l.starts_with("dock ")).map_or(1, |n| n as u32 + 1);
         let (message, hint) = problem.split_once("\n\n").unwrap_or((&problem, ""));
@@ -346,6 +360,7 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
         System::Android if how.app[7].is_some() => "so",
         System::Android => "apk",
         System::Esp32C3 | System::Esp32 => "bin",
+        System::Uno => "hex",
         _ => "",
     };
     let mut out = how.out.map_or_else(|| Path::new(file).with_extension(""), PathBuf::from);
@@ -368,6 +383,9 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
             return ExitCode::from(2);
         }
     };
+    if how.system == System::Uno {
+        return build_uno(program, file, &out, how);
+    }
     let mut bytes = native::build(program, how.system, how.open.then_some((file, source)), &extras);
     if bytes.is_empty() {
         eprintln!("Problem: {file} makes a program that is too big for {}", how.system.describe());
@@ -399,6 +417,34 @@ fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str,
     ExitCode::SUCCESS
 }
 
+/// The same for an Arduino Uno, whose programs are files that other tools for it know too.
+fn build_uno(program: &core::Program, file: &str, out: &Path, how: &How) -> ExitCode {
+    if how.open {
+        eprintln!("Problem: a program for an Uno has no room for its source\n\nTry: build it without --open");
+        return ExitCode::from(2);
+    }
+    let made = match avr::build(program) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            // What is in the way comes first; if it isn't a sentence of its own, it is about the size.
+            let what = if e.starts_with("it needs") { format!("{file} is too big: {e}") } else { e };
+            eprintln!("Problem: {what}");
+            return ExitCode::from(4);
+        }
+    };
+    if let Err(e) = std::fs::write(out, avr::hex(&made)) {
+        eprintln!("Problem: I can't write {}: {e}", out.display());
+        return ExitCode::from(2);
+    }
+    let size = format!("{} of {} bytes for an Arduino Uno", made.len(), avr::ROOM);
+    steps::say(90, &size);
+    steps::say(100, &format!("{} is ready", out.display()));
+    if !how.quiet {
+        println!("built {} ({size}); sealed", out.display());
+    }
+    ExitCode::SUCCESS
+}
+
 /// What is in the way of a program running on a small chip, or anywhere else.
 fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     let card = program.uses.contains("fl_card") || program.uses.contains("fl_format");
@@ -413,6 +459,12 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         return dock.or(card.then_some("files.card")).map(|what| {
             format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3, or --for esp32")
         });
+    }
+    if system == System::Uno {
+        let can = ["screen", "clock", "dice", "pins"];
+        return program.docks.iter().find(|d| !can.contains(&d.as_str())).map(|dock| {
+            format!("an Arduino Uno has no {dock} dock yet\n\nIt has: {}", can.join(", "))
+        }).or_else(|| program.uses.contains("clock.local").then(|| "an Uno doesn't know the date\n\nTry: clock.now(), which gives the milliseconds since it started".into()));
     }
     let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "display", "files", "wifi", "near", "camera"];
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {

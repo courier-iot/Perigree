@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.53.0
+
+**Added**
+- `--for uno`: programs for an Arduino Uno and boards built like it, with `pins`, `clock`, `dice` and `screen`. All of it is
+  Perigree's own, down to the calculations with reals; no Arduino libraries and no other compiler
+- `perigree flash` writes them to the board, from Linux and from Stellar Forge IDE, and `perigree board` tells an Uno
+- Ten examples, from `examples/uno_blink.peri` to `examples/uno_servo.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- `perigree flash` and `perigree board` first ask a board with a CH340 whether it is an Uno, because both kinds can have one
+
 ## v0.52.3
 
 **Added**

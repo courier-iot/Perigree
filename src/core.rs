@@ -9,7 +9,7 @@ use crate::error::Pos;
 use crate::format::{escape, real_text};
 use std::rc::Rc;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     Whole,
     Real,

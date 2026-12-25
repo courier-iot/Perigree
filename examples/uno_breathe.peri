@@ -1,0 +1,23 @@
+// A light can only be on or off. Switched fast enough, it seems to shine a little.
+dock pins, clock
+
+// Shine with this share of full light, from 0.0 to 1.0, for a moment.
+fn shine(light: whole, share: real) {
+  for i in 1 to 4 {
+    pins.turn(light, true)
+    clock.wait(share * 0.006)
+    pins.turn(light, false)
+    clock.wait((1.0 - share) * 0.006)
+  }
+}
+
+mission {
+  while true {
+    for i in 0 to 50 {
+      shine(13, to_real(i) / 50.0)
+    }
+    for i in 0 to 50 {
+      shine(13, 1.0 - to_real(i) / 50.0)
+    }
+  }
+}

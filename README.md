@@ -12,12 +12,13 @@ mission {
 }
 ```
 
-**What it does now (v0.52.3)**
+**What it does now (v0.53.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
   Windows, without using C, an assembler or a linker
 - Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
+- Makes programs for an Arduino Uno, with its 2 KB of memory: lights, buttons, knobs, buzzers and servos
 - Makes programs for small chips, the ESP32 and the ESP32-C3, that need no operating system and only a few KB with
   lights, buttons, servos, sensors, microphones, small screens, cameras and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
   goes along. Writes them to the board from a Linux computer or a phone
@@ -45,7 +46,7 @@ mission {
 
 - Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
   times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
-- Run on other small chips than the ESP32 and ESP32-C3, or open websites from a chip
+- Run on other small chips than the ESP32, the ESP32-C3 and an Arduino Uno's, or open websites from a chip
 - Run on web pages
 - Play videos or use the camera on Linux or Windows
 - Show letters like Japanese or emoji on the canvas
@@ -72,7 +73,7 @@ perigree run examples/probe.peri      run a program
 perigree build <file>                 make a program that runs by itself
 perigree build --for windows <file>   make it for windows, linux or linux-arm, wherever you are
 perigree build --for android <file>   make an app to install on a phone
-perigree flash <file>                 put a program on an ESP32 or ESP32-C3 board
+perigree flash <file>                 put a program on an ESP32, ESP32-C3 or Arduino Uno
 perigree board                        say which board is connected, without erasing anything
 perigree build --open <file>          the same, with the source packed inside
 perigree decompile <program>          get the source back from an open build
@@ -188,6 +189,7 @@ names of variables, functions and signals. It does still contain:
 - **Done** the music player Stellar Disc, rebuilt in Perigree from one code for phone and PC
 - **Done** the ESP32-C3, a small chip, with its Wi-Fi
 - **Done** the older ESP32, with a processor of another family, and its Wi-Fi
+- **Done** the Arduino Uno, a chip with 8 bits and 2 KB of memory
 - **Now** many devices that work as one, and more and more of the Wi-Fi in Perigree itself
 - **Later** a compiler written in Perigree, and an operating system
 
