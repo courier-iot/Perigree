@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.52.3
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- `sensors.claps` counts claps close to the microphone. How much high sound a clap has differs more than the rules of v0.52.2
+  allowed, so they left out about half of them
+
 ## v0.52.2
 
 **Added**

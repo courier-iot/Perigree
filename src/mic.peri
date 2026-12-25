@@ -109,7 +109,7 @@ fn mc_power(s: whole, piece: whole) -> whole {
 }
 
 fn mc_number(ring: whole, at: whole) -> whole {
-  v = raw_shr(raw_four(ring + (at mod 960) * 8), 12)
+  v = raw_shr(raw_four(ring + at mod 960 * 8), 12)
   if v >= 524288 {
     return v - 1048576
   }
@@ -171,8 +171,9 @@ fn mc_piece(s: whole, piece: whole) -> truth {
 }
 
 // Count claps from the sharp part of each piece. A clap begins at once, is over soon, and has much of
-// what is high in it, but not only that: knocks and steps are too low, and clicks too high. Tried
-// with recordings of claps, voices, dogs, doors, steps and dishes.
+// what is high in it, but not only that: thuds and steps are too low, and clicks too high. How much
+// differs a lot from clap to clap, and close to the microphone most, so both limits are wide. Tried
+// with recordings of claps, near and far, and of voices, dogs, doors, steps and dishes.
 //
 // 56 is how strong the room itself is. It follows down fast and up slowly, always, so that it can't
 // stay wrong. 120 is how strong all of the clap was, 128 how sharp the last one was, 136 whether
@@ -231,13 +232,13 @@ fn mc_claps(s: whole, count: whole, power: whole) -> truth {
   }
   // It was short, as a clap is.
   raw_store(s + 64, 0)
-  if peak < 2000000 {
+  if peak < 3000000 {
     return false
   }
   whole_ = max(1, raw_load(s + 120))
   last = raw_load(s + 128)
-  if peak * 5 < whole_ or peak * 5 > whole_ * 13 or raw_load(s + 72) < 3 and peak * 10 > whole_ * 17 {
-    // Too low for one, or too high, or a click.
+  if peak * 100 < whole_ * 7 or peak * 10 > whole_ * 33 {
+    // Too low for one, or too high.
     if claps == 0 {
       raw_store(s + 144, count)
     } else if peak * 40 > last {
