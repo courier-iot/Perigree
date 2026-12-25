@@ -1,0 +1,376 @@
+// The display dock: a small screen of 128 x 64 dots at two wires, with an SSD1306 or an SH1106.
+//
+// A program draws into memory, and display.show sends what is different from what the screen has.
+// Both are kept as the screen wants them: 8 strips of 128 bytes, and each byte is 8 dots, the
+// highest one in its lowest bit.
+//
+// Globals: 657 what is drawn, 658 what the screen has, 659 and 660 the bits of the pins, 661 its
+// number at the wires (0 for none), 662 how many columns come before the first, 663 whether 658 is
+// right.
+
+fn dp_wait() {
+  ch_wait(10)
+}
+
+fn dp_up(beat: whole) {
+  ch_free(beat)
+  sn_until(beat, true, 32000)
+  dp_wait()
+}
+
+fn dp_begin(first: whole) -> truth {
+  data = raw_load(raw_global(659))
+  beat = raw_load(raw_global(660))
+  ch_free(data)
+  dp_up(beat)
+  ch_drive(data)
+  dp_wait()
+  ch_drive(beat)
+  if not dp_byte(raw_load(raw_global(661)) * 2) {
+    return false
+  }
+  return dp_byte(first)
+}
+
+// Whether the screen has taken it.
+fn dp_byte(byte: whole) -> truth {
+  data = raw_load(raw_global(659))
+  beat = raw_load(raw_global(660))
+  mask = 128
+  while mask != 0 {
+    if raw_and(byte, mask) != 0 {
+      ch_free(data)
+    } else {
+      ch_drive(data)
+    }
+    dp_wait()
+    dp_up(beat)
+    ch_drive(beat)
+    set mask = raw_shr(mask, 1)
+  }
+  ch_free(data)
+  dp_wait()
+  dp_up(beat)
+  taken = not sn_high(data)
+  ch_drive(beat)
+  return taken
+}
+
+fn dp_end() {
+  sn_i2c_stop(raw_load(raw_global(659)), raw_load(raw_global(660)))
+}
+
+// Some orders, two letters each.
+fn dp_orders(list_: whole) -> truth {
+  well = dp_begin(0)
+  i = 0
+  while well and raw_byte(list_ + 16 + i) != 46 {
+    high = raw_byte(list_ + 16 + i) - 48
+    if high > 9 {
+      set high = high - 39
+    }
+    low = raw_byte(list_ + 17 + i) - 48
+    if low > 9 {
+      set low = low - 39
+    }
+    set well = dp_byte(high * 16 + low)
+    set i = i + 2
+  }
+  dp_end()
+  return well
+}
+
+fn dp_wake() -> truth {
+  data = raw_load(raw_global(659))
+  beat = raw_load(raw_global(660))
+  raw_store(raw_global(663), 0)
+  // Screens that were interrupted may hold the wire. Nine beats free it.
+  for i in 0 to 8 {
+    ch_drive(beat)
+    dp_wait()
+    dp_up(beat)
+  }
+  dp_end()
+  // It says which kind it is when asked how it is.
+  room = rt_alloc(16)
+  here = sn_i2c_get(data, beat, raw_load(raw_global(661)), 0, room, 1)
+  state = raw_and(raw_byte(room), 15)
+  rt_free(room, 16)
+  if not here {
+    return false
+  }
+  if raw_load(raw_global(662)) < 0 {
+    if state == 8 or state == 0 {
+      raw_store(raw_global(662), 2)
+    } else {
+      raw_store(raw_global(662), 0)
+    }
+  }
+  // Off, how fast, 64 rows from the first on, turned so that the pins are above, how bright, and
+  // power from its own part: each kind has another way for that.
+  if raw_load(raw_global(662)) == 2 {
+    return dp_orders(raw_addr("aed580a83fd30040ad8ba1c8da1281a0d922db40a4a6."))
+  }
+  return dp_orders(raw_addr("aed580a83fd300408d1420022ea1c8da1281cfd9f1db40a4a6."))
+}
+
+fn dp_open(data_pin: whole, beat_pin: whole) {
+  if data_pin == beat_pin {
+    rt_stop_with(raw_addr("Problem: a display needs two different pins\n"))
+  }
+  if raw_load(raw_global(657)) == 0 {
+    raw_store(raw_global(657), rt_alloc(1024))
+    raw_store(raw_global(658), rt_alloc(1024))
+  }
+  raw_store(raw_global(659), sn_wire(data_pin))
+  raw_store(raw_global(660), sn_wire(beat_pin))
+  raw_store(raw_global(662), -1)
+  dp_clear()
+  // Those that have just got their power need a moment.
+  ch_wait(1600000)
+  for number in 60 to 61 {
+    raw_store(raw_global(661), number)
+    if dp_wake() {
+      dp_show()
+      dp_orders(raw_addr("af."))
+      return
+    }
+  }
+  raw_store(raw_global(661), 0)
+  sn_silent(raw_addr("the display"), data_pin)
+}
+
+fn dp_clear() {
+  p = raw_load(raw_global(657))
+  if p != 0 {
+    for i in 0 to 127 {
+      raw_store(p + i * 8, 0)
+    }
+  }
+}
+
+// Send what is different.
+fn dp_show() {
+  if raw_load(raw_global(661)) == 0 {
+    return
+  }
+  if raw_load(raw_global(663)) == 0 {
+    // Nothing on it is known. So make all of it different.
+    for i in 0 to 127 {
+      raw_store(raw_load(raw_global(658)) + i * 8, raw_xor(raw_load(raw_load(raw_global(657)) + i * 8), -1))
+    }
+    raw_store(raw_global(663), 1)
+  }
+  for strip in 0 to 7 {
+    now = raw_load(raw_global(657)) + strip * 128
+    was = raw_load(raw_global(658)) + strip * 128
+    from = 0
+    while from < 128 and raw_byte(now + from) == raw_byte(was + from) {
+      set from = from + 1
+    }
+    end = 128
+    while end > from and raw_byte(now + end - 1) == raw_byte(was + end - 1) {
+      set end = end - 1
+    }
+    if from < end {
+      if not dp_strip(strip, from, end, now, was) {
+        // Its wire came loose. Look for it again with the next picture.
+        dp_wake()
+        dp_orders(raw_addr("af."))
+        return
+      }
+    }
+  }
+}
+
+fn dp_strip(strip: whole, from: whole, end: whole, now: whole, was: whole) -> truth {
+  column = from + raw_load(raw_global(662))
+  well = dp_begin(0) and dp_byte(176 + strip) and dp_byte(raw_and(column, 15)) and dp_byte(16 + raw_shr(column, 4))
+  dp_end()
+  set well = well and dp_begin(64)
+  at = from
+  while well and at < end {
+    set well = dp_byte(raw_byte(now + at))
+    raw_set_byte(was + at, raw_byte(now + at))
+    set at = at + 1
+  }
+  dp_end()
+  return well
+}
+
+// ---- drawing ----
+
+fn dp_dot(x: whole, y: whole, lit: truth) {
+  p = raw_load(raw_global(657))
+  if p == 0 or x < 0 or x > 127 or y < 0 or y > 63 {
+    return
+  }
+  set p = p + raw_shr(y, 3) * 128 + x
+  bit = raw_shl(1, raw_and(y, 7))
+  now = raw_byte(p)
+  if (raw_and(now, bit) != 0) != lit {
+    raw_set_byte(p, raw_xor(now, bit))
+  }
+}
+
+fn dp_box(x: whole, y: whole, w: whole, h: whole, lit: truth) {
+  for row in max(0, y) to min(63, y + h - 1) {
+    for column in max(0, x) to min(127, x + w - 1) {
+      dp_dot(column, row, lit)
+    }
+  }
+}
+
+fn dp_line(x1: whole, y1: whole, x2: whole, y2: whole, lit: truth) {
+  steps = max(abs(x2 - x1), abs(y2 - y1))
+  if steps > 4096 {
+    return
+  }
+  dp_dot(x1, y1, lit)
+  for i in 1 to steps {
+    // Half a step more rounds it.
+    dp_dot(x1 + ((x2 - x1) * i * 2 + steps * dp_sign(x2 - x1)) / (steps * 2), y1 + ((y2 - y1) * i * 2 + steps * dp_sign(y2 - y1)) / (steps * 2), lit)
+  }
+}
+
+fn dp_sign(n: whole) -> whole {
+  if n < 0 {
+    return -1
+  }
+  return 1
+}
+
+// Size 1 is 6 x 9 dots for a letter. Size 2 is 10 x 20, 3 twice and 4 three times as large as that.
+fn dp_wide(size: whole) -> whole {
+  if size < 2 {
+    return 6
+  }
+  return (min(size, 4) - 1) * 10
+}
+
+// How many letters a text has. Those that take more bytes count once.
+fn dp_text_width(words: whole, size: whole) -> whole {
+  count = 0
+  for i in 0 to raw_load(words + 8) - 1 {
+    if raw_and(raw_byte(words + 16 + i), 192) != 128 {
+      set count = count + 1
+    }
+  }
+  return count * dp_wide(size)
+}
+
+fn dp_write(words: whole, x: whole, y: whole, size: whole, lit: truth) {
+  end = words + 16 + raw_load(words + 8)
+  p = words + 16
+  at = x
+  while p < end {
+    code = raw_byte(p)
+    set p = p + 1
+    if code >= 192 {
+      // A letter of several bytes.
+      set code = raw_and(code, 31) * 64
+      if p < end {
+        set code = code + raw_and(raw_byte(p), 63)
+      }
+      if raw_byte(p - 1) >= 224 {
+        set code = 0
+      }
+      while p < end and raw_and(raw_byte(p), 192) == 128 {
+        set p = p + 1
+      }
+    }
+    which = code - 32
+    if code >= 160 and code <= 255 {
+      set which = code - 65
+    } else if code < 32 or code > 126 {
+      // A question mark for all others.
+      set which = 31
+    }
+    if at > -40 and at < 128 {
+      dp_letter(which, at, y, size, lit)
+    }
+    set at = at + dp_wide(size)
+  }
+}
+
+fn dp_letter(which: whole, x: whole, y: whole, size: whole, lit: truth) {
+  if size < 2 {
+    for row in 0 to 8 {
+      dots = dp_row(dp_small() + 16 + which * 9 + row)
+      for column in 0 to 5 {
+        if raw_and(raw_shr(dots, column), 1) != 0 {
+          dp_dot(x + column, y + row, lit)
+        }
+      }
+    }
+    return
+  }
+  part_ = min(size, 4) - 1
+  for row in 0 to 19 {
+    place = dp_large() + 16 + which * 40 + row * 2
+    dots = dp_row(place) + dp_row(place + 1) * 32
+    for column in 0 to 9 {
+      if raw_and(raw_shr(dots, column), 1) != 0 {
+        if part_ == 1 {
+          dp_dot(x + column, y + row, lit)
+        } else {
+          dp_box(x + column * part_, y + row * part_, part_, part_, lit)
+        }
+      }
+    }
+  }
+}
+
+fn dp_row(p: whole) -> whole {
+  byte = raw_byte(p)
+  if byte == 126 {
+    return 52
+  }
+  return byte - 40
+}
+
+// ---- how it looks ----
+
+fn dp_bright(share: real) {
+  if raw_load(raw_global(661)) == 0 {
+    return
+  }
+  if share <= 0.0 {
+    dp_orders(raw_addr("ae."))
+    return
+  }
+  if dp_begin(0) {
+    dp_byte(129)
+    dp_byte(raw_trunc(min(1.0, share) * 254.0) + 1)
+    dp_byte(175)
+  }
+  dp_end()
+}
+
+fn dp_turn(over: truth) {
+  if raw_load(raw_global(661)) == 0 {
+    return
+  }
+  if over {
+    dp_orders(raw_addr("a0c0."))
+  } else {
+    dp_orders(raw_addr("a1c8."))
+  }
+  // It only counts for what comes from now on.
+  raw_store(raw_global(663), 0)
+}
+
+fn dp_shift(columns: whole) {
+  raw_store(raw_global(662), max(0, min(4, columns)))
+  raw_store(raw_global(663), 0)
+}
+
+// ---- letters; font/make_small.py makes them ----
+
+fn dp_small() -> whole {
+  return raw_addr("((((((((((,,,,(,(((222((((((22G2G22(,6=-6<=6,*=:0,:R8((.11.A1>((,,,((((((0,,,,,0((,00000,(((92G29((((,,G,,(((((((400,((((G(((((((((44(((880,**(((4::::4(((,.,,,6(((4:80,F(((F04886(((0421G0(((F*6886(((4*6::4(((F880,,(((4:4::4(((4::D84((((44(44((((44(400,((@.).@(((((G(G(((((+484+((4:84,(,(((61=5)6(((,29G99(((797997(((4:**:4(((6::::6(((F*6**F(((F*6***(((4:*B:4(((::F:::(((6,,,,6(((D0001.(((:2.2::(((*****F(((9C==99(((:>B:::(((699996(((6::6**(((4::>B48((6::6::(((4:,0:4(((G,,,,,(((:::::4(((:::F44(((99==C9(((92,,29(((992,,,(((F80,*F(((6****6(((**,088(((600006(((,29(((((((((((((G(,0(((((((((D::D(((**6::6(((((D**D(((88D::D(((((4B.D(((0<,6,,(((((4::D84(**6:::(((,(.,,6(((0(40002,(**2.2:(((.,,,,6(((((3==9(((((6:::(((((4::4(((((6::6**(((D::D88(((2>**(((((D.@6(((,,6,<0(((((:::D(((((::44(((((9==2(((((:44:(((((:::D:4(((F0,F((0,,*,,0(((,,,,,,,(*,,0,,*((((<2(((((((((((((((,(,,,,((((0D22D0((4:*7**G(((=292=(((92G,G,(((,,,(,,,((D*4:486((2(((((((FIQMQIF(((424(6(((((<2-2<((((((F88((((((F((((FIUMMIF(((F(((((((((4:4(((((,,G,,(G((,20,6((((.0,0.((((0,(((((((((::B>*((F??><<((((((,(((((((((((0,(,.,,6((((,2,(6(((((-2<2-((*+*264F0(*+*2>80D(+,*474F0(0(04*:4((*,,2699((0,,2699((,2,2699((<2,2699((2(,2699((,2,2699(((F-7--E(((4:**:40,,0F*6*F((0,F*6*F((0<F*6*F((<(F*6*F((*,6,,,6((0,6,,,6((,26,,,6((2(6,,,6(((6:?::6((<2:>B::((,04:::4((0,4:::4((0<4:::4((<24:::4((<(4:::4((((92,29((8DBB>>6*(,0::::4((0,::::4((0<::::4((<(::::4((0,92,,,(((*6::6*(((4:22:2((,0(D::D((0,(D::D((0<(D::D((<2(D::D(((<(D::D((0<0D::D(((((6=5F(((((D**D0,,0(4B.D((0,(4B.D((0<(4B.D(((<(4B.D((*,(.,,6((0,(.,,6((,2(.,,6(((2(.,,6((@48D::4((<2(6:::((,0(4::4((0,(4::4((0<(4::4((<2(4::4(((<(4::4((((,(G(,(((((DB>6((,0(:::D((0,(:::D((0<(:::D(((<(:::D((0,(:::D:4(**6::6**(<(:::D:4")
+}
+
+fn dp_large() -> whole {
+  return raw_addr("((((((((((((((((((((((((((((((((((((((((((((((8)8)8)8)8)8)8)8)8)8)((8)8)((((((((((((((4.4.4.0*((((((((((((((((((((((((((((((((((858585DG@.@.@.F74+4+4+((((((((((((((((8)D/>5>)>)>)D/858585>5D/8)((((((((((((((((D4>5>/D.(+(+8)8)@6@C4C46((((((((((((((@)4+4+4+D)@(D(>).C.6..67DA((((((((((((((8)8)8)8)8((((((((((((((((((((((((((((((((.(+8)8)@(@(@(@(@(8)8)(+(.((((((((((((((4(@(8)8)(+(+(+(+(+8)8)@(4(((((((((((((((((((((4.4.@+F7@+4.4.((((((((((((((((((((((((((8)8)8)F78)8)8)((((((((((((((((((((((((((((((((((((((((((8+8+@)((((((((((((((((((((((((F7((((((((((((((((((((((((((((((((((((((((((((((8+8+8+(((((((((((((((((4(4(.(.(+(+8)8)@(@(4(4(((((((((((((((8)@+4.4..4.4.4.4.44.4.@+8)((((((((((((((8)@)D)>)8)8)8)8)8)8)8)8)F7((((((((((((((@+4..4.4(4(4(.8+@(4(.(.(F7((((((((((((((@+4..4.4(4(.8+(.(4.4.44.@+(((((((((((((((,(.(/8/@.4.....F7(.(.(.(.((((((((((((((F7.(.(.(.(>+6.(4(4(4.44.@+((((((((((((((@+4..,.(.(>+6..4.4.4.44.@+((((((((((((((F7(4(4(.(.(+(+8)8)@(@(4(4(((((((((((((((@+4..4.4.44.@+4..4.4.44.@+((((((((((((((@+4..4.4.4.446@5(4(4,44.@+((((((((((((((((((((((((8+8+((((((((8+8+((((((((((((((((((((((((8+8+((((((((8+8+@)(((((((((((((,(.(+8)@(4(.(4(@(8)(+(.(,((((((((((((((((((((((F7((((((((F7((((((((((((((((((((,(4(@(8)(+(.(4(.(+8)@(4(,(((((((((((((((@+4..4.4.4(.(+8)8)8)((8)8)((((((((((((((@+4..4.7>7>5>5>5>/.+.(44@/((((((((((((((8)@+4.4..4.4.4F7.4.4.4.4.4((((((((((((((F).+.......+F+...4.4.4..F+((((((((((((((@+4..4.(.(.(.(.(.(.(.44.@+((((((((((((((F+...4.4.4.4.4.4.4.4.4..F+((((((((((((((F7.(.(.(.(.(F+.(.(.(.(.(F7((((((((((((((F7.(.(.(.(.(F+.(.(.(.(.(.(((((((((((((((@+4..4.(.(.(.7.4.4.4.446@3((((((((((((((.4.4.4.4.4.4F7.4.4.4.4.4.4((((((((((((((F78)8)8)8)8)8)8)8)8)8)8)F7((((((((((((((8G(.(.(.(.(.(.(.(.....4+@)((((((((((((((.4.4.....+.+F).+.+.....4.4((((((((((((((.(.(.(.(.(.(.(.(.(.(.(.(F7((((((((((((((.4.46666F7>5>5>5>5.4.4.4.4((((((((((((((.46464F4F4>5>5.7.7.6.6.4.4((((((((((((((@+4..4.4.4.4.4.4.4.4.44.@+((((((((((((((F+...4.4.4.4..F+.(.(.(.(.(((((((((((((((@+4..4.4.4.4.4.4.4>5.74.@/(4((((((((((((F+...4.4.4.4..F+.+.....4.4((((((((((((((@+4..4.(.(4(@+(.(4(4.44.@+((((((((((((((F78)8)8)8)8)8)8)8)8)8)8)8)((((((((((((((.4.4.4.4.4.4.4.4.4.4.44.@+((((((((((((((.4.4.4.44.4.4.@+@+@+8)8)8)((((((((((((((.4.4.4.4.4>5>5>5>56666.4.4((((((((((((((.4.44.4.@+@+8)@+@+4.4..4.4((((((((((((((.4.44.4.@+@+8)8)8)8)8)8)8)((((((((((((((F7(4(4(.(+(+8)@(@(4(.(.(F7((((((((((((((D/4(4(4(4(4(4(4(4(4(4(4(D/((((((((((((((((4(4(@(@(8)8)(+(+(.(.(4(4((((((((((((((D/(.(.(.(.(.(.(.(.(.(.(.D/((((((((((((((8)@+4..4((((((((((((((((((((((((((((((((((((((((((((((((((((((((((FG((((((((((((@(8)(+((((((((((((((((((((((((((((((((((((((((((((@/44(4D7.4.4.4D3((((((((((((((.(.(.(.(.(>+6..4.4.4.46.>+((((((((((((((((((((((((@/44.(.(.(.(44@/(((((((((((((((4(4(4(4(4@546.4.4.4.446@5((((((((((((((((((((((((@+4..4F7.(.(44@/((((((((((((((8/@4@4@(@(F+@(@(@(@(@(@(@(((((((((((((((((((((((((D3.6......D+.(D/.4.4.4D/((((((.(.(.(.(.(>+6..4.4.4.4.4.4((((((((((((((((((8)8)((D)8)8)8)8)8)8)F7(((((((((((((((((((4(4(((7(4(4(4(4(4(4(4444444@/((((((.(.(.(.(.(...+>)F(F).+...4((((((((((((((D)8)8)8)8)8)8)8)8)8)8)8)F7((((((((((((((((((((((((B.F7>5>5>5>5>5>5((((((((((((((((((((((((>+6..4.4.4.4.4.4((((((((((((((((((((((((@+4..4.4.4.44.@+((((((((((((((((((((((((>+6..4.4.4.46.>+.(.(.(.(((((((((((((((((@546.4.4.4.446@5(4(4(4(4((((((((((((((((>/D44(4(4(4(4(4(((((((((((((((((((((((((D/.4.(D/(4(4.4D/((((((((((((((((((@(@(@(F+@(@(@(@(@(@48/((((((((((((((((((((((((.4.4.4.4.4.446@5((((((((((((((((((((((((.4.44.4.@+@+8)8)((((((((((((((((((((((((.4.4.4>5>5>5F74.((((((((((((((((((((((((.44.@+8)8)@+4..4((((((((((((((((((((((((.4.4.4.4.4.446@5(4.44.@+((((((((((((((((D7(4(.(+8)@(4(D7(((((((((((((((78)8)8)8)8)F(8)8)8)8)8)(7((((((((((((((8)8)8)8)8)8)8)8)8)8)8)8)8)((((((((((((((F(8)8)8)8)8)(78)8)8)8)8)F(((((((((((((((D4>5./((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((8)8)((8)8)8)8)8)8)8)8)8)8)((((((((((((((((8)8)@+4..,.(.(.,4.@+8)8)((((((((((((((((8/@4@4@(@(F+@(@(@(F)2C66(((((((((((((((((((()0C5F/......F/C5)0((((((((((((((((((((*0.44.@+D/8)D/8)8)8)8)((((((((((((((8)8)8)8)8)((((((8)8)8)8)8)((((((((((((((@+4...4(D).+4.@48/(.444.@+((((((((((((((4.4.((((((((((((((((((((((((((((((((((((((((@+4..4B3222022B3.44.@+((((((((((((((@/,4(4D7.4.4D3((F7(((((((((((((((((((((((((((185@.4+>)C(>)4+@.85(1((((((((((((((((((((((((F7F7(4(4((((((((((((((((((((((((((((((((((D/((((((((((((((((((((((((((((((@+4..4B322B32123.44.@+((((((((((((F7((((((((((((((((((((((((((((((((((((((((8)@+4.4.@+8)((((((((((((((((((((((((((((((((((((8)8)F78)8)((F7((((((((((((((((((@)4+(+8)@(4(D+((((((((((((((((((((((((((@)4+(+8)(+4+@)(((((((((((((((((((((((((((+8)@(((((((((((((((((((((((((((((((((((((((((((((((..........6/F-.(.(.(((((((((D7F7F5F5F5D585858585858585((((((((((((((((((((((((8+8+8+((((((((((((((((((((((((((((((((((((((((((((((((((8)(+4+@)((((((@(D(@(@(@(@(D)((((((((((((((((((((((((((@)4+......4+@)((F/((((((((((((((((((((((((((:(>)4+@.85(C85@.4+>):(((((((((((((((,(.(,0,,6*()8,0.,-:/(,(,((((((((((((((((,(.(,0,,6*()8.01,0*,(*(7((((((((((((((((6(8(408,6*()8,0.,-:7(,(,((((((((((((((((8)8)((8)8)8)@(4(.4.4.44.@+((((((((((4(@(8)((8)@+4..4.4.4F7.4.4.4.4(((((((((((.(+8)((8)@+4..4.4.4F7.4.4.4.4((((((((((8)@+4.((8)@+4..4.4.4F7.4.4.4.4((((((((((@,D/,+((8)@+4..4.4.4F7.4.4.4.4((((((((((4.4.((8)@+4.4..4.4.4F7.4.4.4.4((((((((@+4.4.@+((8)@+4..4.4.4F7.4.4.4.4((((((((((((((87@+4+4+.+.+F7.+.+.+.+.+.7((((((((((((((@+4..4.(.(.(.(.(.(.(.44.@+8)(+4+@)((4(@(8)((F7.(.(.(.(F+.(.(.(.(F7(((((((((((+8)@(((F7.(.(.(.(F+.(.(.(.(F7((((((((((8)@+4.((F7.(.(.(.(F+.(.(.(.(F7((((((((((4.4.((((F7.(.(.(.(F+.(.(.(.(F7((((((((((@(8)(+((D/8)8)8)8)8)8)8)8)8)D/(((((((((((+8)@(((D/8)8)8)8)8)8)8)8)8)D/((((((((((8)@+4.((D/8)8)8)8)8)8)8)8)8)D/((((((((((4.4.((D/8)8)8)8)8)8)8)8)8)8)D/((((((((((((((F+...4.4.4.4G4.4.4.4.4..F+((((((((((@,D/,+((.464F4F4>5>5.7.7.6.4.4((((((((((@(8)(+((@+4..4.4.4.4.4.4.44.@+(((((((((((+8)@(((@+4..4.4.4.4.4.4.44.@+((((((((((8)@+4.((@+4..4.4.4.4.4.4.44.@+((((((((((@,D/,+((@+4..4.4.4.4.4.4.44.@+((((((((((4.4.((@+4..4.4.4.4.4.4.4.44.@+((((((((((((((((((((((((*,..4+@)@)4+..*,(((((((((((((0@/4..6.6.5.5.5>4>4>4644.D+*(((((((((@(8)(+((.4.4.4.4.4.4.4.4.44.@+(((((((((((+8)@(((.4.4.4.4.4.4.4.4.44.@+((((((((((8)@+4.((.4.4.4.4.4.4.4.4.44.@+((((((((((4.4.((.4.4.4.4.4.4.4.4.4.44.@+(((((((((((+8)@(((.4.44.4.@+@+8)8)8)8)8)((((((((((((((4(4(4(D/4444444444D/4(4(4(((((((((((((((8+@.44444.6+4+4.4444444.4+((((((((((((((((@(8)(+((D/.4(4D7.4.4.4D3(((((((((((((((((+8)@(((D/.4(4D7.4.4.4D3((((((((((((((((8)@+4.((D/.4(4D7.4.4.4D3((((((((((((((((@,D/,+((D/.4(4D7.4.4.4D3((((((((((((((((((4.4.((D/.4(4D7.4.4.4D3((((((((((((((@+4.4.@+((D/.4(4D7.4.4.4D3((((((((((((((((((((((((D.:5858/D)>)>14/((((((((((((((((((((((((@/44.(.(.(.(44@/8)(+4+@)((((((((4(@(8)((@+4..4F7.(.(44@/(((((((((((((((((.(+8)((@+4..4F7.(.(44@/((((((((((((((((8)@+4.((@+4..4F7.(.(44@/((((((((((((((((((4.4.((@+4..4F7.(.(44@/((((((((((((((((4(@(8)((D)8)8)8)8)8)8)F7(((((((((((((((((+8)@(((D)8)8)8)8)8)8)F7((((((((((((((((8)@+4.((D)8)8)8)8)8)8)F7((((((((((((((((((4.4.((D)8)8)8)8)8)8)F7((((((((((((((*)>)D(D(>)*+@/46.4.4.44.@+((((((((((((((((@,D/,+((>+6..4.4.4.4.4.4((((((((((((((((4(@(8)((@+4..4.4.4.44.@+(((((((((((((((((.(+8)((@+4..4.4.4.44.@+((((((((((((((((8)@+4.((@+4..4.4.4.44.@+((((((((((((((((@,D/,+((@+4..4.4.4.44.@+((((((((((((((((((4.4.((@+4..4.4.4.44.@+((((((((((((((((((8)8)((((F7F7((((8)8)(((((((((((((((((((((((((0@/4..5.5>4>44.D+*(((((((((((((((@(8)(+((.4.4.4.4.4.446@5(((((((((((((((((.(+8)((.4.4.4.4.4.446@5((((((((((((((((8)@+4.((.4.4.4.4.4.446@5((((((((((((((((((4.4.((.4.4.4.4.4.446@5(((((((((((((((((+8)@(((.4.4.4.4.4.446@5(4.44.@+((((((4(4(4(4(4(4(D+4.4444444.D+4(4(4(4(((((((((((4.4.((.4.4.4.4.4.446@5(4.44.@+")
+}

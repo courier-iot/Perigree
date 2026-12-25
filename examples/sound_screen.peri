@@ -1,0 +1,69 @@
+// Shows on a small screen how loud it is, now and in the last seconds. Two claps turn black and
+// white around.
+//   perigree flash examples/sound_screen.peri
+//
+// The screen has 128 x 64 dots and four pins: SDA goes to pin 0, SCL to pin 1, VCC to 3.3, GND to G.
+// The microphone is an INMP441: SCK goes to pin 5, WS to pin 6, SD to pin 7, VDD to 3.3 and
+// never to 5V, and both GND and L/R to G.
+dock display, sensors, clock, screen
+
+body Meter {
+  // How loud it was, the newest last.
+  before = [] of real
+  loudest = 0.0
+  dark = true
+
+  on clapped(times: whole) {
+    screen.show("{times} claps")
+    if times == 2 {
+      set dark = not dark
+    }
+  }
+
+  on rang(name: text) {
+    if name != "look" {
+      return
+    }
+    clock.ring("look", 0.1)
+    loud = sensors.loud(5, 6, 7) else problem {
+      screen.show(problem)
+      display.clear()
+      display.write("No microphone", 0, 20, 1, true)
+      display.show()
+      return
+    }
+    add loud to before
+    if length(before) > 64 {
+      remove before[0]
+    }
+    set loudest = max(loudest, loud)
+    display.clear()
+    if not dark {
+      display.box(0, 0, 128, 64, true)
+    }
+    display.write("{round(loud)} dB", 0, 0, 2, dark)
+    most = "max {round(loudest)}"
+    display.write(most, 128 - display.width(most, 1), 6, 1, dark)
+    // From 30 to 100 decibels, two columns for each.
+    for i in 0 to length(before) - 1 {
+      high = max(1, min(40, round((before[i] - 30.0) * 40.0 / 70.0)))
+      display.box(i * 2, 64 - high, 1, high, dark)
+    }
+    display.show()
+  }
+}
+
+mission {
+  meter = launch Meter
+  link sensors.clapped -> meter.clapped
+  link clock.rang -> meter.rang
+  well = true
+  display.open(0, 1) else problem {
+    set well = false
+    screen.show("{problem}. Look at its four wires")
+  }
+  if well {
+    sensors.claps(5, 6, 7)
+    clock.ring("look", 0.5)
+  }
+}

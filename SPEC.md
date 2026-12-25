@@ -248,7 +248,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `web` | see The web |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
-| `pins`, `sensors`, `cable`, `wifi` | see Small chips |
+| `pins`, `sensors`, `display`, `cable`, `wifi` | see Small chips |
 
 `clock.wait(seconds)` does nothing for that long. The whole program waits, also its canvas and its signals. To let
 the rest go on, use `clock.ring`.
@@ -1336,6 +1336,35 @@ The `sensors` dock knows parts that speak in a way of their own. Most of these c
 What a microphone hears stays on the chip; a program gets the loudness and the claps, not the sound. On the older ESP32 such a program goes
 on top of the part for Wi-Fi, also without Wi-Fi, because that part starts the fast clock that the microphone needs.
 
+### A small screen
+
+`dock display` draws on a screen of 128 x 64 dots with the four pins VCC, GND, SCL and SDA, 0.96 or 1.3 inches large. It gets **3.3 volts**.
+
+```
+dock display
+
+mission {
+  display.open(21, 22)
+  display.write("21.5 °C", 0, 0, 2, true)
+  display.show()
+}
+```
+
+| Action | What it does |
+|---|---|
+| `display.open(data, beat)` | begins, with the pins of SDA and SCL; can fail, if no screen answers |
+| `display.show()` | shows what was drawn since. Only what is different gets sent, so it can be often |
+| `display.clear()` | makes the drawing black |
+| `display.write(text, x, y, size, lit)` | letters, with `x` and `y` for the upper left corner. Size 1 has 6 x 9 dots for each, 2 has 10 x 20, 3 has 20 x 40 and 4 has 30 x 60. It has the letters of western Europe, and shows a question mark for others |
+| `display.width(text, size)` | how many dots wide that is |
+| `display.dot(x, y, lit)`, `display.line(x1, y1, x2, y2, lit)`, `display.box(x, y, width, height, lit)` | draw. With `false` for `lit` they make dots dark again |
+| `display.bright(share)` | from `0.0`, which is off, to `1.0` |
+| `display.turn(over)` | `true` for a screen that is upside down. Call `display.show()` after it |
+| `display.shift(columns)` | there are two kinds of these screens, and it asks which one this is. If a strip at the edge shows dots that don't belong there, that went wrong: try `2`, or `0` |
+
+If its wires come loose, the screen comes back by itself with the next picture that is different. A picture that stays for months leaves traces
+in such a screen, so switch it off when nobody looks.
+
 Parts not named here usually need only `pins`: a button, relay or anything with one digital wire uses `pins.watch`,
 `pins.read` and `pins.turn`, and what gives a voltage uses `pins.volts`.
 
@@ -1359,7 +1388,7 @@ there is a port. On computers it always gives `""`.
 
 What is different on a chip:
 
-- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors`, `files`, `wifi` and `near`. `screen` and `keyboard` go over the USB cable, or over pins 20
+- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors`, `display`, `files`, `wifi` and `near`. `screen` and `keyboard` go over the USB cable, or over pins 20
   and 21 at 115200 baud if no computer is there
 - `clock.now()` gives the milliseconds since it started, because it doesn't know the date. There is no `clock.local`
 - There are about 350 KB for the program and all its values together, so lists of many thousands don't fit

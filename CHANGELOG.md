@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.52.0
+
+**Added**
+- `dock display`: small screens of 128 x 64 dots with four pins, for the ESP32 and the ESP32-C3. It has letters in four sizes,
+  lines, boxes and dots, and finds out by itself whether the screen has an SSD1306 or an SH1106
+- `examples/little_screen.peri` tries one out, and `examples/sound_screen.peri` shows on it what a microphone hears
+
+**Removed**
+- Nothing
+
+**Changed**
+- Calling many small functions takes about a fifth less time in our test on a PC, because a function no longer clears room
+  that it doesn't need to. Programs for small chips are up to 4 KB smaller for the same reason
+
 ## v0.51.0
 
 **Added**

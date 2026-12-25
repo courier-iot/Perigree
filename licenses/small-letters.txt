@@ -1,0 +1,4 @@
+The letters in src/display.peri come from the fonts 6x9 and 10x20 of the X Window System (package
+font-misc-misc). Their notice says:
+
+  "Public domain font.  Share and enjoy."

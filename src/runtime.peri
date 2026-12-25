@@ -1126,12 +1126,6 @@ fn rt_big_free(p: whole) {
   rt_free(p, 4096)
 }
 
-fn rt_big_copy(from: whole) -> whole {
-  p = rt_alloc(4096)
-  raw_copy(p, from, raw_load(from) * 8 + 8)
-  return p
-}
-
 fn rt_big_times(p: whole, by: whole, plus: whole) {
   carry = plus
   for i in 1 to raw_load(p) {

@@ -586,6 +586,9 @@ impl Asm {
     pub fn r_discard(&mut self, count: usize) {
         self.rv_plus(SP, SP, count as i32 * 8);
     }
+    pub fn r_reserve(&mut self, count: usize) {
+        self.rv_plus(SP, SP, count as i32 * -8);
+    }
     pub fn r_enter(&mut self) {
         self.rv_plus(SP, SP, -16);
         self.rv_store(FP, SP, 0);

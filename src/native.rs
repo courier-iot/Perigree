@@ -288,7 +288,8 @@ fn attempt(
             if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
             if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
             if has(&["pn_beside"]) { include_str!("beside.peri") } else { "" },
-            if program.docks.iter().any(|d| d == "sensors") || has(&["pn_beside"]) { include_str!("sensors.peri") } else { NO_SENSORS },
+            if ["sensors", "display"].iter().any(|d| has_dock(program, d)) || has(&["pn_beside"]) { include_str!("sensors.peri") } else { NO_SENSORS },
+            if has_dock(program, "display") { include_str!("display.peri") } else { "" },
             match system {
                 _ if !hears(program) => NO_MIC,
                 System::Esp32 => concat!(include_str!("mic.peri"), include_str!("mic_esp32.peri")),
@@ -1200,7 +1201,7 @@ set i = i + 2
 
     /// Decide which variables get registers and where the others go.
     /// Gives the registers used.
-    fn arrange(&mut self, r: &Routine) -> (Vec<u8>, usize) {
+    fn arrange(&mut self, r: &Routine) -> (Vec<u8>, usize, usize) {
         let mut uses = Uses(vec![0; self.slots.len()]);
         uses.code(&r.code, 1);
         let mut order: Vec<usize> = (0..self.slots.len())
@@ -1222,7 +1223,9 @@ set i = i + 2
         let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
         let params = r.params.len();
         self.places = vec![];
-        self.in_frame = 0;
+        // Those with something to free come first; see routine_with.
+        let clear = (0..self.slots.len()).filter(|n| *n >= params && counted(&self.slots[*n])).count();
+        let (mut cleared, mut plain) = (0, clear);
         for n in 0..self.slots.len() {
             self.places.push(if let Some(i) = order.iter().take(used.len()).position(|x| *x == n) {
                 Simple::Reg(used[i])
@@ -1231,11 +1234,13 @@ set i = i + 2
             } else if n < params {
                 Simple::Slot(FRAME, 16 + (params - 1 - n) as i32 * 8)
             } else {
-                self.in_frame += 1;
-                Simple::Slot(FRAME, -8 * self.in_frame as i32)
+                let next = if counted(&self.slots[n]) { &mut cleared } else { &mut plain };
+                *next += 1;
+                Simple::Slot(FRAME, -8 * *next as i32)
             });
         }
-        (used, reals.len())
+        self.in_frame = plain;
+        (used, reals.len(), clear)
     }
 
     fn routine(&mut self, name: &str, r: &'p Routine, body: Option<usize>) {
@@ -1245,7 +1250,7 @@ set i = i + 2
     fn routine_with(&mut self, name: &str, r: &Routine, body: Option<usize>, runtime: Option<&Program>) {
         self.body = body;
         self.slots = r.slots.iter().map(|s| s.1.clone()).collect();
-        let (used, reals) = self.arrange(r);
+        let (used, reals, clear) = self.arrange(r);
         self.hidden = 0;
         self.drops = vec![];
         self.done = self.a.label();
@@ -1258,7 +1263,15 @@ set i = i + 2
         self.a.here(l);
         self.a.enter();
         let frame = self.in_frame + loops(&r.code);
-        for _ in 0..frame {
+        // What gets freed at the end has to begin empty. Numbers don't, but Windows wants large
+        // pieces of the stack to be touched in order.
+        let plain = self.in_frame - clear;
+        let clear = if plain > 200 { self.in_frame } else { clear };
+        for _ in 0..clear {
+            self.a.push_number(0);
+        }
+        self.a.reserve(self.in_frame - clear);
+        for _ in self.in_frame..frame {
             self.a.push_number(0);
         }
         for reg in &used {

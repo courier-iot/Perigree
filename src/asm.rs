@@ -588,6 +588,20 @@ impl Asm {
         }
     }
 
+    /// Make room on the stack without clearing it.
+    pub fn reserve(&mut self, count: usize) {
+        let bytes = count as i32 * 8;
+        if count == 0 {
+        } else if self.riscv() {
+            self.r_reserve(count);
+        } else if self.x64() {
+            self.put(&[0x48, 0x81, 0xEC]);
+            self.put(&bytes.to_le_bytes());
+        } else {
+            self.a64_add(28, 28, -bytes);
+        }
+    }
+
     /// Take values off the stack without reading them.
     pub fn discard(&mut self, count: usize) {
         if self.riscv() {
