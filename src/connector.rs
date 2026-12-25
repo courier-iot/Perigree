@@ -359,7 +359,7 @@ impl Job<'_> {
         let said = own(&["flash", &to, "--port", port, "--steps"], self.0.get("say").text(), self.seconds(), 150.0)?;
         // Lines that only say how far it is end with 100, and then the program speaks.
         let (steps, words) = said.split_once("100 on the ").map_or((said.as_str(), ""), |(a, b)| (a, b.split_once('\n').map_or("", |p| p.1)));
-        let notes: Vec<&str> = steps.lines().filter(|l| l.contains("begin again") || l.contains("press its")).collect();
+        let notes: Vec<&str> = steps.lines().filter(|l| ["begin again", "restart it", "got lost"].iter().any(|w| l.contains(w)) || l.contains("press its")).collect();
         let size = made.split_once('(').and_then(|p| p.1.split_once(')')).map_or("", |p| p.0);
         let words = if words.trim().is_empty() { "(nothing)".into() } else { words.trim_end().to_string() };
         Ok(format!("It is on the board and running ({size}).{}\n\nIn {} seconds it said:\n{words}", notes.iter().map(|n| format!("\n{n}")).collect::<String>(), self.seconds()))

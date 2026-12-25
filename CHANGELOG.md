@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.55.1
+
+**Added**
+- After writing to an Arduino Uno it says if something got lost on the way, and what the cable complained about
+
+**Removed**
+- Nothing
+
+**Changed**
+- If something gets lost on the way to an Uno, only that page is sent again. If the board has to restart, writing goes on at the
+  same page instead of beginning again, for as long as it gets any further
+
 ## v0.55.0
 
 **Added**

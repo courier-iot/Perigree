@@ -15,6 +15,17 @@ const END: u8 = 0x10;
 
 pub struct Uno {
     pub line: Line,
+    /// What the cable complained about last, if it did.
+    trouble: Option<String>,
+}
+
+/// How far writing has come, so that nothing has to be done twice.
+#[derive(Default)]
+struct Way {
+    wrote: usize,
+    checked: usize,
+    /// How often something got lost and was sent again.
+    lost: usize,
 }
 
 impl Uno {
@@ -33,7 +44,7 @@ impl Uno {
             // Most are ready after 450, and listen for a second or longer. A few are quicker.
             std::thread::sleep(Duration::from_millis([500, 600, 250, 800][n % 4]));
             line.forget();
-            let mut uno = Uno { line };
+            let mut uno = Uno { line, trouble: None };
             for _ in 0..3 {
                 if uno.line.write(&HELLO).is_ok() && uno.answer(0, Duration::from_millis(300)).is_some() {
                     while uno.answer(0, Duration::from_millis(60)).is_some() {}
@@ -62,6 +73,10 @@ impl Uno {
             let mut room = [0; 512];
             match self.line.read(&mut room) {
                 Ok(n) if n > 0 => all.extend(&room[..n]),
+                Err(e) => {
+                    self.trouble = Some(e.to_string());
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 _ => std::thread::sleep(Duration::from_millis(1)),
             }
             // What came before the answer is from the program that ran, or from a hello.
@@ -74,7 +89,44 @@ impl Uno {
 
     fn ask(&mut self, what: &[u8], count: usize) -> Done<Vec<u8>> {
         self.line.write(what).map_err(|e| format!("the board can't be reached: {e}"))?;
-        self.answer(count, Duration::from_millis(1500)).ok_or_else(|| "the board stopped answering\n\nTry: once more, maybe with another cable".into())
+        // The slowest answer takes 30. After a second of silence the loader gives up and starts the program,
+        // so there has to be time left to find each other again.
+        self.answer(count, Duration::from_millis(350)).ok_or_else(|| "the board stopped answering".into())
+    }
+
+    /// Something got lost, and now the loader waits for the rest of it. Any letter will do, and it is only
+    /// content if the last one is a space. So send one after the other until it answers. Then both are at the
+    /// beginning again, and the last thing has to be done once more.
+    fn find_again(&mut self) -> bool {
+        for n in 0..PAGE + 8 {
+            if self.line.write(&[0x20]).is_err() {
+                return false;
+            }
+            // Mostly it was only one. If it was much more, be quicker.
+            if self.answer(0, Duration::from_millis(if n < 6 { 40 } else { 15 })).is_some() {
+                while self.answer(0, Duration::from_millis(60)).is_some() {}
+                self.line.forget();
+                return self.chip().is_some();
+            }
+        }
+        false
+    }
+
+    /// Do something that can be done twice, and repeat it if something gets lost.
+    fn surely<T>(&mut self, way: &mut Way, what: impl Fn(&mut Uno) -> Done<T>) -> Done<T> {
+        for _ in 0..3 {
+            match what(self) {
+                Ok(done) => return Ok(done),
+                Err(e) if self.line.gone() => return Err(e),
+                Err(e) => {
+                    way.lost += 1;
+                    if !self.find_again() {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        Err("too much gets lost on the way".into())
     }
 
     /// Which chip it has, by the three numbers that its maker gave it.
@@ -98,22 +150,37 @@ impl Uno {
         self.ask(&[0x74, 0, PAGE as u8, b'F', 0x20], PAGE)
     }
 
-    /// Write all pages, and check them.
-    fn fill(&mut self, pages: &[Vec<u8>]) -> Done<()> {
+    fn put(&mut self, at: usize, page: &[u8]) -> Done<()> {
+        self.go_to(at)?;
+        let mut what = vec![0x64, 0, PAGE as u8, b'F'];
+        what.extend(page);
+        what.push(0x20);
+        self.ask(&what, 0).map(|_| ())
+    }
+
+    /// Write all pages, and check them. Goes on where 'way' says.
+    fn fill(&mut self, pages: &[Vec<u8>], way: &mut Way) -> Done<()> {
         let all = pages.len();
-        for (n, page) in pages.iter().enumerate() {
-            self.go_to(n * PAGE)?;
-            let mut what = vec![0x64, 0, PAGE as u8, b'F'];
-            what.extend(page);
-            what.push(0x20);
-            self.ask(&what, 0)?;
-            tell(10 + (n + 1) * 55 / all, &format!("wrote page {} of {all}", n + 1), "writing", (n + 1) * 100 / all);
+        while way.wrote < all {
+            let n = way.wrote;
+            self.surely(way, |uno| uno.put(n * PAGE, &pages[n]))?;
+            way.wrote += 1;
+            tell(10 + way.wrote * 55 / all, &format!("wrote page {} of {all}", n + 1), "writing", way.wrote * 100 / all);
         }
-        for (n, page) in pages.iter().enumerate() {
-            if self.read(n * PAGE)? != *page {
-                return Err("the board didn't keep the program correctly\n\nTry: once more, maybe with another cable".into());
+        while way.checked < all {
+            let n = way.checked;
+            let mut tries = 0;
+            while self.surely(way, |uno| uno.read(n * PAGE))? != pages[n] {
+                tries += 1;
+                if tries > 4 {
+                    return Err(BAD.into());
+                }
+                way.lost += 1;
+                steps::note(&format!("page {} isn't right, so I write it again", n + 1));
+                self.surely(way, |uno| uno.put(n * PAGE, &pages[n]))?;
             }
-            tell(65 + (n + 1) * 30 / all, &format!("checked page {} of {all}", n + 1), "checking", (n + 1) * 100 / all);
+            way.checked += 1;
+            tell(65 + way.checked * 30 / all, &format!("checked page {} of {all}", n + 1), "checking", way.checked * 100 / all);
         }
         Ok(())
     }
@@ -133,6 +200,8 @@ pub fn name(chip: [u8; 3]) -> Option<&'static str> {
     }
 }
 
+const BAD: &str = "the board didn't keep the program correctly";
+
 const NOBODY: &str = "the Uno doesn't answer\n\n\
     Try: press its red button while this looks for it. Take off what is connected to pins 0 and 1,\n\
     because those are the cable. If nothing helps, try another cable";
@@ -149,26 +218,43 @@ pub fn write(line: Line, program: &str) -> Done<Line> {
         p
     }).collect();
     let mut line = line;
-    let mut tries = 1;
+    let mut way = Way::default();
+    // How often it had to restart without getting any further.
+    let mut stuck = 0;
     loop {
         let (mut uno, chip) = Uno::connect(line, 10).map_err(|_| NOBODY)?;
         let name = name(chip).ok_or_else(|| format!("this board has another chip than an Uno ({:02x} {:02x} {:02x})", chip[0], chip[1], chip[2]))?;
-        steps::say(4, &format!("found an Uno with an {name}"));
-        match uno.fill(&pages) {
+        if way.wrote == 0 {
+            steps::say(4, &format!("found an Uno with an {name}"));
+        }
+        let before = way.wrote + way.checked;
+        match uno.fill(&pages, &mut way) {
             Ok(()) => {
                 if !steps::wanted() {
                     println!();
+                }
+                if way.lost > 0 {
+                    let times = if way.lost == 1 { "once".into() } else { format!("{} times", way.lost) };
+                    steps::note(&format!("something got lost on the way {times} and was sent again; the program is complete"));
                 }
                 steps::say(97, "starting it");
                 uno.leave();
                 steps::say(100, "on the board and running");
                 return Ok(uno.line);
             }
-            // Something got lost on the way, so begin again.
-            Err(e) if tries == 3 || uno.line.gone() => return Err(e),
-            Err(e) => steps::note(&format!("{}, so I begin again", e.lines().next().unwrap_or_default())),
+            Err(e) => {
+                let why = uno.trouble.take().map(|t| format!(" ({t})")).unwrap_or_default();
+                if uno.line.gone() {
+                    return Err(format!("the board is gone from the cable{why}\n\nTry: push both ends of the cable in, and run it again. If it happens while you move something, it is the cable"));
+                }
+                stuck = if way.wrote + way.checked > before { 0 } else { stuck + 1 };
+                if stuck == 5 {
+                    return Err(format!("{e}{why}\n\nTry: another cable, without a hub or an adapter if you can. Take off what is at pins 0 and 1"));
+                }
+                let next = if way.wrote < pages.len() { way.wrote } else { way.checked } + 1;
+                steps::note(&format!("{e}{why}, so I restart it and go on at page {next}"));
+            }
         }
-        tries += 1;
         line = uno.line;
     }
 }
