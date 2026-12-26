@@ -222,8 +222,13 @@ impl Chip {
                 new.push((n * PIECE, piece));
             }
         }
-        // What it unpacks goes into whole sectors of 4 KB.
-        let parcels: Vec<Option<Vec<u8>>> = new.iter().map(|(_, piece)| {
+        // What it unpacks goes into whole sectors of 4 KB. Before that the chip erases more than we ask,
+        // up to 32 KB of what comes after. So a piece only goes packed if the next one follows it.
+        let places: Vec<usize> = new.iter().map(|p| p.0).collect();
+        let parcels: Vec<Option<Vec<u8>>> = new.iter().enumerate().map(|(n, (_, piece))| {
+            if !followed(&places, n) {
+                return None;
+            }
             let mut full = piece.to_vec();
             full.resize(piece.len().next_multiple_of(4096), 0xFF);
             chip.small.then(|| crate::deflate::zlib(&full)).filter(|z| z.len() < piece.len() * 9 / 10)
@@ -272,14 +277,27 @@ impl Chip {
             println!();
         }
         steps::say(92, "checking what was written");
-        for (at, piece) in new {
-            if !chip.has(at, piece)? {
+        // All of it, also what was there before: writing can harm what is next to it.
+        for (n, piece) in program.chunks(PIECE).enumerate() {
+            if !chip.has(n * PIECE, piece)? {
                 chip.small = false;
                 return Err("the chip didn't keep it correctly\n\nTry: once more, maybe with another cable".to_string().into());
             }
         }
         Ok(())
     }
+}
+
+/// Whether the piece after this one gets written too, right after it.
+fn followed(places: &[usize], n: usize) -> bool {
+    places.get(n + 1) == Some(&(places[n] + PIECE))
+}
+
+#[test]
+fn a_piece_goes_packed_only_before_another() {
+    let places = [0, PIECE, 3 * PIECE, 4 * PIECE, 5 * PIECE];
+    let packed: Vec<bool> = (0..5).map(|n| followed(&places, n)).collect();
+    assert_eq!(packed, [true, false, true, true, false]);
 }
 
 /// Where a program's parts go in the chip's memory, and how large they are.

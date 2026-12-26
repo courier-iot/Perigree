@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.58.1
+
+**Added**
+- After an upload to an ESP32 or ESP32-C3 the whole program gets checked, not only what was new
+
+**Removed**
+- Nothing
+
+**Changed**
+- An upload that only had to write a part of a program could leave the part after it blank, since v0.56.0. The board then
+  restarted all the time. Uploading once more with this version repairs such a board
+
 ## v0.58.0
 
 **Added**
