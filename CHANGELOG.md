@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.57.0
+
+**Added**
+- Doctor Moon, `examples/doctor_moon.peri`: a guardian for programs on a Linux computer. It restarts what crashes or hangs, repairs
+  what is damaged from sealed copies, tries new versions before they stay, and writes down what it did
+- The Core, `examples/core.peri`, which does the same for Doctor Moon
+- `tools.silent(name)` says how long ago a program gave its last sign of life
+- `files.allow(path)` lets a file run as a program
+
+**Removed**
+- Nothing
+
+**Changed**
+- On Linux, programs started with the tools dock end together with the one that started them
+- What a program without a window shows gets to a file or another program at once, and no longer only at the end
+
 ## v0.56.0
 
 **Added**

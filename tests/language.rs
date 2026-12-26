@@ -2630,3 +2630,50 @@ fn a_connector() {
     assert!(locked.starts_with("HTTP/1.1 404") && !locked.contains("tools") && !locked.contains(&key), "{locked}");
     assert!(key.len() == 40 && open.starts_with("HTTP/1.1 200") && open.contains(r#""name":"run""#), "{open}");
 }
+
+/// Doctor Moon starts a program again when it was killed, and repairs one that is damaged. Nothing goes on
+/// without the Core.
+#[test]
+fn doctor_moon() {
+    if system() != "linux" {
+        return;
+    }
+    let folder = std::env::temp_dir().join(format!("perigree-moon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let at = |name: &str| folder.join(name);
+    // Names of their own, because other tests and people may have these too.
+    let helm = format!("helm{}", std::process::id());
+    std::fs::write(at("helm.peri"), "dock clock, files\nbody H {\n  on rang(name: text) {\n    files.append(\"starts\", \"x\") else { }\n  }\n}\nmission {\n  h = launch H\n  link clock.rang -> h.rang\n  clock.ring(\"a\", 0.1)\n  clock.ring(\"b\", 900.0)\n}\n").unwrap();
+    std::fs::write(at("wards.txt"), format!("{helm}\n")).unwrap();
+    for (from, to) in [("examples/core.peri".into(), "core"), ("examples/doctor_moon.peri".into(), "doctor_moon"), (at("helm.peri").display().to_string(), &helm)] {
+        let (code, _, errors) = perigree(&["build", &from, "-o", at(to).to_str().unwrap()], "");
+        assert_eq!(code, 0, "{errors}");
+    }
+    let right = std::fs::read(at(&helm)).unwrap();
+    let mut core = Command::new(at("core")).current_dir(&folder).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    let wait = |what: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(50);
+        while !what() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        what()
+    };
+    let starts = || std::fs::read(at("starts")).map_or(0, |s| s.len());
+    let kill = || Command::new("pkill").args(["-9", "-x", &helm]).status().unwrap();
+    let up = wait(&|| starts() == 1);
+    kill();
+    let again = wait(&|| starts() == 2);
+    // Someone changes the program, and then it stops.
+    std::fs::remove_file(at(&helm)).unwrap();
+    std::fs::write(at(&helm), "nonsense").unwrap();
+    kill();
+    let repaired = wait(&|| starts() == 3) && std::fs::read(at(&helm)).unwrap() == right;
+    let log = std::fs::read_to_string(at("moon.log")).unwrap_or_default();
+    let _ = core.kill();
+    let _ = core.wait();
+    let ended = wait(&|| !Command::new("pgrep").args(["-r", "S,R,D,T", "-x", &helm]).stdout(Stdio::null()).status().unwrap().success());
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(up && again && repaired && ended, "{up} {again} {repaired} {ended}\n{log}");
+    assert!(log.contains("signal 9") && log.contains("was damaged or changed. I repaired it"), "{log}");
+}

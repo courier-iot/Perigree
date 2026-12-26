@@ -19,6 +19,8 @@ Each one counts when it has been shown to work, not when the code is written.
   controller did, the PC took over and handed back later. Only the server is missing.
 - [ ] **4. Doctor Moon.** A guardian runs apart from the system it watches. It notices damage and crashes, repairs
   them from a copy known to be good, and writes down what it did. We test it by breaking things on purpose.
+  Begun in December 2026 with `examples/doctor_moon.peri`, for computers. Still to come: showing it on a real one for days, and
+  a guard on small chips that notices when a program hangs.
 - [ ] **5. Planetary shield.** Armor around the core that adapts. It learns what normal looks like, holds back what
   doesn't fit, remembers attacks and warns the other devices. We test it by attacking it ourselves, on purpose.
 - [ ] **6. Star chart.** A map in three dimensions of real stars, from public data, that you can fly through.

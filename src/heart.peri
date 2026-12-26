@@ -1,0 +1,90 @@
+// Signs of life between a program and the one that started it, for Linux. A program made with Perigree
+// gives one every second, for as long as it gets around to what has arrived. One that hangs doesn't.
+//
+// The program that starts another gives it one end of a pipe as file 198, and says so in its environment.
+// Slot 500 has the file that ours go to, plus one, 501 when the last one went there, and 502 the end for
+// the program that starts next, plus one.
+
+fn ht_beat() {
+  if ui_get(500) == 0 {
+    ui_set(500, -1)
+    if os_setting(raw_addr("PERIGREE_HEART=")) != 0 {
+      ui_set(500, 199)
+      // What we start ourselves must not keep it open.
+      raw_syscall(sys_fcntl(), 198, 2, 1, 0, 0, 0)
+    }
+  }
+  if ui_get(500) > 0 {
+    now = cv_nanoseconds()
+    if now - ui_get(501) >= 1000000000 {
+      ui_set(501, now)
+      if os_put(198, raw_global(205), 1) == 0 {
+        ui_set(500, -1)
+      }
+    }
+  }
+}
+
+// How long the program may sleep at most, in milliseconds, or -1.
+fn ht_patience() -> whole {
+  if ui_get(500) > 0 {
+    return 1000
+  }
+  return -1
+}
+
+// Before a tool starts: make the pipe, and keep our end at r.
+fn ht_ready(r: whole) {
+  raw_store(raw_global(205), 0)
+  // Neither side ever waits for the other.
+  if raw_syscall(sys_pipe(), raw_global(205), 526336, 0, 0, 0, 0) == 0 {
+    raw_store(r + 640, raw_four(raw_global(205)) + 1)
+    ui_set(502, raw_four(raw_global(205) + 4) + 1)
+  }
+}
+
+// In the new program, before it becomes another one. When we end, it ends too, whatever the reason.
+fn ht_give(settings: whole) {
+  if ui_get(502) == 0 {
+    return
+  }
+  raw_syscall(sys_prctl(), 1, 9, 0, 0, 0, 0)
+  raw_syscall(sys_dup3(), ui_get(502) - 1, 198, 0, 0, 0, 0)
+  p = settings
+  while raw_load(p) != 0 {
+    if ht_same(raw_load(p), raw_addr("PERIGREE_HEART=")) {
+      return
+    }
+    set p = p + 8
+  }
+  name = os_map(4096)
+  os_join_text(name, raw_addr("PERIGREE_HEART=198"))
+  raw_store(p, name)
+}
+
+fn ht_same(p: whole, name: whole) -> truth {
+  return rt_same_bytes(p, name + 16, raw_load(name + 8))
+}
+
+fn ht_given() {
+  if ui_get(502) != 0 {
+    os_close(ui_get(502) - 1)
+    ui_set(502, 0)
+  }
+}
+
+// Take in what came from a tool.
+fn ht_look(r: whole) {
+  if raw_load(r + 640) != 0 {
+    if os_get(raw_load(r + 640) - 1, raw_global(207), 8) > 0 {
+      raw_store(r + 648, cv_nanoseconds())
+    }
+  }
+}
+
+fn ht_over(r: whole) {
+  if raw_load(r + 640) != 0 {
+    os_close(raw_load(r + 640) - 1)
+    raw_store(r + 640, 0)
+  }
+}

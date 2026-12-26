@@ -82,6 +82,21 @@ fn tl_stop(name: whole) {
   }
 }
 
+// How many thousandths of a second ago it gave its last sign of life, or -1 if it never did.
+fn tl_silent(name: whole) -> whole {
+  if ui_get(332) > 0 {
+    for i in 0 to 15 {
+      r = ui_get(331) + i * 1024
+      if raw_load(r) == 1 and raw_load(r + 648) != 0 {
+        if rt_text_same(raw_load(r + 8), name) {
+          return max(0, cv_nanoseconds() - raw_load(r + 648)) / 1000000
+        }
+      }
+    }
+  }
+  return -1
+}
+
 // Pass on what a tool has written since the last time, in whole letters.
 fn tl_tell(r: whole) -> truth {
   if ui_get(250) == 0 or raw_load(r + 24) == 0 {

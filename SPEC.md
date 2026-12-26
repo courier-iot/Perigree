@@ -294,6 +294,7 @@ mission {
 | `files.add_base64(path, letters)` | adds such a part to the end of a file, making it if needed, and gives how many bytes that were |
 | `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
 | `files.unzip(zip, folder)` | takes everything out of a zip, and gives how many files that were |
+| `files.allow(path)` | lets a file run as a program, which Linux doesn't do with new ones |
 | `files.move(from, to)` | moves or renames a file, replacing what was at `to` |
 
 Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
@@ -925,6 +926,53 @@ can do everything that your program can.
 
 `tools.open(name, tool, values)` starts one that can be told more while it runs: `tools.say(name, line)` writes a line to
 it. It ends by itself, or with `tools.end`. What comes back is as with `tools.run`.
+
+A program made with Perigree gives a sign of life every second while it runs this way, as long as it gets around to what
+arrives. `tools.silent(name)` says how many thousandths of a second ago the last one was, or -1 if there never was one, as
+with programs that don't know this. So one that hangs can be told from one that has nothing to say. On Linux, all that a program
+has started this way ends together with it, whatever the reason. On Windows and Android there are no signs of life yet.
+
+### Doctor Moon
+
+`examples/doctor_moon.peri` is a guardian for the programs on a Linux computer, and `examples/core.peri` looks after the guardian.
+Both are made of `examples/parts/guardian.peri`, which is short enough to read. Put them into a folder with the programs, and a file
+`wards.txt` with a line for each: its name, and then the files that it keeps things in, like `house_server house.txt`. Start `core`.
+
+| What happens | What it does |
+|---|---|
+| a program crashes or ends | starts it again: at once, and later and later if it keeps falling, up to every 5 minutes |
+| it hangs: 20 seconds without a sign of life | stops it and starts it again |
+| its file is damaged, changed or gone | puts back a sealed copy, within 30 seconds, and starts that |
+| it crashes 3 times soon after its start | gives it what it remembered before, and keeps the other as `.bad` |
+| a copy is damaged | makes it again from the other one, within 10 minutes |
+| Doctor Moon itself crashes, hangs or is damaged | the Core does the same for it |
+| the Core's file is damaged | Doctor Moon puts it back |
+
+A new version of a program goes into the folder `new`, under the same name. Doctor Moon tries it for 30 seconds, and goes back to the
+one before if it crashes or hangs. All that happened is in `moon.log` and `core_keeps.log`.
+
+The copies are locked with a key, so a damaged or exchanged one is noticed. The key is on the same computer, though, so this
+protects against accidents and not against someone who already runs programs as you.
+
+Something has to start the Core with the computer, and again if it is ever stopped. On Linux that is systemd. With everything
+in the folder `doctor-moon` in your home, save this as `~/.config/systemd/user/doctor-moon.service`:
+
+```ini
+[Unit]
+Description=Doctor Moon
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/doctor-moon
+ExecStart=%h/doctor-moon/core
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
+Then `systemctl --user enable --now doctor-moon`, and once `loginctl enable-linger`, so that it runs without you signing in.
 
 ## Portals
 

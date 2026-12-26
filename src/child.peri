@@ -150,6 +150,7 @@ fn os_start(path: whole, values: whole, input: whole, output: whole, errors: who
       // It may use the chip at the USB cable too.
       raw_syscall(sys_fcntl(), cb_file(), 2, 0, 0, 0, 0)
     }
+    ht_give(settings)
     raw_syscall(sys_execve(), path, values, settings, 0, 0, 0)
     os_become(path, values, settings)
     raw_syscall(sys_exit(), 127, 0, 0, 0, 0, 0)
@@ -355,7 +356,9 @@ fn os_tool(r: whole, tool: whole, values: whole, input: whole) {
   // If it ends without reading everything, that shouldn't stop us as well.
   raw_store(room + 5000, 1)
   raw_syscall(sys_sigaction(), 13, room + 5000, 0, 8, 0, 0)
+  ht_ready(r)
   child = os_start(room, first, raw_load(room + 4096), raw_load(room + 4120), raw_load(room + 4120))
+  ht_given()
   os_close(raw_load(room + 4096))
   os_close(raw_load(room + 4120))
   if child < 0 {
@@ -377,6 +380,7 @@ fn os_tool(r: whole, tool: whole, values: whole, input: whole) {
 
 // Take in what a tool wrote. Says whether it has ended; its result goes to step 10.
 fn os_tool_look(r: whole) -> truth {
+  ht_look(r)
   if raw_load(r + 624) != 0 and cv_nanoseconds() > raw_load(r + 624) {
     // It was asked to end, but it doesn't.
     raw_store(r + 624, 0)
@@ -404,6 +408,7 @@ fn os_tool_over(r: whole) -> truth {
   if raw_syscall(sys_wait4(), raw_load(r + 64), raw_global(205), 1, 0, 0, 0) == 0 {
     return false
   }
+  ht_over(r)
   code = raw_four(raw_global(205))
   if raw_and(code, 127) != 0 {
     // It was stopped by the system.
@@ -470,6 +475,10 @@ fn os_link(path: whole, p: whole, count: whole) -> truth {
   }
   rt_free(target, count + 1)
   return result >= 0
+}
+
+fn fl_allow(path: whole) {
+  os_allow_running(path)
 }
 
 fn os_allow_running(path: whole) {

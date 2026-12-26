@@ -1,0 +1,538 @@
+// The guardian that Doctor Moon and the Core are made of. It starts programs, notices when one crashes,
+// hangs or got damaged, and repairs it from a sealed copy. It is small on purpose, so that people can
+// check all of it. It follows fixed rules, and what it did stands in its log.
+//
+// Everything is in one folder. For a guardian called "moon":
+//   moon/list.1, .2      which programs are right (their SHA-256), locked, twice
+//   moon/<program>.1, .2 a sealed copy of each, twice
+//   moon/<memory>.last   what a program remembers, as it was a minute ago or less
+//   moon/<memory>.good   the same, from a start that went well
+//   new/<program>        put a new version here. It gets tried, and only stays if it does well
+//   moon.log             what happened
+
+dock clock, files, screen, tools, vault
+
+shape Ward {
+  name: text
+  // Files that it keeps things in.
+  memory: list of text
+  // Only its file is looked after; somebody else starts it.
+  asleep: truth
+  // "well", "new" while a new version is tried, "waits" for its next start, "ends" because we want
+  // that, or "leaves" to make room for a new version
+  state: text
+  since: whole
+  // How often it went down shortly after a start.
+  falls: whole
+  // The SHA-256 of the right program.
+  right: text
+  // Whether this start has been good for long enough.
+  proven: truth
+  hung: truth
+}
+
+body Guardian {
+  me = ""
+  wards = [] of Ward
+  key = ""
+  // Without its key it can't tell which copies are genuine. Then it only watches.
+  blind = false
+  round = 0
+  last_round = 0
+  arrived = ""
+
+  on begin(name: text, all: list of Ward) {
+    set me = name
+    set wards = all
+    set last_round = clock.now()
+    files.make_folder(me) else { }
+    files.make_folder("new") else { }
+    set key = vault.kept(me)
+    if key == "" {
+      if files.exists("{me}/list.1") or files.exists("{me}/list.2") {
+        set blind = true
+        send self.note("My key is gone, so I can't tell which copies are genuine. I only watch and restart. To trust what is here now, stop me and remove the folder {me}")
+      } else {
+        set key = vault.key()
+        if not vault.keep(me, key) {
+          send self.note("I can't keep my key here")
+        }
+      }
+    }
+    if not blind {
+      send self.remember_programs()
+    }
+    send self.start_all()
+    clock.ring("round", 1.0)
+  }
+
+  // ---- what is right ----
+
+  on remember_programs() {
+    known = opened("{me}/list", key)
+    for line in split(known, "\n") {
+      pieces = split(line, " ")
+      for i in 0 to length(wards) - 1 {
+        if length(pieces) == 2 and pieces[1] == wards[i].name {
+          set wards[i].right = pieces[0]
+        }
+      }
+    }
+    if known == "" and (files.exists("{me}/list.1") or files.exists("{me}/list.2")) {
+      set blind = true
+      send self.note("My list is damaged, both copies of it. I only watch and restart. To trust what is here now, stop me and remove the folder {me}")
+      return
+    }
+    for i in 0 to length(wards) - 1 {
+      if wards[i].right == "" {
+        if files.exists(wards[i].name) {
+          send self.trust(i)
+        } else {
+          send self.note("There is no {wards[i].name} here")
+        }
+      }
+    }
+  }
+
+  // From now on, this is what the program has to be.
+  on trust(i: whole) {
+    name = wards[i].name
+    set wards[i].right = vault.hash_file(name) else ""
+    for n in 1 to 2 {
+      vault.lock_file(name, "{me}/{name}.{n}", key) else problem {
+        send self.note("I can't keep a copy of {name}: {problem}")
+      }
+    }
+    send self.write_list()
+    send self.note("I keep a sealed copy of {name}, {part(wards[i].right, 0, 12)}")
+  }
+
+  on write_list() {
+    lines = [] of text
+    for one in wards {
+      if one.right != "" {
+        add "{one.right} {one.name}" to lines
+      }
+    }
+    for n in 1 to 2 {
+      files.save("{me}/list.{n}", vault.lock(join(lines, "\n"), key)) else { }
+    }
+  }
+
+  // ---- starting and stopping ----
+
+  on start_all() {
+    for i in 0 to length(wards) - 1 {
+      send self.start(i)
+    }
+  }
+
+  on start(i: whole) {
+    if wards[i].asleep or wards[i].state == "well" or wards[i].state == "new" {
+      return
+    }
+    name = wards[i].name
+    if not blind {
+      if files.exists("{me}/{name}.new") {
+        // We went down in the middle of trying a new one, so nobody knows whether it is good.
+        files.remove("{me}/{name}.new") else { }
+      }
+      send self.mend(i)
+      for one in wards[i].memory {
+        if not files.exists(one) and files.exists("{me}/{plain(one)}.last") {
+          vault.unlock_file("{me}/{plain(one)}.last", one, key) else { }
+          send self.note("{one} was gone. I brought back what {name} remembered")
+        }
+      }
+    }
+    set wards[i].state = "well"
+    send self.launch_it(i)
+  }
+
+  on launch_it(i: whole) {
+    set wards[i].since = clock.now()
+    set wards[i].proven = false
+    set wards[i].hung = false
+    if not blind {
+      for one in wards[i].memory {
+        // What it begins with. If this start goes well, that was fine.
+        files.remove("{me}/{plain(one)}.start") else { }
+        if files.exists(one) {
+          vault.lock_file(one, "{me}/{plain(one)}.start", key) else { }
+        }
+      }
+    }
+    tools.open(wards[i].name, "./{wards[i].name}", [] of text)
+    screen.show("{wards[i].name} runs")
+  }
+
+  on wrote(name: text, words: text) {
+    screen.write(words)
+  }
+
+  on ended(name: text, result: whole, output: text) {
+    i = place_of(wards, name)
+    if i < 0 {
+      return
+    }
+    lived = clock.now() - wards[i].since
+    if wards[i].state == "leaves" {
+      // The new one starts in a moment.
+      return
+    }
+    if wards[i].state == "ends" {
+      // We asked for that.
+      set wards[i].state = "waits"
+      send self.start(i)
+      return
+    }
+    why = "ended by itself"
+    if wards[i].hung {
+      set why = "hung"
+    } else if result > 128 {
+      set why = "was struck down by signal {result - 128}"
+    } else if result < 0 {
+      set why = "couldn't be started"
+    } else if result != 0 {
+      set why = "stopped with a problem: {last_line(output)}"
+    }
+    if wards[i].state == "new" {
+      send self.refuse(i, why)
+      return
+    }
+    if lived > 60000 {
+      set wards[i].falls = 0
+    }
+    set wards[i].falls = wards[i].falls + 1
+    set wards[i].state = "waits"
+    falls = wards[i].falls
+    // Longer and longer, so that a sick one doesn't take all our time.
+    pause = [1.0, 2.0, 3.0, 5.0, 30.0, 300.0][min(falls, 6) - 1]
+    send self.note("{name} {why}. I start it again in {round(pause)} seconds")
+    if not blind {
+      if falls == 3 {
+        send self.recall(i, "last")
+      } else if falls == 4 {
+        send self.recall(i, "good")
+      }
+    }
+    if falls == 6 {
+      send self.note("{name} doesn't stay up. Please look at it. I go on trying every 5 minutes")
+    }
+    clock.ring("start {name}", pause)
+  }
+
+  // Maybe it can't live with what it remembers. Give it back what was fine before.
+  on recall(i: whole, which: text) {
+    for one in wards[i].memory {
+      copy = "{me}/{plain(one)}.{which}"
+      vault.unlock_file(copy, "{me}/try", key) else {
+        skip
+      }
+      if same(one, "{me}/try") {
+        files.remove("{me}/try") else { }
+      } else {
+        files.move(one, "{me}/{plain(one)}.bad") else { }
+        files.move("{me}/try", one) else { }
+        send self.note("I gave {wards[i].name} an earlier {one}. The one it had is in {me}/{plain(one)}.bad")
+      }
+    }
+  }
+
+  // ---- looking after them ----
+
+  on rang(name: text) {
+    if name == "round" {
+      now = clock.now()
+      // If we stood still ourselves, or the computer slept, nothing can be said about the others yet.
+      if now - last_round < 6000 {
+        send self.listen()
+      }
+      set last_round = now
+      if round mod 3 == 0 {
+        send self.look_for_new()
+      }
+      if round mod 15 == 0 and not blind {
+        send self.check_all(round mod 300 == 0)
+      }
+      set round = round + 1
+      clock.ring("round", 2.0)
+    } else if starts(name, "new ") {
+      send self.begin_new(part(name, 4, length(name)))
+    } else if starts(name, "start ") {
+      i = place_of(wards, part(name, 6, length(name)))
+      if i >= 0 {
+        send self.start(i)
+      }
+    }
+  }
+
+  // Programs made with Perigree give a sign of life every second. Without any for 20 seconds, one hangs.
+  on listen() {
+    for i in 0 to length(wards) - 1 {
+      one = wards[i]
+      up = one.state == "well" or one.state == "new"
+      if up and one.hung {
+        skip
+      }
+      if up and tools.silent(one.name) > 20000 {
+        send self.note("{one.name} hangs, so I stop it")
+        set wards[i].hung = true
+        tools.end(one.name)
+      } else if up {
+        send self.see_how(i)
+      }
+    }
+  }
+
+  on see_how(i: whole) {
+    lived = clock.now() - wards[i].since
+    if wards[i].state == "new" and lived > 30000 {
+      set wards[i].state = "well"
+      set wards[i].falls = 0
+      files.remove("{me}/{wards[i].name}.new") else { }
+      send self.note("The new {wards[i].name} does well, so it stays")
+      send self.trust(i)
+    }
+    if lived > 60000 and not wards[i].proven and not blind {
+      // This start went well, so what it began with was fine.
+      set wards[i].proven = true
+      for one in wards[i].memory {
+        files.move("{me}/{plain(one)}.start", "{me}/{plain(one)}.good") else { }
+      }
+    }
+  }
+
+  on check_all(deep: truth) {
+    if vault.kept(me) != key {
+      vault.keep(me, key)
+      send self.note("My key was damaged. I wrote it again")
+    }
+    for i in 0 to length(wards) - 1 {
+      if wards[i].state != "new" and wards[i].state != "leaves" and wards[i].right != "" {
+        send self.mend(i)
+        if deep {
+          send self.check_copies(i)
+        }
+      }
+      if wards[i].state == "well" {
+        send self.keep_memory(i)
+      }
+    }
+    if deep {
+      send self.write_list()
+    }
+  }
+
+  // If the program's file isn't what it has to be, put the right one in its place.
+  on mend(i: whole) {
+    name = wards[i].name
+    // What is being tried isn't what we have a copy of.
+    if wards[i].right == "" or wards[i].state == "new" or wards[i].state == "leaves" {
+      return
+    }
+    there = files.exists(name)
+    if there {
+      if (vault.hash_file(name) else "") == wards[i].right {
+        return
+      }
+    }
+    for n in 1 to 2 {
+      vault.unlock_file("{me}/{name}.{n}", "{me}/try", key) else {
+        skip
+      }
+      if (vault.hash_file("{me}/try") else "") == wards[i].right {
+        files.allow("{me}/try")
+        files.move("{me}/try", name) else problem {
+          send self.note("I can't repair {name}: {problem}")
+          return
+        }
+        if there {
+          send self.note("{name} was damaged or changed. I repaired it from its sealed copy")
+          if wards[i].state == "well" {
+            // The one that runs may be damaged as well.
+            set wards[i].state = "ends"
+            tools.end(name)
+          }
+        } else {
+          send self.note("{name} was gone. I put it back from its sealed copy")
+        }
+        return
+      }
+    }
+    send self.note("{name} is damaged, and so are both copies of it. Please put a good one into the folder new")
+  }
+
+  // Each copy is there twice, so that one can repair the other.
+  on check_copies(i: whole) {
+    name = wards[i].name
+    for n in 1 to 2 {
+      good = false
+      size = vault.unlock_file("{me}/{name}.{n}", "{me}/try", key) else -1
+      if size >= 0 {
+        set good = (vault.hash_file("{me}/try") else "") == wards[i].right
+      }
+      if not good and (vault.hash_file(name) else "") == wards[i].right {
+        vault.lock_file(name, "{me}/{name}.{n}", key) else { }
+        send self.note("Copy {n} of {name} was damaged. I made it again")
+      }
+    }
+    files.remove("{me}/try") else { }
+  }
+
+  on keep_memory(i: whole) {
+    for one in wards[i].memory {
+      if files.exists(one) {
+        now = vault.hash_file(one) else ""
+        if (files.read("{me}/{plain(one)}.seen") else "") != now or not files.exists("{me}/{plain(one)}.last") {
+          vault.lock_file(one, "{me}/{plain(one)}.last", key) else { }
+          files.save("{me}/{plain(one)}.seen", now) else { }
+        }
+      }
+    }
+  }
+
+  // ---- new versions ----
+
+  on look_for_new() {
+    if blind {
+      return
+    }
+    found = ""
+    for i in 0 to length(wards) - 1 {
+      name = wards[i].name
+      from = "new/{name}"
+      if files.exists(from) and (wards[i].state == "well" or wards[i].state == "waits") {
+        // It may still be on its way, so it has to look the same twice.
+        now = vault.hash_file(from) else ""
+        set found = "{found} {now}"
+        if now != "" and has(arrived, now) {
+          if now == wards[i].right {
+            files.remove(from) else { }
+            send self.note("The new {name} is the one that I have already")
+          } else {
+            send self.try_new(i, from)
+          }
+        }
+      }
+    }
+    set arrived = found
+  }
+
+  on try_new(i: whole, from: text) {
+    name = wards[i].name
+    files.move(from, name) else problem {
+      send self.note("I can't take the new {name}: {problem}")
+      return
+    }
+    files.allow(name)
+    if wards[i].asleep {
+      send self.note("There is a new {name}. It begins with its next start")
+      send self.trust(i)
+      return
+    }
+    files.save("{me}/{name}.new", "") else { }
+    send self.note("There is a new {name}. I try it for 30 seconds")
+    clock.forget("start {name}")
+    if wards[i].state == "well" {
+      tools.end(name)
+    }
+    set wards[i].state = "leaves"
+    clock.ring("new {name}", 1.0)
+  }
+
+  on begin_new(name: text) {
+    i = place_of(wards, name)
+    if i >= 0 {
+      set wards[i].state = "new"
+      send self.launch_it(i)
+    }
+  }
+
+  on refuse(i: whole, why: text) {
+    name = wards[i].name
+    files.move(name, "{me}/{name}.refused") else { }
+    files.remove("{me}/{name}.new") else { }
+    send self.note("The new {name} {why}. I go back to the one before; the new one is in {me}/{name}.refused")
+    set wards[i].state = "waits"
+    send self.start(i)
+  }
+
+  // ---- the log ----
+
+  on note(words: text) {
+    line = "{when_()}  {words}"
+    screen.show(line)
+    if files.size("{me}.log") > 500000 {
+      files.move("{me}.log", "{me}.log.old") else { }
+    }
+    files.append("{me}.log", "{line}\n") else { }
+  }
+}
+
+// A path as one name.
+fn plain(path: text) -> text {
+  return replace(path, "/", "_")
+}
+
+fn same(a: text, b: text) -> truth {
+  first = vault.hash_file(a) else ""
+  return first != "" and first == (vault.hash_file(b) else "")
+}
+
+// What is in a locked text of which there are two copies, or nothing.
+fn opened(path: text, key: text) -> text {
+  for n in 1 to 2 {
+    locked = files.read("{path}.{n}") else ""
+    words = vault.unlock(locked, key) else ""
+    if words != "" {
+      return words
+    }
+  }
+  return ""
+}
+
+fn last_line(output: text) -> text {
+  best = "it didn't say which"
+  for line in split(output, "\n") {
+    if starts(line, "Problem") {
+      set best = line
+    }
+  }
+  return best
+}
+
+fn place_of(wards: list of Ward, name: text) -> whole {
+  for i in 0 to length(wards) - 1 {
+    if wards[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+fn two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}
+
+fn when_() -> text {
+  d = date_of(clock.local())
+  return "{d.year}-{two(d.month)}-{two(d.day)} {two(d.hour)}:{two(d.minute)}:{two(d.second)}"
+}
+
+fn ward(name: text, memory: list of text, asleep: truth) -> Ward {
+  return Ward {
+    name = name,
+    memory = memory,
+    asleep = asleep,
+    state = "waits",
+    since = 0,
+    falls = 0,
+    right = "",
+    proven = false,
+    hung = false,
+  }
+}

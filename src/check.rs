@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, wait, ring and forget"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, room, part, add_base64, zip, unzip, packed, card and format_card"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, allow, room, part, add_base64, zip, unzip, packed, card and format_card"),
     ("dice", "roll"),
     (
         "canvas",
@@ -25,7 +25,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
-    ("tools", "run, open, say, end and board"),
+    ("tools", "run, open, say, end, silent and board"),
     ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
@@ -204,6 +204,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("tl_run", "tools", "run", &[Text, Text, Nothing, Text], Nothing),
         ("tl_stop", "tools", "end", &[Text], Nothing),
         ("tl_board", "tools", "board", &[], Text),
+        ("tl_silent", "tools", "silent", &[Text], Whole),
         // The third is really a list of text.
         ("pt_open", "portal", "open", &[Text, Text, Nothing], Nothing),
         ("pt_say", "portal", "say", &[Text, Text], Nothing),
@@ -261,6 +262,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("qr_rows", "codes", "rows", &[Text], Nothing), // really a list of text
         ("fl_save_base64", "files", "save_base64", &[Text, Text], Whole),
         ("fl_size", "files", "size", &[Text], Whole),
+        ("fl_allow", "files", "allow", &[Text], Nothing),
         ("fl_room", "files", "room", &[], Whole),
         ("fl_part", "files", "part", &[Text, Whole, Whole], Text),
         ("fl_add_base64", "files", "add_base64", &[Text, Text], Whole),

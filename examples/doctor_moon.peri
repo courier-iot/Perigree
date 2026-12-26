@@ -1,0 +1,42 @@
+// Doctor Moon watches the programs of a Linux computer, such as the backup controller of the house. If one
+// crashes or hangs, it starts it again. If one gets damaged, it puts back a copy that it keeps sealed.
+//
+// Put these into one folder: doctor_moon, core (from core.peri), the programs, and a file wards.txt with
+// a line for each: its name, and after that the files that it keeps things in. For the house:
+//   house_server house.txt
+// Then start core. It starts Doctor Moon and looks after it, and Doctor Moon looks after core's file.
+// SPEC.md says how the computer starts core by itself.
+//
+// A new version of a program goes into the folder new. It is tried for 30 seconds first. If you change
+// the program itself instead, that counts as damage, and it is put back. What happened is in moon.log.
+use "parts/guardian.peri"
+
+// All but the first.
+fn rest(pieces: list of text) -> list of text {
+  out = [] of text
+  for i in 1 to length(pieces) - 1 {
+    if pieces[i] != "" {
+      add pieces[i] to out
+    }
+  }
+  return out
+}
+
+mission {
+  wards = [] of Ward
+  for line in split(files.read("wards.txt") else "", "\n") {
+    pieces = split(trim(line), " ")
+    if pieces[0] != "" and not starts(line, "#") {
+      add ward(pieces[0], rest(pieces), false) to wards
+    }
+  }
+  if length(wards) == 0 {
+    screen.show("There is no file wards.txt here, or nothing in it. It needs a line for each program, like: house_server house.txt")
+  }
+  add ward("core", [] of text, true) to wards
+  guardian = launch Guardian
+  link clock.rang -> guardian.rang
+  link tools.done -> guardian.ended
+  link tools.wrote -> guardian.wrote
+  send guardian.begin("moon", wards)
+}

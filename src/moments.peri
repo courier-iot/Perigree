@@ -98,6 +98,10 @@ fn tm_patience() -> whole {
       set left = 50
     }
   }
+  often = ht_patience()
+  if often >= 0 and (left < 0 or left > often) {
+    set left = often
+  }
   soon = mu_fading()
   if soon >= 0 {
     if left < 0 or left > soon {
@@ -114,6 +118,7 @@ fn tm_patience() -> whole {
 
 // See to everything that isn't a message. Says whether something happened.
 fn tm_busy() -> truth {
+  ht_beat()
   found = tm_look()
   if mu_check() {
     set found = true

@@ -713,6 +713,8 @@ fn os_link(path: whole, p: whole, count: whole) -> truth {
 
 fn os_allow_running(path: whole) { }
 
+fn fl_allow(path: whole) { }
+
 // On Windows, a person's own folders are closed to others already.
 fn os_only_us(path: whole, rights: whole) { }
 

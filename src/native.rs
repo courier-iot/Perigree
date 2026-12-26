@@ -68,6 +68,8 @@ const NO_SENSORS: &str = "fn sn_look() -> truth {\n  return false\n}\nfn sn_wait
 const NO_MIC: &str = "fn mc_waits() -> truth {\n  return false\n}\nfn mc_now() -> truth {\n  return false\n}\n";
 /// And those without a memory card.
 const NO_CARD: &str = "fn os_open(path: whole, how: whole) -> whole {\n  return -2\n}\n\nfn os_get(file: whole, p: whole, size: whole) -> whole {\n  return -2\n}\n\nfn os_put(file: whole, p: whole, count: whole) -> whole {\n  return -2\n}\n\nfn os_close(file: whole) { }\n\nfn os_names(path: whole) -> whole {\n  return -2\n}\n";
+/// Signs of life between a program and what it starts, where that isn't there yet.
+const NO_HEART: &str = "fn ht_beat() { }\nfn ht_patience() -> whole {\n  return -1\n}\nfn ht_ready(r: whole) { }\nfn ht_give(settings: whole) { }\nfn ht_given() { }\nfn ht_look(r: whole) { }\nfn ht_over(r: whole) { }\n";
 const NO_BOARD: &str = "fn cb_file() -> whole {\n  return -1\n}\nfn tl_board() -> whole {\n  return rt_text(0, 0)\n}\n";
 
 /// What computers have instead of deck.peri, when there is no music.
@@ -336,6 +338,7 @@ fn attempt(
         }
         if system == System::Android {
             os.push(if has(&["ph_dark_signs", "ph_back_leaves"]) { kept::text("manner.peri") } else { "fn mn_apply() { }\nfn mn_again() { }\n" });
+            os.push(NO_HEART);
             os.push(if has(&["tl_board", "tk_open"]) { kept::text("board.peri") } else { NO_BOARD });
             os.push(if has(&["vd_picture"]) { kept::text("frames.peri") } else { NO_FRAMES });
             os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { kept::text("state.peri") } else { "" });
@@ -394,6 +397,11 @@ fn attempt(
             os.push(kept::text("user32.peri"));
         } else {
             os.extend([kept::text("child.peri"), kept::text("process.peri"), kept::text("x11.peri")]);
+        }
+        if system != System::Windows {
+            os.push(kept::text("heart.peri"));
+        } else {
+            os.push(NO_HEART);
         }
     } else {
         os.push("fn os_show_problem(t: whole) { }");

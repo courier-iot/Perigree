@@ -1,0 +1,11 @@
+// The Core looks after Doctor Moon, as Doctor Moon looks after the other programs: it starts it, notices
+// when it crashes, hangs or gets damaged, and has a sealed copy of it. doctor_moon.peri says how to begin.
+use "parts/guardian.peri"
+
+mission {
+  guardian = launch Guardian
+  link clock.rang -> guardian.rang
+  link tools.done -> guardian.ended
+  link tools.wrote -> guardian.wrote
+  send guardian.begin("core_keeps", [ward("doctor_moon", [] of text, false)])
+}
