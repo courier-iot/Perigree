@@ -2,6 +2,7 @@
 //! library inside an Android app (also ELF).
 
 use crate::asm::{Asm, Chip, Label};
+use crate::kept;
 use crate::riscv;
 use crate::xtensa;
 use sha2::{Digest, Sha256};
@@ -11,11 +12,11 @@ const PAGE: u64 = 0x1000;
 /// ARM systems may use pages of up to 64 KB.
 const ARM_PAGE: u64 = 0x10000;
 /// The part of the flash that is the same for all programs with Wi-Fi, made by radio/build.sh.
-const RADIO: &[u8] = include_bytes!("radio.bin");
+const RADIO: &str = "radio.bin";
 /// The same for the older ESP32, made by radio/esp32/build.sh.
-const RADIO_ESP32: &[u8] = include_bytes!("radio-esp32.bin");
+const RADIO_ESP32: &str = "radio-esp32.bin";
 /// And for camera boards, whose camera it also runs.
-const RADIO_CAMERA: &[u8] = include_bytes!("radio-esp32-camera.bin");
+const RADIO_CAMERA: &str = "radio-esp32-camera.bin";
 /// Where the program itself comes after it; see radio/program_at.txt.
 pub const AFTER_RADIO: usize = 0xA0000;
 /// Where the older ESP32 looks for a program in its flash.
@@ -194,8 +195,8 @@ impl Asm {
         Some(self.after_radio(RADIO, entry, data_from))
     }
 
-    fn after_radio(self, radio: &[u8], entry: usize, data_from: usize) -> Vec<u8> {
-        let mut f = radio.to_vec();
+    fn after_radio(self, radio: &str, entry: usize, data_from: usize) -> Vec<u8> {
+        let mut f = kept::bytes(radio).to_vec();
         f.resize(AFTER_RADIO, 0xFF);
         f.extend(b"PERI");
         for n in [self.data.len() as u32, entry as u32, data_from as u32] {

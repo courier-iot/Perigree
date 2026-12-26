@@ -7,11 +7,13 @@ mod avr;
 mod check;
 mod connector;
 mod core;
+mod deflate;
 mod dex;
 mod error;
 mod flash;
 mod format;
 mod inline;
+mod kept;
 mod keyfile;
 mod lexer;
 mod load;
@@ -81,7 +83,6 @@ Add --json to get problems as data. 'check' prints it as normal output;
 the others print it as error output, and only when something is wrong.
 ";
 
-const SPEC: &str = include_str!("../SPEC.md");
 const ACTIONS: &str = include_str!("actions.txt");
 
 fn main() -> ExitCode {
@@ -172,7 +173,7 @@ fn command(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         ["spec"] => {
-            print!("{SPEC}");
+            print!("{}", kept::text("SPEC.md"));
             ExitCode::SUCCESS
         }
         [] | ["help" | "--help" | "-h"] => {
@@ -809,7 +810,7 @@ fn decompile(program: &str, out: Option<&str>) -> ExitCode {
         }
     };
     // In an app, the program is one of the files inside.
-    let why = match pack::find(apk::library_in(&bytes).unwrap_or(&bytes)) {
+    let why = match pack::find(&apk::library_in(&bytes).unwrap_or(bytes)) {
         pack::Found::Source(source) => return save_source(&source, program, out),
         pack::Found::Sealed => "is a sealed build, so its source isn't inside",
         pack::Found::Damaged => "has source inside, but it is damaged or was changed",

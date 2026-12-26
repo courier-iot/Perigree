@@ -17,6 +17,7 @@ use crate::check::{carries, check_runtime, phone_result, DOCK_SIGNALS, GIVES_REA
 use crate::core::*;
 use crate::error::{err_hint, err, location, Error, Pos, Res};
 use crate::inline::{improve, only_used};
+use crate::kept;
 use crate::parser::parse;
 use crate::run::bad_roll;
 use crate::program::HEADERS;
@@ -24,7 +25,6 @@ use crate::steps;
 use crate::asm::*;
 use std::collections::HashMap;
 
-const RUNTIME: &str = include_str!("runtime.peri");
 
 /// What a program without gradients, curves, fonts and layers has instead of paths.peri.
 const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  return color\n}\nfn gd_box(left: whole, top: whole, right: whole, bottom: whole, color: whole) { }\nfn gd_round(x: real, y: real, right: real, bottom: real, corner: real, color: whole) { }\nfn gd_hoop(x: real, y: real, outer: real, inner: real, color: whole) { }\nfn gd_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) { }\nfn gd_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) { }\nfn gd_dot(p: whole, x: whole, y: whole, color: whole, much: whole) { }\nfn ft_on() -> truth {\n  return false\n}\nfn ft_text_width(t: whole, size: real) -> real {\n  return 0.0\n}\nfn ft_write(t: whole, x: real, y: real, size: real, color: whole) { }\nfn cv_new_path() { }\nfn cv_move_to(x: real, y: real) { }\nfn cv_line_to(x: real, y: real) { }\nfn cv_curve_to(cx: real, cy: real, x: real, y: real) { }\nfn cv_bend_to(cx: real, cy: real, dx: real, dy: real, x: real, y: real) { }\nfn cv_arc_to(x: real, y: real, radius: real, from: real, degrees: real) { }\nfn cv_close_path() { }\nfn cv_use_font(font: whole) { }\nfn cv_draw_on(number: whole) { }\nfn ly_home() { }\nfn ly_quick(picture: whole, left: whole, top: whole, wide: whole, high: whole) -> truth {\n  return false\n}\nfn cv_face() -> whole {\n  return ui_get(76)\n}\n";
@@ -177,8 +177,8 @@ fn hears(program: &Program) -> bool {
 
 /// near.peri and what it takes from vault.peri. The part for Wi-Fi does the slow things.
 fn near_for_chips() -> String {
-    let vault = include_str!("vault.peri");
-    let mut out = [include_str!("near.peri"), include_str!("near_chip.peri"), NO_PORTAL, ""].join("\n");
+    let vault = kept::text("vault.peri");
+    let mut out = [kept::text("near.peri"), kept::text("near_chip.peri"), NO_PORTAL, ""].join("\n");
     for name in ["room", "digit", "big", "put_big", "hash_start", "block", "hash_end", "mac_key", "mac", "wipe"] {
         let from = vault.find(&format!("fn vl_{name}(")).expect("in vault.peri");
         let to = from + vault[from..].find("\n}\n").unwrap() + 3;
@@ -237,20 +237,20 @@ fn attempt(
         g.title = g.text(&extras.title);
     }
     if rich {
-        g.a.data.extend(include_bytes!("font.bin"));
+        g.a.data.extend(kept::bytes("font.bin"));
         g.bold = g.a.data.len();
         if has(&["cv_bold"]) {
-            g.a.data.extend(include_bytes!("bold.bin"));
+            g.a.data.extend(kept::bytes("bold.bin"));
         } else {
             g.a.data.extend([0; 8]);
         }
         g.title = g.text(&extras.title);
         if system != System::Android {
             // The letters' license has to come along. In apps it is a file.
-            g.a.data.extend(include_bytes!("../font/OFL.txt"));
+            g.a.data.extend(kept::bytes("font/OFL.txt"));
             // So does the one of libopus, which the Opus part follows.
             if music {
-                g.a.data.extend(include_bytes!("../licenses/libopus.txt"));
+                g.a.data.extend(kept::bytes("licenses/libopus.txt"));
             }
         }
         g.packed = g.pack_files(if system == System::Android && extras.fence.is_none() { &[] } else { &extras.files });
@@ -283,117 +283,117 @@ fn attempt(
     let near = near_for_chips();
     // Updates come to a room like those of near.
     let close = program.phone.contains(&"near") || has(&["wf_updates", "wf_update"]);
-    let linux = include_str!("linux.peri");
+    let linux = kept::text("linux.peri");
     let mut os = match system {
-        System::Linux | System::LinuxArm => vec![linux, include_str!("terminal.peri")],
-        System::Windows => vec![include_str!("windows.peri")],
+        System::Linux | System::LinuxArm => vec![linux, kept::text("terminal.peri")],
+        System::Windows => vec![kept::text("windows.peri")],
         System::Uno => unreachable!("avr.rs makes programs for it"),
         System::Esp32C3 | System::Esp32 => vec![
-            include_str!("chip.peri"),
-            if system == System::Esp32 { include_str!("esp32.peri") } else { include_str!("c3.peri") },
-            if program.phone.contains(&"cable") { include_str!("talk_chip.peri") } else { NO_CABLE },
-            if has(&["pn_beside"]) { include_str!("beside.peri") } else { "" },
-            if ["sensors", "display"].iter().any(|d| has_dock(program, d)) || has(&["pn_beside"]) { include_str!("sensors.peri") } else { NO_SENSORS },
-            if has_dock(program, "display") { include_str!("display.peri") } else { "" },
+            kept::text("chip.peri"),
+            if system == System::Esp32 { kept::text("esp32.peri") } else { kept::text("c3.peri") },
+            if program.phone.contains(&"cable") { kept::text("talk_chip.peri") } else { NO_CABLE },
+            if has(&["pn_beside"]) { kept::text("beside.peri") } else { "" },
+            if ["sensors", "display"].iter().any(|d| has_dock(program, d)) || has(&["pn_beside"]) { kept::text("sensors.peri") } else { NO_SENSORS },
+            if has_dock(program, "display") { kept::text("display.peri") } else { "" },
             match system {
                 _ if !hears(program) => NO_MIC,
-                System::Esp32 => concat!(include_str!("mic.peri"), include_str!("mic_esp32.peri")),
-                _ => concat!(include_str!("mic.peri"), include_str!("mic_c3.peri")),
+                System::Esp32 => kept::text("mic.peri mic_esp32.peri"),
+                _ => kept::text("mic.peri mic_c3.peri"),
             },
-            if has(&["fl_card", "fl_format", "pn_beside"]) { include_str!("card.peri") } else if has(&["files", "nr_show"]) { include_str!("keep.peri") } else { NO_CARD },
-            if air { include_str!("wifi.peri") } else { NO_WIFI },
+            if has(&["fl_card", "fl_format", "pn_beside"]) { kept::text("card.peri") } else if has(&["files", "nr_show"]) { kept::text("keep.peri") } else { NO_CARD },
+            if air { kept::text("wifi.peri") } else { NO_WIFI },
             if !close { NO_NEAR } else { &near },
             match close {
-                true if has(&["nr_show"]) => include_str!("near_file.peri"),
+                true if has(&["nr_show"]) => kept::text("near_file.peri"),
                 true => "fn nr_feed_file(q: whole) -> truth {\n  return false\n}\n",
                 false => "",
             },
-            if has(&["wf_updates", "wf_update"]) { include_str!("renew.peri") } else { NO_RENEW },
-            if has(&["wf_update"]) { include_str!("renew_file.peri") } else { "" },
-            if eye { include_str!("eye.peri") } else { NO_EYE },
+            if has(&["wf_updates", "wf_update"]) { kept::text("renew.peri") } else { NO_RENEW },
+            if has(&["wf_update"]) { kept::text("renew_file.peri") } else { "" },
+            if eye { kept::text("eye.peri") } else { NO_EYE },
             match close {
-                true if eye => include_str!("eye_near.peri"),
+                true if eye => kept::text("eye_near.peri"),
                 true => NO_SHOW,
                 false => "",
             },
         ],
-        System::Android => vec![linux, include_str!("android.peri"), include_str!("services.peri"), include_str!("fetch.peri"), include_str!("background.peri"), include_str!("child.peri"), include_str!("keyboard.peri"), include_str!("photos.peri"), include_str!("camera.peri"), include_str!("fx.peri"), include_str!("tuner.peri")],
+        System::Android => vec![linux, kept::text("android.peri"), kept::text("services.peri"), kept::text("fetch.peri"), kept::text("background.peri"), kept::text("child.peri"), kept::text("keyboard.peri"), kept::text("photos.peri"), kept::text("camera.peri"), kept::text("fx.peri"), kept::text("tuner.peri")],
     };
     if rich {
-        os.extend([include_str!("canvas.peri"), include_str!("pictures.peri"), include_str!("sounds.peri"), include_str!("web.peri"), include_str!("moments.peri"), include_str!("tools.peri"), include_str!("png.peri"), include_str!("save.peri"), include_str!("zip.peri"), include_str!("vault.peri"), include_str!("near.peri"), include_str!("near_large.peri"), include_str!("near_show.peri"), include_str!("qr.peri")]);
+        os.extend([kept::text("canvas.peri"), kept::text("pictures.peri"), kept::text("sounds.peri"), kept::text("web.peri"), kept::text("moments.peri"), kept::text("tools.peri"), kept::text("png.peri"), kept::text("save.peri"), kept::text("zip.peri"), kept::text("vault.peri"), kept::text("near.peri"), kept::text("near_large.peri"), kept::text("near_show.peri"), kept::text("qr.peri")]);
         if music {
-            os.extend([include_str!("tunes.peri"), include_str!("ogg.peri"), include_str!("opus.peri")]);
+            os.extend([kept::text("tunes.peri"), kept::text("ogg.peri"), kept::text("opus.peri")]);
         }
     }
     if rich {
         if system == System::Android {
-            os.push(if has(&["mu_play"]) { include_str!("begin.peri") } else { "fn bg_song(r: whole) { }\nfn mu_over() { }\n" });
-            os.push(if has(&["mu_ready", "mu_background"]) { include_str!("art.peri") } else { "fn bg_art(r: whole) { }\nfn ar_image(song: whole) -> whole {\n  return 0\n}\n" });
+            os.push(if has(&["mu_play"]) { kept::text("begin.peri") } else { "fn bg_song(r: whole) { }\nfn mu_over() { }\n" });
+            os.push(if has(&["mu_ready", "mu_background"]) { kept::text("art.peri") } else { "fn bg_art(r: whole) { }\nfn ar_image(song: whole) -> whole {\n  return 0\n}\n" });
         }
         if system == System::Android {
             let shows = ["vd_watch", "vd_open", "vd_close", "vd_title", "vd_colors", "vd_neighbors", "vd_begin_at", "vd_place", "vd_playing", "vd_subtitles"];
-            os.push(if has(&shows) { include_str!("stage.peri") } else { NO_STAGE });
+            os.push(if has(&shows) { kept::text("stage.peri") } else { NO_STAGE });
         }
         if system == System::Android {
-            os.push(if has(&["ph_dark_signs", "ph_back_leaves"]) { include_str!("manner.peri") } else { "fn mn_apply() { }\nfn mn_again() { }\n" });
-            os.push(if has(&["tl_board", "tk_open"]) { include_str!("board.peri") } else { NO_BOARD });
-            os.push(if has(&["vd_picture"]) { include_str!("frames.peri") } else { NO_FRAMES });
-            os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { include_str!("state.peri") } else { "" });
+            os.push(if has(&["ph_dark_signs", "ph_back_leaves"]) { kept::text("manner.peri") } else { "fn mn_apply() { }\nfn mn_again() { }\n" });
+            os.push(if has(&["tl_board", "tk_open"]) { kept::text("board.peri") } else { NO_BOARD });
+            os.push(if has(&["vd_picture"]) { kept::text("frames.peri") } else { NO_FRAMES });
+            os.push(if has(&["ph_volume", "ph_set_volume", "ph_metered", "ph_country"]) { kept::text("state.peri") } else { "" });
         } else {
             os.push(NO_STATE);
             os.push(NO_BOARD);
         }
         os.extend(match system {
             _ if !program.phone.contains(&"cable") => [NO_CABLE, ""],
-            System::Android => [include_str!("talk.peri"), include_str!("talk_phone.peri")],
-            System::Windows => [include_str!("talk.peri"), NOT_YET],
-            _ => [include_str!("talk.peri"), include_str!("talk_linux.peri")],
+            System::Android => [kept::text("talk.peri"), kept::text("talk_phone.peri")],
+            System::Windows => [kept::text("talk.peri"), NOT_YET],
+            _ => [kept::text("talk.peri"), kept::text("talk_linux.peri")],
         });
-        os.push(if has(&["mu_words"]) { include_str!("words.peri") } else { "" });
-        os.push(if fancy { include_str!("paths.peri") } else { PLAIN });
+        os.push(if has(&["mu_words"]) { kept::text("words.peri") } else { "" });
+        os.push(if fancy { kept::text("paths.peri") } else { PLAIN });
         let others = has(&["ph_share", "ph_has", "ph_tell", "ph_old_settings", "ph_old_secret", "ph_last_end", "ph_small", "mu_buttons", "phone.asked", "music.plugged"])
             || ["widget", "page"].iter().any(|d| program.phone.contains(d));
         let safe = has(&["vl_keep", "vl_kept", "vl_drop"]);
         let ears = has(&["fx_even", "fx_listen", "fx_levels"]);
         let others = others || system == System::Android && (safe || ears);
         os.push(match (system, others) {
-            (System::Android, true) => concat!(include_str!("others.peri"), include_str!("bars.peri")),
+            (System::Android, true) => kept::text("others.peri bars.peri"),
             (System::Android, false) => ALONE,
             _ => "fn ot_first() { }\n",
         });
         if system == System::Android && program.phone.contains(&"widget") {
-            os.push(include_str!("wake.peri"));
+            os.push(kept::text("wake.peri"));
         }
         if system != System::Android {
             if others {
                 os.push(NO_OTHERS);
             }
             if safe {
-                os.push(include_str!("safe.peri"));
+                os.push(kept::text("safe.peri"));
             }
             if music {
-                os.push(if ears { concat!(include_str!("ears.peri"), include_str!("bars.peri")) } else { DEAF });
+                os.push(if ears { kept::text("ears.peri bars.peri") } else { DEAF });
             }
         }
         if program.phone.contains(&"portal") {
-            os.push(include_str!("portal.peri"));
+            os.push(kept::text("portal.peri"));
             os.extend(match system {
-                System::Windows => vec![include_str!("portal32.peri")],
-                System::Android => vec![include_str!("wall.peri"), "fn os_app() -> truth {\n  return true\n}\n"],
-                _ => vec![include_str!("wall.peri"), "fn os_app() -> truth {\n  return false\n}\n"],
+                System::Windows => vec![kept::text("portal32.peri")],
+                System::Android => vec![kept::text("wall.peri"), "fn os_app() -> truth {\n  return true\n}\n"],
+                _ => vec![kept::text("wall.peri"), "fn os_app() -> truth {\n  return false\n}\n"],
             });
         } else {
             os.push(NO_PORTAL);
         }
-        os.push(if system == System::Windows { include_str!("winsock.peri") } else { include_str!("net.peri") });
+        os.push(if system == System::Windows { kept::text("winsock.peri") } else { kept::text("net.peri") });
     }
     if rich && system != System::Android {
-        os.extend([include_str!("window.peri"), include_str!("curl.peri"), include_str!("jpeg.peri")]);
-        os.extend(if music { [include_str!("deck.peri"), include_str!("station.peri"), include_str!("songs.peri")] } else { [QUIET, "", ""] });
+        os.extend([kept::text("window.peri"), kept::text("curl.peri"), kept::text("jpeg.peri")]);
+        os.extend(if music { [kept::text("deck.peri"), kept::text("station.peri"), kept::text("songs.peri")] } else { [QUIET, "", ""] });
         if system == System::Windows {
-            os.push(include_str!("user32.peri"));
+            os.push(kept::text("user32.peri"));
         } else {
-            os.extend([include_str!("child.peri"), include_str!("process.peri"), include_str!("x11.peri")]);
+            os.extend([kept::text("child.peri"), kept::text("process.peri"), kept::text("x11.peri")]);
         }
     } else {
         os.push("fn os_show_problem(t: whole) { }");
@@ -408,10 +408,11 @@ fn attempt(
     steps::say(42, &format!("reading the support code for {}", system.describe()));
     let arm = match system.chip() {
         Chip::X64 => "",
-        Chip::Arm64 => include_str!("arm.peri"),
-        Chip::Riscv | Chip::Xtensa => concat!(include_str!("arm.peri"), include_str!("root.peri")),
+        Chip::Arm64 => kept::text("arm.peri"),
+        Chip::Riscv | Chip::Xtensa => kept::text("arm.peri root.peri"),
     };
-    let text = format!("{RUNTIME}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
+    let runtime = kept::text("runtime.peri");
+    let text = format!("{runtime}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
     g.runtime(&improve(&runtime));

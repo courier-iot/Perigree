@@ -926,9 +926,10 @@ fn tools() -> Json {
 }
 
 fn guide(chapter: Option<&str>) -> Result<String, String> {
+    let spec = crate::kept::text("SPEC.md");
     let all: Vec<(usize, usize, &str)> = {
         let (mut at, mut code) = (0, false);
-        crate::SPEC.lines().filter_map(|line| {
+        spec.lines().filter_map(|line| {
             let here = at;
             at += line.len() + 1;
             code ^= line.starts_with("```");
@@ -943,8 +944,8 @@ fn guide(chapter: Option<&str>) -> Result<String, String> {
     };
     let wanted = chapter.trim_start_matches('#').trim().to_lowercase();
     let n = all.iter().position(|c| c.2.to_lowercase() == wanted).ok_or_else(|| format!("there is no chapter {chapter}\n\nTry: call this without a chapter, which lists them"))?;
-    let end = all[n + 1..].iter().find(|c| c.1 <= all[n].1).map_or(crate::SPEC.len(), |c| c.0);
-    Ok(crate::SPEC[all[n].0..end].to_string())
+    let end = all[n + 1..].iter().find(|c| c.1 <= all[n].1).map_or(spec.len(), |c| c.0);
+    Ok(spec[all[n].0..end].to_string())
 }
 
 /// Show what is done here, with the time since the start.

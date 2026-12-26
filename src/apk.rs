@@ -3,6 +3,8 @@
 
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{DerSignature, SigningKey};
+use crate::deflate::{deflate, inflate};
+use crate::kept;
 use crate::keyfile::{self, Secret};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -117,7 +119,7 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
         }
     }
     zip.add("resources.arsc", &resources(&files, app.launch), 4);
-    zip.add("assets/font-license.txt", include_bytes!("../font/OFL.txt"), 4);
+    zip.add("assets/font-license.txt", kept::bytes("font/OFL.txt"), 4);
     for (name, data) in app.files {
         zip.add(&format!("assets/files/{name}"), data, 4);
     }
@@ -132,8 +134,8 @@ pub fn make(app: &App, library: &[u8], key: &Key) -> Vec<u8> {
     out
 }
 
-/// The program inside an app that make() put together.
-pub fn library_in(apk: &[u8]) -> Option<&[u8]> {
+/// The program inside an app that make() put together, now or in an older version.
+pub fn library_in(apk: &[u8]) -> Option<Vec<u8>> {
     let two = |at: usize| Some(u16::from_le_bytes(apk.get(at..at + 2)?.try_into().ok()?) as usize);
     let four = |at: usize| Some(u32::from_le_bytes(apk.get(at..at + 4)?.try_into().ok()?) as usize);
     let mut at = 0;
@@ -142,14 +144,15 @@ pub fn library_in(apk: &[u8]) -> Option<&[u8]> {
         let start = at + 30 + name + extra;
         let end = start.checked_add(size)?;
         if apk.get(at + 30..at + 30 + name)? == LIBRARY.as_bytes() {
-            return apk.get(start..end);
+            let inside = apk.get(start..end)?;
+            return if two(at + 8)? == 8 { inflate(inside, four(at + 22)?) } else { Some(inside.to_vec()) };
         }
         at = end;
     }
     None
 }
 
-// ---- the zip file; nothing in it is compressed ----
+// ---- the zip file ----
 
 #[derive(Default)]
 struct Zip {
@@ -168,17 +171,21 @@ fn checksum(data: &[u8]) -> u32 {
 }
 
 impl Zip {
-    /// Add a file, with its contents starting at a multiple of 'align'.
+    /// Add a file, made smaller if that helps. If not, its contents start at a multiple of 'align'.
     fn add(&mut self, name: &str, data: &[u8], align: usize) {
         let at = self.out.len();
+        // Android wants to look into this one without unpacking it.
+        let small = if name == "resources.arsc" { vec![] } else { deflate(data) };
+        let (version, way, inside) = if !small.is_empty() && small.len() + 16 < data.len() { (20u16, 8, &small[..]) } else { (10, 0, data) };
+        let align = if way == 8 { 1 } else { align };
         let padding = (at + 30 + name.len()).wrapping_neg() % align;
         let mut about: Vec<u8> = vec![];
-        // Version needed, flags, no compression, then the first moment zips know: 1 January 1980.
+        // Version needed, flags, how it is packed, then the first moment zips know: 1 January 1980.
         let letters = if name.is_ascii() { 0 } else { 0x800 }; // the name is UTF-8
-        for n in [10u16, letters, 0, 0, 0x21] {
+        for n in [version, letters, way, 0, 0x21] {
             about.extend(n.to_le_bytes());
         }
-        for n in [checksum(data), data.len() as u32, data.len() as u32] {
+        for n in [checksum(data), inside.len() as u32, data.len() as u32] {
             about.extend(n.to_le_bytes());
         }
         about.extend((name.len() as u16).to_le_bytes());
@@ -188,9 +195,9 @@ impl Zip {
         self.out.extend((padding as u16).to_le_bytes());
         self.out.extend(name.as_bytes());
         self.out.resize(self.out.len() + padding, 0);
-        self.out.extend(data);
+        self.out.extend(inside);
 
-        self.list.extend(b"PK\x01\x02\x0A\x00");
+        self.list.extend(b"PK\x01\x02\x14\x00");
         self.list.extend(&about);
         self.list.extend([0; 12]);
         self.list.extend(b"");

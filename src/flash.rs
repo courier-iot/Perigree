@@ -64,6 +64,8 @@ const READ_PLACE: u8 = 0x0A;
 const SET_FLASH: u8 = 0x0B;
 const ATTACH_FLASH: u8 = 0x0D;
 const READ_FLASH: u8 = 0x0E;
+const SMALL_BEGIN: u8 = 0x10;
+const SMALL_DATA: u8 = 0x11;
 const CHECK_FLASH: u8 = 0x13;
 const ABOUT: u8 = 0x14;
 
@@ -174,7 +176,7 @@ impl Chip {
     fn open(port: &str) -> Done<Chip> {
         let line = line::Line::open(port)?;
         let own = line.own().unwrap_or_else(|| is_own_usb(port.trim_start_matches("/dev/")));
-        Ok(Chip { line, own, waiting: vec![] })
+        Ok(Chip { line, own, small: true, waiting: vec![] })
     }
 
     /// See whether it is an Arduino Uno, which has another way of talking. Both kinds of boards can have
@@ -214,13 +216,20 @@ impl Chip {
         }
         // Much of it is often there already, above all the part for Wi-Fi, which is always the same.
         steps::say(7, "comparing it with what the chip has now");
-        let mut new = vec![];
+        let mut new: Vec<(usize, &[u8])> = vec![];
         for (n, piece) in program.chunks(PIECE).enumerate() {
             if !chip.has(n * PIECE, piece)? {
                 new.push((n * PIECE, piece));
             }
         }
-        let all: usize = new.iter().map(|(_, piece)| piece.len().div_ceil(BLOCK)).sum();
+        // What it unpacks goes into whole sectors of 4 KB.
+        let parcels: Vec<Option<Vec<u8>>> = new.iter().map(|(_, piece)| {
+            let mut full = piece.to_vec();
+            full.resize(piece.len().next_multiple_of(4096), 0xFF);
+            chip.small.then(|| crate::deflate::zlib(&full)).filter(|z| z.len() < piece.len() * 9 / 10)
+        }).collect();
+        let inside = |n: usize| parcels[n].as_deref().unwrap_or(new[n].1);
+        let all: usize = (0..new.len()).map(|n| inside(n).len().div_ceil(BLOCK)).sum();
         let same = program.len().div_ceil(PIECE) - new.len();
         if same > 0 {
             steps::say(8, &format!("{same} of {} pieces are there already", same + new.len()));
@@ -230,18 +239,25 @@ impl Chip {
             steps::note("this time the part for Wi-Fi goes along, so it takes longer");
         }
         let mut done = 0;
-        for (at, piece) in &new {
+        for (n, (at, piece)) in new.iter().enumerate() {
+            let small = parcels[n].is_some();
+            let inside = inside(n);
             let room = piece.len().next_multiple_of(4096);
             steps::say(10 + done * 80 / all, &format!("erasing {} KB at {at:#07x}", room >> 10));
-            let begin = [room as u32, piece.len().div_ceil(BLOCK) as u32, BLOCK as u32, *at as u32, 0];
+            let begin = [room as u32, inside.len().div_ceil(BLOCK) as u32, BLOCK as u32, *at as u32, 0];
             // The older chip doesn't know the last one.
-            chip.ask(FLASH_BEGIN, &words(&begin[..if kind == Kind::Esp32 { 4 } else { 5 }]), 0, 30)?;
-            for (n, part) in piece.chunks(BLOCK).enumerate() {
-                let mut data = words(&[BLOCK as u32, n as u32, 0, 0]);
+            let (first, next) = if small { (SMALL_BEGIN, SMALL_DATA) } else { (FLASH_BEGIN, FLASH_DATA) };
+            // If it goes wrong now, the next try is without.
+            chip.small = !small;
+            chip.ask(first, &words(&begin[..if kind == Kind::Esp32 { 4 } else { 5 }]), 0, 30)?;
+            for (n, part) in inside.chunks(BLOCK).enumerate() {
+                let mut data = words(&[if small { part.len() } else { BLOCK } as u32, n as u32, 0, 0]);
                 data.extend(part);
-                data.resize(16 + BLOCK, 0xFF);
+                if !small {
+                    data.resize(16 + BLOCK, 0xFF);
+                }
                 let sum = data[16..].iter().fold(0xEF, |sum, b| sum ^ b);
-                chip.ask(FLASH_DATA, &data, sum as u32, 10)?;
+                chip.ask(next, &data, sum as u32, 10)?;
                 done += 1;
                 if steps::wanted() {
                     steps::say(10 + done * 80 / all, &format!("wrote block {done} of {all}"));
@@ -250,6 +266,7 @@ impl Chip {
                     let _ = std::io::stdout().flush();
                 }
             }
+            chip.small |= small;
         }
         if !steps::wanted() && all > 0 {
             println!();
@@ -257,6 +274,7 @@ impl Chip {
         steps::say(92, "checking what was written");
         for (at, piece) in new {
             if !chip.has(at, piece)? {
+                chip.small = false;
                 return Err("the chip didn't keep it correctly\n\nTry: once more, maybe with another cable".to_string().into());
             }
         }
@@ -285,6 +303,9 @@ struct Chip {
     line: line::Line,
     /// Whether the USB cable goes straight to the chip.
     own: bool,
+    /// Whether it gets things in their small form, which it unpacks by itself. If that ever fails, it
+    /// gets them as they are.
+    small: bool,
     waiting: Vec<u8>,
 }
 

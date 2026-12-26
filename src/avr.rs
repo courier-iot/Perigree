@@ -15,12 +15,11 @@ use crate::check::{check_runtime, GIVES_REASON};
 use crate::core::*;
 use crate::error::Pos;
 use crate::inline::only_used;
+use crate::kept;
 use crate::parser::parse;
 use std::collections::{BTreeMap, HashMap};
 
 const PIECES: &str = include_str!("avr.asm");
-const DISPLAY: &str = include_str!("display.peri");
-const SUPPORT: &str = concat!(include_str!("uno.peri"), include_str!("uno_parts.peri"), include_str!("root.peri"));
 
 /// Where our own things in memory begin. uno.peri and uno_parts.peri tell what they are.
 const GLOBALS: i32 = 0x100;
@@ -283,8 +282,8 @@ struct Spot {
 }
 
 pub fn build(p: &Program) -> Result<Vec<u8>, String> {
-    let ready = |e: Vec<crate::error::Error>| -> Program { panic!("uno.peri: {}", e[0].render("uno.peri", SUPPORT)) };
-    let own = parse(&format!("{SUPPORT}\nmission {{ }}\n")).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
+    let ready = |e: Vec<crate::error::Error>| -> Program { panic!("uno.peri: {}", e[0].render("uno.peri", kept::text("uno.peri uno_parts.peri root.peri"))) };
+    let own = parse(&format!("{}\nmission {{ }}\n", kept::text("uno.peri uno_parts.peri root.peri"))).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
     let names = own.fns.iter().enumerate().map(|(n, f)| (f.name.clone(), n)).collect();
     let p = only_used(p);
     let mut g = Gen {
@@ -645,8 +644,8 @@ impl<'p> Gen<'p> {
         if let Some(n) = self.texts.get(name) {
             return *n;
         }
-        let from = DISPLAY.find(if large { "fn dp_large()" } else { "fn dp_small()" }).expect("letters");
-        let all: Vec<u32> = DISPLAY[from..].split('"').nth(1).expect("letters").bytes().map(|b| if b == 126 { 52 } else { b as u32 - 40 }).collect();
+        let from = kept::text("display.peri").find(if large { "fn dp_large()" } else { "fn dp_small()" }).expect("letters");
+        let all: Vec<u32> = kept::text("display.peri")[from..].split('"').nth(1).expect("letters").bytes().map(|b| if b == 126 { 52 } else { b as u32 - 40 }).collect();
         let (wide, high) = if large { (10, 20) } else { (6, 9) };
         let n = self.data.len();
         for letter in all.chunks(if large { 40 } else { 9 }) {

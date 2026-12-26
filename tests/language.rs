@@ -7,7 +7,31 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "../src/deflate.rs"]
+#[allow(dead_code)]
+mod deflate;
+
 static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// The names in an app and what is in those files, unpacked.
+fn inside(app: &str) -> Vec<u8> {
+    let app = std::fs::read(app).unwrap();
+    let two = |at: usize| u16::from_le_bytes(app[at..at + 2].try_into().unwrap()) as usize;
+    let four = |at: usize| u32::from_le_bytes(app[at..at + 4].try_into().unwrap()) as usize;
+    let (mut at, mut out) = (0, vec![]);
+    while app[at..].starts_with(b"PK\x03\x04") {
+        let name = at + 30;
+        let start = name + two(at + 26) + two(at + 28);
+        let end = start + four(at + 18);
+        out.extend(&app[name..name + two(at + 26)]);
+        match two(at + 8) {
+            0 => out.extend(&app[start..end]),
+            _ => out.extend(deflate::inflate(&app[start..end], four(at + 22)).unwrap()),
+        }
+        at = end;
+    }
+    out
+}
 
 fn perigree(args: &[&str], input: &str) -> (i32, String, String) {
     let done = start(env!("CARGO_BIN_EXE_perigree"), args, input.as_bytes());
@@ -1005,7 +1029,7 @@ fn phone_docks() {
     let build = |with: &str| perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key, "--with", with], "");
     let (code, _, errors) = build(&folder);
     assert_eq!(code, 0, "{errors}");
-    let app = std::fs::read(&out).unwrap();
+    let app = inside(&out);
     let has = |t: &str| app.windows(t.len()).any(|w| w == t.as_bytes());
     assert!(has("assets/files/a.png") && has("first file") && has("assets/files/deep/é.wav") && has("second file"));
     assert!(!has("third file"));
@@ -1035,8 +1059,8 @@ fn android_apps() {
     assert_eq!(code, 0, "{errors}");
     assert!(text.contains("made a signing key") && text.contains("com.example.test_1, version 1.2.3"));
     let first = std::fs::read(&out).unwrap();
-    // The library must start on a page of its own.
-    assert!(first.starts_with(b"PK\x03\x04") && first[16384..].starts_with(b"\x7fELF"));
+    let unpacked = inside(&out);
+    assert!(first.starts_with(b"PK\x03\x04") && first.len() * 3 < unpacked.len());
     // The planet icon's packed bytes happen to spell one of the names, so it is left out.
     let picture = include_bytes!("../src/icon.png");
     let names: Vec<String> = secrets()
@@ -1051,14 +1075,14 @@ fn android_apps() {
         let text = String::from_utf8_lossy(&rest).to_lowercase();
         names.iter().filter(|n| text.contains(*n)).count()
     };
-    assert!(names.len() > 5 && leaked(&first) == 0, "a name got into a sealed app");
+    assert!(names.len() > 5 && leaked(&unpacked) == 0, "a name got into a sealed app");
     assert!(perigree(&["decompile", &out], "").2.contains("sealed build"));
     // The same key gives the same app, down to the last byte.
     let (_, text, _) = build(&["--name", "Test é", "--id", "com.example.test_1", "--version", "1.2.3"]);
     assert!(!text.contains("made a signing key"));
     assert!(first == std::fs::read(&out).unwrap());
     assert_eq!(build(&["--open"]).0, 0);
-    assert_eq!(leaked(&std::fs::read(&out).unwrap()), names.len());
+    assert_eq!(leaked(&inside(&out)), names.len());
     gives_source_back(path, &out);
     let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/src/icon.png");
     assert_eq!(build(&["--icon", icon]).0, 0);
@@ -1208,7 +1232,7 @@ fn other_apps() {
     assert!(build(&["--answers", "share", "--widget", "9x1"]).1.contains("--widget is"));
     let (code, errors) = build(&["--answers", "share, com.a.b.GO", "--knows", "com.a.c", "--widget", "3x2"]);
     assert_eq!(code, 0, "{errors}");
-    let app = std::fs::read(&out).unwrap();
+    let app = inside(&out);
     for name in ["android.intent.action.SEND", "com.a.b.GO", "com.a.c", "app.perigree.Face"] {
         let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert!(app.windows(wide.len()).any(|w| w == wide), "{name}");
@@ -1668,7 +1692,7 @@ fn camera_and_radio() {
         assert!(dock.starts_with("music") || notes(path));
         let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
         assert_eq!(code, 0, "{errors}");
-        let app = std::fs::read(&out).unwrap();
+        let app = inside(&out);
         ["permission.CAMERA", "permission.READ_MEDIA_VIDEO", "permission.INTERNET", "app.perigree.Theater", "permission.ACCESS_NETWORK_STATE"].map(|t| {
             let wide: Vec<u8> = t.bytes().flat_map(|c| [c, 0]).collect();
             // The list for Android has them in this form, the program itself doesn't.
@@ -1687,7 +1711,7 @@ fn camera_and_radio() {
     std::fs::write(path, "dock phone\nmission {\nphone.back_leaves(false)\nphone.dark_signs(true)\n}\n").unwrap();
     let launch = |color: &str| perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key, "--launch", color], "");
     assert_eq!(launch("05040D").0, 0);
-    let app = std::fs::read(&out).unwrap();
+    let app = inside(&out);
     assert!(app.windows(8).any(|w| w == [8, 0, 0, 0x1C, 0x0D, 0x04, 0x05, 0xFF]));
     assert!(launch("blue").2.contains("six digits"));
     for f in [path, &out, &key] {
@@ -2214,7 +2238,7 @@ fn apps_that_go_on() {
         std::fs::write(path, format!("dock canvas, music, phone\nmission {{\n{steps}\n}}\n")).unwrap();
         let (code, _, errors) = perigree(&["build", "--for", "android", path, "-o", &out, "--key", &key], "");
         assert_eq!(code, 0, "{errors}");
-        let app = std::fs::read(&out).unwrap();
+        let app = inside(&out);
         let wide = |t: &str| t.bytes().flat_map(|b| [b, 0]).collect::<Vec<u8>>();
         let holds = |b: &[u8]| app.windows(b.len()).any(|w| w == b);
         // The app's description has its words in two bytes a letter.

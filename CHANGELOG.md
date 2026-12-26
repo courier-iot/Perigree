@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.56.0
+
+**Added**
+- `src/deflate.rs`, our own way to make data smaller, as zips do it
+- `tools/house.py`, which makes the house examples and some templates of Stellar Forge from one text
+
+**Removed**
+- Nothing
+
+**Changed**
+- Android apps are packed: a small one takes 193 KB instead of 771, and one with music and pictures about a third less
+- Perigree itself is 4.7 MB instead of 6.5. What it brings along is packed until it is needed
+- An ESP32 or ESP32-C3 gets its program packed over the cable and unpacks it by itself, so the first time with Wi-Fi takes a
+  little more than half as long. If that fails, it gets it as before
+- What Perigree builds is the same as before, apart from the packing
+
 ## v0.55.1
 
 **Added**
