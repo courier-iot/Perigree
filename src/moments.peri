@@ -23,6 +23,11 @@ fn tm_ring(name: whole, seconds: real) {
   ui_set(338, ui_get(338) + 1)
 }
 
+// Only small chips have a guard that restarts them; see chip.peri.
+fn tm_frozen() -> whole {
+  return 0
+}
+
 fn tm_stop(name: whole) {
   if ui_get(338) > 0 {
     for i in 0 to 255 {

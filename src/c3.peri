@@ -12,6 +12,36 @@ fn os_begin() {
   raw_set_four(1610739784, 0)
 }
 
+// One of the watchdogs is our guard; see chip.peri. It counts half milliseconds with the crystal,
+// which swings 40 million times a second, and restarts all of the chip but the part that stays awake.
+fn ch_guard(yes: truth) {
+  raw_set_four(1610739812, 1356348065)
+  if yes {
+    raw_set_four(1610739788, 20000 * 65536)
+    raw_set_four(1610739792, ch_patience())
+    raw_set_four(1610739784, 3760160768 + 2097152)
+    raw_set_four(1610739784, 3760160768 + 2097152 + 4194304)
+  } else {
+    raw_set_four(1610739784, 0)
+    raw_set_four(1610739784, 4194304)
+  }
+  ch_alive()
+}
+
+fn ch_alive() {
+  raw_set_four(1610739808, 1)
+}
+
+// Why the chip started; 7 is that watchdog.
+fn ch_why() -> whole {
+  return raw_and(raw_four(1610645560), 63)
+}
+
+// A place that keeps its number through a restart, and is 0 when power comes.
+fn ch_note() -> whole {
+  return 1610645584
+}
+
 // What programs for it are built for.
 fn ch_name() -> whole {
   return raw_addr("esp32-c3")
@@ -23,6 +53,7 @@ fn ch_restart() {
 
 // Steps of the chip's timer since it started: 16 million in a second.
 fn ch_steps() -> whole {
+  ch_alive()
   raw_set_four(1610756100, 1073741824)
   while raw_and(raw_four(1610756100), 536870912) == 0 { }
   return raw_shl(raw_four(1610756160), 32) + raw_four(1610756164)
@@ -80,6 +111,7 @@ fn ch_between() { }
 
 // Everything goes over USB, or through pins 20 and 21 if there is no computer there.
 fn os_say(output: whole, p: whole, count: whole) -> whole {
+  ch_alive()
   if ch_usb() {
     for i in 0 to count - 1 {
       if not ch_room() {

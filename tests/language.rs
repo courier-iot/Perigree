@@ -2273,7 +2273,7 @@ fn small_chips() {
         std::fs::remove_file(out).unwrap();
         (done, bytes)
     };
-    for name in ["hello", "blink", "sense", "board_talk", "heat_card", "probe", "survey"] {
+    for name in ["hello", "blink", "guard", "sense", "board_talk", "heat_card", "probe", "survey"] {
         let ((code, _, errors), bytes) = build(&folder.join(format!("{name}.peri")), "esp32-c3");
         assert_eq!(code, 0, "{errors}");
         assert_eq!(bytes[..4], [0xE9, 2, 2, 0x20], "{name}");
@@ -2563,6 +2563,9 @@ fn chips_and_their_parts() {
     }
     for (source, chip, want) in [
         ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32", ""),
+        ("dock clock, screen\nmission {\nscreen.show(\"{clock.frozen()}\")\n}\n", "esp32", ""),
+        ("dock clock, screen\nmission {\nscreen.show(\"{clock.frozen()}\")\n}\n", "linux", ""),
+        ("dock clock, screen\nmission {\nscreen.show(\"{clock.frozen()}\")\n}\n", "uno", "clock without frozen"),
         ("dock pins\nmission {\npins.servo(18, 90.0)\npins.tone(19, 440.0)\n}\n", "esp32", ""),
         ("dock sensors, screen\nmission {\nscreen.show(\"{sensors.loud(26, 25, 33) else 0.0}\")\n}\n", "esp32", ""),
         ("dock sensors, screen\nbody B {\non heard(times: whole) {\nscreen.show(\"{times}\")\n}\n}\nmission {\nb = launch B\nlink sensors.clapped -> b.heard\nsensors.claps(5, 6, 7)\n}\n", "esp32-c3", ""),

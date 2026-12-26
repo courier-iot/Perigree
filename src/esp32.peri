@@ -40,12 +40,45 @@ fn os_begin() {
   raw_set_four(1073082368, 3221225472 + 5 * 8192)
 }
 
+// One of the watchdogs is our guard; see chip.peri. It counts half milliseconds and restarts all of
+// the chip but the part that stays awake.
+fn ch_guard(yes: truth) {
+  raw_set_four(1073082468, 1356348065)
+  raw_set_four(1073082440, 0)
+  if yes {
+    if ch_air() {
+      raw_set_four(1073082444, 40000 * 65536)
+    } else {
+      raw_set_four(1073082444, 20000 * 65536)
+    }
+    raw_set_four(1073082448, ch_patience())
+    ch_alive()
+    raw_set_four(1073082440, 3760160768)
+  }
+  ch_alive()
+}
+
+fn ch_alive() {
+  raw_set_four(1073082464, 1)
+}
+
+// Why the chip started; 7 is that watchdog.
+fn ch_why() -> whole {
+  return raw_and(raw_four(1072988212), 63)
+}
+
+// A place that keeps its number through a restart, and is 0 when power comes.
+fn ch_note() -> whole {
+  return 1072988236
+}
+
 fn ch_restart() {
   ch_bits(1072988160, 2147483648, 2147483648)
 }
 
 // Steps of time since the chip started: 16 million in a second, as on the other chip.
 fn ch_steps() -> whole {
+  ch_alive()
   raw_set_four(1073082380, 1)
   while raw_and(raw_four(1073082380), 1) != 0 { }
   return raw_shl(raw_four(1073082376), 33) + raw_shl(raw_four(1073082372), 1)
@@ -68,6 +101,7 @@ fn os_random(p: whole, count: whole) -> truth {
 // A part of its own on the board, or beside it, makes USB out of pins 1 and 3. Nobody can
 // see from here whether a computer listens.
 fn os_say(output: whole, p: whole, count: whole) -> whole {
+  ch_alive()
   for i in 0 to count - 1 {
     ch_between()
     while raw_and(raw_shr(raw_four(1072955420), 16), 255) > 120 { }

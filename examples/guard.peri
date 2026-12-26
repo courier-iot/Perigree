@@ -1,0 +1,32 @@
+// Shows how a board gets going again by itself after a program hangs. Put it on the board with:
+//   perigree flash examples/guard.peri
+// On an ordinary ESP32 the light is at pin 2, it shines while that is high, and BOOT is at pin 0.
+dock pins, clock, screen
+
+// It goes round in circles and never comes back. Mistakes like this happen in real programs.
+fn hang() -> whole {
+  lap = 1
+  while lap > 0 {
+    set lap = lap mod 1000 + 1
+  }
+  return lap
+}
+
+mission {
+  light = 8
+  low = true
+  button = 9
+  times = clock.frozen()
+  screen.show("The guard restarted this board {times} times since it has power")
+  screen.show("Press BOOT, and the program hangs")
+  while true {
+    pins.turn(light, not low)
+    clock.wait(0.25)
+    pins.turn(light, low)
+    clock.wait(0.25)
+    if not pins.read(button) {
+      screen.show("Now it hangs. In 30 seconds the light blinks again")
+      screen.show("{hang()}")
+    }
+  }
+}

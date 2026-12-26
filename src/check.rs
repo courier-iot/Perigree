@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
-    ("clock", "now, local, wait, ring and forget"),
+    ("clock", "now, local, wait, ring, forget and frozen"),
     ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, allow, room, part, add_base64, zip, unzip, packed, card and format_card"),
     ("dice", "roll"),
     (
@@ -144,6 +144,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("tm_ring", "clock", "ring", &[Text, Real], Nothing),
         ("tm_stop", "clock", "forget", &[Text], Nothing),
         ("tm_wait", "clock", "wait", &[Real], Nothing),
+        ("tm_frozen", "clock", "frozen", &[], Whole),
         ("pn_turn", "pins", "turn", &[Whole, Truth], Nothing),
         ("pn_read", "pins", "read", &[Whole], Truth),
         ("pn_watch", "pins", "watch", &[Whole], Nothing),

@@ -237,7 +237,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()`, see When a program hangs |
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
 | `canvas` | see The canvas |
@@ -1385,6 +1385,22 @@ program and beside it. It is the work of Espressif and others, and only its sour
 `radio` and `licenses/radio.txt`. The program itself stays all Perigree.
 
 
+### When a program hangs
+
+An ESP32 or ESP32-C3 has a small clock of its own that restarts it unless the program gives a sign of life. Perigree does that
+by itself, so there is nothing to switch on. If a program does nothing but calculate for 30 seconds, it is going round in
+circles, or a part of the chip never answered. Then the board starts again and shows why.
+
+Waiting is not hanging. `clock.wait`, `clock.now`, `pins.read`, `keyboard.ask`, showing something, and waiting for signals all
+count as a sign of life. If something really has to calculate for longer, put `clock.wait(0.0)` in between.
+
+`clock.frozen()` gives how often that happened since the board got power; on other systems it is always 0. `examples/guard.peri`
+hangs on purpose when BOOT is pressed.
+
+After an update over the Wi-Fi each of these restarts counts, so a new program that hangs three times before it could be
+reached makes room for the one before; see the next part. What this can't notice: a program that keeps looking at the clock or a pin but
+does the wrong thing, and a radio that went silent while the program goes on. An Uno doesn't have this guard.
+
 ### New programs without a cable
 
 ```
@@ -1402,7 +1418,7 @@ computer. The code protects it, so make one of your own with `near.code()`; what
 The flash has two halves for programs with Wi-Fi. A new one goes to the half that isn't running, gets checked there, and
 only then the board starts it. The one before stays, and the board goes back to it by itself in these cases:
 
-- the new one stops with a problem three times in a row,
+- the new one stops with a problem or hangs three times in a row,
 - or it didn't get as far as `wifi.updates` with a Wi-Fi within 4 minutes. So a program without that line doesn't stay.
 
 If the power goes away in the middle, nothing happened. A program for another kind of chip is refused.

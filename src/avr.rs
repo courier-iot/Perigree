@@ -1391,7 +1391,7 @@ fn link_place(signal: usize) -> Option<i32> {
 fn no_action(name: &str) -> String {
     let found = crate::check::action_named(name);
     let (dock, action) = found.unwrap_or(("this", name));
-    format!("an Uno has no {dock}.{action}\n\nIt has: pins.turn, read, watch, glow, volts, tone, servo and pulse, sensors without loud and claps, display, clock, dice and screen")
+    format!("an Uno has no {dock}.{action}\n\nIt has: pins.turn, read, watch, glow, volts, tone, servo and pulse, sensors without loud and claps, display, clock without frozen, dice and screen")
 }
 
 include!("avr_code.rs");

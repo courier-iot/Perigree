@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.58.0
+
+**Added**
+- An ESP32 or ESP32-C3 whose program hangs restarts by itself after 30 seconds and says so. Nothing has to be switched on
+- `clock.frozen()` says how often that happened since the board got power
+- `examples/guard.peri`, which hangs on purpose when BOOT is pressed
+
+**Removed**
+- Nothing
+
+**Changed**
+- A new program from the Wi-Fi that hangs three times before the board can be reached makes room for the one before
+- A program for a small chip that only calculates for more than 30 seconds needs `clock.wait(0.0)` in between
+
 ## v0.57.0
 
 **Added**
