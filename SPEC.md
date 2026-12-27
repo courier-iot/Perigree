@@ -431,6 +431,7 @@ The canvas also sends signals, which are linked like a body's:
 | `canvas.moved(x: real, y: real)` | it moves |
 | `canvas.released(x: real, y: real)` | it goes up |
 | `canvas.sized(width: real, height: real)` | the size changed, for example because the phone was turned |
+| `canvas.hovered(x: real, y: real)` | a computer's mouse moves without its button |
 | `canvas.pressed(key: text)` | a key of a computer's keyboard went down |
 | `canvas.lifted(key: text)` | it came up |
 | `canvas.scrolled(amount: real)` | the mouse wheel turned; positive moves down a page |
@@ -440,7 +441,11 @@ On a computer, the left mouse button counts as a finger. Keys are called by what
 small letters, like `"a"` and `"7"`, or by name: `left`, `right`, `up`, `down`, `space`, `enter`,
 `escape`, `backspace`, `tab`, `shift` and `control`.
 
-More names are `home`, `end`, `page_up`, `page_down` and `delete`.
+More names are `home`, `end`, `page_up`, `page_down`, `delete`, `alt` and `f1` to `f12`.
+
+On a computer, `phone.copy` and `phone.paste` use the clipboard, so other programs get what you copied and the other
+way round, up to 200,000 bytes on Linux. When someone closes the window, `phone.hidden` comes first, so a program can
+still save; it has two seconds for that.
 
 To let people type, call `phone.keyboard(true)` for the keyboard they are used to, or
 `canvas.typing(true)` for one that Perigree draws. Add each `canvas.typed` to a text, and watch

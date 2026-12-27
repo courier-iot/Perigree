@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.60.1
+
+**Added**
+- `canvas.hovered` says where a computer's mouse is while its button is up
+- The keys `f1` to `f12` and `alt`
+
+**Removed**
+- Nothing
+
+**Changed**
+- `phone.copy` and `phone.paste` use the clipboard on Linux and Windows. Before, what was copied stayed inside the program
+- When someone closes a window, `phone.hidden` comes first, so the program can still save
+- Windows on Linux say which program they belong to, so the panel shows the right picture
+- `page_up` and `page_down` go on while they are held down
+
 ## v0.60.0
 
 **Added**

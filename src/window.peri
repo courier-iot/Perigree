@@ -7,7 +7,9 @@
 //   141 waiting messages, 142 first of them, 143 how many, 144 the mouse button
 //   is down, 145 when to show the next picture, 146 the window's width and 147
 //   its height, 148 a window is open, 149 which keys are down, 150 on: the
-//   system's own
+//   system's own; 503 when someone wanted to close the window, 504 cv_run is running,
+//   505 is the camera's, 506 what we copied is on the clipboard, 507 names for that,
+//   508 and 509 what came from there
 
 // ---- messages ----
 
@@ -57,11 +59,28 @@ fn wn_mouse(kind: whole, x: whole, y: whole) {
   if kind == 1 {
     ui_set(144, 1)
   } else if ui_get(144) == 0 {
+    if kind == 2 and ui_get(265) != 0 {
+      wn_hover(x, y)
+    }
     return
   } else if kind == 3 {
     ui_set(144, 0)
   }
   wn_tell(kind, x, y)
+}
+
+// The mouse moves without its button. Only where it is now counts, so the last such message
+// makes room for this one.
+fn wn_hover(x: whole, y: whole) {
+  if ui_get(143) > 0 {
+    p = ui_get(141) + (ui_get(142) + ui_get(143) - 1) mod 1000 * 24
+    if raw_load(p) == 23 {
+      raw_store(p + 8, x)
+      raw_store(p + 16, y)
+      return
+    }
+  }
+  wn_tell(23, x, y)
 }
 
 // A key by its number went down or up. Holding one down counts only once.
@@ -87,7 +106,7 @@ fn wn_key(key: whole, name: whole, down: truth) {
 }
 
 fn wn_repeats(name: whole) -> truth {
-  return rt_text_same(name, raw_addr("backspace")) or rt_text_same(name, raw_addr("delete")) or rt_text_same(name, raw_addr("left")) or rt_text_same(name, raw_addr("right")) or rt_text_same(name, raw_addr("up")) or rt_text_same(name, raw_addr("down"))
+  return rt_text_same(name, raw_addr("backspace")) or rt_text_same(name, raw_addr("delete")) or rt_text_same(name, raw_addr("left")) or rt_text_same(name, raw_addr("right")) or rt_text_same(name, raw_addr("up")) or rt_text_same(name, raw_addr("down")) or rt_text_same(name, raw_addr("page_up")) or rt_text_same(name, raw_addr("page_down"))
 }
 
 // A letter was typed, by its number.
@@ -152,6 +171,28 @@ fn wn_stay() {
       cv_present()
     }
     cv_message()
+  }
+}
+
+// Someone wants the window gone. A program that listens to phone.hidden may still save something
+// first, but it has only 2 seconds for that.
+fn wn_ask_close() {
+  if ui_get(504) == 0 or ui_get(207) == 0 or ui_get(94) != 0 {
+    wn_close()
+  }
+  if ui_get(503) == 0 {
+    ui_set(503, cv_nanoseconds())
+    wn_tell(7, 0, 0)
+  } else if cv_nanoseconds() - ui_get(503) > 2000000000 {
+    wn_close()
+  }
+}
+
+// cv_run asks this each time that all signals have been handled.
+fn os_over() {
+  ui_set(504, 1)
+  if ui_get(503) != 0 and ui_get(94) != 0 {
+    wn_close()
   }
 }
 
@@ -308,13 +349,30 @@ fn pk_look() -> truth {
   return true
 }
 
-// What was copied stays inside the program for now, in slot 333.
+// What was copied is in slot 333, and other programs get it from there. os_clip_put(t) offers it to
+// them, and os_clip_get() gives what another one copied, or 0 if the last one was us or it isn't text.
 fn ph_copy(t: whole) {
   rt_keep(t)
+  old = ui_get(333)
+  if old != 0 {
+    raw_store(old, raw_load(old) - 1)
+    if raw_load(old) == 0 {
+      rt_text_free(old)
+    }
+  }
   ui_set(333, t)
+  if ui_get(148) != 0 {
+    os_clip_put(t)
+  }
 }
 
 fn ph_paste() -> whole {
+  if ui_get(148) != 0 {
+    theirs = os_clip_get()
+    if theirs != 0 {
+      return theirs
+    }
+  }
   if ui_get(333) == 0 {
     return rt_text(0, 0)
   }
@@ -382,6 +440,17 @@ fn os_alone() -> whole {
 fn bg_answered() { }
 
 // ---- keys by name ----
+
+// f1 to f12.
+fn wn_f_name(n: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("f"))
+  if n >= 10 {
+    rt_put_byte(49)
+  }
+  rt_put_byte(48 + n mod 10)
+  return rt_take(mark)
+}
 
 fn wn_letter(code: whole) -> whole {
   raw_store(raw_global(13), code)

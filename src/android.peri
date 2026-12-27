@@ -421,6 +421,9 @@ fn os_beat() -> whole {
   return time
 }
 
+// Android closes apps by itself.
+fn os_over() { }
+
 // Whether showing a picture is what keeps the pace, so that it's done even if nothing changed.
 fn os_paced() -> truth {
   return ui_get(451) < 0

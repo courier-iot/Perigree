@@ -466,6 +466,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("near", "showed", &[Type::Text, Type::Text]),
     ("sensors", "clapped", &[Type::Whole]),
     ("wifi", "opened", &[Type::Text]),
+    ("canvas", "hovered", &[Type::Real, Type::Real]),
 ];
 
 const BUILTINS: &[&str] = &[
@@ -629,7 +630,8 @@ const SYSTEM: &[&str] = &[
     "win_SetProcessDPIAware", "win_SetWindowPos", "win_Sleep",
     "win_timeBeginPeriod", "win_waveOutClose", "win_waveOutOpen",
     "win_waveOutPrepareHeader", "win_waveOutReset", "win_waveOutUnprepareHeader",
-    "win_waveOutWrite", "win_SetFilePointerEx", "win_SHGetFolderPathW",
+    "win_waveOutWrite", "win_OpenClipboard", "win_CloseClipboard", "win_EmptyClipboard", "win_SetClipboardData", "win_GetClipboardData",
+    "win_GlobalAlloc", "win_GlobalLock", "win_GlobalUnlock", "win_SetFilePointerEx", "win_SHGetFolderPathW",
 ];
 
 /// Marks an error caused only by an earlier one, which isn't worth reporting.

@@ -22,7 +22,8 @@
 // show the picture again, 12 a key went down and 13 came up, with its name,
 // 14 the wheel turned, with how far, 16 a letter was typed, 17 backspace (1) or
 // enter (2) on a phone, 18 something from background.peri, 19 a cover from art.peri,
-// 20 a song from begin.peri, 21 the screen begins a new picture, at this time.
+// 20 a song from begin.peri, 21 the screen begins a new picture, at this time, 23 the mouse is
+// somewhere, without its button.
 
 fn ui_get(n: whole) -> whole {
   return raw_load(raw_global(16640) + n * 8)
@@ -126,6 +127,8 @@ fn cv_handle(p: whole) -> whole {
     cv_emit11(raw_load(p + 8), ui_get(211))
   } else if kind == 14 {
     cv_emit12(raw_load(p + 8), ui_get(212))
+  } else if kind == 23 {
+    cv_emit65(raw_bits(to_real(raw_load(p + 8)) / cv_scale()), raw_bits(to_real(raw_load(p + 16)) / cv_scale()), ui_get(265))
   } else if kind == 16 {
     cv_emit13(rt_letter(raw_load(p + 8)), ui_get(213))
   } else if kind == 17 {
@@ -236,6 +239,7 @@ fn cv_run() {
   ot_first()
   while true {
     rt_deliver()
+    os_over()
     // A busy program should still feel a finger. Take all that has come in the meantime,
     // because a finger can move faster than pictures are drawn: only where it is now counts.
     left = 100

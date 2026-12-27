@@ -37,7 +37,7 @@ fn dll_of(function: &str) -> &'static str {
         "AdjustWindowRectEx" | "CreateWindowExW" | "DispatchMessageW" | "GetClientRect" | "GetDC" | "IsIconic"
         | "IsWindow" | "LoadCursorW" | "LoadIconW" | "MsgWaitForMultipleObjects" | "PeekMessageW" | "RegisterClassExW"
         | "ReleaseCapture" | "ReleaseDC" | "SetCapture" | "SetProcessDPIAware" | "SetWindowPos"
-        | "TranslateMessage" => "USER32.dll",
+        | "TranslateMessage" | "OpenClipboard" | "CloseClipboard" | "EmptyClipboard" | "SetClipboardData" | "GetClipboardData" => "USER32.dll",
         "ShellExecuteW" | "SHFileOperationW" | "SHGetFolderPathW" | "Shell_NotifyIconW" => "SHELL32.dll",
         "SystemFunction036" => "ADVAPI32.dll",
         "WSAStartup" | "WSAGetLastError" | "socket" | "bind" | "listen" | "accept" | "connect" | "send" | "recv" | "sendto"

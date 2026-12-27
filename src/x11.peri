@@ -357,6 +357,18 @@ fn wn_sys_open(width: whole, height: whole) {
   x_property(39, 31, 8, title + 16, raw_load(title + 8))
   x_property(x_atom(raw_addr("_NET_WM_NAME")), utf8, 8, title + 16, raw_load(title + 8))
   ui_set(161, x_atom(raw_addr("WM_DELETE_WINDOW")))
+  // Its name for the system, twice, each with a zero at the end, so that it gets the right picture.
+  both = os_map(4096)
+  size_ = min(1000, raw_load(title + 8))
+  raw_copy(both, title + 16, size_)
+  raw_copy(both + size_ + 1, title + 16, size_)
+  x_property(67, 31, 8, both, size_ * 2 + 2)
+  ui_set(507, both)
+  raw_set_four(both + 2048, x_atom(raw_addr("CLIPBOARD")))
+  raw_set_four(both + 2052, x_atom(raw_addr("TARGETS")))
+  raw_set_four(both + 2056, utf8)
+  raw_set_four(both + 2060, x_atom(raw_addr("PERIGREE")))
+  ui_set(507, both + 2048)
   protocols = x_atom(raw_addr("WM_PROTOCOLS"))
   raw_set_four(raw_global(201), ui_get(161))
   x_property(protocols, 4, 32, raw_global(201), 1)
@@ -450,7 +462,117 @@ fn x_key_name(key: whole) -> whole {
   if code == 65507 or code == 65508 {
     return raw_addr("control")
   }
+  if code == 65513 {
+    return raw_addr("alt")
+  }
+  if code >= 65470 and code <= 65481 {
+    return wn_f_name(code - 65469)
+  }
   return 0
+}
+
+// ---- the clipboard ----
+//
+// Whoever copied something keeps it, and gives it to those who ask. Slot 507 has our numbers
+// for the names CLIPBOARD, TARGETS, UTF8_STRING and PERIGREE, 4 bytes each.
+
+fn os_clip_put(t: whole) {
+  x_begin(22, 0, 4)
+  x_four(ui_get(156))
+  x_four(raw_four(ui_get(507)))
+  x_four(0)
+  x_flush()
+  ui_set(506, 1)
+}
+
+// Another program wants what we copied, or to know what it can get.
+fn x_clip_give(p: whole) {
+  target = raw_four(p + 20)
+  where = raw_four(p + 24)
+  if where == 0 {
+    set where = target
+  }
+  who = raw_four(p + 12)
+  names = ui_get(507)
+  t = ui_get(333)
+  if ui_get(506) == 0 or t == 0 {
+    set where = 0
+  } else if target == raw_four(names + 4) {
+    x_clip_put(who, where, 4, 32, names + 4, 2)
+  } else if (target == raw_four(names + 8) or target == 31) and raw_load(t + 8) <= 200000 {
+    x_clip_put(who, where, target, 8, t + 16, raw_load(t + 8))
+  } else {
+    set where = 0
+  }
+  // Tell it that it's there, or that it can't have it.
+  x_begin(25, 0, 11)
+  x_four(who)
+  x_four(0)
+  x_two(31)
+  x_two(0)
+  x_four(raw_four(p + 4))
+  x_four(who)
+  x_four(raw_four(p + 16))
+  x_four(target)
+  x_four(where)
+  x_four(0)
+  x_four(0)
+  x_flush()
+}
+
+fn x_clip_put(who: whole, name: whole, kind: whole, unit: whole, p: whole, count: whole) {
+  x_begin(18, 0, 6 + (count * unit / 8 + 3) / 4)
+  x_four(who)
+  x_four(name)
+  x_four(kind)
+  x_four(unit)
+  x_four(count)
+  x_bytes(p, count * unit / 8)
+}
+
+fn os_clip_get() -> whole {
+  if ui_get(506) != 0 {
+    return 0
+  }
+  names = ui_get(507)
+  ui_set(508, 0)
+  x_begin(24, 0, 6)
+  x_four(ui_get(156))
+  x_four(raw_four(names))
+  x_four(raw_four(names + 8))
+  x_four(raw_four(names + 12))
+  x_four(0)
+  x_flush()
+  // It is quick, unless the other program hangs.
+  until = cv_nanoseconds() + 700000000
+  while ui_get(508) == 0 and cv_nanoseconds() < until {
+    wn_sys_wait(20)
+  }
+  if ui_get(508) < 2 {
+    return 0
+  }
+  ui_set(509, 1)
+  x_begin(20, 1, 6)
+  x_four(ui_get(156))
+  x_four(raw_four(names + 12))
+  x_four(0)
+  x_four(0)
+  x_four(200000)
+  x_flush()
+  set until = cv_nanoseconds() + 700000000
+  while ui_get(509) == 1 and cv_nanoseconds() < until {
+    wn_sys_wait(20)
+  }
+  out = ui_get(509)
+  ui_set(509, 0)
+  if out <= 1 {
+    return 0
+  }
+  if not rt_is_text(out + 16, out + 16 + raw_load(out + 8)) {
+    rt_text_free(out)
+    return 0
+  }
+  return out
 }
 
 // The letter that a key press types, or 0.
@@ -515,7 +637,17 @@ fn wn_sys_wait(time: whole) {
   while p != 0 {
     kind = raw_and(raw_byte(p), 127)
     detail = raw_byte(p + 1)
-    if kind == 1 and raw_four(p + 4) > 0 {
+    if kind == 1 and ui_get(509) == 1 and detail == 8 {
+      // What another program copied.
+      ui_set(509, rt_text(p + 32, raw_four(p + 16)))
+    } else if kind == 29 {
+      // Another program copied something.
+      ui_set(506, 0)
+    } else if kind == 30 {
+      x_clip_give(p)
+    } else if kind == 31 {
+      ui_set(508, 1 + raw_four(p + 20))
+    } else if kind == 1 and raw_four(p + 4) > 0 {
       x_keep_keys(p)
     } else if kind == 34 {
       // The keyboard's layout changed.
@@ -566,7 +698,7 @@ fn wn_sys_wait(time: whole) {
     } else if kind == 22 {
       wn_size(x_place(p + 20), x_place(p + 22))
     } else if kind == 33 and raw_four(p + 12) == ui_get(161) {
-      wn_close()
+      wn_ask_close()
     }
     set p = x_next()
   }
