@@ -8,8 +8,11 @@
 // away with it, and don't put this file on the internet.
 dock wifi, near, pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+light = 8
+button = 9
+
 body Light {
-  light = 8
   share = 0.0
   beating = false
 
@@ -77,18 +80,18 @@ body Light {
 }
 
 mission {
-  light = launch Light
-  link wifi.joined -> light.connected
-  link wifi.left -> light.lost
-  link wifi.failed -> light.failed
-  link near.joined -> light.met
-  link near.left -> light.gone
-  link near.heard -> light.heard
-  link near.failed -> light.trouble
-  link pins.changed -> light.changed
-  link clock.rang -> light.rang
-  pins.glow(8, 1.0)
-  pins.watch(9)
+  lamp = launch Light
+  link wifi.joined -> lamp.connected
+  link wifi.left -> lamp.lost
+  link wifi.failed -> lamp.failed
+  link near.joined -> lamp.met
+  link near.left -> lamp.gone
+  link near.heard -> lamp.heard
+  link near.failed -> lamp.trouble
+  link pins.changed -> lamp.changed
+  link clock.rang -> lamp.rang
+  pins.glow(light, 1.0)
+  pins.watch(button)
   // The app and the chip have to say the same here, or they don't find each other.
   near.family("my house")
   // Whoever knows this code can put a new program on the chip over the Wi-Fi.

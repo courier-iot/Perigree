@@ -32,13 +32,37 @@ fn sn_pull(place: whole, down: truth) {
   rt_change(raw_byte(place) + 1, raw_byte(place + 1), down)
 }
 
+// Whether a wire stays low even if we pull it up a little.
+fn sn_stuck(pin: whole) -> truth {
+  port = rt_port(pin)
+  bit = rt_bit(pin)
+  rt_change(port + 1, bit, false)
+  rt_change(port + 2, bit, true)
+  rt_wait(50)
+  low = raw_and(raw_byte(port), bit) == 0
+  rt_change(port + 2, bit, false)
+  return low
+}
+
+fn sn_silent_two(what: whole, data: whole, beat: whole) {
+  if sn_stuck(beat) {
+    sn_silent(what, beat)
+  } else {
+    sn_silent(what, data)
+  }
+}
+
 fn sn_silent(what: whole, pin: whole) {
   before = raw_two(raw_global(0))
   rt_fresh()
   rt_put(what)
   rt_put(raw_addr(" at pin "))
   raw_digits(pin)
-  rt_put(raw_addr(" doesn't answer"))
+  if sn_stuck(pin) {
+    rt_put(raw_addr(" can't talk: its wire stays low. Check its power and its cables"))
+  } else {
+    rt_put(raw_addr(" doesn't answer"))
+  }
   rt_fail(rt_done())
   raw_set_two(raw_global(0), before)
 }
@@ -238,6 +262,13 @@ fn sn_end() {
 
 // Point at a place in a part. Whether the part is there.
 fn sn_at(part_: whole, place: whole) -> truth {
+  sn_pull(raw_global(56), false)
+  sn_pull(raw_global(58), false)
+  rt_wait(10)
+  if raw_and(raw_byte(raw_byte(raw_global(56))), raw_byte(raw_global(57))) == 0 {
+    // A wire that stays low would look like a part that says yes to everything.
+    return false
+  }
   if sn_start(part_ * 2) {
     return raw_beam(place) == 1
   }
@@ -282,7 +313,7 @@ fn sn_motion(data: whole, beat: whole) -> whole {
   }
   if not here {
     rt_free(out)
-    sn_silent(raw_addr("the motion sensor"), data)
+    sn_silent_two(raw_addr("the motion sensor"), data, beat)
     return 0
   }
   for i in 0 to 5 {
@@ -374,7 +405,7 @@ fn sn_time(data: whole, beat: whole, rest: whole) -> whole {
   year = raw_byte(room + 5)
   rt_free(room)
   if not here {
-    sn_silent(raw_addr("the clock"), data)
+    sn_silent_two(raw_addr("the clock"), data, beat)
     return 0
   }
   if not (sn_fine(second, 0, 89) and sn_fine(minute, 0, 89) and sn_fine(hour, 0, 35) and sn_fine(day, 1, 49) and sn_fine(month, 1, 18) and sn_fine(year, 0, 153)) {
@@ -453,7 +484,7 @@ fn sn_set_time(data: whole, beat: whole, rest: whole, t: whole) {
   }
   sn_end()
   if not here {
-    sn_silent(raw_addr("the clock"), data)
+    sn_silent_two(raw_addr("the clock"), data, beat)
   }
 }
 
@@ -702,7 +733,7 @@ fn dp_open(data: whole, beat: whole) {
     }
   }
   raw_set_byte(raw_global(61), 0)
-  sn_silent(raw_addr("the display"), data)
+  sn_silent_two(raw_addr("the display"), data, beat)
 }
 
 // Something was drawn in a strip.

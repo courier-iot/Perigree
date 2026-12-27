@@ -3,6 +3,11 @@
 // On an ordinary ESP32 the light is at pin 2, it shines while that is high, and BOOT is at pin 0.
 dock pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+light = 8
+low = true
+button = 9
+
 // It goes round in circles and never comes back. Mistakes like this happen in real programs.
 fn hang() -> whole {
   lap = 1
@@ -13,9 +18,6 @@ fn hang() -> whole {
 }
 
 mission {
-  light = 8
-  low = true
-  button = 9
   times = clock.frozen()
   screen.show("The guard restarted this board {times} times since it has power")
   screen.show("Press BOOT, and the program hangs")

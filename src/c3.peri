@@ -42,6 +42,22 @@ fn ch_note() -> whole {
   return 1610645584
 }
 
+// What went wrong in the part for Wi-Fi; radio/src/main.rs wrote it down there, and how long it is.
+fn ch_last_words() -> whole {
+  size = raw_four(1342184960)
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("crash"))
+  if size > 0 and size <= 200 {
+    rt_put(raw_addr(": "))
+    rt_put_bytes(1342184964, size)
+  }
+  return rt_take(mark)
+}
+
+fn ch_forget_words() {
+  raw_set_four(1342184960, 0)
+}
+
 // What programs for it are built for.
 fn ch_name() -> whole {
   return raw_addr("esp32-c3")

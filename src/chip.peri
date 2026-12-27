@@ -35,10 +35,18 @@ fn ch_patience() -> whole {
 fn ch_watched() {
   count = 0
   kept = raw_four(ch_note())
-  // Ours begin with the letters "GU".
-  if raw_shr(kept, 16) == 18261 {
+  why = ch_why()
+  // Ours begin with the letters "GU", or "GV" after a crash.
+  if raw_shr(kept, 16) == 18261 or raw_shr(kept, 16) == 18262 {
     set count = raw_and(kept, 65535)
   }
+  if raw_shr(kept, 16) == 18262 {
+    raw_set_four(ch_note(), 18261 * 65536 + count)
+    if why != 7 {
+      set why = 100
+    }
+  }
+  raw_store(raw_global(667), why)
   if ch_why() == 7 {
     set count = min(65535, count + 1)
     raw_set_four(ch_note(), 18261 * 65536 + count)
@@ -55,6 +63,34 @@ fn ch_watched() {
 
 fn tm_frozen() -> whole {
   return raw_load(raw_global(666))
+}
+
+// So that the next start knows that this one ended with a problem.
+fn ch_crashed() {
+  raw_set_four(ch_note(), 18262 * 65536 + raw_load(raw_global(666)))
+  ch_forget_words()
+}
+
+// Why the board started, in one word, and after a crash of the part for Wi-Fi also what it was.
+fn tm_cause() -> whole {
+  why = raw_load(raw_global(667))
+  words = raw_addr("other")
+  if why == 1 {
+    set words = raw_addr("power")
+  } else if why == 7 {
+    set words = raw_addr("freeze")
+  } else if why == 100 {
+    return ch_last_words()
+  } else if why == 15 {
+    set words = raw_addr("low power")
+  } else if why == 21 or why == 22 {
+    set words = raw_addr("cable")
+  } else if why == 5 {
+    set words = raw_addr("sleep")
+  } else if why == 3 or why == 12 {
+    set words = raw_addr("program")
+  }
+  return rt_kept(words)
 }
 
 // An instruction that the chip couldn't do.

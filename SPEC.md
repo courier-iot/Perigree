@@ -19,6 +19,20 @@ and bodies. The path starts from the folder of the file that says it. Each file 
 however often it is used, and only the program's own file has a mission. All names are shared,
 so two files can't both define `Star`.
 
+Names at the top hold for the whole program and never change, so they suit pins, sizes and texts that you may want to change later.
+Each is a number, a text, `true` or `false`, written out. Nothing else in the program can have the same name.
+
+```
+dock pins
+
+light = 8
+low = true
+
+mission {
+  pins.turn(light, not low)
+}
+```
+
 ## Types
 
 | Type | Holds | Example |
@@ -237,7 +251,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()`, see When a program hangs |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()` and `clock.cause()`, see When a program hangs |
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
 | `files` | see below |
 | `canvas` | see The canvas |
@@ -949,7 +963,9 @@ Both are made of `examples/parts/guardian.peri`, which is short enough to read. 
 | the Core's file is damaged | Doctor Moon puts it back |
 
 A new version of a program goes into the folder `new`, under the same name. Doctor Moon tries it for 30 seconds, and goes back to the
-one before if it crashes or hangs. All that happened is in `moon.log` and `core_keeps.log`.
+one before if it crashes or hangs. All that happened is in `moon.log` and `core_keeps.log`,
+step by step: what went wrong, what was looked at, what had to be done, and when the program was up again. What the Core did
+for Doctor Moon is in `core_keeps.log`; `tail -q -f moon.log core_keeps.log` shows both.
 
 The copies are locked with a key, so a damaged or exchanged one is noticed. The key is on the same computer, though, so this
 protects against accidents and not against someone who already runs programs as you.
@@ -1396,6 +1412,20 @@ count as a sign of life. If something really has to calculate for longer, put `c
 
 `clock.frozen()` gives how often that happened since the board got power; on other systems it is always 0. `examples/guard.peri`
 hangs on purpose when BOOT is pressed.
+
+`clock.cause()` says why the board started this time:
+
+| | |
+|---|---|
+| `power` | it got power, or its reset button was pressed |
+| `freeze` | the program hung, and the guard started it again |
+| `crash` | the program stopped with a problem. After a crash in the part for Wi-Fi of an ESP32-C3 it goes on with what that was, like `crash: panicked at ...` |
+| `low power` | the power went too low for a moment |
+| `cable` | a computer or phone at the USB cable did it, for example for an upload |
+| `program` | the program did it itself, like after an update over the Wi-Fi |
+| `sleep`, `other` | it woke up, or something else |
+
+On other systems it is always `start`. Some power dips look like `power`.
 
 After an update over the Wi-Fi each of these restarts counts, so a new program that hangs three times before it could be
 reached makes room for the one before; see the next part. What this can't notice: a program that keeps looking at the clock or a pin but

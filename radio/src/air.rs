@@ -157,6 +157,10 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
                 }
                 other => {
                     let why = reason(&other);
+                    if matches!(other, Ok(None)) {
+                        // Nobody answered in time. Give up properly, or the library is still busy with it.
+                        wait(control.disconnect_async(), 20);
+                    }
                     if why == -1 && STATE.load(Relaxed) != -1 {
                         look_around(&mut control);
                     }
@@ -207,7 +211,7 @@ fn reason<T>(result: &Result<Option<Result<T, WifiError>>, WifiError>) -> i32 {
     match result {
         Ok(Some(Err(WifiError::Disconnected(about)))) => match about.reason {
             R::NoAccessPointFound => -1,
-            R::AuthenticationExpired | R::FourWayHandshakeTimeout | R::HandshakeTimeout | R::AuthenticationFailed | R::MicFailure => -2,
+            R::FourWayHandshakeTimeout | R::HandshakeTimeout | R::AuthenticationFailed | R::MicFailure => -2,
             _ => -3,
         },
         _ => -3,

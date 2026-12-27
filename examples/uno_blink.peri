@@ -1,9 +1,10 @@
 // The first program for every board: the light goes on and off.
 dock pins, clock, screen
 
+// The small light on an Uno, marked L. It shines while its pin is high.
+light = 13
+
 mission {
-  // The small light on an Uno, marked L. It shines while its pin is high.
-  light = 13
   blinks = 0
   while true {
     pins.turn(light, true)

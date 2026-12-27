@@ -3,6 +3,10 @@
 // first, others GND.
 dock display, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+data = 18
+beat = 19
+
 fn two(number: whole) -> text {
   if number < 10 {
     return "0{number}"
@@ -11,7 +15,7 @@ fn two(number: whole) -> text {
 }
 
 mission {
-  display.open(18, 19) else problem {
+  display.open(data, beat) else problem {
     screen.show("{problem}. Look at its four wires")
     return
   }

@@ -7,6 +7,11 @@
 // What it hears stays on the board: it only counts claps.
 dock wifi, near, sensors, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+beat = 5
+side = 6
+data = 7
+
 body Ears {
   name = "Ears"
   // Which light or plug, or * for all of them.
@@ -20,7 +25,7 @@ body Ears {
   on begin() {
     // Whoever knows this code can put a new program on the board over the Wi-Fi.
     wifi.updates(name, "STAR-2077")
-    sensors.claps(5, 6, 7)
+    sensors.claps(beat, side, data)
   }
 
   on clapped(times: whole) {

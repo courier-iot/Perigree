@@ -20,6 +20,11 @@ pub fn remember(name: &str, source: &str) -> u32 {
     used.len() as u32
 }
 
+/// Whether a place is in what Perigree adds to a program by itself.
+pub fn built_in(pos: Pos) -> bool {
+    pos.file > 0 && USED.lock().unwrap()[pos.file as usize - 1].0.starts_with("Perigree's ")
+}
+
 /// The file a place is in, given the program's own.
 fn whose(pos: Pos, file: &str, source: &str) -> (String, String) {
     match pos.file {

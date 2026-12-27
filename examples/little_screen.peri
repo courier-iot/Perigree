@@ -3,6 +3,10 @@
 //   perigree flash examples/little_screen.peri
 dock display, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+data = 0
+beat = 1
+
 body Sky {
   // How many seconds the moon takes to go around once.
   around = 60
@@ -48,7 +52,7 @@ mission {
   sky = launch Sky
   link clock.rang -> sky.rang
   well = true
-  display.open(0, 1) else problem {
+  display.open(data, beat) else problem {
     set well = false
     screen.show("{problem}. Look at its four wires")
   }

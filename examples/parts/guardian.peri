@@ -29,6 +29,16 @@ shape Ward {
   // Whether this start has been good for long enough.
   proven: truth
   hung: truth
+  // When it went down, or 0, until it is up again.
+  fell: whole
+  // Whether we have said that this start is up, and that it holds.
+  told: truth
+  steady: truth
+  // What happened to it, and what we did about it, for one sentence when it is up again.
+  went: text
+  did: list of text
+  // Its file is about to be looked at for a start, so say how it is.
+  looks: truth
 }
 
 body Guardian {
@@ -59,6 +69,11 @@ body Guardian {
         }
       }
     }
+    names = [] of text
+    for one in wards {
+      add one.name to names
+    }
+    send self.note("I am on duty, and look after {join(names, ", ")}")
     if not blind {
       send self.remember_programs()
     }
@@ -137,22 +152,39 @@ body Guardian {
         // We went down in the middle of trying a new one, so nobody knows whether it is good.
         files.remove("{me}/{name}.new") else { }
       }
+      set wards[i].looks = wards[i].fell > 0
       send self.mend(i)
-      for one in wards[i].memory {
-        if not files.exists(one) and files.exists("{me}/{plain(one)}.last") {
-          vault.unlock_file("{me}/{plain(one)}.last", one, key) else { }
-          send self.note("{one} was gone. I brought back what {name} remembered")
-        }
-      }
+      send self.bring_memory(i)
     }
     set wards[i].state = "well"
     send self.launch_it(i)
+  }
+
+  on bring_memory(i: whole) {
+    name = wards[i].name
+    for one in wards[i].memory {
+      if files.exists(one) {
+        if wards[i].fell > 0 {
+          send self.note("  {one}, where {name} remembers things, is there")
+        }
+      } else if files.exists("{me}/{plain(one)}.last") {
+        size = vault.unlock_file("{me}/{plain(one)}.last", one, key) else -1
+        if size >= 0 {
+          send self.note("  {one} was gone. I brought back what {name} remembered")
+          add "brought back its {one} from my copy" to wards[i].did
+        } else {
+          send self.note("  {one} is gone, and I can't open my copy of it, so {name} begins without it")
+        }
+      }
+    }
   }
 
   on launch_it(i: whole) {
     set wards[i].since = clock.now()
     set wards[i].proven = false
     set wards[i].hung = false
+    set wards[i].told = false
+    set wards[i].steady = false
     if not blind {
       for one in wards[i].memory {
         // What it begins with. If this start goes well, that was fine.
@@ -163,7 +195,11 @@ body Guardian {
       }
     }
     tools.open(wards[i].name, "./{wards[i].name}", [] of text)
-    screen.show("{wards[i].name} runs")
+    if wards[i].fell > 0 {
+      send self.note("  I started {wards[i].name}, and wait for its sign of life")
+    } else {
+      send self.note("I started {wards[i].name}")
+    }
   }
 
   on wrote(name: text, words: text) {
@@ -183,6 +219,9 @@ body Guardian {
     if wards[i].state == "ends" {
       // We asked for that.
       set wards[i].state = "waits"
+      set wards[i].fell = clock.now()
+      set wards[i].went = "was closed, because its program was damaged or changed"
+      send self.note("{name} is closed. I start it again with the right program")
       send self.start(i)
       return
     }
@@ -190,12 +229,16 @@ body Guardian {
     if wards[i].hung {
       set why = "hung"
     } else if result > 128 {
-      set why = "was struck down by signal {result - 128}"
+      set why = "{signal_words(result - 128)}"
     } else if result < 0 {
       set why = "couldn't be started"
     } else if result != 0 {
       set why = "stopped with a problem: {last_line(output)}"
     }
+    if not wards[i].hung {
+      set wards[i].fell = clock.now()
+    }
+    set wards[i].went = why
     if wards[i].state == "new" {
       send self.refuse(i, why)
       return
@@ -208,7 +251,10 @@ body Guardian {
     falls = wards[i].falls
     // Longer and longer, so that a sick one doesn't take all our time.
     pause = [1.0, 2.0, 3.0, 5.0, 30.0, 300.0][min(falls, 6) - 1]
-    send self.note("{name} {why}. I start it again in {round(pause)} seconds")
+    send self.note("{name} {why}, after {how_long(lived)}. I start it again in {how_long(round(pause * 1000.0))}")
+    if falls > 1 {
+      send self.note("  That was fall number {falls} in a row, so I wait a little longer")
+    }
     if not blind {
       if falls == 3 {
         send self.recall(i, "last")
@@ -231,10 +277,12 @@ body Guardian {
       }
       if same(one, "{me}/try") {
         files.remove("{me}/try") else { }
+        send self.note("  {one} is the same as my earlier copy, so I leave it as it is")
       } else {
         files.move(one, "{me}/{plain(one)}.bad") else { }
         files.move("{me}/try", one) else { }
-        send self.note("I gave {wards[i].name} an earlier {one}. The one it had is in {me}/{plain(one)}.bad")
+        send self.note("  I gave {wards[i].name} an earlier {one}. The one it had is in {me}/{plain(one)}.bad")
+        add "gave it an earlier {one}" to wards[i].did
       }
     }
   }
@@ -276,8 +324,9 @@ body Guardian {
         skip
       }
       if up and tools.silent(one.name) > 20000 {
-        send self.note("{one.name} hangs, so I stop it")
+        send self.note("{one.name} gave no sign of life for 20 seconds, so it hangs. I stop it")
         set wards[i].hung = true
+        set wards[i].fell = clock.now() - tools.silent(one.name)
         tools.end(one.name)
       } else if up {
         send self.see_how(i)
@@ -287,11 +336,33 @@ body Guardian {
 
   on see_how(i: whole) {
     lived = clock.now() - wards[i].since
+    name = wards[i].name
+    quiet = tools.silent(name)
+    if not wards[i].told and lived > 1500 and quiet >= 0 and quiet < 3000 {
+      set wards[i].told = true
+      if wards[i].fell > 0 {
+        away = how_long(clock.now() - wards[i].fell)
+        if wards[i].went == "hung" {
+          set away = "{away}, and frozen for 20 of them"
+        }
+        send self.note("{name} is up again. It {wards[i].went}. {what_it_took(wards[i], blind)} It was away for {away}")
+        set wards[i].did = [] of text
+      } else {
+        send self.note("{name} is up")
+      }
+    }
+    if lived > 60000 and not wards[i].steady {
+      set wards[i].steady = true
+      if wards[i].fell > 0 {
+        send self.note("{name} has run well for a minute, so all is well")
+        set wards[i].fell = 0
+      }
+    }
     if wards[i].state == "new" and lived > 30000 {
       set wards[i].state = "well"
       set wards[i].falls = 0
-      files.remove("{me}/{wards[i].name}.new") else { }
-      send self.note("The new {wards[i].name} does well, so it stays")
+      files.remove("{me}/{name}.new") else { }
+      send self.note("The new {name} does well, so it stays")
       send self.trust(i)
     }
     if lived > 60000 and not wards[i].proven and not blind {
@@ -332,8 +403,13 @@ body Guardian {
       return
     }
     there = files.exists(name)
+    said = wards[i].looks
+    set wards[i].looks = false
     if there {
       if (vault.hash_file(name) else "") == wards[i].right {
+        if said {
+          send self.note("  Its program is undamaged, the same as my sealed copy")
+        }
         return
       }
     }
@@ -349,13 +425,24 @@ body Guardian {
         }
         if there {
           send self.note("{name} was damaged or changed. I repaired it from its sealed copy")
+          add "replaced its program with my sealed copy" to wards[i].did
           if wards[i].state == "well" {
             // The one that runs may be damaged as well.
             set wards[i].state = "ends"
             tools.end(name)
           }
         } else {
-          send self.note("{name} was gone. I put it back from its sealed copy")
+          if length(wards[i].did) > 0 {
+            // We took the bad one away ourselves.
+            send self.note("  I put the right {name} back from its sealed copy")
+          } else {
+            send self.note("{name} was gone. I put it back from its sealed copy")
+          }
+          if wards[i].state == "well" and not said {
+            send self.note("  It kept running all the while, so it needs no restart")
+          } else if length(wards[i].did) == 0 {
+            add "put its missing program back from my sealed copy" to wards[i].did
+          }
         }
         return
       }
@@ -445,6 +532,8 @@ body Guardian {
     i = place_of(wards, name)
     if i >= 0 {
       set wards[i].state = "new"
+      set wards[i].fell = 0
+      set wards[i].did = [] of text
       send self.launch_it(i)
     }
   }
@@ -454,6 +543,7 @@ body Guardian {
     files.move(name, "{me}/{name}.refused") else { }
     files.remove("{me}/{name}.new") else { }
     send self.note("The new {name} {why}. I go back to the one before; the new one is in {me}/{name}.refused")
+    add "went back to the version before" to wards[i].did
     set wards[i].state = "waits"
     send self.start(i)
   }
@@ -492,11 +582,47 @@ fn opened(path: text, key: text) -> text {
   return ""
 }
 
+// What the numbers mean that Linux ends a program with.
+fn signal_words(n: whole) -> text {
+  if n == 9 {
+    return "was killed by force (signal 9)"
+  } else if n == 15 or n == 2 or n == 1 or n == 3 {
+    return "was told to close (signal {n})"
+  } else if n == 11 or n == 7 or n == 4 or n == 6 or n == 8 {
+    return "crashed (signal {n})"
+  }
+  return "was ended by signal {n}"
+}
+
+fn what_it_took(one: Ward, blind: truth) -> text {
+  if length(one.did) > 0 {
+    return "I {join(one.did, ", ")}, and restarted it."
+  }
+  if blind {
+    return "I restarted it. I couldn't check its program."
+  }
+  return "Its program was undamaged, so a restart was enough."
+}
+
+fn how_long(ms: whole) -> text {
+  s = max((ms + 500) / 1000, 1)
+  if s == 1 {
+    return "1 second"
+  } else if s < 120 {
+    return "{s} seconds"
+  } else if s < 7200 {
+    return "{s / 60} minutes"
+  } else if s < 172800 {
+    return "{s / 3600} hours"
+  }
+  return "{s / 86400} days"
+}
+
 fn last_line(output: text) -> text {
   best = "it didn't say which"
   for line in split(output, "\n") {
     if starts(line, "Problem") {
-      set best = line
+      set best = replace(line, "Problem: ", "")
     }
   }
   return best
@@ -534,5 +660,11 @@ fn ward(name: text, memory: list of text, asleep: truth) -> Ward {
     right = "",
     proven = false,
     hung = false,
+    fell = 0,
+    told = false,
+    steady = false,
+    went = "",
+    did = [] of text,
+    looks = false,
   }
 }

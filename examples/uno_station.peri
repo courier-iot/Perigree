@@ -2,8 +2,13 @@
 // 7, its middle pin to 5V and - to GND. The screen's SDA goes to A4, SCL to A5, VCC to 3.3V, GND to GND.
 dock display, sensors, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+data = 18
+beat = 19
+sensor = 7
+
 mission {
-  display.open(18, 19) else problem {
+  display.open(data, beat) else problem {
     screen.show("{problem}. Look at its four wires")
     return
   }
@@ -12,14 +17,14 @@ mission {
   while true {
     clock.wait(2.0)
     display.clear()
-    heat = sensors.air_heat(7) else problem {
+    heat = sensors.air_heat(sensor) else problem {
       display.write("No answer from", 0, 20, 1, true)
       display.write("the air sensor", 0, 32, 1, true)
       display.show()
       screen.show(problem)
       skip
     }
-    damp = sensors.air_damp(7) else 0.0
+    damp = sensors.air_damp(sensor) else 0.0
     set low = min(low, heat)
     set high = max(high, heat)
     display.write("{heat}°", 0, 0, 3, true)

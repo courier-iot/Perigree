@@ -1,9 +1,11 @@
 // A button switches the light. One leg goes to pin 2, the other one to GND, and nothing else is needed.
 dock pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+light = 13
+button = 2
+
 mission {
-  light = 13
-  button = 2
   shining = false
   presses = 0
   pins.turn(light, false)

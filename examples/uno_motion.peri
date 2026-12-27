@@ -3,17 +3,21 @@
 // 5V, the screen's to 3.3V, and both GND to GND. Without a screen it only tells how it lies.
 dock sensors, display, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+data = 18
+beat = 19
+
 mission {
   seen = true
-  display.open(18, 19) else {
+  display.open(data, beat) else {
     set seen = false
   }
   before = ""
   while true {
     // The first three numbers are the pull of the Earth, in g. The other three say how fast it turns, in
     // degrees a second.
-    m = sensors.motion(18, 19) else {
-      screen.show("No answer. Is SDA at A4 and SCL at A5?")
+    m = sensors.motion(data, beat) else problem {
+      screen.show("{problem}. SDA goes to pin {data} and SCL to {beat}")
       clock.wait(2.0)
       skip
     }

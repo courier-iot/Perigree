@@ -5,9 +5,11 @@
 // It takes "light 0.5" and says "heat 24.8", and "button down" or "button up".
 dock cable, pins, clock, screen
 
-body Board {
-  light = 8
+// The pins. Other wires? Then change these numbers, and nothing else.
+light = 8
+button = 9
 
+body Board {
   on joined() {
     screen.show("An app is there")
     cable.tell("hello from the chip")
@@ -51,8 +53,8 @@ mission {
   link cable.left -> board.left
   link pins.changed -> board.changed
   link clock.rang -> board.rang
-  pins.glow(8, 1.0)
-  pins.watch(9)
+  pins.glow(light, 1.0)
+  pins.watch(button)
   cable.open()
   clock.ring("measure", 0.5)
   screen.show("Waiting for an app")

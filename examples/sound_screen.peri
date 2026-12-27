@@ -8,6 +8,13 @@
 // never to 5V, and both GND and L/R to G.
 dock display, sensors, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+mic_beat = 5
+mic_side = 6
+mic_data = 7
+data = 0
+beat = 1
+
 body Meter {
   // How loud it was, and where the next one goes.
   before = [] of real
@@ -27,7 +34,7 @@ body Meter {
       return
     }
     clock.ring("look", 0.1)
-    loud = sensors.loud(5, 6, 7) else problem {
+    loud = sensors.loud(mic_beat, mic_side, mic_data) else problem {
       screen.show(problem)
       display.clear()
       display.write("No microphone", 0, 20, 1, true)
@@ -64,12 +71,12 @@ mission {
   link sensors.clapped -> meter.clapped
   link clock.rang -> meter.rang
   well = true
-  display.open(0, 1) else problem {
+  display.open(data, beat) else problem {
     set well = false
     screen.show("{problem}. Look at its four wires")
   }
   if well {
-    sensors.claps(5, 6, 7)
+    sensors.claps(mic_beat, mic_side, mic_data)
     clock.ring("look", 0.5)
   }
 }

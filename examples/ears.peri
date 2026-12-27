@@ -4,8 +4,13 @@
 //   perigree flash examples/ears.peri
 dock sensors, pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+beat = 5
+side = 6
+data = 7
+light = 8
+
 body Ears {
-  light = 8
   // Whether the light is on while its pin is low, as on a C3 board.
   low = true
   shines = false
@@ -23,7 +28,7 @@ body Ears {
       return
     }
     clock.ring("look", 0.5)
-    loud = sensors.loud(5, 6, 7) else problem {
+    loud = sensors.loud(beat, side, data) else problem {
       screen.show("{problem}. Are all six wires in place?")
       return
     }
@@ -39,7 +44,7 @@ mission {
   ears = launch Ears
   link sensors.clapped -> ears.clapped
   link clock.rang -> ears.rang
-  pins.turn(8, true)
-  sensors.claps(5, 6, 7)
+  pins.turn(light, true)
+  sensors.claps(beat, side, data)
   clock.ring("look", 1.0)
 }

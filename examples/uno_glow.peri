@@ -3,8 +3,11 @@
 // from pin 9 over a resistor of 220 to 1000 ohms to GND, with its long leg towards the pin.
 dock pins, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+light = 9
+button = 2
+
 body Lamp {
-  light = 9
   step = 0
 
   on changed(pin: whole, high: truth) {
@@ -21,7 +24,7 @@ body Lamp {
 mission {
   lamp = launch Lamp
   link pins.changed -> lamp.changed
-  pins.glow(9, 0.0)
-  pins.watch(2)
+  pins.glow(light, 0.0)
+  pins.watch(button)
   screen.show("Press the button between pin 2 and GND")
 }

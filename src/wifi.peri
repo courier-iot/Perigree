@@ -33,6 +33,7 @@ fn ch_again(code: whole) {
   rt_put(raw_addr("The chip starts again in 10 seconds"))
   rt_print_line(mark)
   rt_flush()
+  ch_crashed()
   ch_wait(160000000)
   ch_restart()
 }
@@ -177,7 +178,7 @@ fn wf_look() -> truth {
     if state == -1 {
       set why = wf_around()
     } else if state == -2 {
-      set why = rt_kept(raw_addr("the password is wrong"))
+      set why = rt_kept(raw_addr("the password is wrong, or the Wi-Fi didn't answer in time"))
     }
     cv_emit61(why, raw_load(raw_global(573)))
   }

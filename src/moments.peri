@@ -28,6 +28,10 @@ fn tm_frozen() -> whole {
   return 0
 }
 
+fn tm_cause() -> whole {
+  return rt_text(raw_addr("start") + 16, 5)
+}
+
 fn tm_stop(name: whole) {
   if ui_get(338) > 0 {
     for i in 0 to 255 {

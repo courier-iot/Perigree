@@ -50,8 +50,21 @@ fn sn_silent(what: whole, pin: whole) {
   rt_put(what)
   rt_put(raw_addr(" at pin "))
   rt_put_whole(pin)
-  rt_put(raw_addr(" doesn't answer"))
+  if sn_until(raw_shl(1, pin), true, 32000) >= 0 {
+    rt_put(raw_addr(" doesn't answer"))
+  } else {
+    rt_put(raw_addr(" can't talk: its wire stays low. Check its power and its cables"))
+  }
   rt_say(rt_take(mark))
+}
+
+// The same for a part with two wires. Say which one it is.
+fn sn_silent_two(what: whole, data_pin: whole, beat_pin: whole) {
+  if sn_until(raw_shl(1, beat_pin), true, 32000) >= 0 {
+    sn_silent(what, data_pin)
+  } else {
+    sn_silent(what, beat_pin)
+  }
 }
 
 // ---- warmth and dampness of the air: DHT11 and DHT22 ----
@@ -317,8 +330,33 @@ fn sn_i2c_read(data: whole, beat: whole, more: truth) -> whole {
   return byte
 }
 
+// Both wires are up when nobody talks. One that stays low would look like a part that says yes to
+// everything and only knows zeros. A part that was interrupted may hold its wire; nine beats free it.
+fn sn_i2c_ready(data: whole, beat: whole) -> truth {
+  sn_let_go(data)
+  sn_let_go(beat)
+  if sn_until(beat, true, 32000) < 0 {
+    return false
+  }
+  if sn_until(data, true, 1600) >= 0 {
+    return true
+  }
+  for i in 1 to 9 {
+    sn_down(beat)
+    ch_wait(80)
+    sn_i2c_up(beat)
+    ch_wait(80)
+  }
+  sn_down(beat)
+  sn_i2c_stop(data, beat)
+  return sn_until(data, true, 1600) >= 0
+}
+
 // Point at a place in a part. Whether the part is there.
 fn sn_i2c_at(data: whole, beat: whole, part_: whole, place: whole) -> truth {
+  if not sn_i2c_ready(data, beat) {
+    return false
+  }
   sn_i2c_start(data, beat)
   here = sn_i2c_write(data, beat, part_ * 2)
   if here {
@@ -362,7 +400,7 @@ fn sn_motion(data_pin: whole, beat_pin: whole) -> whole {
   }
   if not here {
     rt_free(room, 16)
-    sn_silent(raw_addr("the motion sensor"), data_pin)
+    sn_silent_two(raw_addr("the motion sensor"), data_pin, beat_pin)
     return 0
   }
   out = rt_list(6)
@@ -455,7 +493,7 @@ fn sn_time(data_pin: whole, beat_pin: whole, rest_pin: whole) -> whole {
     ch_wait(160)
     if not sn_i2c_get(data, beat, 104, 0, room, 7) {
       rt_free(room, 16)
-      sn_silent(raw_addr("the clock"), data_pin)
+      sn_silent_two(raw_addr("the clock"), data_pin, beat_pin)
       return 0
     }
     raw_set_byte(room + 3, raw_byte(room + 4))
@@ -550,7 +588,7 @@ fn sn_set_time(data_pin: whole, beat_pin: whole, rest_pin: whole, t: whole) {
   }
   sn_i2c_stop(data_wire, beat_wire)
   if not here {
-    sn_silent(raw_addr("the clock"), data_pin)
+    sn_silent_two(raw_addr("the clock"), data_pin, beat_pin)
   }
 }
 

@@ -9,7 +9,7 @@ pub fn format(items: &[Item]) -> String {
     let mut last: Option<&Item> = None;
     for item in items {
         // Blocks always get a blank line around them; notes and docks keep yours.
-        let big = |k: &ItemKind| !matches!(k, ItemKind::Comment(_) | ItemKind::Dock(_) | ItemKind::Use(_));
+        let big = |k: &ItemKind| !matches!(k, ItemKind::Comment(_) | ItemKind::Dock(_) | ItemKind::Use(_) | ItemKind::Name(..));
         if let Some(prev) = last {
             let after_note = matches!(prev.kind, ItemKind::Comment(_));
             if item.blank_before || big(&prev.kind) || (big(&item.kind) && !after_note) {
@@ -99,6 +99,10 @@ impl Fmt {
                 self.line(&format!("dock {}", all.join(", ")), t);
             }
             ItemKind::Use(name) => self.line(&format!("use \"{}\"", escape(name)), t),
+            ItemKind::Name(name, e) => {
+                let value = expr(e, None);
+                self.line(&format!("{name} = {value}"), t);
+            }
             ItemKind::Shape(name, ms) => self.members(&format!("shape {name}"), ms, t),
             ItemKind::Body(name, ms) => self.members(&format!("body {name}"), ms, t),
             ItemKind::Fn(name, ps, ret, block) => {

@@ -2,12 +2,15 @@
 // The kind in a steel tube with a cable can also go into water.
 dock sensors, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+sensor = 7
+
 mission {
   low = 1000.0
   high = -1000.0
   while true {
-    heat = sensors.probe_heat(7) else {
-      screen.show("No answer. Is S at pin 7?")
+    heat = sensors.probe_heat(sensor) else problem {
+      screen.show("{problem}")
       clock.wait(2.0)
       skip
     }

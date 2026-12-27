@@ -140,7 +140,7 @@ fn dp_open(data_pin: whole, beat_pin: whole) {
     }
   }
   raw_store(raw_global(661), 0)
-  sn_silent(raw_addr("the display"), data_pin)
+  sn_silent_two(raw_addr("the display"), data_pin, beat_pin)
 }
 
 fn dp_clear() {

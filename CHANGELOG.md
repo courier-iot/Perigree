@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.59.0
+
+**Added**
+- Names at the top of a file, like `light = 8`, for the whole program. All examples for boards have their pins there
+- `clock.cause()` says why a board started: power, a freeze, a crash, low power, the cable or the program itself. After a
+  crash in the part for Wi-Fi of an ESP32-C3 it also says what went wrong
+- Sensors, clocks and the little screen notice a wire that stays low, and say which one, instead of giving zeros
+- Doctor Moon and the Core write down each step: what went wrong, what they looked at, what they did, and when the program
+  was up again
+
+**Removed**
+- Nothing
+
+**Changed**
+- An ESP32-C3 switches its radio off and on when it starts, so that it doesn't begin with what a freeze or a crash left behind
+- When a Wi-Fi doesn't answer in time, an ESP32-C3 ends that try properly before the next one
+- "the password is wrong" now also says that the Wi-Fi may not have answered in time
+- A part that was interrupted and holds its wire gets freed before it is asked again
+
 ## v0.58.1
 
 **Added**

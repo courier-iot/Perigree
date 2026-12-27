@@ -2,16 +2,19 @@
 // works too. S goes to pin 7, the middle pin to 5V, and - to GND.
 dock sensors, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+sensor = 7
+
 mission {
   clock.wait(1.0)
   while true {
-    heat = sensors.air_heat(7) else {
+    heat = sensors.air_heat(sensor) else problem {
       // It misses a question now and then, so just ask again.
-      screen.show("No answer. Is S at pin 7?")
+      screen.show("{problem}")
       clock.wait(2.0)
       skip
     }
-    damp = sensors.air_damp(7) else 0.0
+    damp = sensors.air_damp(sensor) else 0.0
     screen.show("{heat} degrees Celsius, {damp} percent damp")
     clock.wait(2.0)
   }

@@ -1,6 +1,9 @@
 // Bodies and signals work on an Uno too: two beacons share one light, each at its own pace.
 dock pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+light = 13
+
 body Beacon {
   name = ""
   pace = 1.0
@@ -19,21 +22,21 @@ body Beacon {
 
 body Light {
   on flash(name: text, count: whole) {
-    pins.turn(13, true)
+    pins.turn(light, true)
     clock.wait(0.05)
-    pins.turn(13, false)
+    pins.turn(light, false)
     screen.show("{name}: {count}")
   }
 }
 
 mission {
-  light = launch Light
+  lamp = launch Light
   slow = launch Beacon { name = "Vega", pace = 1.7 }
   fast = launch Beacon { name = "Rigel", pace = 0.6 }
   link clock.rang -> slow.rang
   link clock.rang -> fast.rang
-  link slow.flash -> light.flash
-  link fast.flash -> light.flash
+  link slow.flash -> lamp.flash
+  link fast.flash -> lamp.flash
   clock.ring("Vega", 0.1)
   clock.ring("Rigel", 0.1)
 }

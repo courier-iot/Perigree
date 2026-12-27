@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
-    ("clock", "now, local, wait, ring, forget and frozen"),
+    ("clock", "now, local, wait, ring, forget, frozen and cause"),
     ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, allow, room, part, add_base64, zip, unzip, packed, card and format_card"),
     ("dice", "roll"),
     (
@@ -145,6 +145,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("tm_stop", "clock", "forget", &[Text], Nothing),
         ("tm_wait", "clock", "wait", &[Real], Nothing),
         ("tm_frozen", "clock", "frozen", &[], Whole),
+        ("tm_cause", "clock", "cause", &[], Text),
         ("pn_turn", "pins", "turn", &[Whole, Truth], Nothing),
         ("pn_read", "pins", "read", &[Whole], Truth),
         ("pn_watch", "pins", "watch", &[Whole], Nothing),
@@ -694,6 +695,8 @@ struct Checker {
     bodies: Vec<BodySig>,
     problems: RefCell<Vec<Error>>,
     raw: bool,
+    /// Names for the whole program, and what they stand for.
+    names: HashMap<String, (Ex, Type)>,
     /// Whether something needs the program to be compiled.
     native: Cell<bool>,
     uses: RefCell<std::collections::BTreeSet<&'static str>>,
@@ -889,6 +892,17 @@ impl Checker {
                 _ => {}
             }
         }
+        for item in items {
+            let ItemKind::Name(n, e) = &item.kind else { continue };
+            if self.docks.contains(n) {
+                return err_hint(item.pos, format!("'{n}' is already a dock"), "pick a different name");
+            }
+            let mut ctx = self.ctx(Where::Start, Type::Nothing);
+            let value = self.value(&mut ctx, e)?;
+            if self.names.insert(n.clone(), value).is_some() {
+                return err(item.pos, format!("'{n}' is already defined"));
+            }
+        }
         if let Some(item) = items.iter().find(|i| matches!(i.kind, ItemKind::Dock(_))) {
             if ["canvas", "keyboard"].iter().all(|d| self.docks.iter().any(|x| x == d)) {
                 return err_hint(
@@ -988,6 +1002,10 @@ impl Checker {
             let mut list = vec![];
             for m in ms {
                 if let MemberKind::Field(n, e) = &m.kind {
+                    if self.names.contains_key(n) {
+                        self.report(self.taken(m.pos, n));
+                        continue;
+                    }
                     if self.bodies[id].fields.iter().any(|f| &f.0 == n) {
                         self.report(err::<()>(m.pos, format!("field '{n}' is listed twice")).unwrap_err());
                         continue;
@@ -1117,9 +1135,17 @@ impl Checker {
         Some((i, self.bodies[id].fields[i].1.clone()))
     }
 
+    fn taken(&self, pos: Pos, name: &str) -> Box<Error> {
+        let e = format!("'{name}' already stands for something in the whole program");
+        err_hint::<()>(pos, e, "pick a different name, here or at the top").unwrap_err()
+    }
+
     fn create(&self, ctx: &mut Ctx, pos: Pos, name: &str, ty: Type, fixed: bool) -> Res<usize> {
         if self.docks.iter().any(|d| d == name) {
             return err_hint(pos, format!("'{name}' is already a dock"), "pick a different name");
+        }
+        if self.names.contains_key(name) && !crate::error::built_in(pos) {
+            return Err(self.taken(pos, name));
         }
         if self.find(ctx, name).is_some() || self.field(ctx, name).is_some() {
             return err_hint(
@@ -1534,6 +1560,10 @@ impl Checker {
                 if let Some((i, t)) = self.field(ctx, n) {
                     return Ok((Place { root: Root::Field(i), path: vec![] }, t));
                 }
+                if self.names.contains_key(n) {
+                    let hint = "make it a field of a body, or create it inside the mission, if it has to change";
+                    return err_hint(e.pos, format!("'{n}' stands for the same in the whole program and never changes"), hint);
+                }
                 self.not_broken(ctx, n)?;
                 let hint = self.suggest(ctx, n).unwrap_or(format!("create it first, without 'set': {n} = ..."));
                 kind("name", err_hint(e.pos, format!("there is nothing called '{n}' to change"), hint))
@@ -1598,6 +1628,7 @@ impl Checker {
         if let Where::Handler(id) = ctx.place {
             all.extend(self.bodies[id].fields.iter().map(|f| f.0.as_str()));
         }
+        all.extend(self.names.keys().map(|k| k.as_str()));
         closest(name, all.into_iter())
     }
 
@@ -1670,6 +1701,9 @@ impl Checker {
                 }
                 if let Some((i, t)) = self.field(ctx, n) {
                     return Ok((Ex::Field(i), t));
+                }
+                if let Some(known) = self.names.get(n) {
+                    return Ok(known.clone());
                 }
                 if self.dock_name(ctx, e)?.is_some() {
                     return err_hint(pos, format!("'{n}' is a dock, not a value"), "use one of its actions, like screen.show(...)");

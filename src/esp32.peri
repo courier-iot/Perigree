@@ -72,6 +72,12 @@ fn ch_note() -> whole {
   return 1072988236
 }
 
+fn ch_last_words() -> whole {
+  return rt_kept(raw_addr("crash"))
+}
+
+fn ch_forget_words() { }
+
 fn ch_restart() {
   ch_bits(1072988160, 2147483648, 2147483648)
 }

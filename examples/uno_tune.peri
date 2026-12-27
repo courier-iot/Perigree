@@ -2,6 +2,9 @@
 // The other buzzer has a sound of its own: use pins.turn for that one.
 dock pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+buzzer = 8
+
 // How often a note swings in a second. 0 is the A of a tuning fork, 1 the next key on a
 // piano, black or white, and so on.
 fn note(steps: whole) -> real {
@@ -17,9 +20,9 @@ fn note(steps: whole) -> real {
 }
 
 fn play(steps: whole, seconds: real) {
-  pins.tone(8, note(steps))
+  pins.tone(buzzer, note(steps))
   clock.wait(seconds * 0.9)
-  pins.tone(8, 0.0)
+  pins.tone(buzzer, 0.0)
   clock.wait(seconds * 0.1)
 }
 
@@ -33,9 +36,9 @@ mission {
   }
   // And a siren, once.
   for i in 0 to 60 {
-    pins.tone(8, 500.0 + sin(to_real(i) * 12.0) * 200.0)
+    pins.tone(buzzer, 500.0 + sin(to_real(i) * 12.0) * 200.0)
     clock.wait(0.02)
   }
-  pins.tone(8, 0.0)
+  pins.tone(buzzer, 0.0)
   screen.show("Landed")
 }

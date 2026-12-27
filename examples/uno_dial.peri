@@ -3,6 +3,12 @@
 // to 1000 ohms: pin 9, resistor, long leg, short leg, GND.
 dock sensors, pins, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+turn_a = 2
+turn_b = 3
+press = 4
+light = 9
+
 body Dial {
   step = 0
 
@@ -19,7 +25,7 @@ body Dial {
   }
 
   on shine() {
-    pins.glow(9, to_real(step) / 20.0)
+    pins.glow(light, to_real(step) / 20.0)
     screen.show("{step} of 20")
   }
 }
@@ -28,7 +34,7 @@ mission {
   dial = launch Dial
   link sensors.turned -> dial.turned
   link pins.changed -> dial.changed
-  sensors.dial(2, 3)
-  pins.watch(4)
+  sensors.dial(turn_a, turn_b)
+  pins.watch(press)
   screen.show("Turn it")
 }

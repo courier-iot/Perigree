@@ -4,6 +4,10 @@
 //   perigree flash examples/servo.peri
 dock pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+across = 3
+upward = 4
+
 // From one place to another, a little at a time, so that it looks calm.
 fn glide(pin: whole, from: real, goal: real) {
   steps = max(1, round(abs(goal - from) / 2.0))
@@ -14,8 +18,6 @@ fn glide(pin: whole, from: real, goal: real) {
 }
 
 mission {
-  across = 3
-  upward = 4
   // The middle first. This is the time to put the arms on.
   pins.servo(across, 90.0)
   pins.servo(upward, 90.0)

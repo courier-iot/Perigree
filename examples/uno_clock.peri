@@ -3,14 +3,18 @@
 // For a DS3231: SDA to pin 6, SCL to pin 5, and rest = -1.
 dock sensors, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+data = 6
+beat = 5
+
 mission {
   rest = 7
   while true {
-    now = sensors.time(6, 5, rest) else {
+    now = sensors.time(data, beat, rest) else {
       // A new one doesn't know the time yet. Change this to now, once.
       screen.show("The clock doesn't know the time, so I set it")
-      sensors.set_time(6, 5, rest, "2026-12-24 12:00:00") else {
-        screen.show("It doesn't answer")
+      sensors.set_time(data, beat, rest, "2026-12-24 12:00:00") else problem {
+        screen.show("{problem}")
       }
       clock.wait(1.0)
       skip

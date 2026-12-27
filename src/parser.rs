@@ -207,6 +207,19 @@ impl Parser {
                     _ => unreachable!("seen above"),
                 }
             }
+            Tok::Name(n) if self.peek_next() == &Tok::Sym("=") => {
+                let name = self.lower_name("a name")?;
+                self.next();
+                let value = self.expr()?;
+                if !fixed(&value) {
+                    return err_hint(
+                        value.pos,
+                        format!("'{n}' is for the whole program, so it has to be a number, a text, true or false"),
+                        "what has to be worked out goes inside 'mission { }' or a function",
+                    );
+                }
+                Ok(ItemKind::Name(name, value))
+            }
             Tok::Word("shape") => {
                 self.next();
                 let name = self.upper_name("a shape name")?;
@@ -234,7 +247,7 @@ impl Parser {
             _ => err_hint(
                 self.pos(),
                 format!("{} can't stand on its own here", describe(self.peek())),
-                "only dock, use, shape, fn, body and mission go at the top level; steps go inside 'mission { }'",
+                "only dock, use, names like light = 8, shape, fn, body and mission go at the top level; steps go inside 'mission { }'",
             ),
         }
     }
@@ -785,5 +798,15 @@ impl Parser {
             });
         }
         Ok(out)
+    }
+}
+
+/// Whether a value is written out, so that it is known before the program runs.
+fn fixed(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Whole(_) | ExprKind::Real(_) | ExprKind::Truth(_) => true,
+        ExprKind::Text(parts) => parts.iter().all(|p| matches!(p, TextPart::Lit(_))),
+        ExprKind::Neg(x) => matches!(x.kind, ExprKind::Whole(_) | ExprKind::Real(_)),
+        _ => false,
     }
 }

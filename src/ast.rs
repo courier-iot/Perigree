@@ -144,6 +144,8 @@ pub enum ItemKind {
     Dock(Vec<(String, Pos)>),
     /// Another file that belongs to the program.
     Use(String),
+    /// A name for something that never changes, for the whole program.
+    Name(String, Expr),
     Shape(String, Vec<Member>),
     Fn(String, Vec<Param>, Option<TypeName>, Block),
     Body(String, Vec<Member>),

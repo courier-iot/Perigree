@@ -3,9 +3,10 @@
 
 dock pins, clock, screen
 
+// The blue light on a SuperMini board. It shines while its pin is low.
+light = 8
+
 mission {
-  // The blue light on a SuperMini board. It shines while its pin is low.
-  light = 8
   blinks = 0
   while true {
     pins.turn(light, false)

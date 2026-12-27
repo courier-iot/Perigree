@@ -3,16 +3,22 @@
 // that parks.
 dock sensors, pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+ping = 7
+echo = 8
+light = 13
+buzzer = 6
+
 mission {
   last = 0.0
   while true {
-    far = sensors.distance(7, 8) else 400.0
+    far = sensors.distance(ping, echo) else 400.0
     if far < 60.0 {
-      pins.turn(13, true)
-      pins.tone(6, 880.0)
+      pins.turn(light, true)
+      pins.tone(buzzer, 880.0)
       clock.wait(0.03)
-      pins.tone(6, 0.0)
-      pins.turn(13, false)
+      pins.tone(buzzer, 0.0)
+      pins.turn(light, false)
     }
     if abs(far - last) > 1.0 {
       screen.show("{round(far)} centimeters")

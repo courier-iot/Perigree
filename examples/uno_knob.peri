@@ -3,12 +3,16 @@
 // pin 9, resistor, long leg, short leg, GND.
 dock pins, clock, screen
 
+// The pins. Other wires? Then change these numbers, and nothing else.
+knob = 14
+light = 9
+
 mission {
   last = -100
   while true {
-    volts = pins.volts(14)
+    volts = pins.volts(knob)
     share = volts / 5.0
-    pins.glow(9, share * share)
+    pins.glow(light, share * share)
     percent = round(share * 100.0)
     if abs(percent - last) > 1 {
       set last = percent

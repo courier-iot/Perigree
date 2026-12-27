@@ -160,10 +160,44 @@ pub fn say(words: &str) {
     }
 }
 
+/// A few places that keep what is in them while the chip starts again, as long as it has power. The first
+/// is one that chip.peri also uses: 0x4755 in its upper half and how often the guard had to help in the
+/// lower one, or 0x4756 after a crash. The others say what the crash was, and what c3.peri reads of it.
+const NOTE: *mut u32 = 0x6000_8050 as *mut u32;
+const LAST: *mut u32 = 0x5000_1E00 as *mut u32;
+const LAST_ROOM: usize = 200;
+
+struct Last(usize);
+
+impl core::fmt::Write for Last {
+    fn write_str(&mut self, words: &str) -> core::fmt::Result {
+        for b in words.bytes() {
+            if self.0 < LAST_ROOM {
+                // SAFETY: inside the room that nobody else uses.
+                unsafe { LAST.cast::<u8>().add(4 + self.0).write_volatile(if b < 32 { b' ' } else { b }) };
+                self.0 += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     quiet(1);
-    say(&alloc::format!("Problem: something went wrong inside the program: {info}\nThe chip starts again in 10 seconds"));
+    // Write it down first, without asking for memory: that may be what went wrong.
+    let mut last = Last(0);
+    let _ = core::fmt::write(&mut last, format_args!("{info}"));
+    // SAFETY: as above.
+    unsafe {
+        LAST.write_volatile(last.0 as u32);
+        let note = NOTE.read_volatile();
+        NOTE.write_volatile(0x4756_0000 | if note >> 16 == 0x4755 { note & 0xFFFF } else { 0 });
+    }
+    say("Problem: something went wrong inside the part for Wi-Fi:");
+    // SAFETY: what was just written, and it is only cut in the middle of a letter at worst.
+    say(unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(LAST.cast::<u8>().add(4), last.0)) });
+    say("The chip starts again in 10 seconds");
     // SAFETY: a place that only counts the time, 16 million times a second.
     let time = || unsafe {
         (0x6002_3004 as *mut u32).write_volatile(1 << 30);
@@ -195,10 +229,27 @@ fn main() -> ! {
     let program = renew::begin() + renew::PROGRAM;
     net::begin();
     #[cfg(feature = "air")]
-    air::begin(chip.WIFI);
+    {
+        power_off_radio();
+        air::begin(chip.WIFI);
+    }
     #[cfg(feature = "pretend")]
     pretend::begin();
     run(program)
+}
+
+/// Only losing its power makes the radio forget everything. When the guard or a crash started the chip
+/// again it kept that, and then joining a Wi-Fi took minutes at times. The library switches the power on
+/// again when it begins. These are the steps of Espressif's esp_wifi_bt_power_domain_off.
+#[cfg(feature = "air")]
+fn power_off_radio() {
+    let (iso, power) = (0x6000_808C as *mut u32, 0x6000_8088 as *mut u32);
+    // SAFETY: the radio hasn't begun yet, and nothing else has its power from there.
+    unsafe {
+        iso.write_volatile(iso.read_volatile() & !(1 << 29) | 1 << 28);
+        power.write_volatile(power.read_volatile() & !(1 << 18) | 1 << 17);
+    }
+    esp_hal::delay::Delay::new().delay_millis(20);
 }
 
 /// Copy the program's data to where it belongs, and go to its code, which stays in the flash.
