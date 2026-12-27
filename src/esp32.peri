@@ -108,6 +108,7 @@ fn os_random(p: whole, count: whole) -> truth {
 // see from here whether a computer listens.
 fn os_say(output: whole, p: whole, count: whole) -> whole {
   ch_alive()
+  up_said(p, count)
   for i in 0 to count - 1 {
     ch_between()
     while raw_and(raw_shr(raw_four(1072955420), 16), 255) > 120 { }

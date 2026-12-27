@@ -128,6 +128,7 @@ fn ch_between() { }
 // Everything goes over USB, or through pins 20 and 21 if there is no computer there.
 fn os_say(output: whole, p: whole, count: whole) -> whole {
   ch_alive()
+  up_said(p, count)
   if ch_usb() {
     for i in 0 to count - 1 {
       if not ch_room() {

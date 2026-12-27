@@ -175,7 +175,7 @@ static void keep_going(void *nothing) {
     stop_here(e);
   }
   uint32_t last = 0, tries = 0, last_own = 0;
-  bool there = false;
+  bool there = false, arrived = false;
   for (;;) {
     wish_t w = wished();
 #if CONFIG_ESP_WIFI_SOFTAP_SUPPORT
@@ -200,6 +200,8 @@ static void keep_going(void *nothing) {
     }
     if (w.on && !there) {
       tries = w.number == last ? tries + 1 : 0;
+      one_try(w.number != last || arrived);
+      arrived = false;
       last = w.number;
       wifi_config_t c = {0};
       memcpy(c.sta.ssid, w.name, 32);
@@ -224,6 +226,7 @@ static void keep_going(void *nothing) {
         tries--;
       } else {
         int32_t why = reason(news);
+        try_failed(news ? news - 1000 : 9999);
         if (news == 0) {
           esp_wifi_disconnect();
           vTaskDelay(100);
@@ -237,7 +240,7 @@ static void keep_going(void *nothing) {
         }
         // Go on trying: the Wi-Fi may come back, or the program asks for another.
         // While others are in our own Wi-Fi, only once a minute: they hear nothing from us while we look.
-        int pause = tries < 2 ? 2 : hosting == 2 && guests > 0 ? 600 : 30;
+        int pause = tries < 2 ? 2 : hosting == 2 && guests > 0 ? 600 : tries < 10 ? 10 : 30;
         if (hosting == 2) {
           esp_wifi_set_max_tx_power(80);
         }
@@ -249,6 +252,8 @@ static void keep_going(void *nothing) {
     if (!w.on) {
       last = w.number;
     }
+    // From here on, losing it begins a new row of tries.
+    arrived |= there && state == 2;
     wifi_ap_record_t about;
     if (there && esp_wifi_sta_get_ap_info(&about) == ESP_OK) {
       strength = about.rssi;

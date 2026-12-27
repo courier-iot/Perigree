@@ -1475,19 +1475,42 @@ fn rt_wave(degrees: real, ahead: whole) -> real {
   return sum
 }
 
-// A whole number from low to high, any of them as likely as the others. Good
-// for games, but not for secrets.
-fn rt_roll(low: whole, high: whole) -> whole {
+// The next number: 63 bits that look like chance.
+fn di_next() -> whole {
+  state = di_place() + 7046029254386353131
+  raw_store(raw_global(11), state)
+  n = raw_xor(state, raw_shr(state, 30)) * 4354685564936845355
+  set n = raw_xor(n, raw_shr(n, 27)) * 3935559000370003845
+  return raw_shr(raw_xor(n, raw_shr(n, 31)), 1)
+}
+
+// Where the dice are. Whoever begins from here gets the same numbers.
+fn di_place() -> whole {
   state = raw_load(raw_global(11))
   if state == 0 {
     set state = os_now() * 2862933555777941757 + os_mix()
+    raw_store(raw_global(11), state)
   }
-  set state = state + 7046029254386353131
-  raw_store(raw_global(11), state)
-  n = state
-  set n = raw_xor(n, raw_shr(n, 30)) * 4354685564936845355
-  set n = raw_xor(n, raw_shr(n, 27)) * 3935559000370003845
-  set n = raw_shr(raw_xor(n, raw_shr(n, 31)), 1)
+  return state
+}
+
+fn di_seed(number: whole) {
+  if number == 0 {
+    raw_store(raw_global(11), 2862933555777941757)
+  } else {
+    raw_store(raw_global(11), number)
+  }
+}
+
+// From 0 up to, but not including, 1.
+fn di_share() -> real {
+  return to_real(raw_shr(di_next(), 10)) / 9007199254740992.0
+}
+
+// A whole number from low to high, any of them as likely as the others. Good
+// for games, but not for secrets.
+fn rt_roll(low: whole, high: whole) -> whole {
+  n = di_next()
   span = high - low + 1
   if span <= 0 {
     return n

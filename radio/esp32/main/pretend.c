@@ -66,14 +66,17 @@ static void keep_going(void *nothing) {
     }
     if (w.number != last) {
       last = w.number;
+      one_try(true);
       if (there) {
         esp_eth_stop(card);
         net_lost();
         there = false;
       }
       if (w.on && strcmp(w.name, "Pretend")) {
+        try_failed(201);
         state = -1;
       } else if (w.on && strcmp(w.password, "pretend1")) {
+        try_failed(15);
         state = -2;
       } else if (w.on) {
         if (!card) {

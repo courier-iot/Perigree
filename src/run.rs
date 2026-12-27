@@ -775,6 +775,17 @@ impl<'p> Machine<'p> {
                         std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(0.0).min(1e9)));
                         Value::Nothing
                     }
+                    Dock::Phone("tm_ticks", _) => {
+                        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                        Value::Whole(START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as i64 + 1)
+                    }
+                    Dock::Phone("di_seed", _) => {
+                        let Value::Whole(number) = args[0] else { unreachable!() };
+                        self.dice = if number == 0 { 2862933555777941757 } else { number };
+                        Value::Nothing
+                    }
+                    Dock::Phone("di_place", _) => Value::Whole(self.dice_place()),
+                    Dock::Phone("di_share", _) => Value::Real((self.next_number() >> 10) as f64 / 9007199254740992.0),
                     Dock::Phone(..) => unreachable!("checked before running"),
                     Dock::DiceRoll => {
                         let [Value::Whole(low), Value::Whole(high)] = args[..] else { unreachable!() };
@@ -819,19 +830,27 @@ impl<'p> Machine<'p> {
 
     /// See rt_roll in runtime.peri.
     fn roll(&mut self, low: i64, high: i64) -> i64 {
-        if self.dice == 0 {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-            self.dice = now.map_or(1, |d| d.as_nanos() as i64).wrapping_mul(2862933555777941757);
-        }
-        self.dice = self.dice.wrapping_add(7046029254386353131);
-        let shifted = |n: i64, by: u32| n ^ (n as u64 >> by) as i64;
-        let mut n = shifted(self.dice, 30).wrapping_mul(4354685564936845355);
-        n = shifted(n, 27).wrapping_mul(3935559000370003845);
-        n = (shifted(n, 31) as u64 >> 1) as i64;
+        let n = self.next_number();
         match high.wrapping_sub(low).wrapping_add(1) {
             span if span > 0 => low.wrapping_add(n % span),
             _ => n,
         }
+    }
+
+    fn dice_place(&mut self) -> i64 {
+        if self.dice == 0 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            self.dice = now.map_or(1, |d| d.as_nanos() as i64).wrapping_mul(2862933555777941757);
+        }
+        self.dice
+    }
+
+    fn next_number(&mut self) -> i64 {
+        self.dice = self.dice_place().wrapping_add(7046029254386353131);
+        let shifted = |n: i64, by: u32| n ^ (n as u64 >> by) as i64;
+        let mut n = shifted(self.dice, 30).wrapping_mul(4354685564936845355);
+        n = shifted(n, 27).wrapping_mul(3935559000370003845);
+        (shifted(n, 31) as u64 >> 1) as i64
     }
 
     fn print(&mut self, v: &Value, end_line: bool) {

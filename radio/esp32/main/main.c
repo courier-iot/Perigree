@@ -77,6 +77,13 @@ static const void *const doors[] = {
   d_renew_open, d_renew_put, d_renew_done, d_renew_restart, d_renew_well, d_renew_number,
   // From 38 on.
   d_host, d_hosting, d_guests,
+  // From 41 on.
+  d_tries, d_trouble,
+#ifdef EYE
+  d_eye_wire,
+#else
+  NULL,
+#endif
 };
 
 // While this happens nothing in the flash can be seen, so it may not become a part of go.

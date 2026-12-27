@@ -10,6 +10,14 @@
 // Globals: 762 that room, like slot 345; 763 its name and 764 its code; 765 whether it's its turn;
 // 766 when to restart, or 0; 767 when to try again to open it. The place 1120 in the room has how
 // large what comes is, and 1128 how much is there. (See nr_state for the rest.)
+//
+// Whoever knows the code can also watch: after the word "watch" the board sends what it shows on its
+// screen, line by line, beginning with the last 20: "log", a number that differs with each start, the
+// number of the line, how many seconds ago it was, and the line. Every 3 seconds comes "tick". The lines
+// lie in their own place from the start, because this has to work without asking for memory. That is
+// 1136 in the room: 20 times when (8 bytes), how long (8) and 120 letters. 1144 is the number of the
+// line that is being written, 1152 the number of this start, and 1160 when the last tick was. In the
+// place of someone who watches, 192 is 1, and 200 the number of the next line for them.
 
 fn up_turn(yes: truth) {
   if yes {
@@ -23,6 +31,13 @@ fn wf_updates(name: whole, code: whole) {
   up_turn(true)
   if raw_load(raw_global(762)) != 0 {
     nr_stop(true)
+  }
+  s = nr_state()
+  if raw_load(s + 1136) == 0 {
+    raw_store(s + 1136, nr_map(2720))
+    while not os_random(s + 1152, 3) {
+      os_sleep(1000000)
+    }
   }
   up_turn(false)
   rt_keep(name)
@@ -52,6 +67,7 @@ fn up_look() -> truth {
       }
     }
     nr_look()
+    up_show()
   } else if nr_open() {
     nr_stop(true)
   }
@@ -65,11 +81,61 @@ fn up_tell(q: whole, t: whole) {
   nr_pass(q, 1, t + 16, raw_load(t + 8))
 }
 
+// Say on the cable why someone couldn't send a new program, and how much memory the radio has left: 1 the
+// code, 2 there is no place.
+fn up_note(why: whole) {
+  if raw_load(raw_global(765)) == 0 {
+    return
+  }
+  mark = raw_load(raw_global(3))
+  if why == 1 {
+    rt_put(raw_addr("Someone wanted to send a new program, but with another code"))
+  } else {
+    rt_put(raw_addr("Someone wanted to send a new program while another one comes in"))
+  }
+  rt_put(raw_addr(". The radio has "))
+  rt_put_whole(raw_call(ch_door(22)) / 1024)
+  rt_put(raw_addr(" KB of memory left"))
+  rt_print_line(mark)
+  rt_flush()
+}
+
+// All places are taken, and someone else comes. Whoever hasn't shown the code yet makes room first, then
+// one that has been silent for 5 seconds, which is usually the same phone that lost its way, and then
+// one that only watches, because that comes back by itself. One that sends a new program stays.
+fn up_place(s: whole) -> whole {
+  if raw_load(raw_global(765)) == 0 {
+    return 0
+  }
+  best = 0
+  most = 0
+  for i in 0 to nr_last() {
+    q = s + 2048 + i * 256
+    ready = 0
+    if raw_load(q) != 4 {
+      set ready = 3
+    } else if cv_nanoseconds() - raw_load(q + 88) > 5000000000 {
+      set ready = 2
+    } else if raw_load(q + 192) == 1 {
+      set ready = 1
+    }
+    if ready > most {
+      set best = q
+      set most = ready
+    }
+  }
+  if best != 0 {
+    nr_drop(best, true)
+  }
+  return best
+}
+
 // Someone with the right code is here. Say what this is.
 fn up_met(q: whole) {
   if raw_load(raw_global(765)) == 0 {
     return
   }
+  raw_store(q + 192, 0)
   mark = raw_load(raw_global(3))
   rt_put(raw_addr("board "))
   rt_put(ch_name())
@@ -87,6 +153,84 @@ fn up_refuse(q: whole, why: whole) {
   t = rt_take(mark)
   up_tell(q, t)
   rt_text_free(t)
+}
+
+// ---- watching ----
+
+// Keep what the board shows. Long lines become several, but no letter is torn apart.
+fn up_said(p: whole, count: whole) {
+  s = raw_load(raw_global(762))
+  if s == 0 {
+    return
+  }
+  for i in 0 to count - 1 {
+    byte = raw_byte(p + i)
+    line = raw_load(s + 1136) + raw_load(s + 1144) mod 20 * 136
+    size = raw_load(line + 8)
+    if byte == 10 or size > 116 and (byte < 128 or byte > 191) {
+      raw_store(line, ch_steps())
+      raw_store(s + 1144, raw_load(s + 1144) + 1)
+      set line = raw_load(s + 1136) + raw_load(s + 1144) mod 20 * 136
+      set size = 0
+      raw_store(line + 8, 0)
+    }
+    if byte != 10 and byte != 13 {
+      raw_set_byte(line + 16 + size, byte)
+      raw_store(line + 8, size + 1)
+    }
+  }
+}
+
+fn up_heard(q: whole, p: whole, count: whole) -> truth {
+  if raw_load(raw_global(765)) == 0 {
+    return false
+  }
+  if count == 5 {
+    if rt_same_bytes(p, raw_addr("watch") + 16, 5) {
+      raw_store(q + 192, 1)
+      // The line that is being written took the place of the oldest.
+      raw_store(q + 200, max(0, raw_load(nr_state() + 1144) - 19))
+    }
+  }
+  return true
+}
+
+// Send those who watch what is new.
+fn up_show() {
+  s = nr_state()
+  tick = ch_steps() - raw_load(s + 1160) > 48000000
+  if tick {
+    raw_store(s + 1160, ch_steps())
+  }
+  for i in 0 to nr_last() {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 and raw_load(q + 192) == 1 {
+      last = raw_load(s + 1144)
+      n = max(raw_load(q + 200), last - 19)
+      while n < last and raw_load(q + 48) < 1000 {
+        line = raw_load(s + 1136) + n mod 20 * 136
+        mark = raw_load(raw_global(3))
+        rt_put(raw_addr("log "))
+        rt_put_whole(raw_and(raw_load(s + 1152), 16777215))
+        rt_put_byte(32)
+        rt_put_whole(n)
+        rt_put_byte(32)
+        rt_put_whole((ch_steps() - raw_load(line)) / 16000000)
+        rt_put_byte(32)
+        rt_put_bytes(line + 16, raw_load(line + 8))
+        words = rt_take(mark)
+        up_tell(q, words)
+        rt_text_free(words)
+        set n = n + 1
+      }
+      raw_store(q + 200, n)
+      if tick {
+        beat = rt_text(raw_addr("tick") + 16, 4)
+        up_tell(q, beat)
+        rt_text_free(beat)
+      }
+    }
+  }
 }
 
 // The next part: how large all is (4 bytes), where this goes (4 bytes), and 4 KB of it.

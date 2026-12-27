@@ -23,6 +23,7 @@ Each one counts when it has been shown to work, not when the code is written.
   restart when a program hangs. Still to come: showing Doctor Moon on a real computer for days.
 - [ ] **5. Planetary shield.** Armor around the core that adapts. It learns what normal looks like, holds back what
   doesn't fit, remembers attacks and warns the other devices. We test it by attacking it ourselves, on purpose.
+  Begun in December 2026 with `examples/shield.peri`, which learns and warns, and blocks nothing yet.
 - [ ] **6. Star chart.** A map in three dimensions of real stars, from public data, that you can fly through.
 - [ ] **7. Navigator.** It plans a trip from Earth to Mars that agrees with published numbers. After that come routes between
   stars, with honest travel times.
@@ -50,8 +51,10 @@ A step counts when its proof has been shown.
   - Proof: a strange device in the network gets noticed, and the same seed gives the same numbers on every system.
 - [ ] **v0.61.0, the harbor.** Programs can be a web server, with answers that arrive piece by piece, and can let in only the
   home network. Large files are read line by line, and large JSON needs far less memory. A program behind a portal can
-  use the graphics card, if its owner allows it. *(Goalposts 3 and 8)*
+  use the graphics card, if its owner allows it. Lasting connections (WebSocket) let programs watch and steer machines
+  in the house: printers for resin, for filament and for paper. *(Goalposts 3 and 8)*
   - Proof: 50 visitors at once, a file of 2 GB read with less than 50 MB of memory, and a walled program that finds the card.
+    One program shows how far a real print is and pauses it, and sends a page to a paper printer.
 - [ ] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
   be changed without locking everything again. What older versions locked still opens. *(Goalposts 4 and 8)*
   - Proof: 3 GB with less than 100 MB of memory. One changed byte, or a missing end, gets noticed.

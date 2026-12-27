@@ -251,8 +251,8 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()` and `clock.cause()`, see When a program hangs |
-| `dice` | `dice.roll(low, high)` gives a random `whole` from low to high; not for secrets |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.ticks()` billionths of a second from some moment on, which never jump, to measure how long something takes; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()` and `clock.cause()`, see When a program hangs |
+| `dice` | `dice.roll(low, high)` gives a random `whole` from low to high, and `dice.share()` a `real` from 0 up to, but not including, 1; not for secrets. `dice.seed(number)` begins a row that is the same each time and on every system, and `dice.place()` says where in it the dice are: seeding with that goes on from there |
 | `files` | see below |
 | `canvas` | see The canvas |
 | `sound`, `music`, `phone` | see Sound, music and the phone |
@@ -803,7 +803,8 @@ a room, and up to 16 others join it with a code. It works between all systems.
 | `near.address()` | where the room is, like `192.168.1.5`, or empty if that is unknown |
 | `near.search()` | looks for rooms of the same app for about 6 seconds |
 | `near.join(address, name, code)` | joins a room; the name is your own |
-| `near.say(text)` | sends to everyone: for a guest that is the host, for a host all guests |
+| `near.visit(address, name, code)` | the same, but stays in the rooms that it is in already, up to 16, or fewer on a small chip. `near.heard` says which room spoke. Going to the same address again leaves that room first, for one that fell silent |
+| `near.say(text)` | sends to everyone: for a guest that is the host, or all hosts, and for a host all guests |
 | `near.tell(who, text)` | sends only to the one with this name |
 | `near.leave()` | leaves, or closes the room |
 | `near.show(who, path)` | shows a picture file to the one with this name, or to everyone with `""`; gives whether there is such a file and someone to get it |
@@ -817,7 +818,7 @@ a room, and up to 16 others join it with a code. It works between all systems.
 | `near.heard(who: text, words: text)` | what someone sent |
 | `near.showed(who: text, name: text)` | someone showed a picture. The name is the path it has there, or empty for what a camera sees |
 | `near.left(who: text)` | someone left, or didn't answer for 35 seconds |
-| `near.failed(problem: text)` | the code is wrong, nobody is there, or there is no network |
+| `near.failed(problem: text)` | the code is wrong, the room is full or was closed, nobody is there, or there is no network. If the text is just `the code is wrong`, the other side said so |
 
 - Guests only hear the host. If everyone should hear everything, let the host pass it on.
 - One text can be up to 16 MB. For a file, send `files.part` after `files.part`, and put them together with `files.add_base64`.
@@ -989,6 +990,26 @@ WantedBy=default.target
 ```
 
 Then `systemctl --user enable --now doctor-moon`, and once `loginctl enable-linger`, so that it runs without you signing in.
+
+### The planetary shield
+
+`examples/shield.peri` watches the home network from a Linux computer. For a day it learns what is normal, and then it warns about
+what isn't. It never blocks anything.
+
+| What it warns about | How it sees it |
+|---|---|
+| a device that was never here before | it asks all 254 addresses of the network every 2 minutes, and compares the numbers of their network cards |
+| another router, or a device that answers as the router | the same |
+| a program on this computer that now lets others connect | the list that Linux has |
+| 5 or more wrong passwords for SSH in 2 minutes | the journal of the system, which you have to be allowed to read |
+
+What it knows is in `shield.txt`, a line for each thing. It never forgives by itself: for something strange that is fine, write `known` in place of
+`strange` in its line. Warnings are in `shield.log`, on the desktop, and in the Board viewer, where it is a board called Shield.
+It needs `bash`, `ip`, `ss` and `sed`, which nearly every Linux has, and a home network of the usual size. Let Doctor Moon look
+after it, with the line `shield shield.txt` in `wards.txt`.
+
+A device can take another number for its network card, so this finds the careless and not everyone. What was already there on the
+first day counts as normal, so read the list once.
 
 ## Portals
 
@@ -1286,6 +1307,7 @@ On an ESP32-CAM, the `camera` dock takes pictures, which are JPEG files from the
 | `camera.wide(dots)` | how wide its pictures are at most: 320, 640, 800, 1024, 1280 or 1600. It begins with 640 |
 | `camera.flip(truth)` | turns them around, if the board hangs upside down |
 | `camera.mirror(truth)` | swaps left and right |
+| `camera.wire(name, pin)` | another pin for a wire of a camera that you connect yourself, before `camera.open`; see below |
 | `camera.light(truth)` | the very bright light at pin 4. It gets hot; `pins.glow(4, 0.2)` is often enough |
 | `camera.close()` | stops it, which keeps the board cool |
 
@@ -1334,6 +1356,11 @@ An OV7670 can be wired to any board with an ESP32, not an ESP32-C3. It gets 3.3 
 | PCLK | 22 | D6 | 34 |
 | XCLK | 0, or 33 if the board has no pin 0 | D7 | 35 |
 
+For other pins, say so before `camera.open`, with the names that are printed beside the camera's pins, for only the wires that
+differ: `camera.wire("D0", 13)`. The names are `D0` to `D7`, `VSYNC`, `HREF`, `PCLK`, `XCLK`, `SIOD`, `SIOC`, `PWDN` and `RESET`, or
+what some makers print, like `VS`, `HS`, `SDA`, `SCL` and `Y2` to `Y9`. Pins 34 to 39 can only listen, so they suit `D0` to `D7`, `VSYNC`, `HREF` and
+`PCLK`. `PWDN` and `RESET` can go without a pin, as -1.
+
 The same programs work with it. Its pictures are always 320 dots wide, because the board has little memory, and `camera.wide` does
 nothing. It makes no JPEG files, so the chip does, from every eight rows as they arrive. That comes to 12 pictures in a second
 at most, and fewer if the chip can't keep up. `perigree board --closer` says whether it answers.
@@ -1353,6 +1380,8 @@ that an app finds, or join one.
 | `wifi.address()` | the chip's address, like `192.168.1.23`, or empty |
 | `wifi.updates(name, code)` | from now on, whoever knows the code can put a new program on the board over the Wi-Fi; see below |
 | `wifi.update(path)` | takes a new program from the memory card; can fail. If it worked, the board starts it 1.5 seconds later |
+| `wifi.tries()` | how many tries it took to get into the Wi-Fi, or how many there were so far |
+| `wifi.trouble()` | why the last tries failed, up to four, the newest first, with Espressif's number for each; empty if none did |
 | `wifi.strength()` | how strong the Wi-Fi is: about -40 is very good, and -80 is weak |
 | `wifi.joined(address: text)` | it is connected and has an address |
 | `wifi.opened(address: text)` | the chip's own Wi-Fi is open, and this is the chip's address in it, `10.77.77.1` |
@@ -1460,6 +1489,14 @@ On the other side, `near.family("Perigree boards")` and `near.search()` find the
 `board esp32 3`: what programs for it are built for, and a number that grows with each new program and goes back with an old
 one. `near.update(who, path)` sends a program; it gives `false` if the file isn't one with Wi-Fi. Then the board says `at 32768` and
 so on, and at the end `done`, or `no` and why not.
+
+Whoever joined like that can also watch the board: after `near.tell(who, "watch")` it sends what its program shows with
+`screen.show`, beginning with the last 20 lines, as `log 4711 12 3 It is warm`. That is a number which differs with each start, the
+number of the line, how many seconds ago it was, and the line, in pieces of up to 120 letters. Every 3 seconds comes `tick`. The Board
+viewer and Live output in the Forge do this, so with `wifi.updates` they can show any board.
+
+Three can be there at once. If someone else comes, those who don't show the right code make room first, then one that
+has been silent for 5 seconds, and then one that only watches. On its cable a board says when it turned someone away.
 
 ### Sensors and other parts
 

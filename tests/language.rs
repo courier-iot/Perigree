@@ -876,6 +876,12 @@ fn dice() {
     let steps = "counts = [0, 0, 0, 0, 0, 0, 0]\nfor i in 1 to 60000 {\nr = dice.roll(1, 6)\nset counts[r] = counts[r] + 1\n}\nfair = counts[0] == 0\nfor i in 1 to 6 {\nset fair = fair and counts[i] > 9000 and counts[i] < 11000\n}\nwide = dice.roll(-9223372036854775807, 9223372036854775807)\nscreen.show([fair, dice.roll(5, 5) == 5, dice.roll(-3, -2) < -1, wide == wide])";
     program(&format!("dock screen, dice\nmission {{\n{steps}\n}}\n"), "[true, true, true, true]");
     fails("dock dice\nmission { x = dice.roll(2, 1) }", "must not be larger");
+    // A seed gives the same numbers on every system, for good.
+    let steps = "dice.seed(7)\na = [dice.roll(1, 1000000), dice.roll(1, 6)]\nb = dice.share()\nhere = dice.place()\nc = dice.share()\ndice.seed(here)\nagain = c == dice.share()\ndice.seed(0)\nscreen.show(\"{a} {b} {c} {again} {here} {dice.roll(0, 99)} {dice.roll(-5, 5)}\")";
+    let want = "[365948, 3] 0.9878125048909489 0.350647181695119 true 2691343689449507784 78 4";
+    program(&format!("dock screen, dice\nmission {{\n{steps}\n}}\n"), want);
+    let steps = "before = clock.ticks()\nclock.wait(0.2)\ntook = clock.ticks() - before\nscreen.show(took > 190000000 and took < 5000000000)";
+    program(&format!("dock screen, clock\nmission {{\n{steps}\n}}\n"), "true");
 }
 
 #[test]
@@ -1901,7 +1907,7 @@ mission {{
     let running = built_command(&host).current_dir(&folder).begin().unwrap();
     ready();
     let say = |program: &str| String::from_utf8(built_command(program).finish().unwrap().stdout).unwrap();
-    assert_eq!(say(&bad), "the code is wrong, or the room was closed\n");
+    assert_eq!(say(&bad), "the code is wrong\n");
     assert_eq!(say(&good), "joined Host\nHost: hello Ann\nHost: hello Host\ntrue\n");
     let heard = String::from_utf8(running.finish().stdout).unwrap();
     assert_eq!(heard, "joined Ann\nAnn: 10\nAnn: 524288\nleft Ann\n");

@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
-    ("clock", "now, local, wait, ring, forget, frozen and cause"),
+    ("clock", "now, local, ticks, wait, ring, forget, frozen and cause"),
     ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, allow, room, part, add_base64, zip, unzip, packed, card and format_card"),
-    ("dice", "roll"),
+    ("dice", "roll, share, seed and place"),
     (
         "canvas",
         "width, height, clear, box, round_box, circle, ring, line, glow, write, text_width, color, see_through, load, picture, picture_width, picture_height, disc, window, only, everywhere, triangle, linear, radial, sweep, new_path, move_to, line_to, curve_to, bend_to, arc_to, close_path, fill, stroke, font, use_font, bold, layer, draw_on, typing, open and forget",
@@ -30,13 +30,13 @@ const DOCKS: &[(&str, &str)] = &[
     ("codes", "rows and read"),
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
     ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, open, close, title, colors, neighbors, begin_at, place, playing, subtitles, song, picture and keep"),
-    ("camera", "ask, allowed, open, close, picture, snap, light, show, wide, flip, mirror and problem"),
+    ("camera", "ask, allowed, open, close, picture, snap, light, show, wide, flip, mirror, wire and problem"),
     ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
-    ("near", "code, family, host, address, search, join, say, tell, leave, show, picture, keep and update"),
+    ("near", "code, family, host, address, search, join, visit, say, tell, leave, show, picture, keep and update"),
     ("pins", "turn, read, watch, pulse, glow, tone, servo, volts, heat and beside"),
     ("cable", "open, tell and close"),
-    ("wifi", "join, host, guests, leave, address, strength, updates and update"),
+    ("wifi", "join, host, guests, leave, address, strength, tries, trouble, updates and update"),
     ("display", "open, show, clear, write, width, dot, line, box, bright, turn and shift"),
     ("sensors", "air_heat, air_damp, probe_heat, distance, motion, time, set_time, remote, dial, loud and claps"),
 ];
@@ -144,6 +144,10 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("tm_ring", "clock", "ring", &[Text, Real], Nothing),
         ("tm_stop", "clock", "forget", &[Text], Nothing),
         ("tm_wait", "clock", "wait", &[Real], Nothing),
+        ("tm_ticks", "clock", "ticks", &[], Whole),
+        ("di_seed", "dice", "seed", &[Whole], Nothing),
+        ("di_place", "dice", "place", &[], Whole),
+        ("di_share", "dice", "share", &[], Real),
         ("tm_frozen", "clock", "frozen", &[], Whole),
         ("tm_cause", "clock", "cause", &[], Text),
         ("pn_turn", "pins", "turn", &[Whole, Truth], Nothing),
@@ -327,6 +331,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cm_flip", "camera", "flip", &[Truth], Nothing),
         ("cm_mirror", "camera", "mirror", &[Truth], Nothing),
         ("cm_problem", "camera", "problem", &[], Text),
+        ("cm_wire", "camera", "wire", &[Text, Whole], Nothing),
         ("nr_code", "near", "code", &[], Text),
         ("nr_family", "near", "family", &[Text], Nothing),
         ("wf_join", "wifi", "join", &[Text, Text], Nothing),
@@ -335,12 +340,15 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("wf_leave", "wifi", "leave", &[], Nothing),
         ("wf_address", "wifi", "address", &[], Text),
         ("wf_strength", "wifi", "strength", &[], Whole),
+        ("wf_tries", "wifi", "tries", &[], Whole),
+        ("wf_trouble", "wifi", "trouble", &[], Text),
         ("wf_updates", "wifi", "updates", &[Text, Text], Nothing),
         ("wf_update", "wifi", "update", &[Text], Nothing),
         ("nr_host", "near", "host", &[Text, Text], Nothing),
         ("nr_address", "near", "address", &[], Text),
         ("nr_search", "near", "search", &[], Nothing),
         ("nr_join", "near", "join", &[Text, Text, Text], Nothing),
+        ("nr_visit", "near", "visit", &[Text, Text, Text], Nothing),
         ("nr_say", "near", "say", &[Text], Nothing),
         ("nr_tell", "near", "tell", &[Text, Text], Nothing),
         ("nr_leave", "near", "leave", &[], Nothing),
@@ -2019,7 +2027,7 @@ impl Checker {
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 // Waiting needs nothing special, and pins mean another kind of program.
-                if *function != "tm_wait" && dock != "pins" && dock != "sensors" && dock != "display" && dock != "wifi" && *function != "fl_card" && *function != "fl_format" {
+                if !["tm_wait", "tm_ticks"].contains(function) && dock != "dice" && dock != "pins" && dock != "sensors" && dock != "display" && dock != "wifi" && *function != "fl_card" && *function != "fl_format" {
                     self.native.set(true);
                 }
                 self.uses.borrow_mut().insert(*function);

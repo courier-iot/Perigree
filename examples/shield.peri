@@ -1,0 +1,449 @@
+// The planetary shield, its first step: it watches the home network from a Linux computer, learns what is
+// normal, and warns about what isn't. It only warns. It never blocks anything or anyone.
+//   perigree build examples/shield.peri
+// Leave it running, or let Doctor Moon look after it: a line "shield shield.txt" in wards.txt.
+//
+// For the first day it learns: all that it sees then counts as normal. After that it warns about
+//   - a device that was never here before
+//   - another router than the usual one, or a device that pretends to be the router
+//   - a program on this computer that lets others connect and didn't before
+//   - many wrong passwords for signing in to this computer from outside (SSH)
+//
+// What it knows is in shield.txt. Only you can make it less strict: write "known" in place of "strange" in
+// a line there, and a name of your own at its end. To have it learn anew, delete that file. All
+// warnings are in shield.log, on the screen, and in the Board viewer, where it is a board called Shield.
+//
+// A device can change the number that it is known by, so this doesn't stop someone who knows what they do.
+dock tools, near, clock, files, screen
+
+// How long it learns, in hours, and how many seconds are between two looks.
+learning = 24
+between = 120.0
+// This many wrong passwords between two looks are too many.
+many = 5
+code = "STAR-2077"
+
+shape Line {
+  at: whole
+  words: text
+}
+
+// What others can see over the Wi-Fi, as in the example Stress test.
+body Logs {
+  name = "Shield"
+  run = 0
+  first = 0
+  lines = [] of Line
+  facts = table of text to text
+
+  on begin() {
+    set run = clock.now()
+    near.host(name, code)
+    clock.ring("tick", 3.0)
+  }
+
+  on say(words: text) {
+    screen.show("{when_()}  {words}")
+    files.append("shield.log", "{when_()}  {words}\n") else problem {
+      screen.show("The log can't be kept: {problem}")
+    }
+    add Line { at = clock.now(), words = words } to lines
+    near.say("log {run} {first + length(lines) - 1} 0 {words}")
+    if length(lines) > 20 {
+      rest = [] of Line
+      for i in 1 to length(lines) - 1 {
+        add lines[i] to rest
+      }
+      set lines = rest
+      set first = first + 1
+    }
+  }
+
+  on fact(label: text, value: text) {
+    set facts[label] = value
+    near.say("fact {label}={value}")
+  }
+
+  // Someone looks. Tell all that we still know, and how many seconds ago it was.
+  on met(who: text) {
+    for label in keys(facts) {
+      near.tell(who, "fact {label}={facts[label] else ""}")
+    }
+    for i in 0 to length(lines) - 1 {
+      near.tell(who, "log {run} {first + i} {(clock.now() - lines[i].at) / 1000} {lines[i].words}")
+    }
+  }
+
+  // Without a network there is no room. Try again later.
+  on trouble(why: text) {
+    screen.show("The viewer can't see this: {why}")
+    clock.ring("room", 60.0)
+  }
+
+  on rang(what: text) {
+    if what == "tick" {
+      near.say("tick")
+      clock.ring("tick", 3.0)
+    } else if what == "room" {
+      near.host(name, code)
+    }
+  }
+}
+
+// Something that we know: a device by its number, a program that others can connect to, or the router.
+shape Thing {
+  kind: text  // "device", "door" or "router"
+  key: text
+  fine: truth
+  // Our words or the owner's: a name, or where and when it was first here.
+  name: text
+}
+
+body Shield {
+  things = [] of Thing
+  // When it began to learn, and when it last looked for wrong passwords, in seconds since 1970.
+  began = 0
+  since = 0
+  warnings = 0
+  reminded = 0
+  // What came in from the look that is on its way.
+  heard = ""
+  emits told(words: text)
+  emits known(label: text, value: text)
+
+  on begin() {
+    send self.load()
+    send self.hello()
+    send self.look()
+  }
+
+  on hello() {
+    if began == 0 {
+      set began = clock.now()
+      send self.save()
+      emit told("On duty. For {learning} hours it learns what is normal here")
+    } else if self_learning(began) {
+      emit told("On duty again, and still learning")
+    } else {
+      emit told("On duty again. It knows {count(things, "device")} devices")
+    }
+    set since = clock.now() / 1000
+    set reminded = clock.now()
+  }
+
+  // The owner may have changed the file, so read it before each look.
+  on load() {
+    all = [] of Thing
+    for line in split(files.read("shield.txt") else "", "\n") {
+      pieces = split(trim(line), " ")
+      if length(pieces) >= 2 {
+        if pieces[0] == "began" {
+          set began = to_whole(pieces[1]) else 0
+        } else if length(pieces) >= 3 and (pieces[1] == "known" or pieces[1] == "strange") {
+          add Thing {
+            kind = pieces[0],
+            key = pieces[2],
+            fine = pieces[1] == "known",
+            name = after(line, 3),
+          } to all
+        }
+      }
+    }
+    if length(all) == 0 and length(things) > 0 {
+      // Someone deleted it, which means: begin anew.
+      set began = 0
+      set things = all
+      send self.hello()
+    }
+    set things = all
+  }
+
+  on save() {
+    out = [
+      "# What the shield knows. To say that something strange is fine, write known in place of strange.",
+      "began {began}",
+    ]
+    for t in things {
+      how = "known"
+      if not t.fine {
+        set how = "strange"
+      }
+      add "{t.kind} {how} {t.key} {t.name}" to out
+    }
+    files.save("shield.txt", "{join(out, "\n")}\n") else problem {
+      emit told("What it knows can't be kept: {problem}")
+    }
+  }
+
+  on look() {
+    set heard = ""
+    tools.run("look", "bash", ["-c", questions(since)], "")
+    set since = clock.now() / 1000
+  }
+
+  on wrote(who: text, words: text) {
+    if who == "look" {
+      set heard = "{heard}{words}"
+    }
+  }
+
+  on done(who: text, result: whole, output: text) {
+    if who != "look" {
+      return
+    }
+    clock.ring("look", between)
+    if not has(heard, "end\n") {
+      emit told("It can't look at the network ({result}): {trim(output)}")
+      return
+    }
+    send self.load()
+    send self.judge()
+  }
+
+  on judge() {
+    router = ""
+    near_ = table of text to text
+    for line in split(heard, "\n") {
+      p = split(trim(line), " ")
+      if p[0] == "me" and length(p) == 3 {
+        set router = p[2]
+      } else if p[0] == "near" and length(p) == 3 {
+        set near_[p[2]] = p[1]
+        if p[1] == router {
+          send self.router_is(p[2], p[1])
+        } else {
+          send self.device(p[2], p[1])
+        }
+      } else if p[0] == "door" and length(p) >= 3 {
+        if not starts(p[1], "127.") and not starts(p[1], "[::1") and not has(p[1], "ffff:127.") {
+          send self.door(p[2], after(trim(line), 3))
+        }
+      } else if p[0] == "wrong" and length(p) == 2 {
+        send self.passwords(to_whole(p[1]) else 0)
+      }
+    }
+    if router == "" {
+      emit known("State", "No network")
+    } else {
+      send self.finish(length(near_))
+    }
+  }
+
+  on finish(there: whole) {
+    odd = 0
+    for t in things {
+      if not t.fine {
+        set odd = odd + 1
+      }
+    }
+    if self_learning(began) {
+      left = (began + learning * 3600000 - clock.now()) / 60000
+      emit known("State", "Learning")
+      emit known("Ready in", "{left / 60} h {left mod 60} min")
+    } else if odd > 0 {
+      emit known("State", "Warning")
+      emit known("Ready in", "-")
+    } else {
+      emit known("State", "Normal")
+      emit known("Ready in", "-")
+    }
+    emit known("Devices here now", "{there}")
+    emit known("Devices known", "{count(things, "device")}")
+    emit known("Strange", "{odd}")
+    emit known("Warnings", "{warnings}")
+    // Once a day it reminds of what nobody has looked at yet.
+    if odd > 0 and clock.now() - reminded > 86400000 {
+      set reminded = clock.now()
+      emit told("Still strange: {odd}. They are in shield.txt")
+    }
+  }
+
+  // ---- what isn't normal ----
+
+  on warn(words: text) {
+    set warnings = warnings + 1
+    emit told("WARNING: {words}")
+    // Desktops show this in a corner. Servers have nobody to show it to.
+    tools.run("show", "notify-send", ["-u", "critical", "Planetary shield", words], "")
+  }
+
+  on device(number: text, address: text) {
+    if place(things, "device", number) >= 0 or place(things, "router", number) >= 0 {
+      return
+    }
+    fine = self_learning(began)
+    add Thing {
+      kind = "device",
+      key = number,
+      fine = fine,
+      name = "{address}, first here {when_()}",
+    } to things
+    send self.save()
+    if fine {
+      emit told("Learned a device: {address} ({number})")
+    } else {
+      send self.warn("a new device is in the network: {address} ({number}){hidden(number)}")
+    }
+  }
+
+  on router_is(number: text, address: text) {
+    usual = false
+    for t in things {
+      if t.kind == "router" {
+        set usual = true
+        if t.key == number {
+          return
+        }
+      }
+    }
+    if not usual or self_learning(began) {
+      add Thing { kind = "router", key = number, fine = true, name = address } to things
+      emit told("Learned the router: {address} ({number})")
+    } else {
+      add Thing {
+        kind = "router",
+        key = number,
+        fine = false,
+        name = "{address}, since {when_()}",
+      } to things
+      at = place(things, "device", number)
+      if at >= 0 {
+        send self.warn("{things[at].name} ({number}) now answers as the router. It could read what goes to the internet")
+      } else {
+        send self.warn("the router is another one than usual ({number}). Fine if you changed it. If not, someone may be in between")
+      }
+    }
+    send self.save()
+  }
+
+  on door(port: text, program: text) {
+    // Programs often take any port from 32768 on, so for those the name counts. Without a name there
+    // is nothing to know them by.
+    key = program
+    if key == "" {
+      if (to_whole(port) else 0) >= 32768 {
+        return
+      }
+      set key = "port-{port}"
+    }
+    set key = replace(key, " ", "-")
+    if place(things, "door", key) >= 0 {
+      return
+    }
+    fine = self_learning(began)
+    add Thing { kind = "door", key = key, fine = fine, name = "port {port}, since {when_()}" } to things
+    send self.save()
+    if fine {
+      emit told("Learned: {key} on this computer lets others connect (port {port})")
+    } else {
+      send self.warn("{key} on this computer now lets others connect (port {port})")
+    }
+  }
+
+  on passwords(wrong: whole) {
+    if wrong >= many {
+      send self.warn("{wrong} wrong passwords for this computer in the last {round(between / 60.0)} minutes")
+    }
+  }
+
+  on rang(what: text) {
+    if what == "look" {
+      send self.look()
+    }
+  }
+}
+
+fn self_learning(began: whole) -> truth {
+  return clock.now() - began < learning * 3600000
+}
+
+// Which question brings which line: me is our address and the router's, near a device, door a program that
+// others can connect to, and wrong how many passwords didn't fit. Devices only show up after someone
+// spoke to them, so each address gets one empty packet first.
+fn questions(since: whole) -> text {
+  return join([
+    "export LC_ALL=C PATH=$PATH:/usr/sbin:/sbin",
+    "route=$(ip -4 route show default | head -n 1)",
+    "dev=$(echo \"$route\" | sed -nE 's/.* dev ([^ ]+).*/\\1/p')",
+    "gate=$(echo \"$route\" | sed -nE 's/.* via ([0-9.]+).*/\\1/p')",
+    "if [ -n \"$dev\" ]; then",
+    "me=$(ip -4 -o addr show dev $dev | sed -nE 's/.* inet ([0-9.]+).*/\\1/p' | head -n 1)",
+    "echo me $me $gate",
+    "net=$(echo $me | cut -d. -f1-3)",
+    "for i in $(seq 254); do echo > /dev/udp/$net.$i/9; done 2>/dev/null",
+    "sleep 3",
+    "ip -4 neigh show dev $dev | sed -nE 's/^([0-9.]+) .*lladdr ([0-9a-f:]+) .*/near \\1 \\2/p'",
+    "fi",
+    "ss -Hltnp | sed -nE -e 's/^LISTEN +[0-9]+ +[0-9]+ +([^ ]+):([0-9]+) .*users:..\"([^\"]+)\".*/door \\1 \\2 \\3/p' -e t -e 's/^LISTEN +[0-9]+ +[0-9]+ +([^ ]+):([0-9]+) .*/door \\1 \\2/p'",
+    "echo wrong $(journalctl -q --since @{since} -o cat -t sshd -t sshd-session 2>/dev/null | grep -c 'Failed password')",
+    "echo end",
+  ], "\n")
+}
+
+// Phones give a made-up number to each network, which starts in a certain way.
+fn hidden(number: text) -> text {
+  if has("26ae", letters(number)[1]) {
+    return ". Its number is a made-up one, as phones have"
+  }
+  return ""
+}
+
+fn place(things: list of Thing, kind: text, key: text) -> whole {
+  for i in 0 to length(things) - 1 {
+    if things[i].kind == kind and things[i].key == key {
+      return i
+    }
+  }
+  return -1
+}
+
+fn count(things: list of Thing, kind: text) -> whole {
+  n = 0
+  for t in things {
+    if t.kind == kind {
+      set n = n + 1
+    }
+  }
+  return n
+}
+
+// All after the first words.
+fn after(words: text, first: whole) -> text {
+  pieces = split(words, " ")
+  rest = [] of text
+  for i in first to length(pieces) - 1 {
+    add pieces[i] to rest
+  }
+  return join(rest, " ")
+}
+
+fn two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}
+
+fn when_() -> text {
+  d = date_of(clock.local())
+  return "{d.year}-{two(d.month)}-{two(d.day)} {two(d.hour)}:{two(d.minute)}:{two(d.second)}"
+}
+
+mission {
+  logs = launch Logs
+  link near.joined -> logs.met
+  link near.failed -> logs.trouble
+  link clock.rang -> logs.rang
+
+  shield = launch Shield
+  link shield.told -> logs.say
+  link shield.known -> logs.fact
+  link clock.rang -> shield.rang
+  link tools.wrote -> shield.wrote
+  link tools.done -> shield.done
+
+  // The same in all that the viewer shows.
+  near.family("board logs")
+  send logs.begin()
+  send shield.begin()
+}

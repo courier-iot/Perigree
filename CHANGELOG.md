@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.60.0
+
+**Added**
+- The planetary shield, `examples/shield.peri`, its first step: a program for Linux that learns what is normal in the home network and
+  warns about new devices, a changed or false router, programs that open a door, and wrong passwords. It only warns
+- Every board with `wifi.updates` can be watched over the Wi-Fi: whoever has its code can see what it shows with `screen.show`
+- `near.visit` joins one more room and stays in the others
+- `wifi.tries()` and `wifi.trouble()`: how many tries it took to get into the Wi-Fi, and why the last ones failed
+- `camera.wire(name, pin)` for the pins of a camera that you wire yourself
+- `dice.seed`, `dice.share` and `dice.place`: random numbers that are the same each time, on every system
+- `clock.ticks()`, a clock in billionths of a second
+
+**Removed**
+- Nothing
+
+**Changed**
+- An ESP32-C3 gets into the Wi-Fi much faster when a packet gets lost. It waited 10 seconds before it asked for its address again, and
+  now asks every second. If it gets none in 20 seconds, it joins anew
+- After a failed try the next one comes after 1 second and not after 3, for the first ten
+- Someone who sends a new program gets in, even if a connection that broke off still holds the place
+- `near.failed` tells a wrong code from a room that is full or was closed
+
 ## v0.59.1
 
 **Added**

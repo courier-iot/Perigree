@@ -47,6 +47,12 @@ fn tm_wait(seconds: real) {
   }
 }
 
+// Nanoseconds that never jump.
+fn tm_ticks() -> whole {
+  raw_syscall(sys_clock(), 1, raw_global(13), 0, 0, 0, 0)
+  return raw_load(raw_global(13)) * 1000000000 + raw_load(raw_global(14))
+}
+
 // Milliseconds that never jump, whatever happens to the clock.
 fn os_steady() -> whole {
   raw_syscall(sys_clock(), 1, raw_global(13), 0, 0, 0, 0)

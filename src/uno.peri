@@ -1137,24 +1137,48 @@ fn rt_wave(degrees: real, ahead: whole) -> real {
   return sum
 }
 
+// The next number: 63 bits that look like chance.
+fn di_next() -> whole {
+  state = di_place() + 7046029254386353131
+  raw_store(raw_global(20), state)
+  n = raw_xor(state, raw_shr(state, 30)) * 4354685564936845355
+  set n = raw_xor(n, raw_shr(n, 27)) * 3935559000370003845
+  return raw_shr(raw_xor(n, raw_shr(n, 31)), 1)
+}
+
+// Where the dice are. Whoever begins from here gets the same numbers.
+fn di_place() -> whole {
+  state = raw_load(raw_global(20))
+  if state == 0 {
+    // The last bits of pins that nothing holds are never the same.
+    for i in 0 to 31 {
+      set state = state * 3 + rt_measure(raw_and(i, 5)) + raw_and(raw_steps(), 255)
+    }
+    raw_store(raw_global(20), state)
+  }
+  return state
+}
+
+fn di_seed(number: whole) {
+  if number == 0 {
+    raw_store(raw_global(20), 2862933555777941757)
+  } else {
+    raw_store(raw_global(20), number)
+  }
+}
+
+// From 0 up to, but not including, 1.
+fn di_share() -> real {
+  return to_real(raw_shr(di_next(), 10)) / 9007199254740992.0
+}
+
 // A whole number from low to high, any of them as likely as the others.
 fn rt_roll(low: whole, high: whole) -> whole {
   if low > high {
     rt_fail(raw_addr("the first number for the dice must not be larger than the second"))
     return low
   }
-  now = raw_load(raw_global(20))
-  if now == 0 {
-    // The last bits of pins that nothing holds are never the same.
-    for i in 0 to 31 {
-      set now = now * 3 + rt_measure(raw_and(i, 5)) + raw_and(raw_steps(), 255)
-    }
-  }
-  set now = now + 7046029254386353131
-  raw_store(raw_global(20), now)
-  n = raw_xor(now, raw_shr(now, 30)) * 4354685564936845355
-  set n = raw_xor(n, raw_shr(n, 27)) * 3935559000370003845
-  set n = raw_shr(raw_xor(n, raw_shr(n, 31)), 1)
+  n = di_next()
   span = high - low + 1
   if span > 0 {
     return low + n mod span
@@ -1260,6 +1284,10 @@ fn rt_say_read(t: whole, is_whole_: whole) {
 
 fn os_now() -> whole {
   return raw_steps() / 250
+}
+
+fn tm_ticks() -> whole {
+  return raw_steps() * 4000
 }
 
 fn rt_wait(steps: whole) {

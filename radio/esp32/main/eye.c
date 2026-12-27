@@ -38,6 +38,23 @@ static void turn(sensor_t *s) {
   s->set_hmirror(s, down != mirrored);
 }
 
+// Which pin has which wire: D0 to D7, VSYNC, HREF, PCLK, XCLK, SIOD, SIOC, PWDN and RESET. As they are,
+// they fit an ESP32-CAM.
+static int8_t wires[16] = {5, 18, 19, 21, 36, 39, 34, 35, 25, 23, 22, 0, 26, 27, 32, -1};
+static bool own_wires;
+
+// Another pin for a wire, before the camera is opened. src/eye.peri has checked it.
+void d_eye_wire(uint32_t which, int32_t pin) {
+  if (which < sizeof wires) {
+    if (!own_wires) {
+      // Whoever wires a camera also wires this one, or it is always on.
+      wires[14] = -1;
+      own_wires = true;
+    }
+    wires[which] = pin;
+  }
+}
+
 // Give the picture back. The next one may already be there, but has to be newer.
 static void next(void) {
   if (held) {
@@ -113,9 +130,10 @@ int32_t d_eye_open(void) {
   }
   large = esp_psram_is_initialized();
   camera_config_t c = {
-    .pin_pwdn = 32, .pin_reset = -1, .pin_xclk = 0, .pin_sccb_sda = 26, .pin_sccb_scl = 27,
-    .pin_d7 = 35, .pin_d6 = 34, .pin_d5 = 39, .pin_d4 = 36, .pin_d3 = 21, .pin_d2 = 19, .pin_d1 = 18, .pin_d0 = 5,
-    .pin_vsync = 25, .pin_href = 23, .pin_pclk = 22,
+    .pin_pwdn = wires[14], .pin_reset = wires[15], .pin_xclk = wires[11], .pin_sccb_sda = wires[12], .pin_sccb_scl = wires[13],
+    .pin_d7 = wires[7], .pin_d6 = wires[6], .pin_d5 = wires[5], .pin_d4 = wires[4],
+    .pin_d3 = wires[3], .pin_d2 = wires[2], .pin_d1 = wires[1], .pin_d0 = wires[0],
+    .pin_vsync = wires[8], .pin_href = wires[9], .pin_pclk = wires[10],
     .xclk_freq_hz = 20000000,
     .ledc_timer = LEDC_TIMER_0,
     .ledc_channel = LEDC_CHANNEL_0,
@@ -129,7 +147,7 @@ int32_t d_eye_open(void) {
     .grab_mode = large ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY,
   };
   esp_err_t why = esp_camera_init(&c);
-  if (why == ESP_ERR_NOT_FOUND) {
+  if (why == ESP_ERR_NOT_FOUND && !own_wires) {
     // Some boards have no pin 0 to give it its beat with.
     c.pin_xclk = 33;
     why = esp_camera_init(&c);

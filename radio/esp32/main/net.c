@@ -111,6 +111,33 @@ int32_t d_guests(void) {
   return hosting == 2 ? guests : 0;
 }
 
+static volatile int32_t tries, trouble[4];
+
+void one_try(bool first) {
+  if (first) {
+    tries = 0;
+    for (int i = 0; i < 4; i++) {
+      trouble[i] = 0;
+    }
+  }
+  tries = tries + 1;
+}
+
+void try_failed(int why) {
+  for (int i = 3; i > 0; i--) {
+    trouble[i] = trouble[i - 1];
+  }
+  trouble[0] = why;
+}
+
+int32_t d_tries(void) {
+  return tries;
+}
+
+int32_t d_trouble(uint32_t which) {
+  return which < 4 ? trouble[which] : 0;
+}
+
 int32_t d_state(void) {
   return state;
 }

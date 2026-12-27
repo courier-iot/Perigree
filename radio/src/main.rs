@@ -64,6 +64,10 @@ struct Doors {
     renew_restart: extern "C" fn(),
     renew_well: extern "C" fn(),
     renew_number: extern "C" fn() -> u32,
+    /// The older chip can have a Wi-Fi of its own, with these.
+    none_either: [u32; 3],
+    tries: extern "C" fn() -> u32,
+    trouble: extern "C" fn(u32) -> u32,
 }
 
 static DOORS: Doors = Doors {
@@ -100,6 +104,9 @@ static DOORS: Doors = Doors {
     renew_restart: renew::restart,
     renew_well: renew::well,
     renew_number: renew::number,
+    none_either: [0; 3],
+    tries: net::tries,
+    trouble: net::trouble,
 };
 
 /// Some parts at the pins can't wait. Nothing else happens until this is over.

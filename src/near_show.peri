@@ -227,6 +227,16 @@ fn nr_update(who: whole, path: whole) -> truth {
 // Only small chips take one.
 fn up_met(q: whole) { }
 
+fn up_note(why: whole) { }
+
+fn up_heard(q: whole, p: whole, count: whole) -> truth {
+  return false
+}
+
+fn up_place(s: whole) -> whole {
+  return 0
+}
+
 fn up_take(q: whole, p: whole, count: whole) -> truth {
   return true
 }

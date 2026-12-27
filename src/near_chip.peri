@@ -63,7 +63,7 @@ fn nr_unmap(p: whole, size: whole) {
 // Nobody else has to fit in while a new program comes, so that room is smaller; see renew.peri.
 fn nr_last() -> whole {
   if raw_load(raw_global(765)) != 0 {
-    return 1
+    return 2
   }
   return 15
 }

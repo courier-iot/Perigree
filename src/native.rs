@@ -57,7 +57,7 @@ const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, r
 const NO_WIFI: &str = "fn wf_doors() -> truth {\n  return false\n}\nfn ch_door(n: whole) -> whole {\n  return 0\n}\nfn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
 const NO_NEAR: &str = "fn cm_quit() { }\nfn cm_look() -> truth {\n  return false\n}\nfn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
 /// And without wifi.updates and wifi.update.
-const NO_RENEW: &str = "fn up_look() -> truth {\n  return false\n}\nfn up_met(q: whole) { }\nfn up_take(q: whole, p: whole, count: whole) -> truth {\n  return true\n}\n";
+const NO_RENEW: &str = "fn up_look() -> truth {\n  return false\n}\nfn up_met(q: whole) { }\nfn up_note(why: whole) { }\nfn up_heard(q: whole, p: whole, count: whole) -> truth {\n  return false\n}\nfn up_said(p: whole, count: whole) { }\nfn up_place(s: whole) -> whole {\n  return 0\n}\nfn up_take(q: whole, p: whole, count: whole) -> truth {\n  return true\n}\n";
 const NO_CABLE: &str = "fn tk_look() -> truth {\n  return false\n}\nfn tk_on() -> truth {\n  return false\n}\n";
 /// What small chips have without the camera dock, or without sending what it sees.
 const NO_EYE: &str = "fn cm_there() -> truth {\n  return false\n}\n";

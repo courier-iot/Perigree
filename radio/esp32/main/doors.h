@@ -40,6 +40,13 @@ void d_host(const uint8_t *name, uint32_t size, const uint8_t *password, uint32_
 int32_t d_hosting(void);
 int32_t d_guests(void);
 
+// How many tries it took to get into the Wi-Fi, or were made so far, and why the last four failed, the
+// newest first; see radio/src/net.rs.
+int32_t d_tries(void);
+int32_t d_trouble(uint32_t which);
+void one_try(bool first);
+void try_failed(int why);
+
 // The camera, only in radio-esp32-camera.bin; see eye.c.
 int32_t d_eye_open(void);
 void d_eye_close(void);
@@ -47,6 +54,7 @@ void d_eye_new(void);
 int32_t d_eye_look(void);
 int32_t d_eye_part(uint32_t at, uint8_t *p, uint32_t count);
 void d_eye_set(uint32_t what, int32_t value);
+void d_eye_wire(uint32_t which, int32_t pin);
 
 // Not asked for (0), on the way (1), and there (2). Less than 0 is why it failed: -1 no such
 // Wi-Fi, -2 the password, -3 something else.

@@ -23,6 +23,10 @@ int32_t d_eye_open(void) {
   return 1;
 }
 
+void d_eye_wire(uint32_t wire, int32_t pin) {
+  printf("wire %u is at %d\n", (unsigned)wire, (int)pin);
+}
+
 void d_eye_close(void) {
   on = held = false;
 }

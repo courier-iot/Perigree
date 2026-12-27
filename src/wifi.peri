@@ -116,6 +116,52 @@ fn wf_strength() -> whole {
   return raw_call(ch_door(5))
 }
 
+// How many tries it took to get into the Wi-Fi, or how many there were so far.
+fn wf_tries() -> whole {
+  return raw_call(ch_door(41))
+}
+
+// Why the last tries failed, the newest first, or an empty text.
+fn wf_trouble() -> whole {
+  mark = raw_load(raw_global(3))
+  for i in 0 to 3 {
+    why = raw_call(ch_door(42), i)
+    if why != 0 {
+      if i > 0 {
+        rt_put(raw_addr(", before that "))
+      }
+      wf_put_reason(why)
+    }
+  }
+  return rt_take(mark)
+}
+
+// Espressif has a number for each reason. The last two are ours; see radio/src/net.rs.
+fn wf_put_reason(why: whole) {
+  if why == 9999 {
+    rt_put(raw_addr("nobody answered for 15 seconds"))
+    return
+  } else if why == 9998 {
+    rt_put(raw_addr("it was in, but got no address"))
+    return
+  } else if why == 201 or why >= 210 {
+    rt_put(raw_addr("it can't be heard"))
+  } else if why == 2 or why == 39 or why == 34 {
+    rt_put(raw_addr("the answer got lost on the way"))
+  } else if why == 15 or why == 204 or why == 14 {
+    rt_put(raw_addr("the password didn't get through or is wrong"))
+  } else if why == 202 or why == 203 or why == 208 or why >= 3 and why <= 8 {
+    rt_put(raw_addr("the router turned it away"))
+  } else if why == 200 {
+    rt_put(raw_addr("the router went silent"))
+  } else {
+    rt_put(raw_addr("the connection broke off"))
+  }
+  rt_put(raw_addr(" ("))
+  rt_put_whole(why)
+  rt_put_byte(41)
+}
+
 fn wf_on() -> truth {
   return raw_load(raw_global(754)) != 0 or raw_load(raw_global(655)) != 0
 }

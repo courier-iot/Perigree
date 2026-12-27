@@ -23,7 +23,10 @@
 // and 9 they did, 10 their name, 11 when we last heard them, 12 to 15 their key,
 // 16 to 19 ours, 20 and 21 our bytes, 22 when we last said something, 23 how much of 5
 // has gone, 24 and 25 their address, 26 to 28 what they get
-// of a picture, and 30 whether they want another one after it.
+// of a picture, 30 whether they want another one after it, and 31 whether they said that our code is wrong.
+//
+// A room that can't read what a guest locked first answers "QNR1" in the open, so that the guest knows
+// that it's the code. That tells no more than hanging up would.
 
 fn nr_state() -> whole {
   if ui_get(345) == 0 {
@@ -457,12 +460,39 @@ fn nr_is_new(s: whole, port: whole) -> truth {
 
 fn nr_join(address: whole, name: whole, code: whole) {
   nr_stop(true)
+  nr_visit(address, name, code)
+}
+
+// One more room, next to those that we are in. A room that we were in before is left first: whoever
+// comes back to it does that because it fell silent.
+fn nr_visit(address: whole, name: whole, code: whole) {
   s = nr_state()
-  q = s + 2048
-  if not nr_read_address(address, q + 192) {
+  if raw_load(s) == 1 {
+    nr_stop(false)
+  }
+  p = s + 1024
+  if not nr_read_address(address, p) {
     nr_failed(raw_addr("that isn't an address; near.search finds them"))
     return
   }
+  where = raw_load(p)
+  port = raw_load(p + 8)
+  q = 0
+  for i in 0 to nr_last() {
+    one_ = s + 2048 + i * 256
+    if raw_load(one_) != 0 and raw_load(one_ + 192) == where and raw_load(one_ + 200) == port {
+      nr_drop(one_, false)
+    }
+    if raw_load(one_) == 0 and q == 0 {
+      set q = one_
+    }
+  }
+  if q == 0 {
+    nr_failed(raw_addr("this device is in too many rooms already"))
+    return
+  }
+  raw_store(q + 192, where)
+  raw_store(q + 200, port)
   nr_keep_name(name)
   one = -1
   if os_net_begin() {
@@ -473,9 +503,13 @@ fn nr_join(address: whole, name: whole, code: whole) {
     return
   }
   nr_set_code(code)
+  if raw_load(s) == 0 {
+    os_net_awake(true)
+  }
   raw_store(s, 2)
-  os_net_awake(true)
   nr_begin(q, one, 1)
+  // Each room can have a code of its own, so keep the key here until nr_keys needs it.
+  raw_copy(q + 96, s + 32, 32)
 }
 
 fn nr_begin(q: whole, socket: whole, step: whole) {
@@ -485,6 +519,7 @@ fn nr_begin(q: whole, socket: whole, step: whole) {
   raw_store(q + 208, 0)
   raw_store(q + 240, 0)
   raw_store(q + 216, 0)
+  raw_store(q + 248, 0)
   raw_store(q, step)
   raw_store(q + 8, socket + 1)
   raw_store(q + 88, cv_nanoseconds())
@@ -506,7 +541,11 @@ fn nr_keys(q: whole, theirs: whole, host: truth) {
   s = nr_state()
   keys = rt_alloc(128)
   p = rt_alloc(40)
-  vl_mac_key(keys, s + 32, 32)
+  if host {
+    vl_mac_key(keys, s + 32, 32)
+  } else {
+    vl_mac_key(keys, q + 96, 32)
+  }
   first = q + 160
   second = theirs
   from_guest = q + 128
@@ -695,6 +734,10 @@ fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
   if step != 4 {
     set most = 300
   }
+  if step == 3 and size == 827477585 {
+    raw_store(q + 248, 1)
+    return -1
+  }
   if size < 17 or size > most {
     return -1
   }
@@ -709,6 +752,12 @@ fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
   well = vl_reveal(q + 96, once, p, 4, p + 4, size - 16, p + 4)
   rt_free(once, 16)
   if not well {
+    if step == 3 and raw_load(s) == 1 {
+      raw_set_four(p, 827477585)
+      os_net_send(raw_load(q + 8) - 1, p, 4)
+      os_sleep(20000000)
+      up_note(1)
+    }
     return -1
   }
   kind = raw_byte(p + 4)
@@ -730,6 +779,8 @@ fn nr_take(s: whole, q: whole, p: whole, count: whole) -> whole {
     rt_keep(their)
     cv_emit26(their, ui_get(226))
     up_met(q)
+  } else if kind == 1 and up_heard(q, p + 5, length) {
+    return size + 4
   } else if kind == 1 {
     who = raw_load(q + 80)
     rt_keep(who)
@@ -802,7 +853,8 @@ fn nr_serve(s: whole, q: whole) -> truth {
       }
     }
   }
-  if got < 0 {
+  closed = got < 0
+  if closed {
     set alive = false
   }
   // Also read what came just before the line broke.
@@ -839,8 +891,12 @@ fn nr_serve(s: whole, q: whole) -> truth {
   }
   if not alive {
     why = raw_addr("the other side stopped answering")
-    if step2 == 3 {
+    if raw_load(q + 248) != 0 {
+      set why = raw_addr("the code is wrong")
+    } else if closed and step2 == 3 {
       set why = raw_addr("the code is wrong, or the room was closed")
+    } else if closed and step2 == 2 {
+      set why = raw_addr("the room is full, or was closed")
     }
     nr_end(s, q, why)
     return true
@@ -853,13 +909,21 @@ fn nr_serve(s: whole, q: whole) -> truth {
   return happened
 }
 
-// Someone is gone. A guest has nobody else, so that is the end of it.
+// Someone is gone. For a guest who is in no other room, that is the end of it.
 fn nr_end(s: whole, q: whole, why: whole) {
   ready = raw_load(q) == 4
   nr_drop(q, true)
   if raw_load(s) == 2 {
-    raw_store(s, 0)
-    os_net_awake(false)
+    others = false
+    for i in 0 to nr_last() {
+      if raw_load(s + 2048 + i * 256) != 0 {
+        set others = true
+      }
+    }
+    if not others {
+      raw_store(s, 0)
+      os_net_awake(false)
+    }
     if not ready {
       nr_failed(why)
     }
@@ -888,6 +952,10 @@ fn nr_look() -> truth {
         }
       }
       if place == 0 {
+        set place = up_place(s)
+      }
+      if place == 0 {
+        up_note(2)
         os_net_close(one)
       } else {
         nr_begin(place, one, 5)

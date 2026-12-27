@@ -170,7 +170,10 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
     unsafe { RADIO = Some(faces.station) };
     let mut last = 0;
     let mut there = false;
+    let mut arrived = false;
     let mut tries = 0u32;
+    // Tenths of a second that we have been in the Wi-Fi without an address.
+    let mut without = 0;
     loop {
         let (on, number) = net::with(|n| (n.wish.on, n.wish.number));
         if there && (!control.is_connected() || number != last) {
@@ -182,6 +185,17 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
             }
             wait(control.disconnect_async(), 20);
         }
+        if there {
+            without = if net::with(|n| n.has_address()) { 0 } else { without + 1 };
+            if without > 200 {
+                // In the Wi-Fi, but nothing gets through. Beginning anew often helps.
+                net::failed(9998);
+                net::with(|n| n.link(false));
+                there = false;
+                STATE.store(1, Relaxed);
+                wait(control.disconnect_async(), 20);
+            }
+        }
         if on && !there && !settle() {
             // Better to be late than to restart the whole program.
             STATE.store(-3, Relaxed);
@@ -190,6 +204,8 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
         }
         if on && !there {
             tries = if number == last { tries + 1 } else { 0 };
+            net::one_try(number != last || arrived);
+            arrived = false;
             last = number;
             let (name, password) = net::with(|n| (n.wish.name.clone(), n.wish.password.clone()));
             let mut config = StationConfig::default().with_ssid(name.as_str()).with_password(password.clone());
@@ -205,12 +221,18 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
             match result {
                 Ok(Some(Ok(_))) => {
                     there = true;
+                    without = 0;
                     // If it is lost, begin with what worked.
                     tries = tries.wrapping_sub(1);
                     net::with(|n| n.link(true));
                 }
                 other => {
                     let why = reason(&other);
+                    net::failed(match other {
+                        Ok(None) => 9999,
+                        Ok(Some(Err(WifiError::Disconnected(about)))) => number_of(about.reason),
+                        _ => 1,
+                    });
                     if matches!(other, Ok(None)) {
                         // Nobody answered in time. Give up properly, or the radio is still busy with it.
                         settle();
@@ -223,7 +245,7 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
                         STATE.store(why, Relaxed);
                     }
                     // Go on trying: the Wi-Fi may come back, or the program asks for another.
-                    for _ in 0..if tries == 0 { 2 } else { 30 } {
+                    for _ in 0..if tries == 0 { 2 } else if tries < 10 { 10 } else { 30 } {
                         if net::with(|n| n.wish.number) != last {
                             break;
                         }
@@ -237,6 +259,8 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
         }
         if there {
             STRENGTH.store(control.rssi().unwrap_or(0), Relaxed);
+            // From here on, losing it begins a new row of tries.
+            arrived |= without == 0 && net::with(|n| n.has_address());
         }
         rtos::usleep(100_000);
     }
@@ -258,6 +282,32 @@ fn look_around(control: &mut wifi::WifiController<'static>) {
     seen.sort_by_key(|s| -(s.1 as i32));
     seen.truncate(8);
     net::with(|n| n.seen = seen);
+}
+
+/// The number of a reason, as Espressif lists them. 1 is for those that say nothing about joining.
+fn number_of(why: DisconnectReason) -> u32 {
+    use DisconnectReason as R;
+    match why {
+        R::AuthenticationExpired => 2,
+        R::AuthenticationLeave => 3,
+        R::DisassociatedDueToInactivity => 4,
+        R::AssociationTooMany => 5,
+        R::Class2FrameFromNonAuthenticatedStation => 6,
+        R::Class3FrameFromNonAssociatedStation => 7,
+        R::AssociationLeave => 8,
+        R::MicFailure => 14,
+        R::FourWayHandshakeTimeout => 15,
+        R::MissingAcks => 34,
+        R::Timeout => 39,
+        R::BeaconTimeout => 200,
+        R::NoAccessPointFound => 201,
+        R::AuthenticationFailed => 202,
+        R::AssociationFailed => 203,
+        R::HandshakeTimeout => 204,
+        R::ConnectionFailed => 205,
+        R::AssociationComebackTimeTooLong => 208,
+        _ => 1,
+    }
 }
 
 fn reason<T>(result: &Result<Option<Result<T, WifiError>>, WifiError>) -> i32 {

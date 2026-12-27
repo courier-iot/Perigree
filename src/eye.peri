@@ -33,6 +33,47 @@ fn cm_allowed() -> truth {
   return true
 }
 
+// Another pin for one of the camera's wires, by the name that the camera has beside it. Before
+// camera.open.
+fn cm_wire(name: whole, pin: whole) {
+  which = cm_which(name)
+  if which < 0 {
+    rt_stop_with(raw_addr("Problem: a camera's wires are D0 to D7, VSYNC, HREF, PCLK, XCLK, SIOD, SIOC, PWDN and RESET\n"))
+  }
+  if cm_on() {
+    rt_stop_with(raw_addr("Problem: camera.wire has to come before camera.open\n"))
+  }
+  if pin < -1 or pin > 39 or pin == 1 or pin == 3 or pin >= 6 and pin <= 11 or pin == 20 or pin == 24 or pin >= 28 and pin <= 31 or pin == 37 or pin == 38 {
+    rt_stop_with(raw_addr("Problem: the camera can't use this pin. It can use 0, 2, 4, 5, 12 to 19, 21 to 23, 25 to 27, 32 to 36 and 39\n"))
+  }
+  if pin > 33 and which > 10 {
+    rt_stop_with(raw_addr("Problem: pins 34 to 39 can only listen, so they don't suit XCLK, SIOD, SIOC, PWDN or RESET\n"))
+  }
+  if pin < 0 and which < 14 {
+    rt_stop_with(raw_addr("Problem: only PWDN and RESET can be without a pin\n"))
+  }
+  raw_call(ch_door(43), which, pin)
+}
+
+// Makers print these names a little differently.
+fn cm_which(name: whole) -> whole {
+  names = raw_addr("D0 D1 D2 D3 D4 D5 D6 D7 VSYNC HREF PCLK XCLK SIOD SIOC PWDN RESET Y2 Y3 Y4 Y5 Y6 Y7 Y8 Y9 VS HS PCK MCLK SDA SCL PWD RST ") + 16
+  size = raw_load(name + 8)
+  n = 0
+  while raw_byte(names) != 0 {
+    long = 0
+    while raw_byte(names + long) != 32 {
+      set long = long + 1
+    }
+    if long == size and rt_same_bytes(names, name + 16, size) {
+      return n mod 16
+    }
+    set names = names + long + 1
+    set n = n + 1
+  }
+  return -1
+}
+
 fn cm_open(front: truth) -> truth {
   if cm_on() {
     return true

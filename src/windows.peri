@@ -23,6 +23,15 @@ fn os_now() -> whole {
   return raw_load(raw_global(13)) / 10000 - 11644473600000
 }
 
+// Nanoseconds that never jump.
+fn tm_ticks() -> whole {
+  win_QueryPerformanceFrequency(raw_global(13))
+  each = raw_load(raw_global(13))
+  win_QueryPerformanceCounter(raw_global(13))
+  now = raw_load(raw_global(13))
+  return now / each * 1000000000 + now mod each * 1000000000 / each
+}
+
 // Do nothing for a while.
 fn tm_wait(seconds: real) {
   rt_flush()

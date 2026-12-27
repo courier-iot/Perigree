@@ -264,6 +264,10 @@ fn os_now() -> whole {
   return ch_steps() / 16000
 }
 
+fn tm_ticks() -> whole {
+  return ch_steps() * 125 / 2
+}
+
 fn tm_wait(seconds: real) {
   rt_flush()
   ch_wait(raw_trunc(max(0.0, min(1000000000.0, seconds)) * 16000000.0))

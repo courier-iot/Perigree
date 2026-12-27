@@ -133,14 +133,19 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
         if number != last {
             last = number;
             net::with(|n| n.link(false));
+            net::one_try(true);
             rtos::usleep(200_000);
             match (on, there, right) {
                 (true, true, true) => net::with(|n| n.link(true)),
                 (true, false, _) => {
                     net::with(|n| n.seen = alloc::vec![("pretend".into(), -50), ("Café \"5\"".into(), -81)]);
+                    net::failed(201);
                     STATE.store(-1, Relaxed)
                 }
-                (true, _, false) => STATE.store(-2, Relaxed),
+                (true, _, false) => {
+                    net::failed(15);
+                    STATE.store(-2, Relaxed)
+                }
                 _ => {}
             }
         }

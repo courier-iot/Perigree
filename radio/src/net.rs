@@ -6,6 +6,7 @@ use crate::air::Device;
 use crate::pretend::Device;
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
 use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use esp_radio_rtos_driver::{self as rtos, semaphore::{SemaphoreHandle, SemaphoreKind}};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::socket::{dhcpv4, dns, tcp, udp};
@@ -15,6 +16,37 @@ use smoltcp::wire::{DnsQueryType, EthernetAddress, HardwareAddress, IpAddress, I
 /// Not asked for, on the way, and there. Less than 0 is why it failed: -1 no such Wi-Fi, -2 the
 /// password, -3 something else.
 pub static STATE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+
+/// How many tries it took to get into the Wi-Fi, or how many there were so far, and why the last four
+/// failed, the newest first: the number that the radio gives, 9998 when there was no address, 9999
+/// when nobody answered, and 0 for none.
+static TRIES: AtomicU32 = AtomicU32::new(0);
+static TROUBLE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+/// Another try begins, the first of a row or one more.
+pub fn one_try(first: bool) {
+    if first {
+        TRIES.store(0, Relaxed);
+        TROUBLE.iter().for_each(|t| t.store(0, Relaxed));
+    }
+    // Only the task for the radio changes it.
+    TRIES.store(TRIES.load(Relaxed) + 1, Relaxed);
+}
+
+pub fn failed(why: u32) {
+    for i in (1..TROUBLE.len()).rev() {
+        TROUBLE[i].store(TROUBLE[i - 1].load(Relaxed), Relaxed);
+    }
+    TROUBLE[0].store(why, Relaxed);
+}
+
+pub extern "C" fn tries() -> u32 {
+    TRIES.load(Relaxed)
+}
+
+pub extern "C" fn trouble(which: u32) -> u32 {
+    TROUBLE.get(which as usize).map_or(0, |t| t.load(Relaxed))
+}
 
 /// What the program wants: name, password, and a number that changes each time.
 pub struct Wish {
@@ -78,7 +110,13 @@ pub fn begin() {
     config.random_seed = esp_hal::rng::Rng::new().random() as u64;
     let iface = Interface::new(config, &mut device, now());
     let mut sockets = SocketSet::new(vec![]);
-    let dhcp = sockets.add(dhcpv4::Socket::new());
+    // Whoever asks for an address and hears nothing usually lost one packet. So ask again soon, and not
+    // after ten seconds.
+    let mut asking = dhcpv4::Socket::new();
+    let mut patience = dhcpv4::RetryConfig::default();
+    (patience.discover_timeout, patience.initial_request_timeout) = (Duration::from_secs(1), Duration::from_secs(1));
+    asking.set_retry_config(patience);
+    let dhcp = sockets.add(asking);
     let dns = sockets.add(dns::Socket::new(&[], vec![]));
     let port = 49152 + (esp_hal::rng::Rng::new().random() % 16000) as u16;
     let wish = Wish { on: false, name: String::new(), password: String::new(), number: 0 };
@@ -149,6 +187,11 @@ impl Net {
                 self.sockets.get_mut::<tcp::Socket>(*handle).abort();
             }
         }
+    }
+
+    #[cfg(feature = "air")]
+    pub fn has_address(&self) -> bool {
+        self.address != 0
     }
 
     pub fn link(&mut self, up: bool) {
