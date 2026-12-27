@@ -20,6 +20,9 @@ if [ "$EYE" = real ]; then
   # Without its functions that turn pictures into other kinds, which need more parts.
   mkdir -p "$work"; rm -rf "$work/parts"; mkdir "$work/parts"
   cp -r "$CAMERA_PATH" "$work/parts/esp32-camera"
+  # Each question to the camera takes less than a thousandth of a second, so it needn't wait for a whole one.
+  sed -i 's/#define TIMEOUT_MS 1000 /#define TIMEOUT_MS 50 /' "$work/parts/esp32-camera/driver/sccb-ng.c"
+  grep -q "TIMEOUT_MS 50 " "$work/parts/esp32-camera/driver/sccb-ng.c"
   sed -i '/conversions\//d' "$work/parts/esp32-camera/CMakeLists.txt"
   sed -i '/img_converters.h/d' "$work/parts/esp32-camera/driver/include/esp_camera.h"
   export CAMERA_PARTS="$work/parts"

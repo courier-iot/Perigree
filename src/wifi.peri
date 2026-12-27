@@ -29,10 +29,9 @@ fn ch_again(code: whole) {
   if code == 0 {
     return
   }
-  mark = raw_load(raw_global(3))
-  rt_put(raw_addr("The chip starts again in 10 seconds"))
-  rt_print_line(mark)
-  rt_flush()
+  // There may be no memory left, so this takes none.
+  words = raw_addr("The chip starts again in 10 seconds\n")
+  rt_write(2, words + 16, raw_load(words + 8))
   ch_crashed()
   ch_wait(160000000)
   ch_restart()

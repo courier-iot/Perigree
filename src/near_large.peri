@@ -9,6 +9,18 @@ fn nr_unmap(p: whole, size: whole) {
   os_unmap(p, size)
 }
 
+// For what is written over at once.
+fn nr_lend(size: whole) -> whole {
+  return os_map(size)
+}
+
+// There is plenty of memory, so what was used once is kept.
+fn nr_spare(place: whole) { }
+
+fn nr_roomy() -> truth {
+  return true
+}
+
 fn nr_room() -> whole {
   return 65536
 }

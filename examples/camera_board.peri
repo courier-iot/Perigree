@@ -159,6 +159,8 @@ body Camera {
     if not open_ {
       set open_ = camera.open(false)
       if open_ {
+        // Rooms with a bright window in the picture don't get dark that way.
+        camera.tune("auto", 1)
         send self.hold()
       } else {
         screen.show("The camera doesn't work: {camera.problem()}")

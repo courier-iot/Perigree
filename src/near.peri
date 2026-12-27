@@ -570,6 +570,16 @@ fn nr_keys(q: whole, theirs: whole, host: truth) {
 // ---- sending ----
 
 fn nr_send(q: whole, p: whole, count: whole) {
+  if nr_piece() < 4096 and raw_load(q + 48) > 0 and raw_load(q + 48) + count > raw_load(q + 56) {
+    // On a small chip rather let something go than take more memory, and move what is left to the front.
+    nr_flush(q)
+    gone = raw_load(q + 184)
+    if gone > 0 {
+      raw_copy(raw_load(q + 40), raw_load(q + 40) + gone, raw_load(q + 48) - gone)
+      raw_store(q + 48, raw_load(q + 48) - gone)
+      raw_store(q + 184, 0)
+    }
+  }
   need = raw_load(q + 48) + count
   if need > raw_load(q + 56) {
     room = max(nr_piece(), raw_load(q + 56) * 2)
@@ -673,6 +683,7 @@ fn nr_flush(q: whole) -> truth {
   }
   raw_store(q + 184, 0)
   raw_store(q + 48, 0)
+  nr_spare(q + 40)
   return true
 }
 
@@ -828,7 +839,7 @@ fn nr_serve(s: whole, q: whole) -> truth {
     set rounds = rounds + 1
     if raw_load(q + 24) + nr_piece() > raw_load(q + 32) {
       room = max(nr_piece() * 2, raw_load(q + 32) * 2)
-      bigger = nr_map(room)
+      bigger = nr_lend(room)
       if raw_load(q + 32) > 0 {
         raw_copy(bigger, raw_load(q + 16), raw_load(q + 24))
         nr_unmap(raw_load(q + 16), raw_load(q + 32))
@@ -874,6 +885,9 @@ fn nr_serve(s: whole, q: whole) -> truth {
       raw_copy(raw_load(q + 16), raw_load(q + 16) + at, left)
     }
     raw_store(q + 24, left)
+  }
+  if raw_load(q + 24) == 0 {
+    nr_spare(q + 16)
   }
   if used < 0 or raw_load(q) != 4 and raw_load(q + 24) > 1000 {
     set alive = false
@@ -954,7 +968,7 @@ fn nr_look() -> truth {
       if place == 0 {
         set place = up_place(s)
       }
-      if place == 0 {
+      if place == 0 or not nr_roomy() {
         up_note(2)
         os_net_close(one)
       } else {

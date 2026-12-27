@@ -480,11 +480,12 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         return Some("camera.show sends over the near dock\n\nTry: add near to its docks".into());
     }
     if !system.small() {
-        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip"), ("cm_mirror", "mirror"), ("cm_wire", "wire")].into_iter().find(|w| program.uses.contains(w.0)) {
+        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip"), ("cm_mirror", "mirror"), ("cm_tune", "tune"), ("cm_wire", "wire")].into_iter().find(|w| program.uses.contains(w.0)) {
             return Some(format!("only an ESP32 with a camera has camera.{}\n\nTry: perigree build <file> --for esp32", what.1));
         }
         let dock = ["pins", "sensors", "display", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
-        return dock.or(card.then_some("files.card")).map(|what| {
+        let memory = program.uses.contains("tm_memory").then_some("clock.memory");
+        return dock.or(card.then_some("files.card")).or(memory).map(|what| {
             format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3, or --for esp32")
         });
     }

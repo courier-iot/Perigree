@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.60.2
+
+**Added**
+- `camera.tune(name, level)` for the camera of an ESP32: `exposure`, `brightness`, `contrast`, `color`, `night`, and `auto`, which keeps
+  a room from getting dark when a bright window is in the picture
+- `clock.memory()`: how much of a board's memory is left
+- `clock.cause()` says after a crash what the problem was, on both ESP32s, like `crash: this chip has run out of memory`
+
+**Removed**
+- Nothing
+
+**Changed**
+- Boards need much less memory for each phone or computer that is connected: one that is quiet needs next to nothing. A camera board
+  ran out of it with three of them and started again
+- A board turns someone away for now when they wouldn't fit in any more
+- A board that has run out of memory starts again after 10 seconds. It could hang until the guard restarted it
+- A camera that doesn't answer no longer makes the board hang while it opens. It is switched off and on and tried once more
+
 ## v0.60.1
 
 **Added**

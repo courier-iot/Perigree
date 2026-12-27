@@ -251,7 +251,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 |---|---|
 | `screen` | `screen.show(x)` prints a line, `screen.write(x)` prints without ending it |
 | `keyboard` | `keyboard.ask("Name? ")` gives `text` |
-| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.ticks()` billionths of a second from some moment on, which never jump, to measure how long something takes; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()` and `clock.cause()`, see When a program hangs |
+| `clock` | `clock.now()` gives milliseconds since 1970 as `whole`; `clock.local()` the same, moved to the time zone here, to show with `date_of`; `clock.ticks()` billionths of a second from some moment on, which never jump, to measure how long something takes; `clock.wait(seconds)`, `clock.ring(name, seconds)` and `clock.forget(name)`, see below; `clock.frozen()`, `clock.cause()` and `clock.memory()`, see When a program hangs |
 | `dice` | `dice.roll(low, high)` gives a random `whole` from low to high, and `dice.share()` a `real` from 0 up to, but not including, 1; not for secrets. `dice.seed(number)` begins a row that is the same each time and on every system, and `dice.place()` says where in it the dice are: seeding with that goes on from there |
 | `files` | see below |
 | `canvas` | see The canvas |
@@ -1312,6 +1312,7 @@ On an ESP32-CAM, the `camera` dock takes pictures, which are JPEG files from the
 | `camera.wide(dots)` | how wide its pictures are at most: 320, 640, 800, 1024, 1280 or 1600. It begins with 640 |
 | `camera.flip(truth)` | turns them around, if the board hangs upside down |
 | `camera.mirror(truth)` | swaps left and right |
+| `camera.tune(name, level)` | changes how it makes its pictures, after `camera.open`; see below |
 | `camera.wire(name, pin)` | another pin for a wire of a camera that you connect yourself, before `camera.open`; see below |
 | `camera.light(truth)` | the very bright light at pin 4. It gets hot; `pins.glow(4, 0.2)` is often enough |
 | `camera.close()` | stops it, which keeps the board cool |
@@ -1337,6 +1338,19 @@ mission {
   wifi.join("my Wi-Fi", "its password")
 }
 ```
+
+The camera sees to the light by itself, but it takes all of its picture together. With a bright window in it, the room around gets
+dark. `camera.tune("auto", 1)` helps with that: Perigree looks at a picture every two seconds or so, leaves out what glares, and makes
+the rest neither too dark nor too bright. The window may then be white. These can be tuned:
+
+| Name | Level |
+|---|---|
+| `auto` | 1 or 0: see to the light as above. It begins with 0 |
+| `exposure` | from -2 for darker to 2 for brighter. It ends `auto` |
+| `night` | 1 or 0: get more out of little light, which makes pictures grainy. It ends `auto` |
+| `brightness`, `contrast`, `color` | from -2 to 2 |
+
+The next `camera.open` begins with ordinary pictures again. An OV7670 keeps its own ways.
 
 On the other side `near.showed` arrives, and `near.picture(who)` is the picture. If that asks for the next one each time, it's
 live. Asking twice at the start is faster: then the next picture is always on its way while the last one arrives. `examples/camera_board.peri` and `examples/camera_view.peri` do all of this, with photos on the memory card too.
@@ -1453,13 +1467,17 @@ hangs on purpose when BOOT is pressed.
 |---|---|
 | `power` | it got power, or its reset button was pressed |
 | `freeze` | the program hung, and the guard started it again |
-| `crash` | the program stopped with a problem. After a crash in the part for Wi-Fi of an ESP32-C3 it goes on with what that was, like `crash: panicked at ...` |
+| `crash` | the program stopped with a problem, or the part for Wi-Fi did. It goes on with what that was, like `crash: this chip has run out of memory` |
 | `low power` | the power went too low for a moment |
 | `cable` | a computer or phone at the USB cable did it, for example for an upload |
 | `program` | the program did it itself, like after an update over the Wi-Fi |
 | `sleep`, `other` | it woke up, or something else |
 
 On other systems it is always `start`. Some power dips look like `power`.
+
+`clock.memory()` gives how many bytes of the board's memory the program can still use. A board has little, and stops with a problem
+when nothing is left. Each phone or computer that is connected over the `near` dock needs up to 10 KB while much goes back and
+forth, and next to nothing while it is quiet. A new one is only let in while at least 10 KB are left; until then it hears that the room is full.
 
 After an update over the Wi-Fi each of these restarts counts, so a new program that hangs three times before it could be
 reached makes room for the one before; see the next part. What this can't notice: a program that keeps looking at the clock or a pin but

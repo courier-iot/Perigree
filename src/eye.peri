@@ -132,6 +132,33 @@ fn cm_change(what: whole, yes: truth) {
   }
 }
 
+// How it makes its pictures, by name. The numbers of these begin with 5 in eye.c.
+fn cm_tune(name: whole, level: whole) {
+  what = 0
+  if rt_text_same(name, raw_addr("brightness")) {
+    set what = 5
+  } else if rt_text_same(name, raw_addr("contrast")) {
+    set what = 6
+  } else if rt_text_same(name, raw_addr("color")) {
+    set what = 7
+  } else if rt_text_same(name, raw_addr("exposure")) {
+    set what = 8
+  } else if rt_text_same(name, raw_addr("night")) {
+    set what = 9
+  } else if rt_text_same(name, raw_addr("auto")) {
+    set what = 10
+  } else {
+    rt_stop_with(raw_addr("Problem: camera.tune can change brightness, contrast, color, exposure, night and auto\n"))
+  }
+  if cm_on() {
+    if what >= 9 {
+      raw_call(ch_door(31), what, max(0, min(1, level)))
+    } else {
+      raw_call(ch_door(31), what, max(-2, min(2, level)))
+    }
+  }
+}
+
 // A picture from now on.
 fn cm_fresh() {
   raw_store(raw_global(761), ch_steps())

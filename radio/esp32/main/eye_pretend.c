@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "doors.h"
+#include "eye_auto.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "pictures.h"
@@ -10,6 +11,8 @@
 static bool on, held;
 static int64_t since, taken;
 static int which, wide = 640;
+static bool seeing;
+static light_t light;
 
 void d_eye_new(void) {
   held = false;
@@ -37,6 +40,11 @@ void d_eye_set(uint32_t what, int32_t value) {
     since = taken + 1;
     return;
   }
+  if (what == 10) {
+    seeing = value;
+    auto_begin(&light);
+    return;
+  }
   if (what == 0) {
     wide = value;
   } else {
@@ -54,6 +62,12 @@ int32_t d_eye_look(void) {
     held = true;
     taken = start;
     which = wide < 320 ? 5 : wide < 640 ? 4 : (which + 1) % 4;
+    if (seeing && auto_due()) {
+      int64_t before = esp_timer_get_time();
+      bool other = auto_look(&light, pictures[which].p, pictures[which].size);
+      printf("light: picture %d, middle %d, glaring %d, level %d, night %d, %s, %d ms\n", which, light.middle, light.glaring,
+          light.level, light.night, other ? "changed" : "as before", (int)((esp_timer_get_time() - before) / 1000));
+    }
   }
   return held ? pictures[which].size : 0;
 }

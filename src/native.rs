@@ -403,7 +403,8 @@ fn attempt(
         } else {
             os.push(NO_HEART);
         }
-    } else {
+    } else if !matches!(system, System::Esp32C3 | System::Esp32) {
+        // A chip writes it down; see chip.peri.
         os.push("fn os_show_problem(t: whole) { }");
     }
     // Where more memory comes from when what we have is used up; chip.peri has its own way.

@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_psram.h"
 #include "esp_timer.h"
+#include "eye_auto.h"
 #include "eye_small.h"
 
 static bool on, large;
@@ -18,11 +19,38 @@ static bool small;
 static int slow;
 static int64_t alone;
 int SCCB_Write(uint8_t part, uint8_t place, uint8_t value);
+// Whether we see to the light ourselves, and what we asked for last.
+static bool seeing;
+static light_t light;
 static camera_fb_t *held;
 // Which way the program wants pictures: on their head, and left and right swapped.
 static bool down, mirrored;
 // A picture has to be from after this moment, in millionths of a second.
 static int64_t since;
+
+// A camera that doesn't answer any more would be asked for hundreds of things, and each would take its time.
+// So after some that fail in a row the others fail at once.
+static int silent;
+#define SILENT 4
+int __real_SCCB_Write(uint8_t part, uint8_t place, uint8_t value);
+int __wrap_SCCB_Write(uint8_t part, uint8_t place, uint8_t value) {
+  if (silent >= SILENT) {
+    return -1;
+  }
+  int why = __real_SCCB_Write(part, place, value);
+  silent = why ? silent + 1 : 0;
+  return why;
+}
+
+int __real_SCCB_Write16(uint8_t part, uint16_t place, uint8_t value);
+int __wrap_SCCB_Write16(uint8_t part, uint16_t place, uint8_t value) {
+  if (silent >= SILENT) {
+    return -1;
+  }
+  int why = __real_SCCB_Write16(part, place, value);
+  silent = why ? silent + 1 : 0;
+  return why;
+}
 
 static const struct {
   uint16_t wide;
@@ -76,8 +104,40 @@ void d_eye_new(void) {
   alone = now;
 }
 
+// The OV2640 can make much more of little light than it does as it is, but that is grainy.
+static void night(sensor_t *s, bool yes) {
+  s->set_aec2(s, yes);
+  if (s->id.PID == OV2640_PID) {
+    s->set_gainceiling(s, yes ? GAINCEILING_32X : GAINCEILING_8X);
+  }
+}
+
+// How it makes its pictures, each from -2 to 2 or yes and no.
+static void tune(sensor_t *s, uint32_t what, int32_t value) {
+  bool other = s->id.PID == OV3660_PID;
+  if (what == 5) {
+    s->set_brightness(s, other && value < 2 ? value + 1 : value);
+  } else if (what == 6) {
+    s->set_contrast(s, value);
+  } else if (what == 7) {
+    s->set_saturation(s, other ? value - 2 : value);
+  } else if (what == 8) {
+    seeing = false;
+    s->set_ae_level(s, value);
+  } else if (what == 9) {
+    seeing = false;
+    night(s, value);
+  } else if (what == 10) {
+    seeing = value;
+    s->set_ae_level(s, 0);
+    night(s, false);
+    auto_begin(&light);
+  }
+}
+
 // How wide pictures are (0), whether they stand on their head (1), their quality (2), and whether
-// left and right are swapped (3). 4 is the next picture of those that go on and on.
+// left and right are swapped (3). 4 is the next picture of those that go on and on. From 5 on: how bright
+// it makes them, contrast, color, how much light it takes, night, and whether we see to the light.
 void d_eye_set(uint32_t what, int32_t value) {
   sensor_t *s = on ? esp_camera_sensor_get() : NULL;
   if (!s) {
@@ -85,6 +145,14 @@ void d_eye_set(uint32_t what, int32_t value) {
   }
   if (what == 4) {
     next();
+    return;
+  }
+  silent = 0;
+  if (what >= 5) {
+    // An OV7670 has its own ways, and it sees to the light by itself.
+    if (!small) {
+      tune(s, what, value);
+    }
     return;
   }
   if (what == 0) {
@@ -146,10 +214,18 @@ int32_t d_eye_open(void) {
     .fb_location = large ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM,
     .grab_mode = large ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY,
   };
+  silent = 0;
   esp_err_t why = esp_camera_init(&c);
+  if (why != ESP_OK && why != ESP_ERR_NOT_SUPPORTED && why != ESP_ERR_NO_MEM) {
+    // It may still have been busy when the board started again. This also switches it off and on.
+    esp_camera_deinit();
+    silent = 0;
+    why = esp_camera_init(&c);
+  }
   if (why == ESP_ERR_NOT_FOUND && !own_wires) {
     // Some boards have no pin 0 to give it its beat with.
     c.pin_xclk = 33;
+    silent = 0;
     why = esp_camera_init(&c);
   }
   if (why == ESP_ERR_NOT_SUPPORTED && small_begin()) {
@@ -177,7 +253,7 @@ int32_t d_eye_open(void) {
         why == ESP_ERR_CAMERA_NOT_SUPPORTED ? -1 : why == ESP_ERR_NO_MEM ? -2 : -3;
   }
   on = true;
-  down = mirrored = false;
+  down = mirrored = seeing = false;
   sensor_t *s = esp_camera_sensor_get();
   turn(s);
   if (s->id.PID == OV3660_PID) {
@@ -218,6 +294,19 @@ int32_t d_eye_look(void) {
         esp_camera_fb_return(held);
       }
       held = f;
+    }
+  }
+  if (held && !was && seeing && auto_due()) {
+    light_t before = light;
+    if (auto_look(&light, held->buf, held->len)) {
+      sensor_t *s = esp_camera_sensor_get();
+      silent = 0;
+      if (light.level != before.level) {
+        s->set_ae_level(s, light.level);
+      }
+      if (light.night != before.night) {
+        night(s, light.night);
+      }
     }
   }
   int64_t now = esp_timer_get_time();

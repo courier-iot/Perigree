@@ -42,18 +42,16 @@ fn ch_watched() {
   }
   if raw_shr(kept, 16) == 18262 {
     raw_set_four(ch_note(), 18261 * 65536 + count)
-    if why != 7 {
-      set why = 100
-    }
+    set why = 100
   }
   raw_store(raw_global(667), why)
-  if ch_why() == 7 {
+  if why == 7 {
     set count = min(65535, count + 1)
     raw_set_four(ch_note(), 18261 * 65536 + count)
   }
   raw_store(raw_global(666), count)
   ch_guard(true)
-  if ch_why() == 7 {
+  if why == 7 {
     mark = raw_load(raw_global(3))
     rt_put(raw_addr("The program hung for 30 seconds, so the board started again"))
     rt_print_line(mark)
@@ -68,10 +66,45 @@ fn tm_frozen() -> whole {
 // So that the next start knows that this one ended with a problem.
 fn ch_crashed() {
   raw_set_four(ch_note(), 18262 * 65536 + raw_load(raw_global(666)))
-  ch_forget_words()
 }
 
-// Why the board started, in one word, and after a crash of the part for Wi-Fi also what it was.
+// A place that keeps what it has while the chip starts again, on both kinds: how long the last words
+// are, and the words. The part for Wi-Fi writes its own there; see radio/src/main.rs and radio/esp32/main/last.c.
+fn ch_words() -> whole {
+  return 1342184960
+}
+
+fn ch_last_words() -> whole {
+  size = raw_four(ch_words())
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("crash"))
+  if size > 0 and size <= 200 {
+    if rt_is_text(ch_words() + 4, ch_words() + 4 + size) {
+      rt_put(raw_addr(": "))
+      rt_put_bytes(ch_words() + 4, size)
+    }
+  }
+  return rt_take(mark)
+}
+
+// The program stops with this. Nobody may be there to read it, so keep its first line for the next start,
+// without "Problem: ".
+fn os_show_problem(t: whole) {
+  from = t + 16
+  size = raw_load(t + 8)
+  if size > 9 and rt_same_bytes(from, raw_addr("Problem: ") + 16, 9) {
+    set from = from + 9
+    set size = size - 9
+  }
+  count = 0
+  while count < min(size, 200) and raw_byte(from + count) != 10 {
+    raw_set_byte(ch_words() + 4 + count, raw_byte(from + count))
+    set count = count + 1
+  }
+  raw_set_four(ch_words(), count)
+}
+
+// Why the board started, in one word, and after a crash also what it was.
 fn tm_cause() -> whole {
   why = raw_load(raw_global(667))
   words = raw_addr("other")
@@ -100,10 +133,8 @@ fn ch_fault(place: whole, why: whole) {
   rt_put_whole(why)
   rt_put(raw_addr(" at "))
   rt_put_whole(place)
-  rt_put(raw_addr(")"))
-  rt_print_line(mark)
-  rt_flush()
-  os_exit(1)
+  rt_put(raw_addr(")\n"))
+  rt_stop_with(rt_take(mark))
 }
 
 // ---- memory ----
@@ -177,8 +208,39 @@ fn rt_more(room: whole) {
   raw_store(raw_global(0), best)
   raw_store(raw_global(1), best + most)
   if most < room {
+    // From here on nothing may ask for memory: neither this, nor what comes before the chip starts again.
     rt_stop_with(raw_addr("Problem: this chip has run out of memory\n"))
   }
+}
+
+fn tm_memory() -> whole {
+  return ch_left()
+}
+
+// How much memory is left: at the end, and in blocks that were given back.
+fn ch_left() -> whole {
+  sum = raw_load(raw_global(1)) - raw_load(raw_global(0))
+  for i in 1 to 64 {
+    set sum = sum + ch_shelf(raw_global(16) + i * 8, i * 16)
+  }
+  size = 2048
+  shelf = raw_global(96)
+  while size < 1048576 {
+    set sum = sum + ch_shelf(shelf, size)
+    set size = size * 2
+    set shelf = shelf + 8
+  }
+  return sum
+}
+
+fn ch_shelf(shelf: whole, size: whole) -> whole {
+  sum = 0
+  p = raw_load(shelf)
+  while p != 0 {
+    set sum = sum + size
+    set p = raw_load(p)
+  }
+  return sum
 }
 
 // Put all blocks of one size in front of the others.

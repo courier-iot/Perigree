@@ -60,6 +60,26 @@ fn nr_unmap(p: whole, size: whole) {
   rt_free(p, size)
 }
 
+// For what is written over at once, so it needn't be zeros.
+fn nr_lend(size: whole) -> whole {
+  return rt_alloc(size)
+}
+
+// One of the others has nothing on its way in or out, so its place for that can serve someone else. At
+// 'place' is where it is, and 16 further how large.
+fn nr_spare(place: whole) {
+  if raw_load(place + 16) > 0 {
+    rt_free(raw_load(place), raw_load(place + 16))
+    raw_store(place, 0)
+    raw_store(place + 16, 0)
+  }
+}
+
+// Whether someone else still fits in. Better to turn them away for now than to run out of memory.
+fn nr_roomy() -> truth {
+  return ch_left() >= 10240
+}
+
 // Nobody else has to fit in while a new program comes, so that room is smaller; see renew.peri.
 fn nr_last() -> whole {
   if raw_load(raw_global(765)) != 0 {
