@@ -94,6 +94,54 @@ fn wait<T>(f: impl Future<Output = T>, tenths: u32) -> Option<T> {
     None
 }
 
+unsafe extern "C" {
+    fn esp_wifi_disconnect_internal() -> i32;
+    fn esp_wifi_scan_stop() -> i32;
+    fn esp_wifi_stop() -> i32;
+    fn esp_wifi_start() -> i32;
+    fn esp_wifi_get_config(which: u32, into: *mut u64) -> i32;
+    fn esp_wifi_set_config(which: u32, from: *mut u64) -> i32;
+}
+
+/// What Espressif's part answers while it is still busy joining: ESP_ERR_WIFI_STATE.
+const BUSY: i32 = 0x3006;
+
+/// Whether the radio is still busy with an earlier try. The library ends the whole chip when it
+/// gets this answer, so we ask first, with the same request and what is set already.
+fn busy() -> bool {
+    // More than enough room for either kind of setting, which has less than 200 bytes.
+    let mut room = [0u64; 64];
+    // SAFETY: both only use the room, and only while they run. The station is number 0.
+    unsafe {
+        esp_wifi_scan_stop() == BUSY
+            || (esp_wifi_get_config(0, room.as_mut_ptr()) == 0 && esp_wifi_set_config(0, room.as_mut_ptr()) == BUSY)
+    }
+}
+
+/// End a try that nobody answered. The library only ends connections that were made, and
+/// otherwise does nothing, so we tell the radio ourselves. True once it is free again.
+fn settle() -> bool {
+    for step in 0..60 {
+        if !busy() {
+            return true;
+        }
+        // SAFETY: these take nothing, and may be asked for at any time after the radio began.
+        unsafe {
+            if step % 10 == 0 {
+                esp_wifi_disconnect_internal();
+            }
+            if step == 30 {
+                // It doesn't listen, so switch it off and on.
+                esp_wifi_stop();
+                rtos::usleep(200_000);
+                esp_wifi_start();
+            }
+        }
+        rtos::usleep(100_000);
+    }
+    false
+}
+
 extern "C" fn keep_going(_: *mut core::ffi::c_void) {
     // The radio only starts when the program asks for it, because it needs memory and power.
     while !net::with(|n| n.wish.on) {
@@ -134,6 +182,12 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
             }
             wait(control.disconnect_async(), 20);
         }
+        if on && !there && !settle() {
+            // Better to be late than to restart the whole program.
+            STATE.store(-3, Relaxed);
+            rtos::usleep(3_000_000);
+            continue;
+        }
         if on && !there {
             tries = if number == last { tries + 1 } else { 0 };
             last = number;
@@ -158,8 +212,8 @@ extern "C" fn keep_going(_: *mut core::ffi::c_void) {
                 other => {
                     let why = reason(&other);
                     if matches!(other, Ok(None)) {
-                        // Nobody answered in time. Give up properly, or the library is still busy with it.
-                        wait(control.disconnect_async(), 20);
+                        // Nobody answered in time. Give up properly, or the radio is still busy with it.
+                        settle();
                     }
                     if why == -1 && STATE.load(Relaxed) != -1 {
                         look_around(&mut control);

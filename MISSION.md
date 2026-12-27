@@ -35,6 +35,73 @@ Each one counts when it has been shown to work, not when the code is written.
 
 **The horizon:** a real spacecraft with people aboard. That takes years of proof, and review by many experts.
 
+## The way to the ship's mind
+
+What goalpost 8 needs, spread over the updates before it. Each step is useful by itself, and most bring an earlier
+goalpost closer too. The numbers are a plan and will shift when repairs come in between. The order matters more.
+A step counts when its proof has been shown.
+
+**First: watching and talking**
+
+- [ ] **v0.60.0, the watch.** The shield learns what is normal and warns, without blocking anything. Boards send their
+  logs to one viewer, also while they work with others. Updates over Wi-Fi get in when an old connection holds the place.
+  Pins of a wired camera can be chosen. Two small tools for later: random numbers that can be repeated from a
+  seed, and a clock that counts in billionths of a second. *(Goalposts 3 and 5)*
+  - Proof: a strange device in the network gets noticed, and the same seed gives the same numbers on every system.
+- [ ] **v0.61.0, the harbor.** Programs can be a web server, with answers that arrive piece by piece, and can let in only the
+  home network. Large files are read line by line, and large JSON needs far less memory. A program behind a portal can
+  use the graphics card, if its owner allows it. *(Goalposts 3 and 8)*
+  - Proof: 50 visitors at once, a file of 2 GB read with less than 50 MB of memory, and a walled program that finds the card.
+- [ ] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
+  be changed without locking everything again. What older versions locked still opens. *(Goalposts 4 and 8)*
+  - Proof: 3 GB with less than 100 MB of memory. One changed byte, or a missing end, gets noticed.
+
+**Then: hands, with rules**
+
+- [ ] **v0.63.0, the bridge.** Programs offer some of their signals as tools for an AI, and let it read their state. Each tool has a
+  level: only look, ask the owner each time, or act freely. The language enforces it, limits how often a tool may be
+  used, and writes every use into a log that the guardian seals. *(Goalposts 5 and 8)*
+  - Proof: an AI sees the tools of a phone, a PC and a chip in one list and uses one on each. Without a yes, a tool that has to
+    ask does nothing.
+- [ ] **v0.64.0, the flight recorder.** A run can be recorded and played again exactly. The language describes itself as data, and
+  offers simple repairs for mistakes. *(Goalposts 4 and 8)*
+  - Proof: an outage of the house server, recorded and played again with the same result to the last byte.
+
+**Then: the engine**
+
+- [ ] **v0.65.0, fields.** Large rows of small numbers that are handed over and never copied, files that open at once whatever their
+  size, and the bytes of a text. *(Goalposts 6 and 8)*
+  - Proof: 500 MB handed from one body to another in less than a thousandth of a second.
+- [ ] **v0.66.0, the forge.** Fast math on fields, with the wide instructions of each processor. *(Goalposts 6, 7 and 8)*
+  - Proof: the same results as a known library, within a stated tolerance, for all sizes, also odd ones.
+- [ ] **v0.67.0, the crew.** Work spread over all cores, where no two workers can write to the same place. Weights of
+  8 and 4 bits, so that larger models fit. *(Goalposts 6, 7 and 8)*
+  - Proof: four cores are at least 3.3 times as fast as one. Then the first own model runs without Python, and picks the same
+    word as the original at each of 1,000 places.
+- [ ] **v0.68.0, words that hold.** Answers of an AI that always have the shape a program asked for, and a memory that is searched by
+  meaning and kept locked. *(Goalpost 8)*
+  - Proof: 1,000 tool calls in a row, all of them valid.
+- [ ] **v0.69.0, small ears.** Small chips recognize a word or a sound by themselves, and only then wake the rest. The ESP32-S3
+  joins the chips, because it is much faster at this. *(Goalposts 3 and 8)*
+  - Proof: a chip that knows its word, with less than one false alarm a day.
+
+**Last: full power**
+
+- [ ] **v0.70.0, the reactor.** Programs use libraries of the system, and through them the graphics cards of all makers. This also draws
+  the star chart. *(Goalposts 6 and 8)*
+  - Proof: the same results as the processor, on a real card and on a pretend one in the tests.
+- [ ] **v0.71.0, own training.** What a model needs to learn, in Perigree. *(Goalpost 8)*
+  - Proof: a small model learns as well as with the tools of today, within 1%.
+- [ ] **v0.72.0, larger minds.** Open models run without other programs, also those that are larger than the card.
+  *(Goalpost 8)*
+  - Proof: the same words as a known program, at 1,000 places.
+- [ ] **v0.73.0, repairs of its own.** The AI suggests a repair, which has to pass the tests and the recorded flight before it stays.
+  Anything beyond its level waits for the owner. *(Goalposts 4 and 8)*
+  - Proof: a program broken in ten ways. Each gets repaired, or the AI gives up and asks.
+
+With all of these shown, goalpost 8 is mostly a matter of putting them together. The star chart and the navigator, goalposts 6 and 7,
+fit in between, as soon as fields and fast math are there.
+
 ## How the AI and the guardian work together
 
 - The AI suggests, and simple fixed rules decide what is allowed. An AI can be wrong, so it never has the only say.

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.59.1
+
+**Added**
+- The way to the ship's mind in `MISSION.md`: what comes in which update until goalpost 8, and how each step gets proven
+
+**Removed**
+- Nothing
+
+**Changed**
+- An ESP32-C3 doesn't crash anymore when a Wi-Fi doesn't answer in time and it tries again. It crashed with "Unknown error
+  code: 12294", because the radio was still busy with the try before. The repair in v0.59.0 wasn't enough: the library
+  only ends connections that were made, not tries
+- If its radio doesn't get free by itself, only the radio gets switched off and on, and the program goes on
+
 ## v0.59.0
 
 **Added**
