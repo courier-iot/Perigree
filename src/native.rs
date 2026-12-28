@@ -55,6 +55,7 @@ const NO_STATE: &str = "fn vf_picture() -> whole {\n  return 0\n}\nfn vd_picture
 const NOT_YET: &str = "fn os_wire_open(s: whole) -> whole {\n  tk_failed(s, 4, raw_addr(\"Windows can't talk with a chip yet; Linux and phones can\"))\n  return -1\n}\nfn os_wire_get(s: whole, p: whole, room: whole) -> whole {\n  return -1\n}\nfn os_wire_put(s: whole, p: whole, count: whole) -> whole {\n  return -1\n}\nfn os_wire_close(s: whole) { }\n";
 /// The same without Wi-Fi, and without near.
 const NO_WIFI: &str = "fn wf_doors() -> truth {\n  return false\n}\nfn ch_door(n: whole) -> whole {\n  return 0\n}\nfn ch_again(code: whole) { }\nfn ch_quiet(yes: truth) { }\nfn wf_on() -> truth {\n  return false\n}\nfn wf_look() -> truth {\n  return false\n}\n";
+const NO_HARBOR: &str = "fn hb_open() -> truth {\n  return false\n}\nfn hb_look() -> truth {\n  return false\n}\n";
 const NO_NEAR: &str = "fn cm_quit() { }\nfn cm_look() -> truth {\n  return false\n}\nfn nr_open() -> truth {\n  return false\n}\nfn nr_look() -> truth {\n  return false\n}\n";
 /// And without wifi.updates and wifi.update.
 const NO_RENEW: &str = "fn up_look() -> truth {\n  return false\n}\nfn up_met(q: whole) { }\nfn up_note(why: whole) { }\nfn up_heard(q: whole, p: whole, count: whole) -> truth {\n  return false\n}\nfn up_said(p: whole, count: whole) { }\nfn up_place(s: whole) -> whole {\n  return 0\n}\nfn up_take(q: whole, p: whole, count: whole) -> truth {\n  return true\n}\n";
@@ -322,7 +323,7 @@ fn attempt(
         System::Android => vec![linux, kept::text("android.peri"), kept::text("services.peri"), kept::text("fetch.peri"), kept::text("background.peri"), kept::text("child.peri"), kept::text("keyboard.peri"), kept::text("photos.peri"), kept::text("camera.peri"), kept::text("fx.peri"), kept::text("tuner.peri")],
     };
     if rich {
-        os.extend([kept::text("canvas.peri"), kept::text("pictures.peri"), kept::text("sounds.peri"), kept::text("web.peri"), kept::text("moments.peri"), kept::text("tools.peri"), kept::text("png.peri"), kept::text("save.peri"), kept::text("zip.peri"), kept::text("vault.peri"), kept::text("near.peri"), kept::text("near_large.peri"), kept::text("near_show.peri"), kept::text("qr.peri")]);
+        os.extend([kept::text("canvas.peri"), kept::text("pictures.peri"), kept::text("sounds.peri"), kept::text("web.peri"), kept::text("lines.peri"), kept::text("moments.peri"), kept::text("tools.peri"), kept::text("png.peri"), kept::text("save.peri"), kept::text("zip.peri"), kept::text("vault.peri"), kept::text("near.peri"), kept::text("near_large.peri"), kept::text("near_show.peri"), kept::text("qr.peri")]);
         if music {
             os.extend([kept::text("tunes.peri"), kept::text("ogg.peri"), kept::text("opus.peri")]);
         }
@@ -389,6 +390,7 @@ fn attempt(
             os.push(NO_PORTAL);
         }
         os.push(if system == System::Windows { kept::text("winsock.peri") } else { kept::text("net.peri") });
+        os.push(if program.phone.contains(&"harbor") { kept::text("harbor.peri") } else { NO_HARBOR });
     }
     if rich && system != System::Android {
         os.extend([kept::text("window.peri"), kept::text("curl.peri"), kept::text("jpeg.peri")]);
@@ -1144,7 +1146,7 @@ set i = i + 2
                 self.call("wn_stay", 0);
             }
         }
-        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"portal") || self.p.phone.contains(&"near") || self.p.phone.contains(&"cable") || self.p.uses.contains("tm_ring")) {
+        if !canvas && (self.p.phone.contains(&"web") || self.p.phone.contains(&"tools") || self.p.phone.contains(&"portal") || self.p.phone.contains(&"near") || self.p.phone.contains(&"harbor") || self.p.phone.contains(&"cable") || self.p.uses.contains("tm_ring")) {
             self.call("wb_run", 0);
         }
         if self.system != System::Android && !self.p.phone.is_empty() {
@@ -1519,7 +1521,7 @@ set i = i + 2
             },
             Ex::Builtin(b, ..) => match b {
                 Letters | Split => Type::List(Box::new(Type::Text)),
-                Join | Letter | Trim | Part => Type::Text,
+                Join | Letter | Trim | Part | Cut => Type::Text,
                 IsWhole | IsNumber | Has | Starts | Ends => Type::Truth,
                 TextToReal | WholeToReal | Sin | Cos | Sqrt | AbsReal | MinReal | MaxReal => Type::Real,
                 _ => Type::Whole,
@@ -2741,6 +2743,9 @@ set i = i + 2
             Builtin::Starts => self.call_looking("rt_starts", args),
             Builtin::Ends => self.call_looking("rt_ends", args),
             Builtin::Part => self.call_looking("rt_part", args),
+            Builtin::ByteAt => self.call_looking("rt_byte_at", args),
+            Builtin::Cut => self.call_looking("rt_cut", args),
+            Builtin::Stop => self.call_looking("rt_stop", args),
             Builtin::Letters => self.call_looking("rt_letters", args),
             Builtin::Split => {
                 let mine = self.look(&args[0], rt);

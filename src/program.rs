@@ -41,7 +41,7 @@ fn dll_of(function: &str) -> &'static str {
         "ShellExecuteW" | "SHFileOperationW" | "SHGetFolderPathW" | "Shell_NotifyIconW" => "SHELL32.dll",
         "SystemFunction036" => "ADVAPI32.dll",
         "WSAStartup" | "WSAGetLastError" | "socket" | "bind" | "listen" | "accept" | "connect" | "send" | "recv" | "sendto"
-        | "recvfrom" | "setsockopt" | "ioctlsocket" | "closesocket" | "getsockname" => "WS2_32.dll",
+        | "recvfrom" | "setsockopt" | "ioctlsocket" | "closesocket" | "getsockname" | "getpeername" => "WS2_32.dll",
         "GetOpenFileNameW" | "GetSaveFileNameW" => "COMDLG32.dll",
         f if f.starts_with("waveOut") || f.starts_with("time") => "WINMM.dll",
         _ => KERNEL,

@@ -74,6 +74,13 @@ fn os_net_name(s: whole, at: whole) {
   raw_syscall(sys_getsockname(), s, at, raw_global(203), 0, 0, 0)
 }
 
+// Who is at the other end.
+fn os_net_other(s: whole, at: whole) {
+  raw_store(raw_global(203), 16)
+  // It has the number right after the other one on every chip.
+  raw_syscall(sys_getsockname() + 1, s, at, raw_global(203), 0, 0, 0)
+}
+
 fn os_net_close(s: whole) {
   os_close(s)
 }

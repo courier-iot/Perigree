@@ -194,7 +194,7 @@ fn wb_look() -> truth {
 // Without a canvas, keep going until every request and clock.ring is done.
 fn wb_run() {
   rt_deliver()
-  while ui_get(181) > 0 or ui_get(338) > 0 or ui_get(332) > 0 or nr_open() or pt_any() or tk_on() {
+  while ui_get(181) > 0 or ui_get(338) > 0 or ui_get(332) > 0 or nr_open() or pt_any() or tk_on() or hb_open() {
     if tm_busy() {
       rt_deliver()
       skip
@@ -203,7 +203,7 @@ fn wb_run() {
       // Whoever reads this may be waiting for it, such as a log.
       rt_flush()
     }
-    if ui_get(181) > 0 or nr_open() or pt_any() or tk_on() {
+    if ui_get(181) > 0 or nr_open() or pt_any() or tk_on() or hb_open() {
       os_sleep(5000000)
     } else if ui_get(332) > 0 {
       // Only other programs, which may run for days.

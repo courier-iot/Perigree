@@ -30,6 +30,11 @@ void d_eye_wire(uint32_t wire, int32_t pin) {
   printf("wire %u is at %d\n", (unsigned)wire, (int)pin);
 }
 
+// It is always night in there.
+int32_t d_eye_dark(void) {
+  return on && seeing;
+}
+
 void d_eye_close(void) {
   on = held = false;
 }

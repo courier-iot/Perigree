@@ -817,6 +817,33 @@ fn rt_part(t: whole, start: whole, count: whole) -> whole {
   return rt_text(p, q - p)
 }
 
+fn rt_byte_at(t: whole, at: whole) -> whole {
+  if at < 0 or at >= raw_load(t + 8) {
+    return -1
+  }
+  return raw_byte(t + 16 + at)
+}
+
+fn rt_cut(t: whole, from: whole, until: whole) -> whole {
+  start = min(max(0, from), raw_load(t + 8))
+  end = min(max(start, until), raw_load(t + 8))
+  return rt_text(t + 16 + start, end - start)
+}
+
+// The next quote, backslash or control sign, or the end.
+fn rt_stop(t: whole, from: whole) -> whole {
+  end = raw_load(t + 8)
+  at = max(0, from)
+  while at < end {
+    byte = raw_byte(t + 16 + at)
+    if byte < 32 or byte == 34 or byte == 92 {
+      return at
+    }
+    set at = at + 1
+  }
+  return end
+}
+
 fn rt_letter_size(first: whole) -> whole {
   if first < 128 {
     return 1

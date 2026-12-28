@@ -22,6 +22,10 @@ body Camera {
   // with left and right swapped. The memory card remembers it; without one, write it here.
   turned = 0
   wide = 640
+  // What was tuned, so that it is the same after a rest. With "auto" a room with a bright window in the picture
+  // doesn't get dark.
+  tuned = table of text to whole
+  tunes = ["auto", "night", "exposure", "brightness", "contrast", "color"]
   // Whether there is a memory card, the numbers of the photos on it and the highest so far. Then
   // those that are being taken, and who wants them.
   card = false
@@ -31,6 +35,7 @@ body Camera {
   by = [] of text
 
   on begin() {
+    set tuned["auto"] = 1
     // Whoever knows the code can put a new program on the board over the Wi-Fi.
     wifi.updates(name, code)
     set card = true
@@ -155,12 +160,26 @@ body Camera {
     }
     screen.show("{who} is looking")
     set guests = guests + 1
+    // Which version this is, so that the app can say if only one of the two was updated.
+    near.tell(who, "made 5")
+    if neck != "" {
+      near.tell(who, "neck 1")
+    }
+    send self.tell_state()
+    send self.tell_photos(who)
+  }
+
+  // Someone wants pictures. The camera only runs while that is so, which keeps the board cool.
+  on wake(who: text) {
     clock.forget("rest")
+    clock.ring("rest", 30.0)
     if not open_ {
       set open_ = camera.open(false)
       if open_ {
-        // Rooms with a bright window in the picture don't get dark that way.
-        camera.tune("auto", 1)
+        for one in keys(tuned) {
+          camera.tune(one, tuned[one] else 0)
+        }
+        camera.wide(wide)
         send self.hold()
       } else {
         screen.show("The camera doesn't work: {camera.problem()}")
@@ -169,13 +188,7 @@ body Camera {
     if not open_ {
       near.tell(who, "trouble {camera.problem()}")
     }
-    // Which version this is, so that the app can say if only one of the two was updated.
-    near.tell(who, "made 4")
-    if neck != "" {
-      near.tell(who, "neck 1")
-    }
-    send self.tell_state()
-    send self.tell_photos(who)
+    camera.show(who)
   }
 
   on gone(who: text) {
@@ -202,7 +215,16 @@ body Camera {
   on heard(who: text, words: text) {
     pieces = split(words, " ")
     if pieces[0] == "look" {
-      camera.show(who)
+      send self.wake(who)
+    } else if length(pieces) == 3 and pieces[0] == "tune" and has(tunes, pieces[1]) {
+      // How it sees to the light. What someone sets by hand ends "auto".
+      if pieces[1] == "auto" {
+        set tuned = table of text to whole
+      } else {
+        remove tuned["auto"]
+      }
+      set tuned[pieces[1]] = to_whole(pieces[2]) else 0
+      camera.tune(pieces[1], tuned[pieces[1]] else 0)
     } else if length(pieces) == 3 and pieces[0] == "turn" and neck != "" {
       near.tell(neck, words)
     } else if length(pieces) == 2 and pieces[0] == "glow" {
@@ -282,7 +304,7 @@ body Camera {
     if what == "state" and (guests > 0 or neck != "") {
       send self.tell_state()
     }
-    if what == "rest" and guests == 0 and open_ {
+    if what == "rest" and open_ {
       camera.close()
       set open_ = false
       screen.show("Nobody looks, so the camera rests")

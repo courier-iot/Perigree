@@ -403,7 +403,7 @@ body View {
         set about = "{wide} x {tall}, {each} a second"
         if stayed > 3 and made < 4 {
           set about = "{about}. UPDATE THE BOARD"
-        } else if made > 4 {
+        } else if made > 5 {
           set about = "{about}. UPDATE THIS APP"
         }
       }

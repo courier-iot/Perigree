@@ -260,6 +260,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `page` | see Web pages in the app |
 | `fx`, `photos`, `videos`, `camera`, `codes` | see the parts with those names; `codes` is with the camera |
 | `web` | see The web |
+| `harbor` | see The harbor |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
 | `pins`, `sensors`, `display`, `cable`, `wifi` | see Small chips |
@@ -305,6 +306,8 @@ mission {
 | `files.size(path)` | how many bytes a file has, or -1 if it isn't there |
 | `files.room()` | how many bytes are free where the app keeps its files |
 | `files.part(path, from, count)` | a part of a file as letters and digits, from byte `from` on; empty after its end. For files that are too large for one text |
+| `files.more(path)`, `files.line(path)` | whether a file has another line, and that line; see below |
+| `files.close(path)` | ends reading lines before the last one |
 | `files.add_base64(path, letters)` | adds such a part to the end of a file, making it if needed, and gives how many bytes that were |
 | `files.zip(folder, path)` | puts everything in a folder into a new zip, and gives how many files that were |
 | `files.unzip(zip, folder)` | takes everything out of a zip, and gives how many files that were |
@@ -314,6 +317,26 @@ mission {
 Paths are `text`. Files hold UTF-8 text, and nothing is added or changed, so write `\n` where
 a line should end. If an action fails, the program stops and says why, unless an `else`
 follows; see When something goes wrong.
+
+To read a file of any size, take it line by line. Only one line at a time is in memory:
+
+```
+dock files, screen
+
+mission {
+  count = 0
+  while files.more("log.txt") {
+    if has(files.line("log.txt"), "error") {
+      set count = count + 1
+    }
+  }
+  screen.show("{count} errors")
+}
+```
+
+After the last line, `files.more` closes the file, and the next question begins at the top again. If you want to stop
+earlier, use `files.close(path)`. Up to 32 files can be open like that, and a line can have up to 64 MB. A line that isn't text is
+a problem of its own, so `files.line(path) else ""` passes over it.
 
 `files.unzip` never puts anything outside the folder, whatever the zip says. It makes that folder if
 needed, and replaces files with the same names. Zips can have up to 5000 files and 500 MB. If a zip turns
@@ -911,6 +934,65 @@ mission {
   systems; if not, install it. Headers and content are never visible to other programs.
 - Never put a password or key into a program that you give to others.
 
+## The harbor
+
+With the `harbor` dock a program is a small web server: any browser can open its pages, and other programs can ask it things. It also
+keeps lines open (WebSocket), on which both sides can say something at any time.
+
+```
+dock harbor, screen
+
+body Site {
+  on asked(visit: whole, method: text, path: text) {
+    if path == "/" {
+      name = harbor.safe(harbor.value(visit, "name"))
+      harbor.answer(visit, 200, "text/html", "<h1>Hello {name}</h1>")
+    } else {
+      harbor.answer(visit, 404, "text/plain", "There is nothing here")
+    }
+  }
+}
+
+mission {
+  site = launch Site
+  link harbor.asked -> site.asked
+  if harbor.open(8080, "home") {
+    screen.show("Open http://localhost:8080/?name=Moon")
+  }
+}
+```
+
+| Action or signal | What it does |
+|---|---|
+| `harbor.open(port, who)` | opens it, and gives whether that worked. Who may come in: `"me"`, only this device, `"home"`, all in your network and in your Tailscale network, or `"everyone"` |
+| `harbor.asked(visit: whole, method: text, path: text)` | someone asks for something. Answer now or later, with the number of the visit |
+| `harbor.value(visit, name)` | a value from behind the `?` of the address or from a form, or `""` |
+| `harbor.content(visit)`, `harbor.header(visit, name)` | what was sent along, and a part of its head, or `""` |
+| `harbor.answer(visit, code, kind, content)` | the whole answer. The code is 200 if all is well, and the kind is like `"text/html"` or `"application/json"` |
+| `harbor.begin(visit, code, kind)`, `harbor.more(visit, content)`, `harbor.finish(visit)` | an answer in pieces. Each piece goes out at once |
+| `harbor.file(visit, path, kind)` | answers with a file of any size, and gives whether it can be read |
+| `harbor.left(visit: whole)` | the visitor went away before the answer was done |
+| `harbor.safe(text)` | the same words, but a page only shows them. Use it for all that came from others |
+| `harbor.address()` | where others in your network find it, like `"192.168.1.20:8080"`, or `""` |
+| `harbor.close()` | closes it. Lines that the program called stay |
+
+For a line that stays open, a page asks with the method `"LINE"`. `harbor.accept(visit, name)` lets it in and gives it a name.
+`harbor.call(name, "ws://192.168.1.20:3030/path")` calls another device, such as a printer. From then on both kinds are the same:
+
+| Action or signal | What it does |
+|---|---|
+| `harbor.linked(name: text)` | the line is open |
+| `harbor.tell(name, words)` | says something, and gives whether there is such a line |
+| `harbor.heard(name: text, words: text)` | the other side said something |
+| `harbor.hang_up(name)` | ends it |
+| `harbor.cut(name: text, why: text)` | it ended, or it couldn't be reached |
+
+- Up to 64 visitors and lines at once. What someone sends can have up to 16 MB, and a question has to be there within 30 seconds.
+- With `"me"` and `"home"`, pages from elsewhere on the internet can't use your browser to reach in. They also can't press buttons here.
+- Whoever is in your network can read what goes over these lines, because they aren't locked. So don't open it to `"everyone"` for
+  anything that matters, and ask for a password only over a VPN such as Tailscale, which locks all by itself.
+- It works on computers and Android, not on small chips yet. Lines can only go to a number like 192.168.1.20 and to `localhost`.
+
 ## Running other programs
 
 `tools.run(name, tool, values, input)` starts a program and returns at once. `values` is a
@@ -1313,6 +1395,7 @@ On an ESP32-CAM, the `camera` dock takes pictures, which are JPEG files from the
 | `camera.flip(truth)` | turns them around, if the board hangs upside down |
 | `camera.mirror(truth)` | swaps left and right |
 | `camera.tune(name, level)` | changes how it makes its pictures, after `camera.open`; see below |
+| `camera.dark()` | whether it's so dark that `auto` had to turn `night` on. It finds that out from the pictures it makes for someone, which takes about 10 seconds |
 | `camera.wire(name, pin)` | another pin for a wire of a camera that you connect yourself, before `camera.open`; see below |
 | `camera.light(truth)` | the very bright light at pin 4. It gets hot; `pins.glow(4, 0.2)` is often enough |
 | `camera.close()` | stops it, which keeps the board cool |

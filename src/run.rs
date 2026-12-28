@@ -1077,6 +1077,25 @@ fn builtin(b: Builtin, args: Vec<Value>, pos: Pos) -> Res<Value> {
             let t: String = text(a).chars().take(end).skip(start).collect();
             Value::Text(t.into())
         }
+        Builtin::ByteAt => {
+            let at = whole(second());
+            Value::Whole(usize::try_from(at).ok().and_then(|at| text(a).as_bytes().get(at).map(|b| *b as i64)).unwrap_or(-1))
+        }
+        Builtin::Cut => {
+            let (from, to) = (whole(second()), whole(args.next().unwrap()));
+            let t = text(a);
+            let all = t.as_bytes();
+            let from = from.clamp(0, all.len() as i64) as usize;
+            let to = to.clamp(from as i64, all.len() as i64) as usize;
+            Value::Text(String::from_utf8_lossy(&all[from..to]).into())
+        }
+        Builtin::Stop => {
+            let from = whole(second()).max(0) as usize;
+            let t = text(a);
+            let all = t.as_bytes();
+            let more = all.iter().skip(from).position(|b| *b < 32 || *b == b'"' || *b == b'\\');
+            Value::Whole(more.map_or(all.len(), |n| from + n) as i64)
+        }
         Builtin::Letters => texts(text(a).chars().map(String::from).collect()),
         Builtin::Split => {
             let sep = text(second());

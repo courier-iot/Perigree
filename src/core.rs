@@ -33,6 +33,10 @@ pub enum Builtin {
     /// The number of a letter, and the other way around.
     Code,
     Letter,
+    /// For the library: a byte of a text or -1, a piece between two bytes, and where JSON can't go on as it is.
+    ByteAt,
+    Cut,
+    Stop,
     /// Where a text is in another, in letters, or -1.
     Find,
     Trim,

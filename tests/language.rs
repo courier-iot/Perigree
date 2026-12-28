@@ -2693,3 +2693,168 @@ fn doctor_moon() {
     assert!(up && again && repaired && ended, "{up} {again} {repaired} {ended}\n{log}");
     assert!(log.contains("signal 9") && log.contains("was damaged or changed. I repaired it"), "{log}");
 }
+
+/// A web server, answers in pieces, and a line that the program opens to itself.
+#[test]
+fn harbors() {
+    use std::io::{Read, Write};
+    let port = 20000 + std::process::id() % 20000;
+    let source = r#"dock harbor, screen
+body Site {
+  on asked(visit: whole, method: text, path: text) {
+    if method == "LINE" {
+      harbor.accept(visit, "inside")
+    } else if path == "/more" {
+      harbor.begin(visit, 200, "text/plain")
+      harbor.more(visit, "one ")
+      harbor.more(visit, "two")
+      harbor.finish(visit)
+    } else if path == "/end" {
+      harbor.answer(visit, 200, "text/plain", "bye")
+      harbor.hang_up("outside")
+      harbor.close()
+    } else {
+      harbor.answer(visit, 200, "text/html", "{method} {harbor.safe(harbor.value(visit, "a"))} {harbor.content(visit)}")
+    }
+  }
+  on linked(name: text) {
+    if name == "outside" {
+      harbor.tell(name, "héllo")
+    }
+  }
+  on heard(name: text, words: text) {
+    screen.show("{name} heard {words}")
+    if name == "inside" {
+      harbor.tell(name, "you said {words}")
+    }
+  }
+}
+mission {
+  s = launch Site
+  link harbor.asked -> s.asked
+  link harbor.linked -> s.linked
+  link harbor.heard -> s.heard
+  if harbor.open(PORT, "me") {
+    screen.show("open {harbor.address()}")
+  }
+  harbor.call("outside", "ws://127.0.0.1:PORT/line")
+}
+"#
+    .replace("PORT", &port.to_string());
+    let ask = move |words: String| -> String {
+        for _ in 0..300 {
+            if let Ok(mut line) = std::net::TcpStream::connect(("127.0.0.1", port as u16)) {
+                line.write_all(words.as_bytes()).unwrap();
+                let mut all = vec![];
+                let _ = line.read_to_end(&mut all);
+                return String::from_utf8_lossy(&all).into_owned();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("nobody opened the harbor");
+    };
+    let visitor = std::thread::spawn(move || {
+        let close = "Connection: close\r\n";
+        let one = ask(format!("POST /x?a=%3Cb%3E+c HTTP/1.1\r\nHost: localhost\r\n{close}Content-Length: 4\r\n\r\nwarp"));
+        assert!(one.starts_with("HTTP/1.1 200 OK\r\n") && one.ends_with("\r\n\r\nPOST &lt;b&gt; c warp"), "{one}");
+        let two = ask(format!("GET /more HTTP/1.1\r\nHost: localhost\r\n{close}\r\n"));
+        assert!(two.ends_with("\r\n\r\n4\r\none \r\n3\r\ntwo\r\n0\r\n\r\n"), "{two}");
+        let evil = ask(format!("GET / HTTP/1.1\r\nHost: evil.example.com\r\n{close}\r\n"));
+        assert!(evil.starts_with("HTTP/1.1 403 "), "{evil}");
+        let odd = ask("\r\n\r\n".into());
+        assert!(odd.starts_with("HTTP/1.1 400 "), "{odd}");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        ask(format!("GET /end HTTP/1.1\r\nHost: localhost\r\n{close}\r\n"));
+    });
+    let file = temp(&source);
+    let path = file.to_str().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_perigree"));
+    command.args(["run", path]);
+    let program = file.with_extension("exe");
+    if can_build() {
+        let made = perigree(&["build", "--for", system(), path, "-o", program.to_str().unwrap()], "");
+        assert_eq!((made.0, made.2.as_str()), (0, ""));
+        command = built_command(program.to_str().unwrap());
+    }
+    let done = settle(|| command.finish());
+    visitor.join().unwrap();
+    let out = String::from_utf8_lossy(&done.stdout).replace("\r\n", "\n");
+    assert_eq!(out, format!("open localhost:{port}\ninside heard héllo\noutside heard you said héllo\n"));
+    assert_eq!(done.status.code(), Some(0));
+    let _ = (std::fs::remove_file(file), std::fs::remove_file(program));
+
+    fails("dock harbor\nmission { harbor.open(\"8080\", \"me\") }", "whole");
+    fails("dock harbor\nbody B { on a(v: text) { } }\nmission { b = launch B\n link harbor.asked -> b.a }", "");
+}
+
+/// Files that are read line by line, in all the ways that lines can end.
+#[test]
+fn lines_of_files() {
+    let source = r#"dock files, screen
+mission {
+  count = 0
+  while files.more("long.txt") {
+    line = files.line("long.txt") else problem {
+      screen.show(problem)
+      skip
+    }
+    set count = count + 1
+    if length(line) < 9 {
+      screen.show("[{line}]")
+    } else {
+      screen.show("{length(line)}")
+    }
+  }
+  screen.show("{count}")
+  files.save("a.txt", "one\ntwo\nthree")
+  screen.show(files.line("a.txt"))
+  screen.show(files.line("a.txt"))
+  files.close("a.txt")
+  screen.show(files.line("a.txt"))
+  files.close("a.txt")
+  files.save("empty.txt", "")
+  screen.show("{files.more("empty.txt")}")
+  last = files.line("empty.txt") else problem {
+    screen.show(problem)
+    return
+  }
+  screen.show(last)
+}
+"#;
+    let mut long = "first\r\n\né\n".as_bytes().to_vec();
+    long.extend(vec![b'x'; 200_000]);
+    long.extend(b"\n\xFF\xFE\nlast");
+    let (code, out, errors) = with_files(source, &|folder| std::fs::write(folder.join("long.txt"), &long).unwrap());
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, "[first]\n[]\n[é]\n200000\nthis line isn't text\n[last]\n5\none\ntwo\none\nfalse\nthere are no more lines\n");
+}
+
+/// JSON with everything that can be in it, and what is wrong with it.
+#[test]
+fn json_letter_by_letter() {
+    let read = |json: &str, want: &str| {
+        shows(
+            &format!("  got = read_json({}) else problem {{\n    screen.show(problem)\n    return\n  }}\n  screen.show(write_json(got))", quoted(json)),
+            want,
+        )
+    };
+    read(r#" { "é" : [ 1 , -2.5e3 , true , null , { } , [ ] ] , "b" : "x\ny\"\\\/\u00e9\ud83d\ude00" } "#, "{\"é\":[1,-2.5e3,true,null,{},[]],\"b\":\"x\\ny\\\"\\\\/é😀\"}");
+    read(r#""\u12é4""#, "this isn't JSON: four signs from 0 to 9 and a to f belong after \\u, at letter 1");
+    read("[\"é\", oops]", "this isn't JSON: I don't understand 'oops' at letter 6");
+    read("[1 2]", "this isn't JSON: I expected ',' or ']' at letter 3");
+    read("{\"a\" 1}", "this isn't JSON: I expected ':' at letter 5");
+    read("\"é", "this isn't JSON: the text from letter 0 never ends");
+    read("", "this isn't JSON: it ends too early");
+    read("1 1", "this isn't JSON: there is more after the end, at letter 2");
+}
+
+fn quoted(t: &str) -> String {
+    let mut out = String::from("\"");
+    for c in t.chars() {
+        if "\"\\{}".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out + "\""
+}

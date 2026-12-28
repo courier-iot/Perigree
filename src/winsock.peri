@@ -101,6 +101,11 @@ fn os_net_name(s: whole, at: whole) {
   win_getsockname(s, at, raw_global(203))
 }
 
+fn os_net_other(s: whole, at: whole) {
+  raw_store(raw_global(203), 16)
+  win_getpeername(s, at, raw_global(203))
+}
+
 fn os_net_close(s: whole) {
   win_closesocket(s)
 }

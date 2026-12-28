@@ -1,0 +1,164 @@
+// Files of any size, line by line. Slot 511 has the first one that is open. For each:
+//   0 the next one, 8 its path, 16 the file, 24 the room for what was read, 32 how large that is,
+//   40 where the next line begins in there, 48 where what was read ends, 56 whether the file has no more,
+//   64 where the search for the end of this line goes on
+
+fn ln_find(path: whole) -> whole {
+  r = ui_get(511)
+  while r != 0 {
+    if rt_text_same(raw_load(r + 8), path) {
+      return r
+    }
+    set r = raw_load(r)
+  }
+  return 0
+}
+
+fn ln_close(path: whole) {
+  r = ln_find(path)
+  if r == 0 {
+    return
+  }
+  if ui_get(511) == r {
+    ui_set(511, raw_load(r))
+  } else {
+    before = ui_get(511)
+    while raw_load(before) != r {
+      set before = raw_load(before)
+    }
+    raw_store(before, raw_load(r))
+  }
+  os_close(raw_load(r + 16))
+  os_unmap(raw_load(r + 24), raw_load(r + 32))
+  rt_text_free(raw_load(r + 8))
+  rt_free(r, 72)
+}
+
+// The reader of this file, opened if needed, or 0 after saying why not.
+fn ln_reader(path: whole) -> whole {
+  old = ln_find(path)
+  if old != 0 {
+    return old
+  }
+  count = 0
+  one = ui_get(511)
+  while one != 0 {
+    set count = count + 1
+    set one = raw_load(one)
+  }
+  if count >= 32 {
+    return zp_wrong(raw_addr("32 files are being read already. End some with files.close"))
+  }
+  file = os_open(path, 0)
+  if file < 0 {
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  r = rt_alloc(72)
+  raw_store(r, ui_get(511))
+  raw_store(r + 8, rt_text(path + 16, raw_load(path + 8)))
+  raw_store(r + 16, file)
+  raw_store(r + 24, os_map(65536))
+  raw_store(r + 32, 65536)
+  for i in 5 to 8 {
+    raw_store(r + i * 8, 0)
+  }
+  ui_set(511, r)
+  return r
+}
+
+// Where the line ends that begins at 40, reading more if needed. -1 if it is too long, -2 if reading fails.
+fn ln_end(r: whole) -> whole {
+  while true {
+    room = raw_load(r + 24)
+    from = raw_load(r + 40)
+    end = raw_load(r + 48)
+    at = max(from, raw_load(r + 64))
+    while at < end {
+      if raw_byte(room + at) == 10 {
+        raw_store(r + 64, at)
+        return at
+      }
+      set at = at + 1
+    }
+    raw_store(r + 64, at)
+    if raw_load(r + 56) != 0 {
+      return end
+    }
+    size = raw_load(r + 32)
+    if from > 0 {
+      raw_copy(room, room + from, end - from)
+      raw_store(r + 40, 0)
+      raw_store(r + 48, end - from)
+      raw_store(r + 64, end - from)
+    } else if end == size {
+      if size >= 67108864 {
+        return -1
+      }
+      larger = os_map(size * 4)
+      raw_copy(larger, room, end)
+      os_unmap(room, size)
+      raw_store(r + 24, larger)
+      raw_store(r + 32, size * 4)
+    }
+    set end = raw_load(r + 48)
+    got = os_get(raw_load(r + 16), raw_load(r + 24) + end, raw_load(r + 32) - end)
+    if got < 0 {
+      return -2
+    }
+    if got == 0 {
+      raw_store(r + 56, 1)
+    }
+    raw_store(r + 48, end + got)
+  }
+  return -2
+}
+
+// Whether there is another line. After the last one, the next question begins again at the top.
+fn ln_more(path: whole) -> whole {
+  r = ln_reader(path)
+  if r == 0 {
+    return 0
+  }
+  if raw_load(r + 40) < raw_load(r + 48) {
+    return 1
+  }
+  if ln_end(r) == -2 {
+    ln_close(path)
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  if raw_load(r + 40) < raw_load(r + 48) {
+    return 1
+  }
+  ln_close(path)
+  return 0
+}
+
+fn ln_line(path: whole) -> whole {
+  r = ln_reader(path)
+  if r == 0 {
+    return 0
+  }
+  at = ln_end(r)
+  if at < 0 {
+    ln_close(path)
+    if at == -1 {
+      return zp_wrong(raw_addr("a line has more than 64 MB"))
+    }
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  from = raw_load(r + 40)
+  if at == from and at == raw_load(r + 48) {
+    ln_close(path)
+    return zp_wrong(raw_addr("there are no more lines"))
+  }
+  raw_store(r + 40, min(at + 1, raw_load(r + 48)))
+  start = raw_load(r + 24) + from
+  end = raw_load(r + 24) + at
+  if end > start and raw_byte(end - 1) == 13 {
+    set end = end - 1
+  }
+  if not rt_is_text(start, end) {
+    return zp_wrong(raw_addr("this line isn't text"))
+  }
+  return rt_text(start, end - start)
+}

@@ -480,7 +480,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         return Some("camera.show sends over the near dock\n\nTry: add near to its docks".into());
     }
     if !system.small() {
-        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip"), ("cm_mirror", "mirror"), ("cm_tune", "tune"), ("cm_wire", "wire")].into_iter().find(|w| program.uses.contains(w.0)) {
+        if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip"), ("cm_mirror", "mirror"), ("cm_tune", "tune"), ("cm_wire", "wire"), ("cm_dark", "dark")].into_iter().find(|w| program.uses.contains(w.0)) {
             return Some(format!("only an ESP32 with a camera has camera.{}\n\nTry: perigree build <file> --for esp32", what.1));
         }
         let dock = ["pins", "sensors", "display", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
@@ -499,7 +499,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
         return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
     }
-    let more = ["fl_", "files.move"];
+    let more = ["fl_", "ln_", "files.move"];
     if program.uses.iter().any(|u| !["fl_card", "fl_format"].contains(u) && more.iter().any(|m| u.starts_with(m))) {
         return Some("on a small chip the files dock only has card, format_card, exists, read, save, append, remove, list and make_folder\n\nTry: leave the others out".into());
     }
@@ -659,7 +659,7 @@ fn make_app(
     if program.phone.contains(&"phone") {
         needs.push(apk::Need::Buzz);
     }
-    if program.phone.contains(&"web") || program.phone.contains(&"near") || ["mu_radio", "vd_open", "pt_internet"].iter().any(|n| program.uses.contains(n)) {
+    if program.phone.contains(&"web") || program.phone.contains(&"harbor") || program.phone.contains(&"near") || ["mu_radio", "vd_open", "pt_internet"].iter().any(|n| program.uses.contains(n)) {
         needs.push(apk::Need::Web);
     }
     if program.phone.contains(&"near") {

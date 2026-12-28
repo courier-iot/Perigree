@@ -159,6 +159,13 @@ fn cm_tune(name: whole, level: whole) {
   }
 }
 
+fn cm_dark() -> whole {
+  if not cm_on() {
+    return 0
+  }
+  return raw_call(ch_door(44))
+}
+
 // A picture from now on.
 fn cm_fresh() {
   raw_store(raw_global(761), ch_steps())

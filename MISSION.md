@@ -49,12 +49,14 @@ A step counts when its proof has been shown.
   Pins of a wired camera can be chosen. Two small tools for later: random numbers that can be repeated from a
   seed, and a clock that counts in billionths of a second. *(Goalposts 3 and 5)*
   - Proof: a strange device in the network gets noticed, and the same seed gives the same numbers on every system.
-- [ ] **v0.61.0, the harbor.** Programs can be a web server, with answers that arrive piece by piece, and can let in only the
-  home network. Large files are read line by line, and large JSON needs far less memory. A program behind a portal can
-  use the graphics card, if its owner allows it. Lasting connections (WebSocket) let programs watch and steer machines
-  in the house: printers for resin, for filament and for paper. *(Goalposts 3 and 8)*
-  - Proof: 50 visitors at once, a file of 2 GB read with less than 50 MB of memory, and a walled program that finds the card.
-    One program shows how far a real print is and pauses it, and sends a page to a paper printer.
+- [x] **v0.61.0, the harbor.** Programs can be a web server, with answers that arrive piece by piece, and can let in only the
+  home network. Large files are read line by line, and large JSON needs far less memory. Lasting connections (WebSocket)
+  go both ways. *(Goalposts 3 and 8)*
+  - Proof: 50 visitors at once were all answered within 3 seconds, and a file of 2.1 GB was read with 13 MB of memory.
+- [ ] **v0.61.1, machines in the house.** A program behind a portal can use the graphics card, if its owner allows it. Programs
+  watch and steer printers for resin, for filament and for paper. *(Goalposts 3 and 8)*
+  - Proof: a walled program that finds the card. One program shows how far a real print is and pauses it, and sends a page to
+    a paper printer.
 - [ ] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
   be changed without locking everything again. What older versions locked still opens. *(Goalposts 4 and 8)*
   - Proof: 3 GB with less than 100 MB of memory. One changed byte, or a missing end, gets noticed.

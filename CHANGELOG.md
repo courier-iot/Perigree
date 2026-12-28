@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.61.0
+
+The harbor, its first half. Printers and the graphics card behind a portal follow in v0.61.1.
+
+**Added**
+- The dock `harbor`: a program can be a web server for this device, for the home network or for everyone. It answers at once, in
+  pieces or with a file of any size, for up to 64 visitors at the same time
+- Lines that stay open (WebSocket), both ways: a page can hold one to a program, and `harbor.call` opens one to a device such as a printer
+- `files.more`, `files.line` and `files.close` read a file of any size line by line. One with 2.1 GB takes 13 MB of memory
+- `camera.dark()`: whether it is so dark that a camera board had to turn its night setting on
+- The example `examples/harbor.peri`: a page on which everyone at home can write to each other
+
+**Removed**
+- Nothing
+
+**Changed**
+- Reading JSON takes about a quarter of the memory it took, and is 4 times as fast. A `\u` without four proper signs after it is now a
+  problem instead of an odd letter
+
 ## v0.60.2
 
 **Added**

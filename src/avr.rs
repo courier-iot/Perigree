@@ -1293,6 +1293,9 @@ impl<'p> Gen<'p> {
             Ex::Builtin(b, args, _) => {
                 let name = match b {
                     Length if self.type_of(&args[0]) == Type::Text => "rt_text_length",
+                    ByteAt => "rt_byte_at",
+                    Cut => "rt_cut",
+                    Stop => "rt_stop",
                     Letters => "rt_letters",
                     Split => "rt_split",
                     Join => "rt_join",
@@ -1347,7 +1350,7 @@ impl<'p> Gen<'p> {
             Ex::Builtin(Keys, ..) => Type::List(Box::new(Type::Text)),
             Ex::Builtin(b, ..) => match b {
                 Letters | Split => Type::List(Box::new(Type::Text)),
-                Join | Letter | Trim | Part => Type::Text,
+                Join | Letter | Trim | Part | Cut => Type::Text,
                 IsWhole | IsNumber | Has | Starts | Ends => Type::Truth,
                 TextToReal | WholeToReal | Sin | Cos | Sqrt | AbsReal | MinReal | MaxReal | Raw("raw_real") => Type::Real,
                 Raw("raw_store" | "raw_set_byte" | "raw_set_two" | "raw_copy" | "raw_drop" | "raw_quiet" | "raw_digits" | "raw_run" | "raw_rest" | "raw_paint" | "raw_wipe") => Type::Nothing,

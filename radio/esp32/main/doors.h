@@ -55,6 +55,8 @@ int32_t d_eye_look(void);
 int32_t d_eye_part(uint32_t at, uint8_t *p, uint32_t count);
 void d_eye_set(uint32_t what, int32_t value);
 void d_eye_wire(uint32_t which, int32_t pin);
+// Whether there is so little light that only the night setting helps. It knows that while it sees to the light.
+int32_t d_eye_dark(void);
 
 // Not asked for (0), on the way (1), and there (2). Less than 0 is why it failed: -1 no such
 // Wi-Fi, -2 the password, -3 something else.

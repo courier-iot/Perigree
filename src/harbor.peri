@@ -1,0 +1,1505 @@
+// The harbor: others come to this program over the network as they would to a website, and lines that stay
+// open (WebSocket) go both ways. Nothing here waits. cv_run and wb_run call hb_look again and again.
+//
+// Slot 510 is where all of it is kept: 0 the door and 1, 8 who may come in (1 this device, 2 the home
+// network, 3 everyone), 16 how many came so far, 24 short-lived room, 32 how many places are taken,
+// and from 4096 on 64 places of 256 bytes for those who are here:
+//   0    1 it is still asking, 2 the program has its question, 3 the answer comes in pieces, 4 the rest goes
+//        out, 5 a line that stays open, 6 we are calling, 7 we said hello
+//   8    its socket and 1
+//   16   what came in, 24 how much of it, 32 the room for it
+//   40   what goes out, 48 how much, 56 the room for it, 64 how much of that has gone
+//   72   when something last happened
+//   80   its number for the program
+//   88   where its question ends and the content begins, 96 how long that is
+//   104  whether it may ask again after this, 112 whether pieces say how long they are
+//   120  the name of a line that stays open
+//   128  the file that goes out and 1, 136 how much of it is left
+//   144  whether we called, 152 its address, 160 whether it only wants the head
+//   168  a message that comes in parts, 176 how much of it, 184 the room for it
+//   192  whether we said goodbye, 200 the address that we call, 208 the path there (a text)
+//   216  16 bytes that the other side has to know, 232 when we last heard from it
+
+// The longest question without its content, the longest content, and the longest message.
+fn hb_head_most() -> whole {
+  return 32768
+}
+
+fn hb_most() -> whole {
+  return 16777216
+}
+
+fn hb_state() -> whole {
+  if ui_get(510) == 0 {
+    ui_set(510, os_map(24576))
+    raw_store(ui_get(510) + 24, ui_get(510) + 1024)
+  }
+  return ui_get(510)
+}
+
+fn hb_open() -> truth {
+  if ui_get(510) == 0 {
+    return false
+  }
+  return raw_load(ui_get(510)) != 0 or raw_load(ui_get(510) + 32) > 0
+}
+
+fn hb_place(i: whole) -> whole {
+  return ui_get(510) + 4096 + i * 256
+}
+
+// ---- the door ----
+
+fn hb_begin(port: whole, who: whole) -> truth {
+  hb_close()
+  s = hb_state()
+  allowed = 0
+  if rt_text_same(who, raw_addr("me")) {
+    set allowed = 1
+  } else if rt_text_same(who, raw_addr("home")) {
+    set allowed = 2
+  } else if rt_text_same(who, raw_addr("everyone")) {
+    set allowed = 3
+  } else {
+    rt_stop_with(raw_addr("Problem: harbor.open lets in \"me\", \"home\" or \"everyone\"\n"))
+  }
+  door = -1
+  if os_net_begin() and port > 0 and port < 65536 {
+    set door = os_net_socket(1)
+  }
+  if door < 0 {
+    return false
+  }
+  os_net_option(door, 2)
+  address = 0
+  if allowed == 1 {
+    set address = 2130706433
+  }
+  nr_place(s + 1024, address, port)
+  if os_net_bind(door, s + 1024) {
+    if os_net_listen(door) {
+      raw_store(s, door + 1)
+      raw_store(s + 8, allowed)
+      raw_store(s + 40, port)
+      return true
+    }
+  }
+  os_net_close(door)
+  return false
+}
+
+// Where others find it, like "192.168.1.20:8080", or "".
+fn hb_address() -> whole {
+  if ui_get(510) == 0 {
+    return rt_text(0, 0)
+  }
+  s = hb_state()
+  mark = raw_load(raw_global(3))
+  if raw_load(s) != 0 and raw_load(s + 8) == 1 {
+    rt_put(raw_addr("localhost:"))
+    rt_put_whole(raw_load(s + 40))
+  } else if raw_load(s) != 0 {
+    address = nr_own()
+    if address != 0 {
+      nr_put_address(address, nr_port())
+      rt_put_byte(58)
+      rt_put_whole(raw_load(s + 40))
+    }
+  }
+  return rt_take(mark)
+}
+
+fn hb_close() {
+  if ui_get(510) == 0 {
+    return
+  }
+  s = hb_state()
+  if raw_load(s) != 0 {
+    os_net_close(raw_load(s) - 1)
+    raw_store(s, 0)
+  }
+  // Lines that we called ourselves stay.
+  for i in 0 to 63 {
+    q = hb_place(i)
+    if raw_load(q) != 0 and raw_load(q + 144) == 0 {
+      hb_drop(q, 0)
+    }
+  }
+}
+
+fn hb_private(address: whole) -> truth {
+  a = raw_shr(address, 24)
+  b = raw_and(raw_shr(address, 16), 255)
+  return a == 127 or a == 10 or a == 192 and b == 168 or a == 172 and b >= 16 and b <= 31 or a == 169 and b == 254 or a == 100 and b >= 64 and b <= 127
+}
+
+fn hb_new() -> whole {
+  for i in 0 to 63 {
+    q = hb_place(i)
+    if raw_load(q) == 0 {
+      for k in 0 to 31 {
+        raw_store(q + k * 8, 0)
+      }
+      s = ui_get(510)
+      raw_store(s + 32, raw_load(s + 32) + 1)
+      raw_store(s + 16, raw_load(s + 16) + 1)
+      raw_store(q + 80, raw_load(s + 16) * 64 + i)
+      raw_store(q + 72, cv_nanoseconds())
+      raw_store(q + 232, cv_nanoseconds())
+      return q
+    }
+  }
+  return 0
+}
+
+// Whoever has this number, or 0 if that one is gone.
+fn hb_who(visit: whole) -> whole {
+  if ui_get(510) == 0 or visit < 64 {
+    return 0
+  }
+  q = hb_place(visit mod 64)
+  if raw_load(q) == 0 or raw_load(q + 80) != visit {
+    return 0
+  }
+  return q
+}
+
+// Someone is gone. If the program waits for that one, it hears why.
+fn hb_drop(q: whole, why: whole) {
+  step = raw_load(q)
+  if step == 0 {
+    return
+  }
+  raw_store(q, 0)
+  s = ui_get(510)
+  raw_store(s + 32, raw_load(s + 32) - 1)
+  if raw_load(q + 8) != 0 {
+    os_net_close(raw_load(q + 8) - 1)
+  }
+  if raw_load(q + 128) != 0 {
+    os_close(raw_load(q + 128) - 1)
+  }
+  for i in 0 to 1 {
+    if raw_load(q + 32 + i * 24) > 0 {
+      os_unmap(raw_load(q + 16 + i * 24), raw_load(q + 32 + i * 24))
+    }
+  }
+  if raw_load(q + 184) > 0 {
+    os_unmap(raw_load(q + 168), raw_load(q + 184))
+  }
+  if raw_load(q + 208) != 0 {
+    hb_free(raw_load(q + 208))
+  }
+  name = raw_load(q + 120)
+  if name != 0 {
+    words = raw_addr("it hung up")
+    if why != 0 {
+      set words = why
+    }
+    cv_emit70(name, tl_kept(words), ui_get(270))
+  } else if step == 2 or step == 3 {
+    cv_emit67(raw_load(q + 80), ui_get(267))
+  }
+}
+
+fn hb_free(t: whole) {
+  raw_store(t, raw_load(t) - 1)
+  if raw_load(t) == 0 {
+    rt_text_free(t)
+  }
+}
+
+// ---- what goes out ----
+
+// Make room for so many more bytes at 'place', which has where they are, how many, and the room.
+fn hb_room(place: whole, more: whole) -> whole {
+  need = raw_load(place + 8) + more
+  if need > raw_load(place + 16) {
+    room = max(8192, raw_load(place + 16) * 2)
+    while room < need {
+      set room = room * 2
+    }
+    p = os_map(room)
+    if raw_load(place + 16) > 0 {
+      raw_copy(p, raw_load(place), raw_load(place + 8))
+      os_unmap(raw_load(place), raw_load(place + 16))
+    }
+    raw_store(place, p)
+    raw_store(place + 16, room)
+  }
+  return raw_load(place) + raw_load(place + 8)
+}
+
+fn hb_put(q: whole, p: whole, count: whole) {
+  raw_copy(hb_room(q + 40, count), p, count)
+  raw_store(q + 48, raw_load(q + 48) + count)
+}
+
+fn hb_put_text(q: whole, t: whole) {
+  hb_put(q, t + 16, raw_load(t + 8))
+}
+
+// What was built since 'mark'.
+fn hb_put_built(q: whole, mark: whole) {
+  hb_put(q, raw_load(raw_global(2)) + mark, raw_load(raw_global(3)) - mark)
+  raw_store(raw_global(3), mark)
+}
+
+// Send what waits. False if the line is broken.
+fn hb_flush(q: whole) -> truth {
+  while raw_load(q + 64) < raw_load(q + 48) {
+    gone = raw_load(q + 64)
+    n = os_net_send(raw_load(q + 8) - 1, raw_load(q + 40) + gone, raw_load(q + 48) - gone)
+    if n <= 0 {
+      return n == 0
+    }
+    raw_store(q + 64, gone + n)
+    raw_store(q + 72, cv_nanoseconds())
+  }
+  raw_store(q + 64, 0)
+  raw_store(q + 48, 0)
+  if raw_load(q + 56) > 262144 {
+    // Not everyone needs that much again.
+    os_unmap(raw_load(q + 40), raw_load(q + 56))
+    raw_store(q + 40, 0)
+    raw_store(q + 56, 0)
+  }
+  return true
+}
+
+fn hb_reason(code: whole) -> whole {
+  if code == 200 {
+    return raw_addr("OK")
+  } else if code == 404 {
+    return raw_addr("Not Found")
+  } else if code == 403 {
+    return raw_addr("Forbidden")
+  } else if code == 400 {
+    return raw_addr("Bad Request")
+  } else if code == 413 {
+    return raw_addr("Too Large")
+  } else if code == 500 {
+    return raw_addr("Internal Error")
+  }
+  return raw_addr("Done")
+}
+
+// The head of an answer. 'size' is how long the content is, or -1 if nobody knows yet.
+fn hb_head(q: whole, code: whole, kind: whole, size: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("HTTP/1.1 "))
+  rt_put_whole(code)
+  rt_put_byte(32)
+  rt_put(hb_reason(code))
+  rt_put(raw_addr("\r\nContent-Type: "))
+  // A new line in here would begin another part of the head.
+  for i in 0 to raw_load(kind + 8) - 1 {
+    byte = raw_byte(kind + 16 + i)
+    if byte >= 32 and byte != 127 {
+      rt_put_byte(byte)
+    }
+  }
+  if rt_starts(kind, raw_addr("text/")) and raw_load(kind + 8) < 20 {
+    rt_put(raw_addr("; charset=utf-8"))
+  }
+  if size >= 0 {
+    rt_put(raw_addr("\r\nContent-Length: "))
+    rt_put_whole(size)
+  } else if raw_load(q + 112) != 0 {
+    rt_put(raw_addr("\r\nTransfer-Encoding: chunked"))
+  }
+  if raw_load(q + 104) == 0 {
+    rt_put(raw_addr("\r\nConnection: close"))
+  }
+  rt_put(raw_addr("\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-cache\r\n\r\n"))
+  hb_put_built(q, mark)
+}
+
+fn hb_answer(visit: whole, code: whole, kind: whole, content: whole) {
+  q = hb_who(visit)
+  if q == 0 {
+    return
+  }
+  if raw_load(q) != 2 {
+    return
+  }
+  hb_reply(q, code, kind, content)
+}
+
+fn hb_reply(q: whole, code: whole, kind: whole, content: whole) {
+  hb_head(q, max(100, min(599, code)), kind, raw_load(content + 8))
+  if raw_load(q + 160) == 0 {
+    hb_put_text(q, content)
+  }
+  raw_store(q, 4)
+}
+
+fn hb_start(visit: whole, code: whole, kind: whole) {
+  q = hb_who(visit)
+  if q == 0 {
+    return
+  }
+  if raw_load(q) == 2 {
+    hb_head(q, max(100, min(599, code)), kind, -1)
+    raw_store(q, 3)
+  }
+}
+
+fn hb_add(visit: whole, content: whole) {
+  q = hb_who(visit)
+  if q == 0 {
+    return
+  }
+  count = raw_load(content + 8)
+  if raw_load(q) != 3 or count == 0 or raw_load(q + 160) != 0 {
+    return
+  }
+  if raw_load(q + 48) - raw_load(q + 64) > hb_most() {
+    // It doesn't take what it gets.
+    hb_drop(q, 0)
+    return
+  }
+  if raw_load(q + 112) != 0 {
+    mark = raw_load(raw_global(3))
+    hb_put_hex(count)
+    rt_put(raw_addr("\r\n"))
+    hb_put_built(q, mark)
+  }
+  hb_put_text(q, content)
+  if raw_load(q + 112) != 0 {
+    hb_put_text(q, raw_addr("\r\n"))
+  }
+}
+
+fn hb_put_hex(n: whole) {
+  if n >= 16 {
+    hb_put_hex(raw_shr(n, 4))
+  }
+  digit = raw_and(n, 15)
+  if digit > 9 {
+    rt_put_byte(87 + digit)
+  } else {
+    rt_put_byte(48 + digit)
+  }
+}
+
+fn hb_end(visit: whole) {
+  q = hb_who(visit)
+  if q == 0 {
+    return
+  }
+  if raw_load(q) == 3 {
+    if raw_load(q + 112) != 0 and raw_load(q + 160) == 0 {
+      hb_put_text(q, raw_addr("0\r\n\r\n"))
+    }
+    raw_store(q, 4)
+  }
+}
+
+fn hb_file(visit: whole, path: whole, kind: whole) -> truth {
+  q = hb_who(visit)
+  if q == 0 {
+    return false
+  }
+  if raw_load(q) != 2 {
+    return false
+  }
+  size = fl_size(path)
+  file = -1
+  if size >= 0 {
+    set file = os_open(path, 0)
+  }
+  if file < 0 {
+    return false
+  }
+  hb_head(q, 200, kind, size)
+  if raw_load(q + 160) != 0 {
+    os_close(file)
+  } else {
+    raw_store(q + 128, file + 1)
+    raw_store(q + 136, size)
+  }
+  raw_store(q, 4)
+  return true
+}
+
+// The next part of a file, once the one before is out. False if it can't be read any more.
+fn hb_feed(q: whole) -> truth {
+  if raw_load(q + 128) == 0 or raw_load(q + 48) > 0 {
+    return true
+  }
+  left = raw_load(q + 136)
+  if left > 0 {
+    count = min(left, 65536)
+    got = os_get(raw_load(q + 128) - 1, hb_room(q + 40, count), count)
+    if got <= 0 {
+      return false
+    }
+    raw_store(q + 48, got)
+    raw_store(q + 136, left - got)
+  }
+  if raw_load(q + 136) == 0 {
+    os_close(raw_load(q + 128) - 1)
+    raw_store(q + 128, 0)
+  }
+  return true
+}
+
+// ---- what comes in ----
+
+fn hb_small(byte: whole) -> whole {
+  if byte >= 65 and byte <= 90 {
+    return byte + 32
+  }
+  return byte
+}
+
+fn hb_same(p: whole, t: whole) -> truth {
+  for i in 0 to raw_load(t + 8) - 1 {
+    if hb_small(raw_byte(p + i)) != hb_small(raw_byte(t + 16 + i)) {
+      return false
+    }
+  }
+  return true
+}
+
+// Where the value of this part of the head is. Its length goes to global 203. 0 if there is none.
+fn hb_find(q: whole, name: whole) -> whole {
+  p = raw_load(q + 16)
+  end = p + raw_load(q + 88) - 2
+  size = raw_load(name + 8)
+  while p < end {
+    // To the next line.
+    while p < end and raw_byte(p) != 10 {
+      set p = p + 1
+    }
+    set p = p + 1
+    if p + size < end {
+      if raw_byte(p + size) == 58 and hb_same(p, name) {
+        from = p + size + 1
+        while from < end and (raw_byte(from) == 32 or raw_byte(from) == 9) {
+          set from = from + 1
+        }
+        last = from
+        while last < end and raw_byte(last) != 13 and raw_byte(last) != 10 {
+          set last = last + 1
+        }
+        while last > from and raw_byte(last - 1) == 32 {
+          set last = last - 1
+        }
+        raw_store(raw_global(203), last - from)
+        return from
+      }
+    }
+  }
+  return 0
+}
+
+fn hb_header(visit: whole, name: whole) -> whole {
+  q = hb_who(visit)
+  if q != 0 {
+    p = hb_find(q, name)
+    if p != 0 {
+      size = raw_load(raw_global(203))
+      if rt_is_text(p, p + size) {
+        return rt_text(p, size)
+      }
+    }
+  }
+  return tl_kept(raw_addr(""))
+}
+
+fn hb_content(visit: whole) -> whole {
+  q = hb_who(visit)
+  if q != 0 {
+    p = raw_load(q + 16) + raw_load(q + 88)
+    if raw_load(q) >= 2 and raw_load(q) <= 3 and rt_is_text(p, p + raw_load(q + 96)) {
+      return rt_text(p, raw_load(q + 96))
+    }
+  }
+  return tl_kept(raw_addr(""))
+}
+
+// Words from others, so that a page shows them and never follows them.
+fn hb_safe(t: whole) -> whole {
+  mark = raw_load(raw_global(3))
+  for i in 0 to raw_load(t + 8) - 1 {
+    byte = raw_byte(t + 16 + i)
+    if byte == 38 {
+      rt_put(raw_addr("&amp;"))
+    } else if byte == 60 {
+      rt_put(raw_addr("&lt;"))
+    } else if byte == 62 {
+      rt_put(raw_addr("&gt;"))
+    } else if byte == 34 {
+      rt_put(raw_addr("&quot;"))
+    } else if byte == 39 {
+      rt_put(raw_addr("&#39;"))
+    } else {
+      rt_put_byte(byte)
+    }
+  }
+  return rt_take(mark)
+}
+
+fn hb_digit(byte: whole) -> whole {
+  if byte >= 48 and byte <= 57 {
+    return byte - 48
+  }
+  small = hb_small(byte)
+  if small >= 97 and small <= 102 {
+    return small - 87
+  }
+  return -1
+}
+
+// %20 becomes a space, and in values + does too. What isn't text then stays as it was.
+fn hb_plain(p: whole, count: whole, plus: truth) -> whole {
+  mark = raw_load(raw_global(3))
+  i = 0
+  while i < count {
+    byte = raw_byte(p + i)
+    if byte == 37 and i + 2 < count {
+      a = hb_digit(raw_byte(p + i + 1))
+      b = hb_digit(raw_byte(p + i + 2))
+      if a >= 0 and b >= 0 and a + b > 0 {
+        set byte = a * 16 + b
+        set i = i + 2
+      }
+    } else if byte == 43 and plus {
+      set byte = 32
+    }
+    rt_put_byte(byte)
+    set i = i + 1
+  }
+  from = raw_load(raw_global(2)) + mark
+  if not rt_is_text(from, raw_load(raw_global(2)) + raw_load(raw_global(3))) {
+    raw_store(raw_global(3), mark)
+    if rt_is_text(p, p + count) {
+      rt_put_bytes(p, count)
+    }
+  }
+  return rt_take(mark)
+}
+
+// A value of a form or behind the ? of the address.
+fn hb_value(visit: whole, name: whole) -> whole {
+  q = hb_who(visit)
+  if q != 0 {
+    p = raw_load(q + 16)
+    // The first line has the way, the address and the version.
+    from = 0
+    while raw_byte(p + from) != 32 {
+      set from = from + 1
+    }
+    end = from + 1
+    ask = 0
+    while raw_byte(p + end) != 32 and raw_byte(p + end) != 13 {
+      if raw_byte(p + end) == 63 and ask == 0 {
+        set ask = end + 1
+      }
+      set end = end + 1
+    }
+    if ask > 0 {
+      found = hb_value_in(p + ask, end - ask, name)
+      if found != 0 {
+        return found
+      }
+    }
+    kind = hb_find(q, raw_addr("content-type"))
+    if kind != 0 and raw_load(raw_global(203)) >= 33 {
+      if hb_same(kind, raw_addr("application/x-www-form-urlencoded")) {
+        found2 = hb_value_in(p + raw_load(q + 88), raw_load(q + 96), name)
+        if found2 != 0 {
+          return found2
+        }
+      }
+    }
+  }
+  return tl_kept(raw_addr(""))
+}
+
+fn hb_value_in(p: whole, count: whole, name: whole) -> whole {
+  at = 0
+  while at < count {
+    end = at
+    sign = -1
+    while end < count and raw_byte(p + end) != 38 {
+      if raw_byte(p + end) == 61 and sign < 0 {
+        set sign = end
+      }
+      set end = end + 1
+    }
+    if sign < 0 {
+      set sign = end
+    }
+    key = hb_plain(p + at, sign - at, true)
+    same = rt_text_same(key, name)
+    rt_text_free(key)
+    if same {
+      return hb_plain(p + min(end, sign + 1), max(0, end - sign - 1), true)
+    }
+    set at = end + 1
+  }
+  return 0
+}
+
+// Whether a website elsewhere may be behind this. Browsers let any page ask any address, also those at
+// home, and some let a page's name lead to them. So the name that was asked for has to be ours: a
+// number, or one without a point, or one that only homes have.
+fn hb_ours(q: whole) -> truth {
+  if raw_load(ui_get(510) + 8) == 3 {
+    return true
+  }
+  p = hb_find(q, raw_addr("host"))
+  if p == 0 {
+    return false
+  }
+  size = raw_load(raw_global(203))
+  // Without the port.
+  end = 0
+  points = 0
+  other = false
+  while end < size and raw_byte(p + end) != 58 {
+    byte = raw_byte(p + end)
+    if byte == 46 {
+      set points = points + 1
+    } else if byte < 48 or byte > 57 {
+      set other = true
+    }
+    set end = end + 1
+  }
+  if not other and points == 3 or points == 0 {
+    return true
+  }
+  for i in 0 to 3 {
+    last = raw_addr(".local")
+    if i == 1 {
+      set last = raw_addr(".home")
+    } else if i == 2 {
+      set last = raw_addr(".lan")
+    } else if i == 3 {
+      set last = raw_addr(".home.arpa")
+    }
+    n = raw_load(last + 8)
+    if end > n {
+      if hb_same(p + end - n, last) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// Pages from elsewhere say where they are from. Ours have the same name as we were asked by.
+fn hb_from_us(q: whole) -> truth {
+  from = hb_find(q, raw_addr("origin"))
+  if from == 0 {
+    return true
+  }
+  size = raw_load(raw_global(203))
+  host = hb_find(q, raw_addr("host"))
+  if host == 0 {
+    return false
+  }
+  long = raw_load(raw_global(203))
+  if size <= long or size - long < 7 {
+    return false
+  }
+  at = from + size - long
+  if raw_byte(at - 1) != 47 {
+    return false
+  }
+  for i in 0 to long - 1 {
+    if hb_small(raw_byte(at + i)) != hb_small(raw_byte(host + i)) {
+      return false
+    }
+  }
+  return true
+}
+
+fn hb_refuse(q: whole, code: whole, why: whole) {
+  raw_store(q + 104, 0)
+  hb_reply(q, code, raw_addr("text/plain"), why)
+}
+
+// A question that is all there goes to the program. False if there is nothing to do yet.
+fn hb_ask(q: whole) -> truth {
+  p = raw_load(q + 16)
+  count = raw_load(q + 24)
+  if raw_load(q + 88) == 0 {
+    i = 0
+    end = 0
+    while i + 3 < count and end == 0 {
+      if raw_byte(p + i) == 13 and raw_byte(p + i + 1) == 10 and raw_byte(p + i + 2) == 13 and raw_byte(p + i + 3) == 10 {
+        set end = i + 4
+      }
+      set i = i + 1
+    }
+    if end == 0 or end > hb_head_most() {
+      if count > hb_head_most() {
+        hb_refuse(q, 413, raw_addr("that question is too long"))
+        return true
+      }
+      return false
+    }
+    raw_store(q + 88, end)
+    size = hb_find(q, raw_addr("content-length"))
+    if size != 0 {
+      n = 0
+      for k in 0 to raw_load(raw_global(203)) - 1 {
+        d = raw_byte(size + k) - 48
+        if d < 0 or d > 9 or n > hb_most() {
+          set n = hb_most() + 1
+        } else {
+          set n = n * 10 + d
+        }
+      }
+      raw_store(q + 96, n)
+    }
+    if raw_load(q + 96) > hb_most() {
+      hb_refuse(q, 413, raw_addr("that is too much"))
+      return true
+    }
+    if hb_find(q, raw_addr("transfer-encoding")) != 0 {
+      hb_refuse(q, 400, raw_addr("say how long it is"))
+      return true
+    }
+    wait = hb_find(q, raw_addr("expect"))
+    if wait != 0 {
+      hb_put_text(q, raw_addr("HTTP/1.1 100 Continue\r\n\r\n"))
+    }
+  }
+  if count < raw_load(q + 88) + raw_load(q + 96) {
+    return false
+  }
+  // The way, the address and the version.
+  a = 0
+  while raw_byte(p + a) > 32 {
+    set a = a + 1
+  }
+  b = a + 1
+  ask = 0
+  while raw_byte(p + b) > 32 {
+    if raw_byte(p + b) == 63 and ask == 0 {
+      set ask = b
+    }
+    set b = b + 1
+  }
+  if a == 0 or a > 10 or raw_byte(p + a) != 32 or raw_byte(p + a + 1) != 47 or raw_byte(p + b) != 32 or not hb_same(p + b + 1, raw_addr("http/1.")) {
+    hb_refuse(q, 400, raw_addr("that is no question of a browser"))
+    return true
+  }
+  newer = raw_byte(p + b + 8) == 49
+  raw_store(q + 112, 0)
+  raw_store(q + 104, 0)
+  if newer {
+    raw_store(q + 112, 1)
+    raw_store(q + 104, 1)
+  }
+  again = hb_find(q, raw_addr("connection"))
+  if again != 0 {
+    if raw_load(raw_global(203)) == 5 and hb_same(again, raw_addr("close")) {
+      raw_store(q + 104, 0)
+    }
+  }
+  if not hb_ours(q) {
+    hb_refuse(q, 403, raw_addr("ask for the address of this device itself"))
+    return true
+  }
+  raw_store(q + 160, 0)
+  way = 0
+  if a == 4 and hb_same(p, raw_addr("head")) {
+    raw_store(q + 160, 1)
+    set way = tl_kept(raw_addr("GET"))
+  } else {
+    set way = hb_plain(p, a, false)
+  }
+  line = hb_find(q, raw_addr("sec-websocket-key"))
+  if line != 0 {
+    if raw_load(raw_global(203)) != 24 or not hb_from_us(q) {
+      hb_free(way)
+      hb_refuse(q, 403, raw_addr("a page from elsewhere can't do that"))
+      return true
+    }
+    hb_free(way)
+    set way = tl_kept(raw_addr("LINE"))
+  } else if not hb_from_us(q) and not rt_text_same(way, raw_addr("GET")) and raw_load(ui_get(510) + 8) != 3 {
+    // A page elsewhere could press buttons here otherwise.
+    hb_free(way)
+    hb_refuse(q, 403, raw_addr("a page from elsewhere can't do that"))
+    return true
+  }
+  if ask == 0 {
+    set ask = b
+  }
+  raw_store(q, 2)
+  cv_emit66(raw_load(q + 80), way, hb_plain(p + a + 1, ask - a - 1, false), ui_get(266))
+  return true
+}
+
+// The answer is out, so the next question may come.
+fn hb_next(q: whole) {
+  used = raw_load(q + 88) + raw_load(q + 96)
+  left = raw_load(q + 24) - used
+  if left > 0 {
+    raw_copy(raw_load(q + 16), raw_load(q + 16) + used, left)
+  }
+  raw_store(q + 24, max(0, left))
+  raw_store(q + 88, 0)
+  raw_store(q + 96, 0)
+  raw_store(q, 1)
+  // It counts as a new one, so that nobody answers the old one twice.
+  s = ui_get(510)
+  raw_store(s + 16, raw_load(s + 16) + 1)
+  raw_store(q + 80, raw_load(s + 16) * 64 + raw_load(q + 80) mod 64)
+}
+
+// ---- lines that stay open: WebSocket ----
+
+fn hb_turn(n: whole, by: whole) -> whole {
+  return raw_and(raw_shl(n, by), 4294967295) + raw_shr(n, 32 - by)
+}
+
+// SHA-1, only because that is how both sides greet each other. It keeps no secret.
+fn hb_sha(p: whole, count: whole, out: whole) {
+  room = os_map(8192)
+  whole_ = (count + 72) / 64 * 64
+  raw_copy(room, p, count)
+  raw_set_byte(room + count, 128)
+  vl_put_big(room + whole_ - 4, count * 8)
+  w = room + 4096
+  a = 1732584193
+  b = 4023233417
+  c = 2562383102
+  d = 271733878
+  e = 3285377520
+  for block in 0 to whole_ / 64 - 1 {
+    for i in 0 to 15 {
+      raw_store(w + i * 8, vl_big(room + block * 64 + i * 4))
+    }
+    for i in 16 to 79 {
+      raw_store(w + i * 8, hb_turn(raw_xor(raw_xor(raw_load(w + i * 8 - 24), raw_load(w + i * 8 - 64)), raw_xor(raw_load(w + i * 8 - 112), raw_load(w + i * 8 - 128))), 1))
+    }
+    va = a
+    vb = b
+    vc = c
+    vd = d
+    ve = e
+    for i in 0 to 79 {
+      f = raw_xor(raw_xor(vb, vc), vd)
+      k = 3395469782
+      if i < 20 {
+        set f = raw_xor(raw_and(vb, vc), raw_and(raw_xor(vb, 4294967295), vd))
+        set k = 1518500249
+      } else if i < 40 {
+        set k = 1859775393
+      } else if i < 60 {
+        set f = raw_xor(raw_xor(raw_and(vb, vc), raw_and(vb, vd)), raw_and(vc, vd))
+        set k = 2400959708
+      }
+      next = raw_and(hb_turn(va, 5) + f + ve + k + raw_load(w + i * 8), 4294967295)
+      set ve = vd
+      set vd = vc
+      set vc = hb_turn(vb, 30)
+      set vb = va
+      set va = next
+    }
+    set a = raw_and(a + va, 4294967295)
+    set b = raw_and(b + vb, 4294967295)
+    set c = raw_and(c + vc, 4294967295)
+    set d = raw_and(d + vd, 4294967295)
+    set e = raw_and(e + ve, 4294967295)
+  }
+  vl_put_big(out, a)
+  vl_put_big(out + 4, b)
+  vl_put_big(out + 8, c)
+  vl_put_big(out + 12, d)
+  vl_put_big(out + 16, e)
+  os_unmap(room, 8192)
+}
+
+fn hb_letter(n: whole) -> whole {
+  if n < 26 {
+    return 65 + n
+  } else if n < 52 {
+    return 71 + n
+  } else if n < 62 {
+    return n - 4
+  } else if n == 62 {
+    return 43
+  }
+  return 47
+}
+
+fn hb_put_64(p: whole, count: whole) {
+  i = 0
+  while i < count {
+    n = raw_byte(p + i) * 65536
+    if i + 1 < count {
+      set n = n + raw_byte(p + i + 1) * 256
+    }
+    if i + 2 < count {
+      set n = n + raw_byte(p + i + 2)
+    }
+    rt_put_byte(hb_letter(raw_shr(n, 18)))
+    rt_put_byte(hb_letter(raw_and(raw_shr(n, 12), 63)))
+    if i + 1 < count {
+      rt_put_byte(hb_letter(raw_and(raw_shr(n, 6), 63)))
+    } else {
+      rt_put_byte(61)
+    }
+    if i + 2 < count {
+      rt_put_byte(hb_letter(raw_and(n, 63)))
+    } else {
+      rt_put_byte(61)
+    }
+    set i = i + 3
+  }
+}
+
+// What has to come back for a key of 24 letters: put it into the builder.
+fn hb_put_proof(p: whole) {
+  s = ui_get(510)
+  raw_copy(s + 1024, p, 24)
+  raw_copy(s + 1048, raw_addr("258EAFA5-E914-47DA-95CA-C5AB0DC85B11") + 16, 36)
+  hb_sha(s + 1024, 60, s + 1536)
+  hb_put_64(s + 1536, 20)
+}
+
+fn hb_named(name: whole) -> whole {
+  if ui_get(510) != 0 {
+    for i in 0 to 63 {
+      q = hb_place(i)
+      if raw_load(q) >= 5 and raw_load(q + 120) != 0 {
+        if rt_text_same(raw_load(q + 120), name) {
+          return q
+        }
+      }
+    }
+  }
+  return 0
+}
+
+// The program lets a line in that asked for it, and gives it a name.
+fn hb_accept(visit: whole, name: whole) -> truth {
+  q = hb_who(visit)
+  if q == 0 {
+    return false
+  }
+  if raw_load(q) != 2 or hb_named(name) != 0 {
+    return false
+  }
+  key = hb_find(q, raw_addr("sec-websocket-key"))
+  if key == 0 {
+    return false
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
+  hb_put_proof(key)
+  rt_put(raw_addr("\r\n\r\n"))
+  hb_put_built(q, mark)
+  used = raw_load(q + 88) + raw_load(q + 96)
+  left = raw_load(q + 24) - used
+  if left > 0 {
+    raw_copy(raw_load(q + 16), raw_load(q + 16) + used, left)
+  }
+  raw_store(q + 24, left)
+  hb_line(q, name)
+  return true
+}
+
+fn hb_line(q: whole, name: whole) {
+  if raw_load(q + 120) == 0 {
+    rt_keep(name)
+    raw_store(q + 120, name)
+  }
+  raw_store(q, 5)
+  raw_store(q + 232, cv_nanoseconds())
+  rt_keep(name)
+  cv_emit68(name, ui_get(268))
+}
+
+// Call someone who has such a line, like a printer: ws://192.168.1.20:3030/websocket
+fn hb_call(name: whole, address: whole) {
+  s = hb_state()
+  if hb_named(name) != 0 {
+    hb_hang_up(name)
+  }
+  why = 0
+  from = 16
+  if rt_starts(address, raw_addr("ws://")) {
+    set from = 21
+  } else {
+    set why = raw_addr("an address looks like ws://192.168.1.20:3030/path")
+  }
+  end = from
+  size = raw_load(address + 8) + 16
+  while end < size and raw_byte(address + end) != 47 {
+    set end = end + 1
+  }
+  if why == 0 {
+    host = rt_text(address + from, end - from)
+    if rt_text_same(host, raw_addr("localhost")) or rt_starts(host, raw_addr("localhost:")) {
+      mark = raw_load(raw_global(3))
+      rt_put(raw_addr("127.0.0.1"))
+      rt_put_bytes(host + 25, raw_load(host + 8) - 9)
+      rt_text_free(host)
+      set host = rt_take(mark)
+    }
+    if not nr_read_address(host, s + 1536) {
+      set why = raw_addr("I need the number of that device, like ws://192.168.1.20:3030/path")
+    } else {
+      with_port = false
+      for i in 0 to raw_load(host + 8) - 1 {
+        if raw_byte(host + 16 + i) == 58 {
+          set with_port = true
+        }
+      }
+      if not with_port {
+        raw_store(s + 1544, 80)
+      }
+    }
+    rt_text_free(host)
+  }
+  one = -1
+  q = 0
+  if why == 0 {
+    if os_net_begin() {
+      set one = os_net_socket(1)
+    }
+    if one < 0 {
+      set why = raw_addr("this device has no network")
+    } else {
+      set q = hb_new()
+      if q == 0 {
+        os_net_close(one)
+        set why = raw_addr("there are too many lines already")
+      }
+    }
+  }
+  rt_keep(name)
+  if q == 0 {
+    cv_emit70(name, tl_kept(why), ui_get(270))
+    return
+  }
+  raw_store(q, 6)
+  raw_store(q + 8, one + 1)
+  raw_store(q + 120, name)
+  raw_store(q + 144, 1)
+  raw_store(q + 200, raw_load(s + 1536) * 65536 + raw_load(s + 1544))
+  if end < size {
+    raw_store(q + 208, rt_text(address + end, size - end))
+  } else {
+    raw_store(q + 208, rt_text(raw_addr("/") + 16, 1))
+  }
+  os_random(q + 216, 16)
+}
+
+// We are through to the one we called, so greet.
+fn hb_hello(q: whole) {
+  path = raw_load(q + 208)
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("GET "))
+  for i in 0 to raw_load(path + 8) - 1 {
+    byte = raw_byte(path + 16 + i)
+    if byte > 32 and byte < 127 {
+      rt_put_byte(byte)
+    }
+  }
+  rt_put(raw_addr(" HTTP/1.1\r\nHost: "))
+  address = raw_load(q + 200) / 65536
+  for i in 0 to 3 {
+    if i > 0 {
+      rt_put_byte(46)
+    }
+    rt_put_whole(raw_and(raw_shr(address, 24 - i * 8), 255))
+  }
+  if raw_load(q + 200) mod 65536 != 80 {
+    rt_put_byte(58)
+    rt_put_whole(raw_load(q + 200) mod 65536)
+  }
+  rt_put(raw_addr("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "))
+  hb_put_64(q + 216, 16)
+  rt_put(raw_addr("\r\n\r\n"))
+  hb_put_built(q, mark)
+  raw_store(q, 7)
+}
+
+// Their answer to our greeting: 0 not all there yet, 1 fine, -1 they don't have such a line.
+fn hb_greeted(q: whole) -> whole {
+  p = raw_load(q + 16)
+  count = raw_load(q + 24)
+  end = 0
+  i = 0
+  while i + 3 < count and end == 0 {
+    if raw_four(p + i) == 168626701 {
+      set end = i + 4
+    }
+    set i = i + 1
+  }
+  if end == 0 {
+    if count > hb_head_most() {
+      return -1
+    }
+    return 0
+  }
+  raw_store(q + 88, end)
+  if end < 16 {
+    return -1
+  }
+  if not hb_same(p, raw_addr("http/1.1 101")) {
+    return -1
+  }
+  mark = raw_load(raw_global(3))
+  hb_put_64(q + 216, 16)
+  hb_put_proof(raw_load(raw_global(2)) + mark)
+  theirs = hb_find(q, raw_addr("sec-websocket-accept"))
+  fine = false
+  if theirs != 0 and raw_load(raw_global(203)) == 28 {
+    set fine = rt_same_bytes(theirs, raw_load(raw_global(2)) + mark + 24, 28)
+  }
+  raw_store(raw_global(3), mark)
+  if not fine {
+    return -1
+  }
+  left = count - end
+  if left > 0 {
+    raw_copy(p, p + end, left)
+  }
+  raw_store(q + 24, left)
+  raw_store(q + 88, 0)
+  return 1
+}
+
+// One frame: 1 is text, 8 goodbye, 9 a question whether we are there, and 10 the answer to it.
+fn hb_frame(q: whole, kind: whole, p: whole, count: whole) {
+  out = hb_room(q + 40, count + 14)
+  raw_set_byte(out, 128 + kind)
+  masked = 0
+  if raw_load(q + 144) != 0 {
+    set masked = 128
+  }
+  at = 2
+  if count < 126 {
+    raw_set_byte(out + 1, masked + count)
+  } else if count < 65536 {
+    raw_set_byte(out + 1, masked + 126)
+    raw_set_byte(out + 2, count / 256)
+    raw_set_byte(out + 3, count mod 256)
+    set at = 4
+  } else {
+    raw_set_byte(out + 1, masked + 127)
+    vl_put_big(out + 2, raw_shr(count, 32))
+    vl_put_big(out + 6, raw_and(count, 4294967295))
+    set at = 10
+  }
+  if masked != 0 {
+    // Whoever calls has to mix in four bytes of chance.
+    os_random(out + at, 4)
+    for i in 0 to count - 1 {
+      raw_set_byte(out + at + 4 + i, raw_xor(raw_byte(p + i), raw_byte(out + at + raw_and(i, 3))))
+    }
+    set at = at + 4
+  } else {
+    raw_copy(out + at, p, count)
+  }
+  raw_store(q + 48, raw_load(q + 48) + at + count)
+}
+
+fn hb_tell(name: whole, words: whole) -> truth {
+  q = hb_named(name)
+  if q == 0 {
+    return false
+  }
+  if raw_load(q) != 5 or raw_load(q + 192) != 0 {
+    return false
+  }
+  if raw_load(q + 48) - raw_load(q + 64) > hb_most() {
+    hb_drop(q, raw_addr("it doesn't take what it gets"))
+    return false
+  }
+  hb_frame(q, 1, words + 16, raw_load(words + 8))
+  return true
+}
+
+fn hb_hang_up(name: whole) {
+  q = hb_named(name)
+  if q == 0 {
+    return
+  }
+  if raw_load(q) == 5 {
+    raw_store(ui_get(510) + 1536, 0)
+    raw_set_byte(ui_get(510) + 1536, 3)
+    raw_set_byte(ui_get(510) + 1537, 232)
+    hb_frame(q, 8, ui_get(510) + 1536, 2)
+    hb_flush(q)
+  }
+  hb_drop(q, raw_addr("we hung up"))
+}
+
+// Read the frames that are there. 0 if all is well, or why not.
+fn hb_frames(q: whole) -> whole {
+  at = 0
+  why = 0
+  more = true
+  while more and why == 0 {
+    p = raw_load(q + 16) + at
+    count = raw_load(q + 24) - at
+    set more = false
+    if count >= 2 {
+      kind = raw_and(raw_byte(p), 15)
+      last = raw_byte(p) >= 128
+      size = raw_and(raw_byte(p + 1), 127)
+      masked = raw_byte(p + 1) >= 128
+      head = 2
+      known = true
+      if size == 126 {
+        set head = 4
+        if count >= 4 {
+          set size = raw_byte(p + 2) * 256 + raw_byte(p + 3)
+        } else {
+          set known = false
+        }
+      } else if size == 127 {
+        set head = 10
+        if count >= 10 {
+          set size = vl_big(p + 6)
+          if vl_big(p + 2) != 0 {
+            set size = hb_most() + 1
+          }
+        } else {
+          set known = false
+        }
+      }
+      if masked {
+        set head = head + 4
+      }
+      if raw_and(raw_byte(p), 112) != 0 or masked == (raw_load(q + 144) != 0) {
+        set why = raw_addr("it speaks another language")
+      } else if known and size + raw_load(q + 176) > hb_most() {
+        set why = raw_addr("what it said is too long")
+      } else if known and count >= head + size {
+        start = p + head
+        if masked {
+          for i in 0 to size - 1 {
+            raw_set_byte(start + i, raw_xor(raw_byte(start + i), raw_byte(start - 4 + raw_and(i, 3))))
+          }
+        }
+        if kind == 8 {
+          if raw_load(q + 192) == 0 {
+            hb_frame(q, 8, start, min(size, 2))
+            hb_flush(q)
+          }
+          set why = raw_addr("it hung up")
+        } else if kind == 9 {
+          hb_frame(q, 10, start, min(size, 125))
+        } else if kind <= 2 {
+          raw_copy(hb_room(q + 168, size), start, size)
+          raw_store(q + 176, raw_load(q + 176) + size)
+          if last {
+            all = raw_load(q + 168)
+            long = raw_load(q + 176)
+            raw_store(q + 176, 0)
+            if long == 0 {
+              set all = raw_addr("") + 16
+            }
+            if rt_is_text(all, all + long) {
+              name = raw_load(q + 120)
+              rt_keep(name)
+              cv_emit69(name, rt_text(all, long), ui_get(269))
+            }
+          }
+        }
+        set at = at + head + size
+        set more = true
+      }
+    }
+  }
+  if at > 0 {
+    left = raw_load(q + 24) - at
+    if left > 0 {
+      raw_copy(raw_load(q + 16), raw_load(q + 16) + at, left)
+    }
+    raw_store(q + 24, left)
+  }
+  return why
+}
+
+// ---- seeing to all of them ----
+
+// Take what came in. False if the other side is gone.
+fn hb_take(q: whole) -> truth {
+  got = 1
+  rounds = 0
+  while got > 0 and rounds < 16 {
+    set rounds = rounds + 1
+    p = hb_room(q + 16, 65536)
+    set got = os_net_take(raw_load(q + 8) - 1, p, 65536)
+    if got > 0 {
+      raw_store(q + 24, raw_load(q + 24) + got)
+      raw_store(q + 72, cv_nanoseconds())
+      raw_store(q + 232, cv_nanoseconds())
+    }
+  }
+  return got >= 0
+}
+
+fn hb_serve(q: whole) -> truth {
+  now = cv_nanoseconds()
+  quiet = now - raw_load(q + 72)
+  step = raw_load(q)
+  if step == 6 {
+    s = ui_get(510)
+    nr_place(s + 1024, raw_load(q + 200) / 65536, raw_load(q + 200) mod 65536)
+    result = os_net_connect(raw_load(q + 8) - 1, s + 1024)
+    if result == 1 {
+      hb_hello(q)
+      hb_flush(q)
+      return true
+    }
+    if result < 0 or quiet > 10000000000 {
+      hb_drop(q, raw_addr("nobody answers at that address"))
+      return true
+    }
+    return false
+  }
+  happened = false
+  here = true
+  // While the program thinks, more questions of the same one wait outside.
+  if step == 1 or step == 5 or step == 7 {
+    before = raw_load(q + 24)
+    set here = hb_take(q)
+    set happened = raw_load(q + 24) != before
+  }
+  if step == 1 {
+    if raw_load(q + 24) > 0 {
+      if hb_ask(q) {
+        set happened = true
+      }
+    }
+    if raw_load(q) == 1 and (not here or quiet > 30000000000) {
+      hb_drop(q, 0)
+      return true
+    }
+  } else if step == 7 {
+    fine = hb_greeted(q)
+    if fine == 1 {
+      name = raw_load(q + 120)
+      hb_line(q, name)
+      set happened = true
+    } else if fine < 0 {
+      hb_drop(q, raw_addr("there is no such line at that address"))
+      return true
+    } else if not here or quiet > 10000000000 {
+      hb_drop(q, raw_addr("it doesn't answer"))
+      return true
+    }
+  }
+  if raw_load(q) == 5 {
+    if raw_load(q + 24) > 0 {
+      why = hb_frames(q)
+      if raw_load(q) == 0 {
+        return true
+      }
+      if why != 0 {
+        hb_drop(q, why)
+        return true
+      }
+    }
+    if not here {
+      hb_drop(q, raw_addr("the line broke"))
+      return true
+    }
+    // Ask now and then whether it is still there. Most answer without anyone noticing.
+    silent = now - raw_load(q + 232)
+    if silent > 70000000000 {
+      hb_drop(q, raw_addr("it doesn't answer any more"))
+      return true
+    }
+    if silent > 25000000000 and quiet > 25000000000 {
+      raw_store(q + 72, now)
+      hb_frame(q, 9, q + 216, 4)
+    }
+  }
+  if not hb_flush(q) {
+    hb_drop(q, raw_addr("the line broke"))
+    return true
+  }
+  if raw_load(q) == 4 {
+    if not hb_feed(q) {
+      hb_drop(q, 0)
+      return true
+    }
+    if raw_load(q + 48) > 0 {
+      if not hb_flush(q) or quiet > 60000000000 {
+        hb_drop(q, 0)
+      }
+      return true
+    }
+    if raw_load(q + 128) == 0 {
+      if raw_load(q + 104) == 0 {
+        hb_drop(q, 0)
+      } else {
+        hb_next(q)
+      }
+    }
+    return true
+  }
+  if (raw_load(q) == 2 or raw_load(q) == 3) and hb_is_gone(q) {
+    // Nobody waits for that answer any more.
+    hb_drop(q, 0)
+    return true
+  }
+  return happened
+}
+
+// Whether someone who waits for an answer has left. What they still say meanwhile is kept.
+fn hb_is_gone(q: whole) -> truth {
+  if raw_load(q + 24) > hb_most() + 1048576 {
+    return false
+  }
+  got = os_net_take(raw_load(q + 8) - 1, hb_room(q + 16, 4096), 4096)
+  if got > 0 {
+    raw_store(q + 24, raw_load(q + 24) + got)
+  }
+  return got < 0
+}
+
+fn hb_look() -> truth {
+  if not hb_open() {
+    return false
+  }
+  s = ui_get(510)
+  found = false
+  if raw_load(s) != 0 {
+    one = os_net_accept(raw_load(s) - 1)
+    rounds = 0
+    while one >= 0 and rounds < 64 {
+      set rounds = rounds + 1
+      os_net_other(one, s + 1024)
+      address = vl_big(s + 1028)
+      q = 0
+      if raw_load(s + 8) == 3 or hb_private(address) {
+        set q = hb_new()
+      }
+      if q == 0 {
+        os_net_close(one)
+      } else {
+        raw_store(q, 1)
+        raw_store(q + 8, one + 1)
+        raw_store(q + 152, address)
+        set found = true
+      }
+      set one = os_net_accept(raw_load(s) - 1)
+    }
+  }
+  for i in 0 to 63 {
+    if raw_load(hb_place(i)) != 0 {
+      if hb_serve(hb_place(i)) {
+        set found = true
+      }
+    }
+  }
+  return found
+}

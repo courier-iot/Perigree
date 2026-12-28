@@ -1,0 +1,90 @@
+// A small web page from this computer, for all in the same network. It counts visitors, shows the time without asking
+// again, and everyone who has it open can write to all others at once.
+//   perigree run examples/harbor.peri
+// Then open the address that it shows.
+dock harbor, clock, screen
+
+port = 8080
+
+fn page() -> text {
+  return join([
+    "<!doctype html><meta name=viewport content='width=device-width'><title>Harbor</title>",
+    "<style>body\{background:#090607;color:#f1e4e4;font:18px monospace;max-width:40em;margin:2em auto;padding:0 1em\}",
+    "h1,b\{color:#f2364a\}input\{background:#1a1315;color:#f1e4e4;border:0;border-left:3px solid #f2364a;font:inherit;padding:.6em;width:100%;box-sizing:border-box\}</style>",
+    "<h1>HARBOR</h1><p id=time>...</p><input id=say placeholder='Say something to all'><div id=all></div>",
+    "<script>const line=new WebSocket('ws://'+location.host+'/line');",
+    "line.onmessage=e=>\{const i=e.data.indexOf(' ');const kind=e.data.slice(0,i),words=e.data.slice(i+1);",
+    "if(kind=='time')time.textContent=words;else\{const p=document.createElement('p');p.textContent=words;all.prepend(p)\}\};",
+    "line.onclose=()=>time.textContent='The harbor is closed';",
+    "say.onkeydown=e=>\{if(e.key=='Enter'&&say.value)\{line.send(say.value);say.value=''\}\}</script>",
+  ], "\n")
+}
+
+body Harbor {
+  lines = [] of text
+  visitors = 0
+
+  on begin() {
+    clock.ring("time", 1.0)
+  }
+
+  on asked(visit: whole, method: text, path: text) {
+    if method == "LINE" {
+      name = "guest {visit}"
+      if not harbor.accept(visit, name) {
+        harbor.answer(visit, 400, "text/plain", "No")
+      }
+    } else if path == "/" {
+      set visitors = visitors + 1
+      harbor.answer(visit, 200, "text/html", page())
+    } else {
+      harbor.answer(visit, 404, "text/plain", "There is nothing here")
+    }
+  }
+
+  on linked(name: text) {
+    add name to lines
+    screen.show("{name} is here")
+  }
+
+  on heard(name: text, words: text) {
+    screen.show("{name}: {words}")
+    for one in lines {
+      harbor.tell(one, "say {name}: {words}")
+    }
+  }
+
+  on cut(name: text, why: text) {
+    left = [] of text
+    for one in lines {
+      if one != name {
+        add one to left
+      }
+    }
+    set lines = left
+    screen.show("{name} is gone: {why}")
+  }
+
+  on rang(what: text) {
+    d = date_of(clock.local())
+    for one in lines {
+      harbor.tell(one, "time {d.hour}:{d.minute}:{d.second}, {visitors} visits, {length(lines)} here")
+    }
+    clock.ring("time", 1.0)
+  }
+}
+
+mission {
+  it = launch Harbor
+  link harbor.asked -> it.asked
+  link harbor.linked -> it.linked
+  link harbor.heard -> it.heard
+  link harbor.cut -> it.cut
+  link clock.rang -> it.rang
+  if harbor.open(port, "home") {
+    send it.begin()
+    screen.show("Open http://{harbor.address()} on any device at home, or http://localhost:{port} here")
+  } else {
+    screen.show("Port {port} is taken already. Change it at the top of this program")
+  }
+}

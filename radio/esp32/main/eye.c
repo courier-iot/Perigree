@@ -135,6 +135,10 @@ static void tune(sensor_t *s, uint32_t what, int32_t value) {
   }
 }
 
+int32_t d_eye_dark(void) {
+  return on && seeing && light.night;
+}
+
 // How wide pictures are (0), whether they stand on their head (1), their quality (2), and whether
 // left and right are swapped (3). 4 is the next picture of those that go on and on. From 5 on: how bright
 // it makes them, contrast, color, how much light it takes, night, and whether we see to the light.

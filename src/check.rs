@@ -10,7 +10,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("screen", "show and write"),
     ("keyboard", "ask"),
     ("clock", "now, local, ticks, wait, ring, forget, frozen and cause"),
-    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, allow, room, part, add_base64, zip, unzip, packed, card and format_card"),
+    ("files", "exists, read, save, append, remove, list, make_folder, move, read_base64, save_base64, size, allow, room, part, more, line, close, add_base64, zip, unzip, packed, card and format_card"),
     ("dice", "roll, share, seed and place"),
     (
         "canvas",
@@ -25,6 +25,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
+    ("harbor", "open, close, address, content, header, value, answer, begin, more, finish, file, safe, accept, call, tell and hang_up"),
     ("tools", "run, open, say, end, silent and board"),
     ("portal", "open, say, finish, close, running, internet, folder, limit, setting, tool, mend, wall, offer and reach"),
     ("codes", "rows and read"),
@@ -259,6 +260,22 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("ph_hide", "phone", "hide", &[], Nothing),
         ("ph_close", "phone", "close", &[], Nothing),
         ("ph_open", "phone", "open", &[Text], Nothing),
+        ("hb_begin", "harbor", "open", &[Whole, Text], Truth),
+        ("hb_close", "harbor", "close", &[], Nothing),
+        ("hb_content", "harbor", "content", &[Whole], Text),
+        ("hb_header", "harbor", "header", &[Whole, Text], Text),
+        ("hb_value", "harbor", "value", &[Whole, Text], Text),
+        ("hb_address", "harbor", "address", &[], Text),
+        ("hb_safe", "harbor", "safe", &[Text], Text),
+        ("hb_answer", "harbor", "answer", &[Whole, Whole, Text, Text], Nothing),
+        ("hb_start", "harbor", "begin", &[Whole, Whole, Text], Nothing),
+        ("hb_add", "harbor", "more", &[Whole, Text], Nothing),
+        ("hb_end", "harbor", "finish", &[Whole], Nothing),
+        ("hb_file", "harbor", "file", &[Whole, Text, Text], Truth),
+        ("hb_accept", "harbor", "accept", &[Whole, Text], Truth),
+        ("hb_call", "harbor", "call", &[Text, Text], Nothing),
+        ("hb_tell", "harbor", "tell", &[Text, Text], Truth),
+        ("hb_hang_up", "harbor", "hang_up", &[Text], Nothing),
         ("wb_get", "web", "get", &[Text, Text], Nothing),
         // The fourth is really a table of text to text.
         ("wb_ask", "web", "ask", &[Text, Text, Text, Nothing, Text], Nothing),
@@ -272,6 +289,9 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("fl_allow", "files", "allow", &[Text], Nothing),
         ("fl_room", "files", "room", &[], Whole),
         ("fl_part", "files", "part", &[Text, Whole, Whole], Text),
+        ("ln_more", "files", "more", &[Text], Truth),
+        ("ln_line", "files", "line", &[Text], Text),
+        ("ln_close", "files", "close", &[Text], Nothing),
         ("fl_add_base64", "files", "add_base64", &[Text, Text], Whole),
         ("vl_lock", "vault", "lock", &[Text, Text], Text),
         ("vl_unlock", "vault", "unlock", &[Text, Text], Text),
@@ -333,6 +353,7 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cm_mirror", "camera", "mirror", &[Truth], Nothing),
         ("cm_tune", "camera", "tune", &[Text, Whole], Nothing),
         ("cm_problem", "camera", "problem", &[], Text),
+        ("cm_dark", "camera", "dark", &[], Truth),
         ("cm_wire", "camera", "wire", &[Text, Whole], Nothing),
         ("nr_code", "near", "code", &[], Text),
         ("nr_family", "near", "family", &[Text], Nothing),
@@ -395,7 +416,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "sn_loud", "dp_open", "fl_card", "fl_format", "wf_update"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "ln_more", "ln_line", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "sn_loud", "dp_open", "fl_card", "fl_format", "wf_update"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
@@ -469,11 +490,17 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
     ("sensors", "clapped", &[Type::Whole]),
     ("wifi", "opened", &[Type::Text]),
     ("canvas", "hovered", &[Type::Real, Type::Real]),
+    // From 66 on, for harbor.peri.
+    ("harbor", "asked", &[Type::Whole, Type::Text, Type::Text]),
+    ("harbor", "left", &[Type::Whole]),
+    ("harbor", "linked", &[Type::Text]),
+    ("harbor", "heard", &[Type::Text, Type::Text]),
+    ("harbor", "cut", &[Type::Text, Type::Text]),
 ];
 
 const BUILTINS: &[&str] = &[
     "length", "letters", "split", "join", "is_whole", "is_number", "to_whole", "to_real", "round",
-    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "sort", "to_json",
+    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "sort", "to_json", "lib_byte", "lib_cut", "lib_stop",
 ];
 
 /// Raw functions: name, type of each value, how many, result.
@@ -612,7 +639,7 @@ const SYSTEM: &[&str] = &[
     "ndk_ANativeWindow_unlockAndPost", "ndk_pthread_create", "ndk_dlopen", "ndk_dlsym", "ndk_dlerror",
     "win_SystemFunction036", "win_WSAStartup", "win_WSAGetLastError", "win_socket", "win_bind", "win_listen", "win_accept",
     "win_connect", "win_send", "win_recv", "win_sendto", "win_recvfrom", "win_setsockopt", "win_ioctlsocket",
-    "win_closesocket", "win_getsockname",
+    "win_closesocket", "win_getsockname", "win_getpeername",
     "win_CreateJobObjectW", "win_SetInformationJobObject", "win_AssignProcessToJobObject", "win_TerminateJobObject",
     "win_ResumeThread", "win_GetProcessTimes", "win_GetFileAttributesExW", "win_GetDiskFreeSpaceExW", "win_SHFileOperationW", "win_GetEnvironmentStringsW", "win_GetFullPathNameW", "win_SearchPathW", "win_SetNamedPipeHandleState",
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
@@ -1108,7 +1135,7 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
-        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget", "page", "cable"]
+        let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget", "page", "cable", "harbor"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
             .collect();
@@ -1516,7 +1543,7 @@ impl Checker {
             let hint = (!known.is_empty()).then(|| format!("it sends: {}", known.join(", ")));
             return with_hint("name", pos, format!("the {dock} dock doesn't send '{signal}'"), hint);
         };
-        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors", "wifi", "camera"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
+        if !["web", "clock", "tools", "portal", "near", "pins", "cable", "sensors", "wifi", "camera", "harbor"].contains(&dock) && !self.docks.iter().any(|d| d == "canvas") {
             return err_hint(
                 pos,
                 format!("'{dock}.{signal}' only works in a program that also uses the canvas dock"),
@@ -1908,6 +1935,9 @@ impl Checker {
             "starts" => Some((Builtin::Starts, vec![Type::Text, Type::Text], Type::Truth)),
             "ends" => Some((Builtin::Ends, vec![Type::Text, Type::Text], Type::Truth)),
             "part" => Some((Builtin::Part, vec![Type::Text, Type::Whole, Type::Whole], Type::Text)),
+            "lib_byte" => Some((Builtin::ByteAt, vec![Type::Text, Type::Whole], Type::Whole)),
+            "lib_cut" => Some((Builtin::Cut, vec![Type::Text, Type::Whole, Type::Whole], Type::Text)),
+            "lib_stop" => Some((Builtin::Stop, vec![Type::Text, Type::Whole], Type::Whole)),
             "is_whole" => Some((Builtin::IsWhole, vec![Type::Text], Type::Truth)),
             "is_number" => Some((Builtin::IsNumber, vec![Type::Text], Type::Truth)),
             "round" => Some((Builtin::Round, vec![Type::Real], Type::Whole)),

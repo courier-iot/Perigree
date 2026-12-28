@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.60.2)**
+**What it does now (v0.61.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -29,6 +29,8 @@ mission {
 - Splits programs over several files, and finds things by name in tables
 - Saves and reads whole shapes, lists and tables, as JSON
 - Uses the web, on phones and computers, while the program goes on
+- Is a small web server itself, for pages and other programs at home, with lines that stay open both ways
+- Reads files of any size line by line
 - Draws shapes, glows, letters and pictures, on a phone or in a window on Linux and Windows,
   and follows fingers, the mouse, keys and typing. The same file works on all of them
 - Plays your music on phones, Linux and Windows, with covers, an equalizer, echo, fading and other effects;

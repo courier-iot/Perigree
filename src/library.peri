@@ -367,27 +367,42 @@ shape LibRead {
   at: whole
 }
 
+shape LibWords {
+  text: text
+  at: whole
+}
+
 fn lib_json(kind: text, t: text) -> Json {
   return Json { kind = kind, text = t, items = [] of Json, fields = table of text to Json }
 }
 
+// The same, sharing its empty list and table with 'blank'.
+fn lib_json_like(blank: Json, kind: text, t: text) -> Json {
+  return Json { kind = kind, text = t, items = blank.items, fields = blank.fields }
+}
+
 // Turn JSON into something to look around in.
 fn read_json(t: text) -> Json {
-  all = letters(t)
-  found = lib_json_value(all, lib_json_space(all, 0), 0) else problem {
+  found = lib_json_value(t, lib_json("nothing", ""), lib_json_space(t, 0), 0) else problem {
     fail problem
   }
-  end = lib_json_space(all, found.at)
-  if end < length(all) {
-    fail "this isn't JSON: there is more after the end, at letter {end}"
+  end = lib_json_space(t, found.at)
+  if lib_byte(t, end) >= 0 {
+    fail "this isn't JSON: there is more after the end, at letter {lib_json_place(t, end)}"
   }
   return found.value
 }
 
-fn lib_json_space(all: list of text, from: whole) -> whole {
+// Which letter a byte belongs to.
+fn lib_json_place(t: text, at: whole) -> whole {
+  return length(lib_cut(t, 0, at))
+}
+
+fn lib_json_space(t: text, from: whole) -> whole {
   at = from
-  while at < length(all) {
-    if all[at] != " " and all[at] != "\n" and all[at] != "\r" and all[at] != "\t" {
+  while true {
+    byte = lib_byte(t, at)
+    if byte != 32 and byte != 10 and byte != 13 and byte != 9 {
       return at
     }
     set at = at + 1
@@ -395,145 +410,178 @@ fn lib_json_space(all: list of text, from: whole) -> whole {
   return at
 }
 
-fn lib_json_value(all: list of text, from: whole, depth: whole) -> LibRead {
-  first = all[from] else problem {
+fn lib_json_value(t: text, blank: Json, from: whole, depth: whole) -> LibRead {
+  first = lib_byte(t, from)
+  if first < 0 {
     fail "this isn't JSON: it ends too early"
   }
   if depth > 500 {
     fail "this JSON is nested too deeply"
   }
-  if first == "\"" {
-    found = lib_json_text(all, from) else problem {
+  if first == 34 {
+    found = lib_json_text(t, from) else problem {
       fail problem
     }
-    return found
+    return LibRead { value = lib_json_like(blank, "text", found.text), at = found.at }
   }
-  if first == "\{" {
-    out = lib_json("table", "")
-    at = lib_json_space(all, from + 1)
-    if (all[at] else "") == "\}" {
-      return LibRead { value = out, at = at + 1 }
+  if first == 123 {
+    fields = table of text to Json
+    at = lib_json_space(t, from + 1)
+    if lib_byte(t, at) == 125 {
+      return LibRead { value = lib_json_like(blank, "table", ""), at = at + 1 }
     }
     while true {
-      key = lib_json_text(all, at) else problem {
+      key = lib_json_text(t, at) else problem {
         fail problem
       }
-      set at = lib_json_space(all, key.at)
-      if (all[at] else "") != ":" {
-        fail "this isn't JSON: I expected ':' at letter {at}"
+      set at = lib_json_space(t, key.at)
+      if lib_byte(t, at) != 58 {
+        fail "this isn't JSON: I expected ':' at letter {lib_json_place(t, at)}"
       }
-      inner = lib_json_value(all, lib_json_space(all, at + 1), depth + 1) else problem {
+      inner = lib_json_value(t, blank, lib_json_space(t, at + 1), depth + 1) else problem {
         fail problem
       }
-      set out.fields[key.value.text] = inner.value
-      set at = lib_json_space(all, inner.at)
-      next = all[at] else ""
-      if next == "\}" {
-        return LibRead { value = out, at = at + 1 }
+      set fields[key.text] = inner.value
+      set at = lib_json_space(t, inner.at)
+      next = lib_byte(t, at)
+      if next == 125 {
+        return LibRead { value = Json { kind = "table", text = "", items = blank.items, fields = fields }, at = at + 1 }
       }
-      if next != "," {
-        fail "this isn't JSON: I expected ',' or '\}' at letter {at}"
+      if next != 44 {
+        fail "this isn't JSON: I expected ',' or '\}' at letter {lib_json_place(t, at)}"
       }
-      set at = lib_json_space(all, at + 1)
+      set at = lib_json_space(t, at + 1)
     }
   }
-  if first == "[" {
-    out = lib_json("list", "")
-    at = lib_json_space(all, from + 1)
-    if (all[at] else "") == "]" {
-      return LibRead { value = out, at = at + 1 }
+  if first == 91 {
+    items = [] of Json
+    at = lib_json_space(t, from + 1)
+    if lib_byte(t, at) == 93 {
+      return LibRead { value = lib_json_like(blank, "list", ""), at = at + 1 }
     }
     while true {
-      inner = lib_json_value(all, at, depth + 1) else problem {
+      inner = lib_json_value(t, blank, at, depth + 1) else problem {
         fail problem
       }
-      add inner.value to out.items
-      set at = lib_json_space(all, inner.at)
-      next = all[at] else ""
-      if next == "]" {
-        return LibRead { value = out, at = at + 1 }
+      add inner.value to items
+      set at = lib_json_space(t, inner.at)
+      next = lib_byte(t, at)
+      if next == 93 {
+        return LibRead { value = Json { kind = "list", text = "", items = items, fields = blank.fields }, at = at + 1 }
       }
-      if next != "," {
-        fail "this isn't JSON: I expected ',' or ']' at letter {at}"
+      if next != 44 {
+        fail "this isn't JSON: I expected ',' or ']' at letter {lib_json_place(t, at)}"
       }
-      set at = lib_json_space(all, at + 1)
+      set at = lib_json_space(t, at + 1)
     }
   }
   // What is left are numbers, true, false and null.
-  word = [] of text
   end = from
-  while end < length(all) and not has([",", "]", "\}", " ", "\n", "\r", "\t", ":"], all[end] else ",") {
-    add all[end] to word
+  while lib_json_in_word(lib_byte(t, end)) {
     set end = end + 1
   }
-  t = join(word, "")
-  if t == "true" or t == "false" {
-    return LibRead { value = lib_json("truth", t), at = end }
+  word = lib_cut(t, from, end)
+  if word == "true" or word == "false" {
+    return LibRead { value = lib_json_like(blank, "truth", word), at = end }
   }
-  if t == "null" {
-    return LibRead { value = lib_json("nothing", ""), at = end }
+  if word == "null" {
+    return LibRead { value = blank, at = end }
   }
-  if t != "" and has("-0123456789", first) and is_number(t) {
-    return LibRead { value = lib_json("number", t), at = end }
+  if (first == 45 or first >= 48 and first <= 57) and is_number(word) {
+    return LibRead { value = lib_json_like(blank, "number", word), at = end }
   }
-  fail "this isn't JSON: I don't understand '{part(t, 0, 20)}' at letter {from}"
+  fail "this isn't JSON: I don't understand '{part(word, 0, 20)}' at letter {lib_json_place(t, from)}"
 }
 
-fn lib_json_text(all: list of text, from: whole) -> LibRead {
-  if (all[from] else "") != "\"" {
-    fail "this isn't JSON: I expected a text at letter {from}"
+// Whether a word goes on with this byte: not at a space, or one of , ] \} :
+fn lib_json_in_word(byte: whole) -> truth {
+  if byte < 0 or byte == 32 or byte == 10 or byte == 13 or byte == 9 {
+    return false
+  }
+  return byte != 44 and byte != 93 and byte != 125 and byte != 58
+}
+
+fn lib_json_text(t: text, from: whole) -> LibWords {
+  if lib_byte(t, from) != 34 {
+    fail "this isn't JSON: I expected a text at letter {lib_json_place(t, from)}"
+  }
+  end = lib_stop(t, from + 1)
+  if lib_byte(t, end) == 34 {
+    return LibWords { text = lib_cut(t, from + 1, end), at = end + 1 }
   }
   out = [] of text
   at = from + 1
-  while at < length(all) {
-    l = all[at]
-    if l == "\"" {
-      return LibRead { value = lib_json("text", join(out, "")), at = at + 1 }
+  while lib_byte(t, at) >= 0 {
+    set end = lib_stop(t, at)
+    if end > at {
+      add lib_cut(t, at, end) to out
+      set at = end
     }
-    if l != "\\" {
-      add l to out
+    byte = lib_byte(t, at)
+    if byte == 34 {
+      return LibWords { text = join(out, ""), at = at + 1 }
+    }
+    if byte != 92 {
+      if byte >= 0 {
+        add lib_cut(t, at, at + 1) to out
+      }
       set at = at + 1
       skip
     }
-    next = all[at + 1] else ""
+    next = lib_byte(t, at + 1)
     set at = at + 2
-    if next == "n" {
+    if next == 110 {
       add "\n" to out
-    } else if next == "t" {
+    } else if next == 116 {
       add "\t" to out
-    } else if next == "r" {
+    } else if next == 114 {
       add "\r" to out
-    } else if next == "b" or next == "f" {
+    } else if next == 98 or next == 102 {
       add " " to out
-    } else if next == "u" {
-      n = lib_from_hex(all, at)
+    } else if next == 117 {
+      n = lib_from_hex(t, at)
+      if n < 0 {
+        fail "this isn't JSON: four signs from 0 to 9 and a to f belong after \\u, at letter {lib_json_place(t, at - 2)}"
+      }
       set at = at + 4
-      if n >= 55296 and n < 56320 and (all[at] else "") == "\\" and (all[at + 1] else "") == "u" {
+      if n >= 55296 and n < 56320 and lib_byte(t, at) == 92 and lib_byte(t, at + 1) == 117 {
         // Rare letters come as two halves.
-        low = lib_from_hex(all, at + 2)
-        set n = 65536 + (n - 55296) * 1024 + low - 56320
-        set at = at + 6
+        low = lib_from_hex(t, at + 2)
+        if low >= 56320 and low < 57344 {
+          set n = 65536 + (n - 55296) * 1024 + low - 56320
+          set at = at + 6
+        }
       }
       add letter(n) to out
     } else {
-      add next to out
+      // The letter itself, with all bytes that belong to it.
+      set end = at
+      while lib_byte(t, end) >= 128 and lib_byte(t, end) < 192 {
+        set end = end + 1
+      }
+      add lib_cut(t, at - 1, end) to out
+      set at = end
     }
   }
-  fail "this isn't JSON: the text from letter {from} never ends"
+  fail "this isn't JSON: the text from letter {lib_json_place(t, from)} never ends"
 }
 
-fn lib_from_hex(all: list of text, from: whole) -> whole {
+fn lib_from_hex(t: text, from: whole) -> whole {
   n = 0
   for i in from to from + 3 {
-    digit = code(all[i] else "0")
-    if digit >= 97 {
-      set digit = digit - 87
-    } else if digit >= 65 {
-      set digit = digit - 55
-    } else {
-      set digit = digit - 48
+    byte = lib_byte(t, i)
+    digit = -1
+    if byte >= 48 and byte <= 57 {
+      set digit = byte - 48
+    } else if byte >= 65 and byte <= 70 {
+      set digit = byte - 55
+    } else if byte >= 97 and byte <= 102 {
+      set digit = byte - 87
     }
-    set n = n * 16 + max(0, min(15, digit))
+    if digit < 0 {
+      return -1
+    }
+    set n = n * 16 + digit
   }
   return n
 }
@@ -620,21 +668,28 @@ fn lib_json_to_whole(from: Json) -> whole {
 // Put quotes around a text, the way JSON wants it.
 fn json_quote(t: text) -> text {
   out = ["\""]
-  for l in letters(t) {
-    n = code(l)
-    if l == "\"" or l == "\\" {
-      add "\\{l}" to out
-    } else if n == 10 {
-      add "\\n" to out
-    } else if n == 13 {
-      add "\\r" to out
-    } else if n == 9 {
-      add "\\t" to out
-    } else if n < 32 {
-      add "\\u00{n / 16}{part("0123456789abcdef", n mod 16, 1)}" to out
-    } else {
-      add l to out
+  at = 0
+  byte = lib_byte(t, 0)
+  while byte >= 0 {
+    end = lib_stop(t, at)
+    if end > at {
+      add lib_cut(t, at, end) to out
     }
+    set byte = lib_byte(t, end)
+    if byte == 34 {
+      add "\\\"" to out
+    } else if byte == 92 {
+      add "\\\\" to out
+    } else if byte == 10 {
+      add "\\n" to out
+    } else if byte == 13 {
+      add "\\r" to out
+    } else if byte == 9 {
+      add "\\t" to out
+    } else if byte >= 0 {
+      add "\\u00{byte / 16}{part("0123456789abcdef", byte mod 16, 1)}" to out
+    }
+    set at = end + 1
   }
   add "\"" to out
   return join(out, "")

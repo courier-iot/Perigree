@@ -80,9 +80,9 @@ static const void *const doors[] = {
   // From 41 on.
   d_tries, d_trouble,
 #ifdef EYE
-  d_eye_wire,
+  d_eye_wire, d_eye_dark,
 #else
-  NULL,
+  NULL, NULL,
 #endif
 };
 
