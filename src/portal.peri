@@ -13,7 +13,7 @@
 // the same for its problems, 32 close its input after that, 33 it was stuck,
 // 34 its job on Windows, 35 how it ended, 36 which other device it is on, 37 how
 // many folders it may use, 40 to 55 their paths and whether it may change them, 38
-// how many settings it gets, 64 to 127 their names and values.
+// how many settings it gets, 39 the graphics card is allowed, 64 to 127 their names and values.
 //
 // wall.peri and portal32.peri have the os_gate functions. Between devices, what is
 // sent through near.peri begins with a kind: 3 may I reach this, 4 a line for it,
@@ -53,6 +53,14 @@ fn pt_internet(name: whole, yes: truth) {
   g = pt_find(name, true)
   if g != 0 {
     raw_store(g + 72, pt_one(yes))
+  }
+}
+
+// The graphics card, which the wall keeps from it otherwise.
+fn pt_graphics(name: whole, yes: truth) {
+  g = pt_find(name, true)
+  if g != 0 {
+    raw_store(g + 312, pt_one(yes))
   }
 }
 

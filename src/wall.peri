@@ -29,7 +29,7 @@ fn gt_seccomp() -> truth {
 fn os_gate_wall() -> whole {
   mark = raw_load(raw_global(3))
   if gt_landlock() > 0 {
-    rt_put(raw_addr("files, "))
+    rt_put(raw_addr("files, graphics, "))
   }
   if gt_seccomp() {
     rt_put(raw_addr("internet, "))
@@ -183,6 +183,9 @@ fn gt_child(g: whole, room: whole) {
   if raw_load(g + 88) > 0 {
     gt_most(room, 0, raw_load(g + 88), raw_load(g + 88) + 5)
   }
+  if raw_load(g + 312) == 1 {
+    gt_wake_card(room)
+  }
   // From here on, nothing it runs can get more rights than it has.
   if raw_syscall(sys_prctl(), 38, 1, 0, 0, 0, 0) != 0 {
     gt_fail(room, 1)
@@ -215,6 +218,78 @@ fn gt_child(g: whole, room: whole) {
     os_become(room, first, settings)
   }
   gt_fail(room, 2)
+}
+
+// NVIDIA's driver only makes /dev/nvidia-uvm, which calculations need, when somebody asks a small tool of theirs that
+// belongs to the administrator. Behind the wall nobody can, so ask it before.
+fn gt_wake_card(room: whole) {
+  os_join_text(room + 43000, raw_addr("/dev/nvidiactl"))
+  if raw_syscall(sys_faccessat(), -100, room + 43000, 0, 0, 0, 0) != 0 {
+    return
+  }
+  os_join_text(room + 43000, raw_addr("/dev/nvidia-uvm"))
+  if raw_syscall(sys_faccessat(), -100, room + 43000, 0, 0, 0, 0) == 0 {
+    return
+  }
+  child = raw_syscall(sys_clone(), 17, 0, 0, 0, 0, 0)
+  if child == 0 {
+    tool = room + 43000
+    os_join_text(tool, raw_addr("/usr/bin/nvidia-modprobe"))
+    os_join_text(room + 43100, raw_addr("-c0"))
+    os_join_text(room + 43110, raw_addr("-u"))
+    raw_store(room + 43200, tool)
+    raw_store(room + 43208, room + 43100)
+    raw_store(room + 43216, room + 43110)
+    raw_store(room + 43224, 0)
+    raw_syscall(sys_execve(), tool, room + 43200, room + 43224, 0, 0, 0)
+    raw_syscall(sys_exit(), 0, 0, 0, 0, 0, 0)
+  }
+  if child > 0 {
+    raw_syscall(sys_wait4(), child, 0, 0, 0, 0, 0)
+  }
+}
+
+// The devices of a graphics card, and what the system says about them. Of those in /dev/dri only the ones for
+// calculating and drawing: the others belong to the screen.
+fn gt_card(room: whole, rules: whole, rights: whole) {
+  gt_read(room, rules, raw_addr("/sys/devices /sys/bus/pci /sys/class/drm /sys/class/kfd /sys/dev/char /sys/module /proc/driver/nvidia /dev/nvidia-caps "))
+  names = raw_addr("/dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia-modeset /dev/kfd ")
+  p = names + 16
+  while p < names + 16 + raw_load(names + 8) {
+    long = 0
+    while raw_byte(p + long) != 32 {
+      set long = long + 1
+    }
+    raw_copy(room + 43000, p, long)
+    raw_set_byte(room + 43000 + long, 0)
+    gt_let(room, rules, room + 43000, rights)
+    set p = p + long + 1
+  }
+  // They may list this folder, but not open what is in it.
+  os_join_text(room + 43000, raw_addr("/dev/dri"))
+  gt_let(room, rules, room + 43000, 8)
+  for i in 0 to 15 {
+    end = os_join_text(room + 43000, raw_addr("/dev/nvidia"))
+    gt_number(end, i)
+    gt_let(room, rules, room + 43000, rights)
+    set end = os_join_text(room + 43000, raw_addr("/dev/dri/renderD"))
+    gt_number(end, 128 + i)
+    gt_let(room, rules, room + 43000, rights)
+  }
+}
+
+fn gt_number(p: whole, n: whole) {
+  at = p
+  if n >= 100 {
+    raw_set_byte(at, 48 + n / 100)
+    set at = at + 1
+  }
+  if n >= 10 {
+    raw_set_byte(at, 48 + n / 10 mod 10)
+    set at = at + 1
+  }
+  raw_set_byte(at, 48 + n mod 10)
+  raw_set_byte(at + 1, 0)
 }
 
 // Settings can hold passwords and keys, so only a few go along, and what the
@@ -363,6 +438,9 @@ fn gt_files(g: whole, room: whole, version: whole) {
     }
     os_join_text(room + 43000, device)
     gt_let(room, rules, room + 43000, raw_and(every, 49158))
+  }
+  if raw_load(g + 312) == 1 {
+    gt_card(room, rules, raw_and(every, 49158))
   }
   // Itself, and what programs installed for one person need.
   gt_let(room, rules, room, 13)

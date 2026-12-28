@@ -149,8 +149,7 @@ body Guardian {
     name = wards[i].name
     if not blind {
       if files.exists("{me}/{name}.new") {
-        // We went down in the middle of trying a new one, so nobody knows whether it is good.
-        files.remove("{me}/{name}.new") else { }
+        send self.try_again(i)
       }
       set wards[i].looks = wards[i].fell > 0
       send self.mend(i)
@@ -158,6 +157,34 @@ body Guardian {
     }
     set wards[i].state = "well"
     send self.launch_it(i)
+  }
+
+  // We went down in the middle of trying a new one, so nobody knows whether it is good. That happens when a new
+  // version of ourselves arrives at the same time. So try it once more from the beginning. If we go down again, maybe
+  // that is why, and the one before stays.
+  on try_again(i: whole) {
+    name = wards[i].name
+    tried = files.read("{me}/{name}.new") else ""
+    now = vault.hash_file(name) else ""
+    if tried == "again" and now != "" and now != wards[i].right {
+      files.remove("{me}/{name}.new") else { }
+      files.move(name, "{me}/{name}.refused") else { }
+      send self.note("I was started again twice while I tried the new {name}, so the one before stays. The new one is in {me}/{name}.refused")
+      add "went back to the version before" to wards[i].did
+      return
+    }
+    if now == "" or now == wards[i].right or files.exists("new/{name}") {
+      files.remove("{me}/{name}.new") else { }
+      return
+    }
+    files.save("{me}/{name}.new", "again") else {
+      return
+    }
+    files.move(name, "new/{name}") else {
+      return
+    }
+    send self.note("I was started again while I tried the new {name}, so I will try it once more")
+    add "went back to the version before" to wards[i].did
   }
 
   on bring_memory(i: whole) {
@@ -349,6 +376,7 @@ body Guardian {
         set wards[i].did = [] of text
       } else {
         send self.note("{name} is up")
+        set wards[i].did = [] of text
       }
     }
     if lived > 60000 and not wards[i].steady {
@@ -438,7 +466,7 @@ body Guardian {
           } else {
             send self.note("{name} was gone. I put it back from its sealed copy")
           }
-          if wards[i].state == "well" and not said {
+          if wards[i].state == "well" and not said and length(wards[i].did) == 0 {
             send self.note("  It kept running all the while, so it needs no restart")
           } else if length(wards[i].did) == 0 {
             add "put its missing program back from my sealed copy" to wards[i].did
@@ -518,7 +546,9 @@ body Guardian {
       send self.trust(i)
       return
     }
-    files.save("{me}/{name}.new", "") else { }
+    if not files.exists("{me}/{name}.new") {
+      files.save("{me}/{name}.new", "") else { }
+    }
     send self.note("There is a new {name}. I try it for 30 seconds")
     clock.forget("start {name}")
     if wards[i].state == "well" {

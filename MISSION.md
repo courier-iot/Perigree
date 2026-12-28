@@ -53,10 +53,11 @@ A step counts when its proof has been shown.
   home network. Large files are read line by line, and large JSON needs far less memory. Lasting connections (WebSocket)
   go both ways. *(Goalposts 3 and 8)*
   - Proof: 50 visitors at once were all answered within 3 seconds, and a file of 2.1 GB was read with 13 MB of memory.
-- [ ] **v0.61.1, machines in the house.** A program behind a portal can use the graphics card, if its owner allows it. Programs
+- [ ] **v0.61.5, machines in the house.** A program behind a portal can use the graphics card, if its owner allows it. Programs
   watch and steer printers for resin, for filament and for paper. *(Goalposts 3 and 8)*
-  - Proof: a walled program that finds the card. One program shows how far a real print is and pauses it, and sends a page to
-    a paper printer.
+  - Proof so far: the wall opens the right devices and no others, and one program showed three pretend printers, paused and stopped
+    prints, and sent a page to a test printer.
+  - Still open: a real card behind the wall, a real print, and a real paper printer.
 - [ ] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
   be changed without locking everything again. What older versions locked still opens. *(Goalposts 4 and 8)*
   - Proof: 3 GB with less than 100 MB of memory. One changed byte, or a missing end, gets noticed.

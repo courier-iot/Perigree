@@ -1136,13 +1136,14 @@ mission {
 | `portal.close(name)` | ends it now, and everything it started, without a signal |
 | `portal.running(name)` | gives `truth`: is it open, or waiting to be started again? |
 | `portal.tool(tool)` | gives where a program is, with all folders, or an empty text if it isn't here |
-| `portal.wall()` | gives what the wall holds back on this system, like `files, internet, memory, time` |
+| `portal.wall()` | gives what the wall holds back on this system, like `files, graphics, internet, memory, time` |
 
 Rules for the wall count from the next `portal.open`:
 
 | Portal action | What it does |
 |---|---|
 | `portal.internet(name, truth)` | lets it use the internet; at first it can't |
+| `portal.graphics(name, truth)` | lets it use the graphics card; at first it can't. Only Linux holds it back |
 | `portal.folder(name, path, change)` | lets it read this folder or file, and also change it if the last value is `true`; up to 8 |
 | `portal.limit(name, megabytes, seconds)` | how much memory each of its processes may use, and how long it may calculate; 0 for no limit |
 | `portal.setting(name, setting, value)` | gives it a setting (an environment variable), instead of the one it would get; up to 32 |
@@ -1175,7 +1176,10 @@ What the wall can do depends on the system, so ask `portal.wall()` if it matters
 | Windows | **no** | **no** | yes |
 
 On Linux it can still read what belongs to the system, such as `/usr` and `/etc`, and before Linux 6.12 it can stop
-other programs of yours. With `portal.internet`, it can also reach your own network. No wall is perfect, so
+other programs of yours. With `portal.internet`, it can also reach your own network. With `portal.graphics`,
+it gets what the driver offers for calculating and drawing, and it can read what the system says about its hardware. A driver is a large
+program that runs with all rights, so allow that only to programs that need it. Set no limit for the memory of those with a card from NVIDIA,
+because their driver takes far more addresses than memory. `examples/card_check.peri` tests it. No wall is perfect, so
 don't run what you know to be harmful.
 
 ### Python and other large programs on phones

@@ -1,0 +1,71 @@
+// Finds out whether a program behind a wall can use the graphics card of this computer. It starts the same small
+// Python program twice: once with the wall as it always is, and once with portal.graphics. That program asks
+// NVIDIA's driver for the cards, and lets one keep some numbers and give them back. It needs Python 3 and changes nothing.
+//   perigree run examples/card_check.peri
+dock screen, portal
+
+body Check {
+  on begin() {
+    screen.show("The wall holds back: {portal.wall()}")
+    portal.limit("closed", 0, 60)
+    portal.limit("open", 0, 60)
+    portal.graphics("open", true)
+    portal.open("closed", "python3", ["-c", asks()])
+  }
+
+  on heard(name: text, line: text) {
+    screen.show("  {line}")
+  }
+
+  on noted(name: text, line: text) {
+    screen.show("  {line}")
+  }
+
+  on ended(name: text, result: whole, why: text) {
+    if result != 0 {
+      screen.show("  It ended with {result}: {why}")
+    }
+    if name == "closed" {
+      screen.show("That was without the card. Now with portal.graphics:")
+      portal.open("open", "python3", ["-c", asks()])
+    }
+  }
+}
+
+fn asks() -> text {
+  return join([
+    "import ctypes, os",
+    "for path in ['/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/dri/renderD128', '/dev/kfd']:",
+    "    if not os.path.exists(path): continue",
+    "    try:",
+    "        os.close(os.open(path, os.O_RDWR)); print(path, 'opens')",
+    "    except OSError as e: print(path, 'stays shut:', e.strerror)",
+    "try: cuda = ctypes.CDLL('libcuda.so.1')",
+    "except OSError: cuda = None; print('NVIDIA driver for calculations: not installed')",
+    "if cuda:",
+    "    def ask(name, *values):",
+    "        result = getattr(cuda, name)(*values)",
+    "        if result: print(name, 'gave problem', result); raise SystemExit(0)",
+    "    ask('cuInit', 0)",
+    "    count = ctypes.c_int(); ask('cuDeviceGetCount', ctypes.byref(count)); print('Cards:', count.value)",
+    "    for i in range(count.value):",
+    "        card = ctypes.c_int(); ask('cuDeviceGet', ctypes.byref(card), i)",
+    "        name = ctypes.create_string_buffer(100); ask('cuDeviceGetName', name, 100, card)",
+    "        size = ctypes.c_size_t(); ask('cuDeviceTotalMem_v2', ctypes.byref(size), card)",
+    "        print(name.value.decode(), 'with', size.value // 1048576, 'MB')",
+    "        room = ctypes.c_void_p(); ask('cuCtxCreate_v2', ctypes.byref(room), 0, card)",
+    "        at = ctypes.c_uint64(); ask('cuMemAlloc_v2', ctypes.byref(at), ctypes.c_size_t(4096))",
+    "        one = bytes(range(256)) * 16; two = ctypes.create_string_buffer(4096)",
+    "        ask('cuMemcpyHtoD_v2', at, one, ctypes.c_size_t(4096)); ask('cuMemcpyDtoH_v2', two, at, ctypes.c_size_t(4096))",
+    "        print('It kept 4096 bytes and gave them back:', two.raw == one)",
+    "        ask('cuCtxDestroy_v2', room)",
+  ], "\n")
+}
+
+mission {
+  check = launch Check
+  link portal.heard -> check.heard
+  link portal.noted -> check.noted
+  link portal.ended -> check.ended
+  send check.begin()
+}

@@ -1,8 +1,27 @@
 # Changelog
 
+## v0.61.5
+
+The second half of the harbor: machines in the house.
+
+**Added**
+- `portal.graphics(name, truth)`: a program behind the wall may use the graphics card, for calculations with NVIDIA, AMD and Intel. The
+  devices that belong to the screen stay shut
+- The example `examples/card_check.peri` finds out whether that works on a computer with a card from NVIDIA
+- The example `examples/printers.peri`, for phones and computers: how far your printers are, and buttons to pause, go on and stop. It knows
+  resin printers of the Creality Halot kind, filament printers with Klipper, and paper printers, to which it can send a page. It
+  never starts a print by itself. `examples/parts/printers.peri` does the work, for programs of your own
+
+**Removed**
+- Nothing
+
+**Changed**
+- `portal.wall()` also says `graphics` where the wall holds the graphics card back, which is on Linux
+- Doctor Moon tries a new program once more if it went down itself in the meantime. It took the new one for a damaged one before
+
 ## v0.61.0
 
-The harbor, its first half. Printers and the graphics card behind a portal follow in v0.61.1.
+The harbor, its first half. Printers and the graphics card behind a portal are in v0.61.5.
 
 **Added**
 - The dock `harbor`: a program can be a web server for this device, for the home network or for everyone. It answers at once, in

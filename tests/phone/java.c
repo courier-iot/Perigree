@@ -161,8 +161,8 @@ static int visit(net*w){ // 0 if the site can't be reached
  if(w->done)return 1;
  for(int hop=0;hop<5;hop++){int port=80;char path[900]="/",host[100];if(sscanf(w->url,"http://%99[^:/]:%d%899s",host,&port,path)<2)return 0;
  struct sockaddr_in a={AF_INET,htons(port)};a.sin_addr.s_addr=inet_addr(host);int f=socket(AF_INET,SOCK_STREAM,0);if(connect(f,(void*)&a,sizeof a))return 0;
- char*q=malloc(10000+w->outn);int n=sprintf(q,"%s %s HTTP/1.0\r\nHost: x\r\n%sContent-Length: %ld\r\n\r\n",w->method,path,w->headers,w->outn);memcpy(q+n,w->out,w->outn);n+=w->outn;for(int k=0;k<n;){int g=write(f,q+k,n-k);if(g<=0)return 0;k+=g;}
- long cap=1<<20,have=0,g;char*b=malloc(cap+1);while((g=read(f,b+have,cap-have))>0){have+=g;b[have]=0;if(strstr(b,"\r\n\r\n")&&strcasestr(b,"icy-name:")){w->live=f+1;break;}if(have==cap)b=realloc(b,(cap*=2)+1);}if(!w->live)close(f);b[have]=0;
+ char*q=malloc(10000+w->outn);int n=sprintf(q,"%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n%sContent-Length: %ld\r\n\r\n",w->method,path,host,w->headers,w->outn);memcpy(q+n,w->out,w->outn);n+=w->outn;for(int k=0;k<n;){int g=write(f,q+k,n-k);if(g<=0)return 0;k+=g;}
+ long cap=1<<20,have=0,g;char*b=malloc(cap+1);while((g=read(f,b+have,cap-have))>0){have+=g;b[have]=0;if(strstr(b,"\r\n\r\n")&&strcasestr(b,"icy-name:")){w->live=f+1;break;}char*z=strstr(b,"\r\n\r\n"),*y=strcasestr(b,"content-length: ");if(z&&y&&y<z&&have>=z+4-b+atol(y+16))break;if(have==cap)b=realloc(b,(cap*=2)+1);}if(!w->live)close(f);b[have]=0;
  char*end=strstr(b,"\r\n\r\n");if(!end)return 0;w->code=atoi(b+9);w->in=end+4;w->headn=w->in-b;w->inn=have-(w->in-b);char*l=strcasestr(b,"content-length: ");w->want=l&&l<end?atol(l+16):w->inn;
  l=strcasestr(b,"location: ");if(w->code/100==3&&l&&l<end){sscanf(l+10,"%899s",path);if(path[0]=='/')sprintf(w->url,"http://%s:%d%s",host,port,path);else strcpy(w->url,path);continue;}
  w->done=1;return 1;}return 0;}

@@ -2182,6 +2182,7 @@ mission {{
   link portal.ended -> desk.ended
   portal.open(\"none\", \"no-such-tool\", [] of text)
   portal.open(\"../out\", \"{tool}\", [] of text)
+  portal.graphics(\"helper\", true)
   portal.mend(\"helper\", 2)
   portal.open(\"helper\", \"{tool}\", [] of text)
 }}
@@ -2857,4 +2858,29 @@ fn quoted(t: &str) -> String {
         out.push(c);
     }
     out + "\""
+}
+
+/// The proof of a password that Halot printers want, and pages for paper printers.
+#[test]
+fn printers() {
+    let folder = temp("");
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("printers.peri"), include_str!("../examples/parts/printers.peri")).unwrap();
+    let file = folder.join("p.peri");
+    let source = r#"use "printers.peri"
+dock screen
+mission {
+  screen.show(halot_proof("Halot7", false))
+  screen.show(halot_proof("12345678", true))
+  page = pdf_of("Moon (new)", "one\ntwo")
+  screen.show("{starts(page, "%PDF-1.4")} {has(page, "(Moon \\(new\\)) Tj")} {ends(page, "%%EOF\n")}")
+  asked = ipp(11, "10.0.0.2", ipp_word("job-name", 66, "x"))
+  screen.show("{ipp_value(asked, "printer-uri")} {ipp_value(asked, "job-name")} {ipp_value(asked, "none")}.")
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let (code, out, errors) = perigree(&["run", file.to_str().unwrap()], "");
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, "1NAHgOmOgbM=\nuUR3lPKfxcGsR7ACiBVuXA==\ntrue true true\nipp://10.0.0.2/ipp/print x .\n");
 }

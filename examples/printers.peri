@@ -1,0 +1,199 @@
+// Your printers on one page: how far each is, and buttons to pause, go on and stop. It works on phones and computers in the
+// same network. See parts/printers.peri for which printers it knows. It never starts a print.
+//
+// Write your printers here. The kinds are "halot" for a Creality Halot, "klipper" for a filament printer with Klipper,
+// and "paper". The last value is the password that a Halot shows on its screen. Don't put this file on a public GitHub then.
+use "parts/printers.peri"
+dock canvas
+
+fn my_printers() -> list of Printer {
+  return [
+    printer("Resin", "halot", "192.168.1.50", "password"),
+    printer("Filament", "klipper", "192.168.1.51", ""),
+    printer("Paper", "paper", "192.168.1.52", ""),
+  ]
+}
+
+shape Button {
+  name: text
+  what: text
+  x: real
+  y: real
+  wide: real
+}
+
+body Page {
+  all = [] of Printer
+  news = ""
+  buttons = [] of Button
+  // What was clicked once and wants to be sure.
+  sure = ""
+  emits wish(name: text, what: text)
+  emits page(name: text, title: text, words: text)
+
+  on changed(these: list of Printer) {
+    set all = these
+    send self.draw()
+  }
+
+  on told(name: text, words: text) {
+    set news = words
+    send self.draw()
+  }
+
+  on sized(wide: real, high: real) {
+    send self.draw()
+  }
+
+  on touched(x: real, y: real) {
+    before = sure
+    set sure = ""
+    for one in buttons {
+      if x >= one.x and x <= one.x + one.wide and y >= one.y and y <= one.y + 40.0 {
+        if one.what == "page" {
+          emit page(one.name, "Hello from Perigree", "This page came from a program of yours, straight to the printer.")
+          set news = "Sending a page to {one.name}"
+        } else if one.what == "stop" and before != one.name {
+          // A stopped print is lost, so ask.
+          set sure = one.name
+        } else {
+          emit wish(one.name, one.what)
+        }
+        stop
+      }
+    }
+    send self.draw()
+  }
+
+  on draw() {
+    w = canvas.width()
+    red = canvas.color(242, 54, 74)
+    pale = canvas.color(241, 228, 228)
+    dim = canvas.color(140, 122, 124)
+    canvas.clear(canvas.color(9, 6, 7))
+    canvas.write("PRINTERS", 20.0, 44.0, 26.0, red)
+    say_ = news
+    if news == "" {
+      there = 0
+      for one in all {
+        if one.state != "away" {
+          set there = there + 1
+        }
+      }
+      set say_ = "{there} of {length(all)} are there"
+    }
+    canvas.write(fit(say_, 13.0, w - 40.0), 20.0, 82.0, 13.0, dim)
+    set buttons = [] of Button
+    y = 114.0
+    for one in all {
+      canvas.box(16.0, y, w - 32.0, 138.0, canvas.color(26, 19, 21))
+      canvas.box(16.0, y, 3.0, 138.0, color_of(one.state))
+      canvas.write(one.name, 32.0, y + 12.0, 18.0, pale)
+      say = state_words(one)
+      canvas.write(say, w - 32.0 - canvas.text_width(say, 14.0), y + 15.0, 14.0, color_of(one.state))
+      line = one.more
+      if one.kind != "paper" and one.file != "" {
+        set line = "{one.file}  {one.more}"
+      }
+      canvas.write(fit(line, 12.0, w - 64.0), 32.0, y + 40.0, 12.0, dim)
+      if one.kind != "paper" {
+        canvas.box(32.0, y + 64.0, w - 64.0, 8.0, canvas.color(48, 34, 37))
+        canvas.box(32.0, y + 64.0, (w - 64.0) * one.share, 8.0, red)
+      }
+      if one.state == "printing" and one.kind != "paper" {
+        add button(one, "pause", "Pause", sure, 32.0, y + 86.0) to buttons
+        add button(one, "stop", "Stop", sure, 152.0, y + 86.0) to buttons
+      } else if one.state == "paused" {
+        add button(one, "resume", "Go on", sure, 32.0, y + 86.0) to buttons
+        add button(one, "stop", "Stop", sure, 152.0, y + 86.0) to buttons
+      } else if one.kind == "paper" and one.state != "away" {
+        add button(one, "page", "Test page", sure, 32.0, y + 86.0) to buttons
+      }
+      set y = y + 150.0
+    }
+  }
+}
+
+fn button(one: Printer, what: text, words: text, sure: text, x: real, y: real) -> Button {
+  say = words
+  if one.wish == what {
+    set say = "..."
+  } else if what == "stop" and sure == one.name {
+    set say = "Really?"
+  }
+  canvas.box(x, y, 112.0, 40.0, canvas.color(48, 34, 37))
+  canvas.write(say, x + 56.0 - canvas.text_width(say, 15.0) / 2.0, y + 11.0, 15.0, canvas.color(241, 228, 228))
+  return Button { name = one.name, what = what, x = x, y = y, wide = 112.0 }
+}
+
+fn color_of(state: text) -> whole {
+  if state == "printing" or state == "done" {
+    return canvas.color(94, 221, 210)
+  } else if state == "failed" or state == "password" {
+    return canvas.color(242, 54, 74)
+  } else if state == "paused" or state == "stopping" {
+    return canvas.color(255, 178, 62)
+  }
+  return canvas.color(140, 122, 124)
+}
+
+fn state_words(one: Printer) -> text {
+  if one.state == "away" {
+    return "Not there"
+  } else if one.state == "idle" {
+    return "Ready"
+  } else if one.state == "password" {
+    return "Wrong password"
+  } else if one.state == "done" {
+    return "Done"
+  } else if one.state == "failed" {
+    return "Problem"
+  } else if one.state == "stopping" {
+    return "Stopping"
+  }
+  say = "Printing"
+  if one.state == "paused" {
+    set say = "Paused"
+  }
+  if one.kind == "paper" {
+    return say
+  }
+  if one.left > 0 and one.state == "printing" {
+    return "{round(one.share * 100.0)}%, {time_left(one.left)}"
+  }
+  return "{say}, {round(one.share * 100.0)}%"
+}
+
+fn time_left(seconds: whole) -> text {
+  minutes = (seconds + 59) / 60
+  if minutes < 60 {
+    return "{minutes} min left"
+  }
+  return "{minutes / 60} h {minutes mod 60} min left"
+}
+
+fn fit(words: text, size: real, room: real) -> text {
+  if canvas.text_width(words, size) <= room {
+    return words
+  }
+  most = max(1, floor(room / canvas.text_width("n", size)) - 3)
+  return "{part(words, 0, most)}..."
+}
+
+mission {
+  printers = launch Printers
+  view = launch Page
+  link harbor.linked -> printers.linked
+  link harbor.heard -> printers.heard
+  link harbor.cut -> printers.cut
+  link web.answered -> printers.answered
+  link web.failed -> printers.failed
+  link clock.rang -> printers.rang
+  link printers.changed -> view.changed
+  link printers.told -> view.told
+  link view.wish -> printers.wish
+  link view.page -> printers.page
+  link canvas.sized -> view.sized
+  link canvas.touched -> view.touched
+  send printers.begin(my_printers())
+}
