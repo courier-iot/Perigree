@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.61.5)**
+**What it does now (v0.62.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -38,7 +38,7 @@ mission {
   on phones in the background too
 - Runs on phones itself: Stellar Forge IDE makes apps with it, without a computer
 - Shows notifications and reminders, and lets people pick and save files
-- Connects phones, computers and small chips on the same Wi-Fi, without a server, and locks texts and files with a password
+- Connects phones, computers and small chips on the same Wi-Fi, without a server, and locks texts, files of any size and backups with a password
 - Shows the photos and videos on a phone, takes photos, and makes and reads QR codes
 - Plays radio stations
 - Formats all code in one standard style

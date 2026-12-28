@@ -1,0 +1,39 @@
+// Memory on computers and phones, which have plenty. Blocks above 1 KB come in few sizes, each twice the one
+// before, with a shelf for those of each size that were given back. chip.peri has the other way.
+
+fn os_round(size: whole) -> whole {
+  room = 2048
+  while room < size {
+    set room = room * 2
+  }
+  return room
+}
+
+fn rt_shelf(room: whole) -> whole {
+  if room <= 1024 {
+    return raw_global(16) + raw_shr(room, 1)
+  }
+  shelf = raw_global(96)
+  size = 2048
+  while size < room {
+    set size = size * 2
+    set shelf = shelf + 8
+  }
+  return shelf
+}
+
+// One that was given back before, or 0.
+fn os_piece(room: whole) -> whole {
+  shelf = rt_shelf(room)
+  p = raw_load(shelf)
+  if p != 0 {
+    raw_store(shelf, raw_load(p))
+  }
+  return p
+}
+
+fn os_piece_back(p: whole, room: whole) {
+  shelf = rt_shelf(room)
+  raw_store(p, raw_load(shelf))
+  raw_store(shelf, p)
+}

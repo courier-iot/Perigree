@@ -288,8 +288,8 @@ fn attempt(
     let close = program.phone.contains(&"near") || has(&["wf_updates", "wf_update"]);
     let linux = kept::text("linux.peri");
     let mut os = match system {
-        System::Linux | System::LinuxArm => vec![linux, kept::text("terminal.peri")],
-        System::Windows => vec![kept::text("windows.peri")],
+        System::Linux | System::LinuxArm => vec![linux, kept::text("shelves.peri"), kept::text("terminal.peri")],
+        System::Windows => vec![kept::text("windows.peri"), kept::text("shelves.peri")],
         System::Uno => unreachable!("avr.rs makes programs for it"),
         System::Esp32C3 | System::Esp32 => vec![
             kept::text("chip.peri"),
@@ -320,10 +320,10 @@ fn attempt(
                 false => "",
             },
         ],
-        System::Android => vec![linux, kept::text("android.peri"), kept::text("services.peri"), kept::text("fetch.peri"), kept::text("background.peri"), kept::text("child.peri"), kept::text("keyboard.peri"), kept::text("photos.peri"), kept::text("camera.peri"), kept::text("fx.peri"), kept::text("tuner.peri")],
+        System::Android => vec![linux, kept::text("shelves.peri"), kept::text("android.peri"), kept::text("services.peri"), kept::text("fetch.peri"), kept::text("background.peri"), kept::text("child.peri"), kept::text("keyboard.peri"), kept::text("photos.peri"), kept::text("camera.peri"), kept::text("fx.peri"), kept::text("tuner.peri")],
     };
     if rich {
-        os.extend([kept::text("canvas.peri"), kept::text("pictures.peri"), kept::text("sounds.peri"), kept::text("web.peri"), kept::text("lines.peri"), kept::text("moments.peri"), kept::text("tools.peri"), kept::text("png.peri"), kept::text("save.peri"), kept::text("zip.peri"), kept::text("vault.peri"), kept::text("near.peri"), kept::text("near_large.peri"), kept::text("near_show.peri"), kept::text("qr.peri")]);
+        os.extend([kept::text("canvas.peri"), kept::text("pictures.peri"), kept::text("sounds.peri"), kept::text("web.peri"), kept::text("lines.peri"), kept::text("moments.peri"), kept::text("tools.peri"), kept::text("png.peri"), kept::text("save.peri"), kept::text("zip.peri"), kept::text("vault.peri"), kept::text("strong.peri"), kept::text("near.peri"), kept::text("near_large.peri"), kept::text("near_show.peri"), kept::text("qr.peri")]);
         if music {
             os.extend([kept::text("tunes.peri"), kept::text("ogg.peri"), kept::text("opus.peri")]);
         }

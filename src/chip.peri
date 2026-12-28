@@ -150,23 +150,49 @@ fn os_stretch(p: whole, size: whole, larger: whole) -> whole {
   return 0
 }
 
-// Nothing is left at the end of our memory. But blocks that were given back only serve for others
-// of the same size, so there may be plenty. Join those that lie next to each other. The largest
-// piece becomes the new end, and the others go back to where they are looked for.
+// Blocks above 1 KB are exactly as large as someone asked for, because a chip can't waste any. Those that were given
+// back are all on one shelf, each with its size behind the place of the next one.
+//
+// Nothing is left at the end of our memory. But small blocks that were given back only serve for others of the same
+// size, and large ones may lie in pieces next to each other, so there may be plenty. Join what belongs together. The
+// largest piece becomes the new end, and the others go back to where they are looked for.
 //
 // While this goes on, a free block begins with where the next one is, and then its size.
 fn rt_more(room: whole) {
+  most = ch_join()
+  if most < room {
+    ch_out_of(room, raw_load(raw_global(0)), most)
+  }
+}
+
+// Whether there is a piece of this size, or can be. For what can wait until there is.
+fn ch_fits(room: whole) -> truth {
+  if raw_load(raw_global(1)) - raw_load(raw_global(0)) >= room {
+    return true
+  }
+  p = raw_load(raw_global(96))
+  while p != 0 {
+    if raw_load(p + 8) >= room {
+      return true
+    }
+    set p = raw_load(p)
+  }
+  return ch_join() >= room
+}
+
+fn ch_join() -> whole {
   all = 0
   for i in 1 to 64 {
     set all = rt_gather(raw_global(16) + i * 8, i * 16, all)
   }
-  size = 2048
-  shelf = raw_global(96)
-  while size < 1048576 {
-    set all = rt_gather(shelf, size, all)
-    set size = size * 2
-    set shelf = shelf + 8
+  large = raw_load(raw_global(96))
+  while large != 0 {
+    next_ = raw_load(large)
+    raw_store(large, all)
+    set all = large
+    set large = next_
   }
+  raw_store(raw_global(96), 0)
   end = raw_load(raw_global(0))
   left = raw_and(raw_load(raw_global(1)) - end, -16)
   if left >= 16 {
@@ -207,14 +233,48 @@ fn rt_more(room: whole) {
   }
   raw_store(raw_global(0), best)
   raw_store(raw_global(1), best + most)
-  if most < room {
-    // From here on nothing may ask for memory: neither this, nor what comes before the chip starts again.
-    rt_stop_with(raw_addr("Problem: this chip has run out of memory\n"))
-  }
+  return most
 }
 
+// From here on nothing may ask for memory: neither this, nor what comes before the chip starts again. The words go
+// into the largest piece that is left.
+fn ch_out_of(room: whole, best: whole, most: whole) {
+  left_ = ch_left()
+  if most < 256 {
+    rt_stop_with(raw_addr("Problem: this chip has run out of memory\n"))
+  }
+  first_ = raw_addr("Problem: this chip has run out of memory. It wanted ")
+  q = ch_digits(ch_letters(best + 16, first_), room)
+  set q = ch_digits(ch_letters(q, raw_addr(" bytes, and has ")), left_)
+  set q = ch_digits(ch_letters(q, raw_addr(" left, at most ")), most)
+  set q = ch_letters(q, raw_addr(" together\n"))
+  raw_store(best, 1)
+  raw_store(best + 8, q - best - 16)
+  rt_stop_with(best)
+}
+
+// clock.memory()
 fn tm_memory() -> whole {
   return ch_left()
+}
+
+fn ch_letters(p: whole, t: whole) -> whole {
+  raw_copy(p, t + 16, raw_load(t + 8))
+  return p + raw_load(t + 8)
+}
+
+fn ch_digits(p: whole, n: whole) -> whole {
+  size = 1
+  while n / size >= 10 {
+    set size = size * 10
+  }
+  at = p
+  while size > 0 {
+    raw_set_byte(at, 48 + n / size mod 10)
+    set at = at + 1
+    set size = size / 10
+  }
+  return at
 }
 
 // How much memory is left: at the end, and in blocks that were given back.
@@ -223,12 +283,10 @@ fn ch_left() -> whole {
   for i in 1 to 64 {
     set sum = sum + ch_shelf(raw_global(16) + i * 8, i * 16)
   }
-  size = 2048
-  shelf = raw_global(96)
-  while size < 1048576 {
-    set sum = sum + ch_shelf(shelf, size)
-    set size = size * 2
-    set shelf = shelf + 8
+  p = raw_load(raw_global(96))
+  while p != 0 {
+    set sum = sum + raw_load(p + 8)
+    set p = raw_load(p)
   }
   return sum
 }
@@ -293,22 +351,52 @@ fn rt_in_order(all: whole, count: whole) -> whole {
   return first
 }
 
-// Give a piece of any size back, in sizes that are asked for.
+// Give a piece of any size back.
 fn rt_put_back(p: whole, size: whole) {
-  at = p
-  left = size
-  while left > 0 {
-    each = left
-    if left > 1024 {
-      set each = 1024
-      while each * 2 <= left and each < 524288 {
-        set each = each * 2
-      }
-    }
-    rt_free(at, each)
-    set at = at + each
-    set left = left - each
+  if size > 1024 {
+    os_piece_back(p, size)
+  } else {
+    rt_free(p, size)
   }
+}
+
+fn os_round(size: whole) -> whole {
+  return raw_and(size + 15, -16)
+}
+
+// A block above 1 KB from the shelf, the smallest that is large enough. What is left of it goes back.
+fn os_piece(room: whole) -> whole {
+  if room <= 1024 {
+    return 0
+  }
+  best = 0
+  most = 0
+  before = raw_global(96)
+  p = raw_load(before)
+  while p != 0 {
+    size = raw_load(p + 8)
+    if size >= room and (best == 0 or size < most) {
+      set best = before
+      set most = size
+    }
+    set before = p
+    set p = raw_load(p)
+  }
+  if best == 0 {
+    return 0
+  }
+  set p = raw_load(best)
+  raw_store(best, raw_load(p))
+  if most > room {
+    rt_put_back(p + room, most - room)
+  }
+  return p
+}
+
+fn os_piece_back(p: whole, room: whole) {
+  raw_store(p, raw_load(raw_global(96)))
+  raw_store(p + 8, room)
+  raw_store(raw_global(96), p)
 }
 
 // ---- time and chance ----

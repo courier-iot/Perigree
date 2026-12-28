@@ -1,4 +1,4 @@
-// The busiest loops of the canvas. Everything else in Perigree's runtime is written in
+// The busiest loops of the canvas and the vault. Everything else in Perigree's runtime is written in
 // Perigree; these work on four or eight numbers at a time, which its compiler can't do yet.
 // tools/quick.sh turns this into quick.x64 and quick.arm, which are what gets packed into
 // programs, so a C compiler isn't needed to build or use Perigree. They give
@@ -162,6 +162,51 @@ ever void ink(const sign *a) {
   }
 }
 
+// The slow part of scrypt (RFC 7914) with r = 8, for the vault: fill much memory with blocks of 1 KB that come from
+// each other, then mix them in an order that only comes out on the way.
+ever four round32(four x, int n) { return x << n | x >> (32 - n); }
+ever void salsa(four *b) {
+  four x[16];
+  for (int i = 0; i < 16; i++) x[i] = b[i];
+#define Q(a, b, c, d) x[b] ^= round32(x[a] + x[d], 7); x[c] ^= round32(x[b] + x[a], 9); x[d] ^= round32(x[c] + x[b], 13); x[a] ^= round32(x[d] + x[c], 18);
+  for (int i = 0; i < 4; i++) {
+    Q(0, 4, 8, 12) Q(5, 9, 13, 1) Q(10, 14, 2, 6) Q(15, 3, 7, 11)
+    Q(0, 1, 2, 3) Q(5, 6, 7, 4) Q(10, 11, 8, 9) Q(15, 12, 13, 14)
+  }
+  for (int i = 0; i < 16; i++) b[i] += x[i];
+}
+// From one block of 1 KB to the next: the even parts go to the first half and the odd ones to the second.
+__attribute__((noinline)) static void next_block(const four *from, four *to) {
+  four x[16];
+  for (int i = 0; i < 16; i++) x[i] = from[240 + i];
+  for (int k = 0; k < 16; k++) {
+    for (int i = 0; i < 16; i++) x[i] ^= from[k * 16 + i];
+    salsa(x);
+    four *q = to + (k / 2 + (k & 1) * 8) * 16;
+    for (int i = 0; i < 16; i++) q[i] = x[i];
+  }
+}
+ever void memory_hard(const sign *a) {
+  four *x = (four *)a[1], *much = (four *)a[2], *y = (four *)a[4];
+  whole count = a[3];
+  for (whole n = 0; n < count; n += 2) {
+    whole *v = (whole *)(much + n * 256), *p = (whole *)x, *q = (whole *)y;
+    for (int i = 0; i < 128; i++) v[i] = p[i];
+    next_block(x, y);
+    for (int i = 0; i < 128; i++) v[128 + i] = q[i];
+    next_block(y, x);
+  }
+  for (whole n = 0; n < count; n += 2) {
+    whole *p = (whole *)x, *q = (whole *)y;
+    const whole *v = (const whole *)(much + (p[120] & (count - 1)) * 256);
+    for (int i = 0; i < 128; i++) p[i] ^= v[i];
+    next_block(x, y);
+    v = (const whole *)(much + (q[120] & (count - 1)) * 256);
+    for (int i = 0; i < 128; i++) q[i] ^= v[i];
+    next_block(y, x);
+  }
+}
+
 #ifdef __aarch64__
 __attribute__((section(".text.first"))) void quick(const sign *a) {
 #else
@@ -171,5 +216,6 @@ __attribute__((section(".text.first"), ms_abi)) void quick(const sign *a) {
   else if (a[0] == 2) glow(a);
   else if (a[0] == 3) straight(a);
   else if (a[0] == 4) round_(a);
+  else if (a[0] == 6) memory_hard(a);
   else ink(a);
 }

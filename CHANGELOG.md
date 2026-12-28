@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.62.0
+
+The vault, made to last.
+
+**Added**
+- `vault.lock_age` makes backups that the free tool age opens as well, and `vault.unlock_file` opens what age locked with a password
+- `vault.codes` gives three recovery codes for a password, and `vault.recover` gives it back from any two of them
+- `vault.new_password` changes the password of a locked file without locking everything again
+- `vault.lock_twice` and `vault.unlock_twice`: our lock inside and that of age outside, with two passwords
+- `tools/open_vault.py` opens all of these with nothing but Python, in case Perigree is gone one day
+- The example `examples/strongbox.peri`, for phones and computers: lock and unlock files, make backups, codes and good passwords
+
+**Removed**
+- Nothing
+
+**Changed**
+- What `vault.lock` and `vault.lock_file` make with a password is much harder to guess: each guess takes 128 MB of memory (scrypt). **Programs made
+  with older versions can't open it.** What they locked still opens here, and what is locked with a `vault.key` stays the same up to 16 MB
+- Files are locked, unlocked and hashed in pieces, so they can have any size: 1.2 GB take 128 MB of memory instead of more than 2 GB
+- If a file is damaged, the vault says where. Until a file is complete it is called `.part`, and nothing of it stays if something is wrong
+
+## v0.61.6
+
+**Added**
+- When a board runs out of memory, it says how much it wanted, how much was left, and how large the largest piece was
+
+**Removed**
+- Nothing
+
+**Changed**
+- Small chips give out memory in exactly the sizes that are asked for. Before, everything above 1 KB was rounded up to 2, 4, 8 or 16 KB, so a
+  camera board could run out with more than 20 KB free
+- Sending a picture takes one piece of memory instead of three, and waits when there is no room instead of ending the program. What a board
+  hears takes half as much
+- `portal.graphics`: programs that calculate with a card from NVIDIA should get past problem 304. Their driver needs a socket of its own,
+  which it may have now, but it still can't connect to anything. Together with `portal.internet` it doesn't get one
+- `examples/card_check.peri` also tries the card without a wall, and says what stays shut
+
 ## v0.61.5
 
 The second half of the harbor: machines in the house.

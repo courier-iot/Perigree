@@ -1,0 +1,384 @@
+// Locks files with a password, on phones and computers. Pick a file, and save the locked one where you like: a drive, a
+// stick or a cloud. "Backup" makes one that the free tool age opens as well, so you can still get at it in many years.
+// The codes are for a forgotten password: any two of the three give it back. Keep them in different places, and none
+// of them next to the files.
+//
+// Files that lie unlocked in this program's folder for a moment are removed as soon as they are saved.
+dock canvas, files, phone, vault, clock
+
+shape Button {
+  name: text
+  x: real
+  y: real
+  wide: real
+  high: real
+}
+
+body Strongbox {
+  // What is typed into: "password", or "one" and "two" for the codes.
+  into = "password"
+  password = ""
+  one = ""
+  two = ""
+  shown = false
+  page = "files"
+  // What to do with the file that gets picked.
+  plan = ""
+  name = ""
+  news = "Choose a good password first"
+  bad = false
+  codes = [] of text
+  buttons = [] of Button
+
+  on begin() {
+    // If it was closed in the middle of something, nothing may stay here.
+    files.remove("in.tmp") else { }
+    files.remove("out.tmp") else { }
+    send self.draw()
+  }
+
+  on say(words: text, trouble: truth) {
+    set news = words
+    set bad = trouble
+    send self.draw()
+  }
+
+  // ---- typing ----
+
+  on typed(letter_: text) {
+    if into == "one" {
+      set one = "{one}{letter_}"
+    } else if into == "two" {
+      set two = "{two}{letter_}"
+    } else {
+      set password = "{password}{letter_}"
+    }
+    send self.draw()
+  }
+
+  on pressed(key: text) {
+    if key == "backspace" {
+      if into == "one" {
+        set one = part(one, 0, length(one) - 1)
+      } else if into == "two" {
+        set two = part(two, 0, length(two) - 1)
+      } else {
+        set password = part(password, 0, length(password) - 1)
+      }
+    } else if key == "enter" and into == "one" {
+      set into = "two"
+    } else if key == "enter" {
+      phone.keyboard(false)
+    }
+    send self.draw()
+  }
+
+  // ---- files ----
+
+  on pick(what: text) {
+    if password == "" {
+      send self.say("Type a password first", true)
+      return
+    }
+    set plan = what
+    phone.pick("in.tmp", "*/*")
+  }
+
+  on picked(path: text, called: text) {
+    if path == "" {
+      return
+    }
+    set name = called
+    send self.say("Working on {called}", false)
+    // So that these words are on the screen before the work begins.
+    clock.ring("work", 0.1)
+  }
+
+  on rang(what: text) {
+    if what == "work" {
+      send self.work()
+    } else if what == "hide" {
+      set shown = false
+      send self.draw()
+    }
+  }
+
+  on work() {
+    problem_ = ""
+    new_name = "{name}.locked"
+    if plan == "lock" {
+      vault.lock_file("in.tmp", "out.tmp", password) else problem {
+        set problem_ = problem
+      }
+    } else if plan == "backup" {
+      set new_name = "{name}.age"
+      vault.lock_age("in.tmp", "out.tmp", password) else problem {
+        set problem_ = problem
+      }
+    } else {
+      set new_name = name
+      for ending in [".locked", ".age"] {
+        if ends(name, ending) {
+          set new_name = part(name, 0, length(name) - length(ending))
+        }
+      }
+      vault.unlock_file("in.tmp", "out.tmp", password) else problem {
+        set problem_ = problem
+      }
+    }
+    files.remove("in.tmp") else { }
+    if problem_ != "" {
+      send self.say("{upper(part(problem_, 0, 1))}{part(problem_, 1, length(problem_))}", true)
+      return
+    }
+    phone.export("out.tmp", new_name)
+  }
+
+  on exported(yes: truth) {
+    files.remove("out.tmp") else { }
+    if not yes {
+      send self.say("Not saved", true)
+    } else if plan == "unlock" {
+      send self.say("Unlocked and saved. That copy is open for everyone who finds it", false)
+    } else {
+      send self.say("Locked and saved. Try to unlock it once before you delete the file itself", false)
+    }
+  }
+
+  // ---- buttons ----
+
+  on touched(x: real, y: real) {
+    for b in buttons {
+      if x >= b.x and x <= b.x + b.wide and y >= b.y and y <= b.y + b.high {
+        send self.act(b.name)
+        stop
+      }
+    }
+  }
+
+  on act(what: text) {
+    if what == "password" or what == "one" or what == "two" {
+      set into = what
+      phone.keyboard(true)
+    } else if what == "show" {
+      set shown = not shown
+      clock.ring("hide", 20.0)
+    } else if what == "lock" or what == "unlock" or what == "backup" {
+      send self.pick(what)
+    } else if what == "suggest" {
+      set password = new_words()
+      set shown = true
+      clock.ring("hide", 60.0)
+      send self.say("Write it down before it disappears in a minute", false)
+    } else if what == "codes" {
+      if password == "" {
+        send self.say("Type the password that the codes are for", true)
+      } else {
+        set codes = vault.codes(password)
+        set page = "codes"
+        send self.say("Any two of these give your password back. Write them down now", false)
+      }
+    } else if what == "forgot" {
+      set page = "forgot"
+      set into = "one"
+      set one = ""
+      set two = ""
+      send self.say("Type two of your codes", false)
+      phone.keyboard(true)
+    } else if what == "recover" {
+      send self.recover()
+    } else if what == "back" {
+      set page = "files"
+      set codes = [] of text
+      set one = ""
+      set two = ""
+      set into = "password"
+      send self.say("", false)
+    }
+    send self.draw()
+  }
+
+  on recover() {
+    found = vault.recover(one, two) else problem {
+      send self.say("{upper(part(problem, 0, 1))}{part(problem, 1, length(problem))}", true)
+      return
+    }
+    set password = found
+    set shown = true
+    set page = "files"
+    set into = "password"
+    set one = ""
+    set two = ""
+    phone.keyboard(false)
+    clock.ring("hide", 60.0)
+    send self.say("There it is. It disappears in a minute", false)
+  }
+
+  // ---- drawing ----
+
+  on sized(wide: real, high: real) {
+    send self.draw()
+  }
+
+  on draw() {
+    w = min(canvas.width(), 640.0)
+    red = canvas.color(242, 54, 74)
+    pale = canvas.color(241, 228, 228)
+    dim = canvas.color(140, 122, 124)
+    canvas.clear(canvas.color(9, 6, 7))
+    set buttons = [] of Button
+    canvas.write("STRONGBOX", 20.0, 44.0, 26.0, red)
+    color = dim
+    if bad {
+      set color = canvas.color(255, 178, 62)
+    }
+    y = lines(news, 20.0, 84.0, w - 40.0, 14.0, color) + 14.0
+    if page == "codes" {
+      for i in 0 to length(codes) - 1 {
+        canvas.write("Code {i + 1}", 20.0, y, 13.0, dim)
+        set y = lines(replace(codes[i], "-", " "), 20.0, y + 20.0, w - 40.0, 17.0, pale) + 14.0
+      }
+      add button("back", "Done", 20.0, y, w - 40.0, true) to buttons
+      return
+    }
+    if page == "forgot" {
+      add field("one", "First code", one, into == "one", 20.0, y, w - 40.0) to buttons
+      add field("two", "Second code", two, into == "two", 20.0, y + 78.0, w - 40.0) to buttons
+      add button("recover", "Give me my password", 20.0, y + 160.0, w - 40.0, true) to buttons
+      add button("back", "Back", 20.0, y + 216.0, w - 40.0, false) to buttons
+      return
+    }
+    words = ""
+    for i in 1 to length(password) {
+      set words = "{words}*"
+    }
+    add field("password", "Password", words, into == "password", 20.0, y, w - 40.0) to buttons
+    set y = y + 70.0
+    if shown and password != "" {
+      // All of it, because someone may write it down.
+      set y = lines(password, 20.0, y, w - 40.0, 18.0, pale) + 6.0
+    }
+    set y = lines(how_good(password), 20.0, y, w - 40.0, 12.0, dim) - 16.0
+    half = (w - 50.0) / 2.0
+    label = "Show it"
+    if shown {
+      set label = "Hide it"
+    }
+    add button("show", label, 20.0, y + 24.0, half, false) to buttons
+    add button("suggest", "Suggest one", 30.0 + half, y + 24.0, half, false) to buttons
+    set y = y + 96.0
+    add button("lock", "Lock a file", 20.0, y, w - 40.0, true) to buttons
+    add button("unlock", "Unlock a file", 20.0, y + 54.0, half, false) to buttons
+    add button("backup", "Backup (age)", 30.0 + half, y + 54.0, half, false) to buttons
+    add button("codes", "Recovery codes", 20.0, y + 108.0, half, false) to buttons
+    add button("forgot", "I forgot it", 30.0 + half, y + 108.0, half, false) to buttons
+  }
+}
+
+fn button(name: text, words: text, x: real, y: real, wide: real, strong: truth) -> Button {
+  if strong {
+    canvas.box(x, y, wide, 44.0, canvas.color(242, 54, 74))
+    canvas.write(words, x + (wide - canvas.text_width(words, 15.0)) / 2.0, y + 13.0, 15.0, canvas.color(9, 6, 7))
+  } else {
+    canvas.box(x, y, wide, 44.0, canvas.color(48, 34, 37))
+    canvas.write(words, x + (wide - canvas.text_width(words, 15.0)) / 2.0, y + 13.0, 15.0, canvas.color(241, 228, 228))
+  }
+  return Button { name = name, x = x, y = y, wide = wide, high = 44.0 }
+}
+
+fn field(name: text, label: text, words: text, on_: truth, x: real, y: real, wide: real) -> Button {
+  canvas.box(x, y, wide, 60.0, canvas.color(26, 19, 21))
+  color = canvas.color(48, 34, 37)
+  if on_ {
+    set color = canvas.color(242, 54, 74)
+  }
+  canvas.box(x, y, 3.0, 60.0, color)
+  canvas.write(label, x + 14.0, y + 8.0, 11.0, canvas.color(140, 122, 124))
+  // The end is what someone types right now.
+  say = words
+  while length(say) > 1 and canvas.text_width(say, 16.0) > wide - 34.0 {
+    set say = part(say, 1, length(say))
+  }
+  canvas.write(say, x + 14.0, y + 28.0, 16.0, canvas.color(241, 228, 228))
+  return Button { name = name, x = x, y = y, wide = wide, high = 60.0 }
+}
+
+// Write words in as many lines as they need. Gives where the next line would begin.
+fn lines(words: text, x: real, y: real, wide: real, size: real, color: whole) -> real {
+  at = y
+  line = ""
+  for word in split(words, " ") {
+    longer = trim("{line} {word}")
+    if canvas.text_width(longer, size) > wide and line != "" {
+      canvas.write(line, x, at, size, color)
+      set at = at + size * 1.45
+      set line = word
+    } else {
+      set line = longer
+    }
+  }
+  canvas.write(line, x, at, size, color)
+  return at + size * 1.45
+}
+
+fn how_good(password: text) -> text {
+  words = 0
+  for one in split(password, " ") {
+    if length(one) > 2 {
+      set words = words + 1
+    }
+  }
+  if password == "" {
+    return "Six or seven random words are best"
+  } else if words >= 6 {
+    return "Good, if the words are random and nobody has seen them"
+  } else if length(password) < 12 {
+    return "Too short: this can be guessed"
+  }
+  return "Fine for small things. For what matters, take a suggested one"
+}
+
+// Seven of 256 words, chosen with random numbers that are good enough for secrets.
+fn new_words() -> text {
+  all = split(word_list(), " ")
+  key = vault.key()
+  out = [] of text
+  for i in 0 to 6 {
+    n = position_of(part(key, 4 + i * 2, 1)) * 16 + position_of(part(key, 5 + i * 2, 1))
+    add all[n] to out
+  }
+  return join(out, " ")
+}
+
+fn position_of(digit: text) -> whole {
+  return find("0123456789abcdef", digit)
+}
+
+fn word_list() -> text {
+  return join([
+    "acid acorn actor alarm album amber angle ankle apple apron arrow atlas attic autumn badge bagel baker bamboo banjo barrel basket beach",
+    "beard beaver bench berry bishop blanket bottle branch brick bridge broom bubble bucket butter button cabin cable cactus camel candle canoe carpet",
+    "carrot castle cedar cellar cherry chess chimney circle circus clay cliff clock cloud clover cobalt cobra coffee comet copper coral cotton cousin",
+    "crab crane crater cricket crown curtain dagger daisy dancer desert diamond dinner doctor dolphin donkey dragon drawer drum eagle easel echo eclipse",
+    "elbow ember engine envelope falcon feather fence ferry fiddle finger flame flute forest fossil fountain galaxy garage garden garlic ghost giant ginger",
+    "glacier glove goblin gravel guitar hammer harbor harvest helmet hermit hockey honey hotel iceberg igloo island ivory jacket jaguar jelly jewel jungle",
+    "kettle kitchen kitten ladder lantern lemon leopard letter lizard lobster locket magnet mango maple marble market meadow melon mirror mitten monkey mosaic",
+    "motor muffin museum mustard napkin needle nephew nickel noodle nutmeg oasis ocean olive onion orbit orchid otter oyster paddle panda paper parade",
+    "parrot pebble pepper piano pickle pigeon pillow pilot pirate planet pocket poodle potato puzzle quartz rabbit radar radio raven ribbon river robot",
+    "rocket saddle salmon sandal satin saturn scarf school shadow shovel silver sister spider spoon squid stable statue summer sunset sweater table teapot",
+    "temple thunder ticket tiger timber toast tomato tractor trumpet tulip tunnel turtle umbrella uncle valley vanilla velvet violin volcano wagon walnut walrus",
+    "whale willow window winter wizard yogurt zebra zipper anchor bacon goose hazel lilac meteor",
+  ], " ")
+}
+
+mission {
+  box = launch Strongbox
+  link canvas.sized -> box.sized
+  link canvas.touched -> box.touched
+  link canvas.typed -> box.typed
+  link canvas.pressed -> box.pressed
+  link phone.picked -> box.picked
+  link phone.exported -> box.exported
+  link clock.rang -> box.rang
+  send box.begin()
+}

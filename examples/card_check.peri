@@ -1,8 +1,8 @@
 // Finds out whether a program behind a wall can use the graphics card of this computer. It starts the same small
-// Python program twice: once with the wall as it always is, and once with portal.graphics. That program asks
+// Python program three times: without a wall, with the wall as it always is, and with portal.graphics. That program asks
 // NVIDIA's driver for the cards, and lets one keep some numbers and give them back. It needs Python 3 and changes nothing.
 //   perigree run examples/card_check.peri
-dock screen, portal
+dock screen, portal, tools
 
 body Check {
   on begin() {
@@ -10,6 +10,15 @@ body Check {
     portal.limit("closed", 0, 60)
     portal.limit("open", 0, 60)
     portal.graphics("open", true)
+    screen.show("First without any wall:")
+    tools.run("free", "python3", ["-c", asks()], "")
+  }
+
+  on done(name: text, result: whole, output: text) {
+    for line in split(trim(output), "\n") {
+      screen.show("  {line}")
+    }
+    screen.show("Now behind the wall, without the card:")
     portal.open("closed", "python3", ["-c", asks()])
   }
 
@@ -26,7 +35,7 @@ body Check {
       screen.show("  It ended with {result}: {why}")
     }
     if name == "closed" {
-      screen.show("That was without the card. Now with portal.graphics:")
+      screen.show("And behind the wall, with portal.graphics:")
       portal.open("open", "python3", ["-c", asks()])
     }
   }
@@ -34,18 +43,26 @@ body Check {
 
 fn asks() -> text {
   return join([
-    "import ctypes, os",
+    "import ctypes, os, socket",
     "for path in ['/dev/nvidiactl', '/dev/nvidia0', '/dev/nvidia-uvm', '/dev/dri/renderD128', '/dev/kfd']:",
     "    if not os.path.exists(path): continue",
     "    try:",
     "        os.close(os.open(path, os.O_RDWR)); print(path, 'opens')",
     "    except OSError as e: print(path, 'stays shut:', e.strerror)",
+    "def why():",
+    "    for path in ['/proc/driver/nvidia/params', '/proc/driver/nvidia/capabilities', '/proc/self/maps', '/proc/devices', '/dev/nvidia-uvm-tools',",
+    "                 '/dev/nvidia-caps', '/dev/shm', '/tmp', '/run/nvidia-persistenced', '/sys/devices/system/node', '/etc/nvidia']:",
+    "        try: os.close(os.open(path, os.O_RDONLY))",
+    "        except OSError as e: print('  ', path, e.strerror)",
+    "    for kind in (1, 2, 5):",
+    "        try: socket.socket(socket.AF_UNIX, kind).close()",
+    "        except OSError as e: print('   socket of kind', kind, e.strerror)",
     "try: cuda = ctypes.CDLL('libcuda.so.1')",
     "except OSError: cuda = None; print('NVIDIA driver for calculations: not installed')",
     "if cuda:",
     "    def ask(name, *values):",
     "        result = getattr(cuda, name)(*values)",
-    "        if result: print(name, 'gave problem', result); raise SystemExit(0)",
+    "        if result: print(name, 'gave problem', result); why(); raise SystemExit(0)",
     "    ask('cuInit', 0)",
     "    count = ctypes.c_int(); ask('cuDeviceGetCount', ctypes.byref(count)); print('Cards:', count.value)",
     "    for i in range(count.value):",
@@ -64,6 +81,7 @@ fn asks() -> text {
 
 mission {
   check = launch Check
+  link tools.done -> check.done
   link portal.heard -> check.heard
   link portal.noted -> check.noted
   link portal.ended -> check.ended

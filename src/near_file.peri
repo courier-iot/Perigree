@@ -39,6 +39,10 @@ fn nr_show(who: whole, path: whole) -> truth {
 }
 
 fn nr_feed_file(q: whole) -> truth {
+  if ch_left() < 9216 or not ch_fits(3056) {
+    // It can wait until there is room.
+    return false
+  }
   path = raw_load(q + 216)
   at = raw_load(q + 224)
   long = min(200, raw_load(path + 8))

@@ -32,7 +32,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("fx", "bands, band, bass, wide, louder, room, speed, pitch, balance, fade, even, listen, levels and off"),
     ("videos", "ask, allowed, all, name, album, time, seconds, small, watch, open, close, title, colors, neighbors, begin_at, place, playing, subtitles, song, picture and keep"),
     ("camera", "ask, allowed, open, close, picture, snap, light, show, wide, flip, mirror, wire and problem"),
-    ("vault", "lock, unlock, lock_file, unlock_file, key, hash, hash_file, keep, kept and drop"),
+    ("vault", "lock, unlock, lock_file, unlock_file, new_password, lock_age, lock_twice, unlock_twice, codes, recover, key, hash, hash_file, keep, kept and drop"),
     ("photos", "ask, allowed, all, name, album, time, small and large"),
     ("near", "code, family, host, address, search, join, visit, say, tell, leave, show, picture, keep and update"),
     ("pins", "turn, read, watch, pulse, glow, tone, servo, volts, heat and beside"),
@@ -298,6 +298,12 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("vl_unlock", "vault", "unlock", &[Text, Text], Text),
         ("vl_lock_file", "vault", "lock_file", &[Text, Text, Text], Whole),
         ("vl_unlock_file", "vault", "unlock_file", &[Text, Text, Text], Whole),
+        ("vl_new_password", "vault", "new_password", &[Text, Text, Text], Whole),
+        ("vl_lock_age", "vault", "lock_age", &[Text, Text, Text], Whole),
+        ("vl_lock_twice", "vault", "lock_twice", &[Text, Text, Text, Text], Whole),
+        ("vl_unlock_twice", "vault", "unlock_twice", &[Text, Text, Text, Text], Whole),
+        ("vl_codes", "vault", "codes", &[Text], Text),
+        ("vl_recover", "vault", "recover", &[Text, Text], Text),
         ("vl_new_key", "vault", "key", &[], Text),
         ("vl_hash", "vault", "hash", &[Text], Text),
         ("vl_hash_file", "vault", "hash_file", &[Text], Text),
@@ -410,14 +416,14 @@ pub fn phone_result(function: &str) -> Type {
     match function {
         "ph_old_settings" => words(Type::Text),
         "fx_levels" | "sn_motion" => Type::List(Box::new(Type::Real)),
-        "qr_rows" => Type::List(Box::new(Type::Text)),
+        "qr_rows" | "vl_codes" => Type::List(Box::new(Type::Text)),
         "mu_songs" | "ps_all" | "vd_all" | "fx_bands" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
     }
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "ln_more", "ln_line", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "sn_loud", "dp_open", "fl_card", "fl_format", "wf_update"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "ln_more", "ln_line", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_password", "vl_lock_age", "vl_lock_twice", "vl_unlock_twice", "vl_codes", "vl_recover", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "sn_loud", "dp_open", "fl_card", "fl_format", "wf_update"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];

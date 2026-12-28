@@ -204,7 +204,7 @@ fn gt_child(g: whole, room: whole) {
     }
   }
   if gt_seccomp() {
-    gt_calls(room, raw_load(g + 72) == 1)
+    gt_calls(room, raw_load(g + 72) == 1, raw_load(g + 312) == 1)
   }
   // A file that was just saved can still be busy for a moment.
   tries = 0
@@ -484,7 +484,7 @@ fn gt_refuse(p: whole, call: whole, problem: whole) -> whole {
   return gt_step(gt_step(p, 21, 0, 1, call), 6, 0, 0, 327680 + problem)
 }
 
-fn gt_calls(room: whole, internet: truth) {
+fn gt_calls(room: whole, internet: truth, card: truth) {
   start = room + 52000
   arm = sys_exit() == 94
   p = gt_step(start, 32, 0, 0, 4)
@@ -535,6 +535,23 @@ fn gt_calls(room: whole, internet: truth) {
       set other = 1
     }
     set p = gt_step(p, 21, 1, 0, other)
+    set p = gt_step(p, 6, 0, 0, 327693)
+    set p = gt_step(p, 6, 0, 0, 2147418112)
+  } else if card {
+    // NVIDIA's driver doesn't begin without a socket on which it could hear itself. So it may have the kinds that need a
+    // connection, and nobody may make one: with that it could ask programs outside the wall to do things.
+    if arm {
+      set p = gt_refuse(p, 203, 13)
+    } else {
+      set p = gt_refuse(p, 42, 13)
+    }
+    set p = gt_step(p, 21, 0, 7, sys_socket())
+    set p = gt_step(p, 32, 0, 0, 16)
+    set p = gt_step(p, 21, 0, 4, 1)
+    set p = gt_step(p, 32, 0, 0, 24)
+    set p = gt_step(p, 84, 0, 0, 15)
+    set p = gt_step(p, 21, 2, 0, 1)
+    set p = gt_step(p, 21, 1, 0, 5)
     set p = gt_step(p, 6, 0, 0, 327693)
     set p = gt_step(p, 6, 0, 0, 2147418112)
   } else {

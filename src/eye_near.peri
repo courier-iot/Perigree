@@ -89,9 +89,16 @@ fn cm_feed(s: whole, q: whole) -> truth {
   if raw_load(q + 208) < 2 {
     return false
   }
+  if ch_left() < 6144 or not ch_fits(2848) {
+    // Pictures can wait until there is room, and the rest of the program can't.
+    return false
+  }
   at = raw_load(q + 208) - 2
   size = raw_call(ch_door(29))
-  p = rt_alloc(2816)
+  // It goes right into the box that is sent, because every copy takes memory.
+  box = nr_map(2848)
+  p = box + 5
+  sent = false
   count = 0
   if size > at {
     set count = raw_call(ch_door(30), at, p + 9, 2800)
@@ -100,10 +107,13 @@ fn cm_feed(s: whole, q: whole) -> truth {
     raw_set_four(p, size)
     raw_set_four(p + 4, at)
     raw_set_byte(p + 8, 0)
-    nr_pass(q, 8, p, count + 9)
+    nr_pass_box(q, 8, box, 2848, count + 9)
+    set sent = true
     raw_store(q + 208, at + count + 2)
   }
-  rt_free(p, 2816)
+  if not sent {
+    nr_unmap(box, 2848)
+  }
   if count <= 0 or at + count >= size {
     raw_store(q + 208, raw_load(q + 240))
     raw_store(q + 240, 0)

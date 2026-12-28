@@ -531,7 +531,11 @@ fn vl_unpack(password: whole, p: whole, count: whole) -> whole {
   return count - 53
 }
 
+// What vault.key made stays in the first form, which is just as strong with it, so that older programs can read it too.
 fn vl_lock(t: whole, password: whole) -> whole {
+  if not lk_is_key(password) {
+    return lk_lock_text(t, password)
+  }
   size = raw_load(t + 8)
   p = vl_pack(password, t + 16, size)
   if p == 0 {
@@ -546,8 +550,14 @@ fn vl_lock(t: whole, password: whole) -> whole {
 fn vl_unlock(t: whole, password: whole) -> whole {
   room = raw_load(t + 8) + 64
   p = os_map(room)
-  size = vl_unpack(password, p, fl_bytes(t, p))
+  count = fl_bytes(t, p)
   out = 0
+  size = -1
+  if lk_starts(p, count, lk_ours()) or lk_starts(p, count, lk_age()) {
+    set out = lk_unlock_text(p, count, password)
+  } else {
+    set size = vl_unpack(password, p, count)
+  }
   if size >= 0 {
     if rt_is_text(p + 37, p + 37 + size) {
       set out = rt_text(p + 37, size)
@@ -561,6 +571,9 @@ fn vl_unlock(t: whole, password: whole) -> whole {
 }
 
 fn vl_lock_file(from: whole, into: whole, password: whole) -> whole {
+  if not lk_is_key(password) or fl_size(from) > 16777216 {
+    return max(0, lk_lock_file(from, into, password, 2))
+  }
   size = pc_file(from)
   if size < 0 {
     return zp_wrong(raw_addr("the file can't be read"))
@@ -579,6 +592,13 @@ fn vl_lock_file(from: whole, into: whole, password: whole) -> whole {
 }
 
 fn vl_unlock_file(from: whole, into: whole, password: whole) -> whole {
+  if fl_size(from) < 0 {
+    return zp_wrong(raw_addr("the file can't be read"))
+  }
+  much = lk_unlock_file(from, into, password)
+  if much != -2 {
+    return max(0, much)
+  }
   count = pc_file(from)
   if count < 0 {
     return zp_wrong(raw_addr("the file can't be read"))
@@ -616,16 +636,38 @@ fn vl_hash(t: whole) -> whole {
 }
 
 fn vl_hash_file(path: whole) -> whole {
-  size = pc_file(path)
-  if size < 0 {
+  file = os_open(path, 0)
+  if file < 0 {
     rt_say(raw_addr("the file can't be read"))
     return 0
   }
   vl_room()
   h = rt_alloc(96)
   vl_hash_start(h)
-  vl_hash_end(h, ui_get(185), size, 0, h + 64)
-  os_unmap(ui_get(185), ui_get(186))
+  // A piece at a time, so files can have any size.
+  room = os_map(65536)
+  before = 0
+  have = 0
+  got = 1
+  while got > 0 {
+    set got = os_get(file, room + have, 65536 - have)
+    set have = have + max(0, got)
+    if have == 65536 {
+      for i in 0 to 1023 {
+        vl_block(h, room + i * 64)
+      }
+      set before = before + have
+      set have = 0
+    }
+  }
+  os_close(file)
+  vl_hash_end(h, room, have, before, h + 64)
+  os_unmap(room, 65536)
+  if got < 0 {
+    rt_free(h, 96)
+    rt_say(raw_addr("the file can't be read"))
+    return 0
+  }
   out = vl_hex(h + 64, 32)
   rt_free(h, 96)
   return out

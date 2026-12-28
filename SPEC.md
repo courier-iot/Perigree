@@ -870,8 +870,13 @@ a room, and up to 16 others join it with a code. It works between all systems.
 |---|---|
 | `vault.lock(text, password)` | gives a text that nobody can read without the password |
 | `vault.unlock(locked, password)` | gives the text back; fails if the password is wrong or anything was changed |
-| `vault.lock_file(from, to, password)` | the same for any file; gives its size |
-| `vault.unlock_file(from, to, password)` | and back |
+| `vault.lock_file(from, to, password)` | the same for a file of any size; gives its size |
+| `vault.unlock_file(from, to, password)` | and back. It also opens files that the tool age locked with a password |
+| `vault.new_password(path, old, new)` | another password for a file that `vault.lock_file` made |
+| `vault.lock_age(from, to, password)` | makes a backup that the tool [age](https://age-encryption.org) opens as well: `age -d backup.age` |
+| `vault.lock_twice(from, to, inner, outer)`, `vault.unlock_twice` | two locks with two passwords: ours inside and that of age outside |
+| `vault.codes(password)` | gives three recovery codes as a `list of text`. Any two of them give the password back; one alone says nothing about it |
+| `vault.recover(code, other)` | gives the password. Small letters, spaces and lines don't matter, and typing mistakes are noticed |
 | `vault.key()` | gives a new password that can't be guessed, for programs rather than people |
 | `vault.hash(text)`, `vault.hash_file(path)` | the SHA-256 of something, as 64 letters and digits: the same for the same bytes |
 | `vault.keep(name, text)` | keeps a secret, such as a sign-in, and gives `truth`: did it work? |
@@ -881,10 +886,24 @@ a room, and up to 16 others join it with a code. It works between all systems.
 never gives the key out: a copy of the file is worth nothing. On computers the key is in a file that only you can read, in
 the folder `kept`. That helps against curious eyes, but not against other programs that you start.
 
-The first time with a password takes up to a second or two on a phone, on purpose: it makes trying many
-passwords slow. After that the program remembers it until it ends. Keys from `vault.key()` are quick at once.
-There is no way back without the password. It uses PBKDF2 with SHA-256 (300000 rounds) and
-ChaCha20-Poly1305; `src/vault.peri` describes the format. No expert has examined this code, so don't bet lives on it.
+The first time with a password takes up to a second or two on a phone, and 128 MB of memory, on purpose: it makes trying many
+passwords slow and expensive. After that the program remembers it until it ends. Keys from `vault.key()` are quick at once.
+There is no way back without the password or two codes for it.
+
+Which lock for what:
+
+- For every day, `vault.lock_file`. Its password can be changed. Copies from before the change still open with the old one
+- For what has to open in ten years, `vault.lock_age`: many people use and check that format, and other programs can open it
+- `vault.lock_twice` for the most important things. Whoever finds a mistake in one of the two still faces the other. Both passwords are needed
+- `tools/open_vault.py` opens all of them with Python alone, without Perigree. Keep it next to your backups
+
+The strongest lock doesn't help a weak password. Six or seven random words are good; `examples/strongbox.peri` suggests some. Keep recovery codes in
+different places, and none of them next to the files.
+
+A locked file begins with `perigree-vault/v2`, a line on how its key is locked with the password (scrypt with N = 2^17 and r = 8, then HKDF with SHA-256),
+and a proof of that head (HMAC with SHA-256). The content follows in pieces of 64 KB, each with its number and a proof of its own (ChaCha20-Poly1305), as age
+does it. `src/strong.peri` and `tools/open_vault.py` have the details. Recovery codes are Shamir's: points on a line for each byte. All of these methods are well known
+and compared with other programs in our tests, but no expert has examined this code, so don't bet lives on it.
 
 A password that is saved next to what it locks protects nothing. Let people type it.
 
@@ -1179,7 +1198,8 @@ On Linux it can still read what belongs to the system, such as `/usr` and `/etc`
 other programs of yours. With `portal.internet`, it can also reach your own network. With `portal.graphics`,
 it gets what the driver offers for calculating and drawing, and it can read what the system says about its hardware. A driver is a large
 program that runs with all rights, so allow that only to programs that need it. Set no limit for the memory of those with a card from NVIDIA,
-because their driver takes far more addresses than memory. `examples/card_check.peri` tests it. No wall is perfect, so
+because their driver takes far more addresses than memory. `examples/card_check.peri` tests it. Their driver also needs
+a socket for itself, which it only gets without `portal.internet`, because with both a program could ask others on this computer to do things for it. No wall is perfect, so
 don't run what you know to be harmful.
 
 ### Python and other large programs on phones

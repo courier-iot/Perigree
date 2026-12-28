@@ -32,24 +32,7 @@ fn rt_room(size: whole) -> whole {
   if size <= 1024 {
     return raw_and(size + 15, -16)
   }
-  room = 2048
-  while room < size {
-    set room = room * 2
-  }
-  return room
-}
-
-fn rt_shelf(room: whole) -> whole {
-  if room <= 1024 {
-    return raw_global(16) + raw_shr(room, 1)
-  }
-  shelf = raw_global(96)
-  size = 2048
-  while size < room {
-    set size = size * 2
-    set shelf = shelf + 8
-  }
-  return shelf
+  return os_round(size)
 }
 
 fn rt_alloc(size: whole) -> whole {
@@ -66,10 +49,8 @@ fn rt_alloc(size: whole) -> whole {
   if room >= 1048576 {
     return rt_map(room)
   }
-  shelf = rt_shelf(room)
-  p = raw_load(shelf)
+  p = os_piece(room)
   if p != 0 {
-    raw_store(shelf, raw_load(p))
     return p
   }
   if raw_load(raw_global(1)) - raw_load(raw_global(0)) < room {
@@ -92,9 +73,7 @@ fn rt_free(p: whole, size: whole) {
     os_unmap(p, room)
     return
   }
-  shelf = rt_shelf(room)
-  raw_store(p, raw_load(shelf))
-  raw_store(shelf, p)
+  os_piece_back(p, room)
 }
 
 // ---- text builder ----

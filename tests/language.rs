@@ -2884,3 +2884,87 @@ mission {
     assert_eq!((code, errors.as_str()), (0, ""));
     assert_eq!(out, "1NAHgOmOgbM=\nuUR3lPKfxcGsR7ACiBVuXA==\ntrue true true\nipp://10.0.0.2/ipp/print x .\n");
 }
+
+/// Files of any size, in our own form and in that of the tool age. The two at the top were made by age (its version in Rust)
+/// and by v0.62.0, and have to open for as long as there is a vault.
+#[test]
+fn strong_vault() {
+    let source = r#"dock screen, vault, files
+fn look(path: text, password: text) -> text {
+  vault.unlock_file(path, "out", password) else problem {
+    return problem
+  }
+  return trim(files.read("out"))
+}
+mission {
+  files.save_base64("age", "AGE") else { }
+  files.save_base64("own", "OWN") else { }
+  screen.show(look("age", "open sesame"))
+  screen.show(look("age", "open sesam"))
+  screen.show(look("own", "open sesame"))
+  screen.show(vault.recover("CODE1", "CODE3"))
+  screen.show(vault.recover("CODE1", "CODE1") else problem {
+    screen.show(problem)
+    return
+  })
+}
+"#;
+    let source = source.replace("  screen.show(vault.recover(\"CODE1\", \"CODE1\") else problem {\n    screen.show(problem)\n    return\n  })\n", "MORE");
+    let more = r#"  long = "0123456789abcdef"
+  for i in 1 to 13 {
+    set long = "{long}{long}"
+  }
+  files.save("a", long)
+  screen.show("{vault.lock_file("a", "b", "one two")} {files.size("b")}")
+  screen.show("{vault.unlock_file("b", "c", "one two")} {files.read("c") == long}")
+  vault.new_password("b", "one two", "three")
+  screen.show(look("b", "one two"))
+  screen.show("{vault.unlock_file("b", "c", "three")} {files.read("c") == long}")
+  // Three pieces, and a byte of the second one is wrong.
+  letters_ = files.read_base64("b")
+  files.save_base64("d", "{part(letters_, 0, 120000)}AAAAAAAA{part(letters_, 120008, length(letters_))}")
+  screen.show(look("d", "three"))
+  files.save_base64("d", part(letters_, 0, 160000))
+  screen.show(starts(look("d", "three"), "this file is damaged"))
+  vault.lock_twice("a", "e", "in", "out")
+  screen.show(look("e", "in"))
+  screen.show("{vault.unlock_twice("e", "f", "in", "out")} {files.read("f") == long}")
+  screen.show(vault.hash_file("f") == vault.hash(long))
+  screen.show(vault.unlock(vault.lock("a text", "word"), "word"))
+  codes = vault.codes("a b c")
+  screen.show("{length(codes)} {vault.recover(lower(codes[2]), codes[1])}")
+  screen.show(files.exists("b.part") or files.exists("e.inner"))
+  // What is locked is different each time.
+  for one in files.list(".") {
+    files.remove(one)
+  }
+"#;
+    let source = source
+        .replace("MORE", more)
+        .replace("AGE", "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNjcnlwdCBrcjhsSUMxTWcwbldyaERxNVhnSTlBIDIwClF4MDRTRTlQUzhoR2dyb0tWdU1FNm1FTHh6dy9ZZ2NHb3JNQndHWnVJV3cKLS0tIFppdzZzbncza3RxUk1ZUDBiR05OQ0JxTlI0d0NWdGpTd0FFQ2wrREkzM0EKAcEKWSIep7FjdlWJJsttM/RB9LAHk2X0lp+yb83EIBhrkD+yLVUIyLDZ0y95G3PSxbE=")
+        .replace("OWN", "cGVyaWdyZWUtdmF1bHQvdjIKLT4gcGFzc3dvcmQgTWhVVTg5M0FQeHhZZCtOckpiQWVZQSAxNyBiM210S0tIeVgxVE9UZmJLL28wUzJRCjJacXYxMXZ0N3lpSVpEWUVQODVLOWxIaWxBbHZvK0gxS25LeFJ6QUJWVERvOStTSE9SZmt4ZHV3aDU1cUFvSEMKLS0tIENCZllCMVlQSmNENVZXQmMxcnRrZFpCSzlCUmUyU1Y2VGFnT2dqaTBJUUEKebkbEGyAE1fDSFr4Ya2a5PVcvSlIzGKDfpa3Am7hLrj+xilB/Ln1k1UQQI8dHw==")
+        .replace("CODE1", "0431-TGEN-YG5G-MKN9-ZM3W-6HFR-EWT5-7DRM-NRRH-N8ZK-0BXF-06MB")
+        .replace("CODE3", "0C31-VNF6-RA5P-A300-TVAH-WAES-FYF2-Y21W-X59J-XZGE-0RAW-EC2D");
+    let (code, out, errors) = with_files(&source, &|_| {});
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        "from the tool age
+the password is wrong
+from Perigree
+open sesame
+131072 131312
+131072 true
+the password is wrong
+131072 true
+this file is damaged or was changed in piece 2, after the first 64 KB
+true
+the password is wrong
+131072 true
+true
+a text
+3 a b c
+false
+"
+    );
+}

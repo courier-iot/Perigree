@@ -603,9 +603,14 @@ fn nr_send(q: whole, p: whole, count: whole) {
 fn nr_pass(q: whole, kind: whole, p: whole, count: whole) {
   room = count + 32
   box = nr_map(room)
+  raw_copy(box + 5, p, count)
+  nr_pass_box(q, kind, box, room, count)
+}
+
+// The same with the words in the box already, from 5 on. The box has 32 bytes more than they need, and goes away here.
+fn nr_pass_box(q: whole, kind: whole, box: whole, room: whole, count: whole) {
   raw_set_four(box, count + 17)
   raw_set_byte(box + 4, kind)
-  raw_copy(box + 5, p, count)
   once = rt_alloc(16)
   raw_set_four(once, 0)
   raw_store(once + 4, raw_load(q + 64))
@@ -613,6 +618,14 @@ fn nr_pass(q: whole, kind: whole, p: whole, count: whole) {
   vl_room()
   vl_seal(q + 128, once, box, 4, box + 4, count + 1, box + 4)
   rt_free(once, 16)
+  if nr_piece() < 4096 and raw_load(q + 56) == 0 {
+    // Nothing waits, so on a small chip it can wait where it is, without a copy.
+    raw_store(q + 40, box)
+    raw_store(q + 48, count + 21)
+    raw_store(q + 56, room)
+    raw_store(q + 176, cv_nanoseconds())
+    return
+  }
   nr_send(q, box, count + 21)
   nr_unmap(box, room)
 }
@@ -839,6 +852,10 @@ fn nr_serve(s: whole, q: whole) -> truth {
     set rounds = rounds + 1
     if raw_load(q + 24) + nr_piece() > raw_load(q + 32) {
       room = max(nr_piece() * 2, raw_load(q + 32) * 2)
+      if nr_piece() < 4096 {
+        // Most of what a small chip hears is short.
+        set room = raw_load(q + 24) + nr_piece()
+      }
       bigger = nr_lend(room)
       if raw_load(q + 32) > 0 {
         raw_copy(bigger, raw_load(q + 16), raw_load(q + 24))

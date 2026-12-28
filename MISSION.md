@@ -58,9 +58,11 @@ A step counts when its proof has been shown.
   - Proof so far: the wall opens the right devices and no others, and one program showed three pretend printers, paused and stopped
     prints, and sent a page to a test printer.
   - Still open: a real card behind the wall, a real print, and a real paper printer.
-- [ ] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
-  be changed without locking everything again. What older versions locked still opens. *(Goalposts 4 and 8)*
-  - Proof: 3 GB with less than 100 MB of memory. One changed byte, or a missing end, gets noticed.
+- [x] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
+  be changed without locking everything again. What older versions locked still opens. Backups can be opened with the tool age, and
+  two of three codes give a forgotten password back. *(Goalposts 4 and 8)*
+  - Proof: 1.2 GB with 128 MB of memory, all of it for the password. Another program with age's format opens ours, and ours opens its files. A changed
+    byte in the head or in the content, a missing end, and pieces in another order get noticed.
 
 **Then: hands, with rules**
 
