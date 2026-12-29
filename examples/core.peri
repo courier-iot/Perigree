@@ -1,11 +1,51 @@
-// The Core looks after Doctor Moon, as Doctor Moon looks after the other programs: it starts it, notices
-// when it crashes, hangs or gets damaged, and has a sealed copy of it. doctor_moon.peri says how to begin.
-use "parts/guardian.peri"
+// The Core runs everything: Doctor Moon, and side by side with him all programs in wards.txt, such as the backup controller of
+// the house. When one crashes or hangs, it starts it again. If Doctor Moon goes down, the others don't notice.
+//
+// Repairing is the work of Doctor Moon (doctor_moon.peri). Only he himself has his doctor in here. SPEC.md says how the
+// computer starts the Core.
+use "parts/runner.peri"
+use "parts/doctor.peri"
+dock clock, files, screen, tools
+
+// Doctor Moon reads here how the programs are. He answers in lines that he writes.
+body Board {
+  on begin() {
+    files.make_folder("talk") else { }
+    for one in files.list("talk") {
+      // From before.
+      files.remove("talk/{one}") else { }
+    }
+  }
+
+  on put(name: text, state: text, nth: whole, falls: whole, why: text) {
+    if name != "doctor_moon" {
+      // All at once, so that nobody reads half of it.
+      files.save("talk/{name}.part", "{state}\t{nth}\t{falls}\t{replace(why, "\t", " ")}") else { }
+      files.move("talk/{name}.part", "talk/{name}") else { }
+    }
+  }
+}
 
 mission {
-  guardian = launch Guardian
-  link clock.rang -> guardian.rang
-  link tools.done -> guardian.ended
-  link tools.wrote -> guardian.wrote
-  send guardian.begin("core_keeps", [ward("doctor_moon", [] of text, false)])
+  names = ["doctor_moon"]
+  for line in lines_of_wards() {
+    add split(line, " ")[0] to names
+  }
+  if length(names) == 1 {
+    screen.show("There is no file wards.txt here, or nothing in it. It needs a line for each program, like: house_server house.txt")
+  }
+  board = launch Board
+  runner = launch Runner
+  doctor = launch Doctor
+  link runner.tells -> board.put
+  link runner.tells -> doctor.see
+  link doctor.go -> runner.go
+  link doctor.again -> runner.again
+  link clock.rang -> runner.rang
+  link clock.rang -> doctor.rang
+  link tools.done -> runner.ended
+  link tools.wrote -> runner.wrote
+  send board.begin()
+  send doctor.begin("core_keeps", [ward("doctor_moon", [] of text)])
+  send runner.begin("core_keeps", names)
 }

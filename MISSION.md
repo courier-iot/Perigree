@@ -64,6 +64,21 @@ A step counts when its proof has been shown.
   - Proof: 1.2 GB with 128 MB of memory, all of it for the password. Another program with age's format opens ours, and ours opens its files. A changed
     byte in the head or in the content, a missing end, and pieces in another order get noticed.
 
+**Alongside: two suns** *(goalposts 3 and 4)*
+
+The Core runs everything on one computer. A second one, on another computer, makes a pair that looks after each other.
+
+- [ ] **They watch each other.** Each tells the other every few seconds how it is, and proves that it is genuine. At first they only warn.
+- [ ] **A small chip is the judge.** When a sun doesn't hear the other one, it asks the chip that runs the house. If that one still hears
+  the other sun, only the link is broken: the asking sun goes to sleep, takes nothing over, and tries to reach the other
+  from time to time. If the judge can't be reached either, it stays asleep too, and warns.
+- [ ] **Taking over.** Only if neither the sun nor the judge has heard the other one for a while. First the backup of the house, then the shield. When the
+  other sun is back, they compare what they know, and it gets its work back.
+- [ ] **Repairing over the network.** A sun sends the other a copy of a damaged program. The copy needs a signature.
+  - Proof: cut the link, stop a sun, stop the judge, and all of these in turn. At no time do two do the same work.
+- [ ] **A map of it all.** The suns, the guardian, programs, chips and services as a small solar system in three dimensions, live, where everything
+  can be named and moved to its place.
+
 **Then: hands, with rules**
 
 - [ ] **v0.63.0, the bridge.** Programs offer some of their signals as tools for an AI, and let it read their state. Each tool has a

@@ -1,55 +1,58 @@
-// The guardian that Doctor Moon and the Core are made of. It starts programs, notices when one crashes,
-// hangs or got damaged, and repairs it from a sealed copy. It is small on purpose, so that people can
-// check all of it. It follows fixed rules, and what it did stands in its log.
+// The doctor. He keeps sealed copies of programs and of what they remember, notices when one is damaged, repairs it, and
+// tries new versions before they stay. He starts nothing. That is the work of the Core, which asks him before each start.
+// Doctor Moon is this for all programs, and the Core has a doctor of its own just for Doctor Moon.
 //
-// Everything is in one folder. For a guardian called "moon":
+// He is small on purpose, so that people can check all of him. He follows fixed rules, and what he did stands in the log.
+//
+// Everything is in one folder. For a doctor called "moon":
 //   moon/list.1, .2      which programs are right (their SHA-256), locked, twice
 //   moon/<program>.1, .2 a sealed copy of each, twice
 //   moon/<memory>.last   what a program remembers, as it was a minute ago or less
 //   moon/<memory>.good   the same, from a start that went well
+//   spare/core.1, .2     two copies of the Core that aren't locked, and core.sum, which says how they have to be. Linux uses
+//                        them if the Core is damaged when it has to start (start.sh), because then nobody else is up
+//   moon/checked         when the last checkup was
 //   new/<program>        put a new version here. It gets tried, and only stays if it does well
 //   moon.log             what happened
-
-dock clock, files, screen, tools, vault
+use "notes.peri"
+dock clock, files, tools, vault
 
 shape Ward {
   name: text
   // Files that it keeps things in.
   memory: list of text
-  // Only its file is looked after; somebody else starts it.
-  asleep: truth
-  // "well", "new" while a new version is tried, "waits" for its next start, "ends" because we want
-  // that, or "leaves" to make room for a new version
+  // Only for the Core, which nobody asks us about: the file that shows that it doesn't hang. What stood in it, when
+  // that changed last, and when we tried to wake it, or 0.
+  pulse: text
+  beat: text
+  beaten: whole
+  woken: whole
+  // What the Core says: "" nothing yet, "asks", "up", "steady" or "waits", and since when.
   state: text
   since: whole
-  // How often it went down shortly after a start.
-  falls: whole
   // The SHA-256 of the right program.
   right: text
-  // Whether this start has been good for long enough.
-  proven: truth
-  hung: truth
-  // When it went down, or 0, until it is up again.
-  fell: whole
-  // Whether we have said that this start is up, and that it holds.
-  told: truth
-  steady: truth
-  // What happened to it, and what we did about it, for one sentence when it is up again.
-  went: text
+  // A new version: "" there is none, "placed" before its start, "tried" while it runs.
+  trial: text
+  // What we did for it, for the sentence when it is up again.
   did: list of text
-  // Its file is about to be looked at for a start, so say how it is.
+  // It is about to start again, so say how its file is.
   looks: truth
 }
 
-body Guardian {
+body Doctor {
   me = ""
   wards = [] of Ward
   key = ""
-  // Without its key it can't tell which copies are genuine. Then it only watches.
+  // Without his key he can't tell which copies are genuine. Then he only watches.
   blind = false
   round = 0
   last_round = 0
   arrived = ""
+  // The program may start. "took" says what that needed.
+  emits go(name: text, nth: whole, took: text)
+  // It has to begin again. "why" is "" for a new version.
+  emits again(name: text, why: text)
 
   on begin(name: text, all: list of Ward) {
     set me = name
@@ -61,7 +64,7 @@ body Guardian {
     if key == "" {
       if files.exists("{me}/list.1") or files.exists("{me}/list.2") {
         set blind = true
-        send self.note("My key is gone, so I can't tell which copies are genuine. I only watch and restart. To trust what is here now, stop me and remove the folder {me}")
+        send self.note("My key is gone, so I can't tell which copies are genuine. I only watch. To trust what is here now, stop me and remove the folder {me}")
       } else {
         set key = vault.key()
         if not vault.keep(me, key) {
@@ -73,12 +76,26 @@ body Guardian {
     for one in wards {
       add one.name to names
     }
-    send self.note("I am on duty, and look after {join(names, ", ")}")
+    send self.note("I am on duty as the doctor of {join(names, ", ")}")
     if not blind {
       send self.remember_programs()
     }
-    send self.start_all()
-    clock.ring("round", 1.0)
+    send self.after_a_fall()
+    clock.ring("doctor", 1.0)
+  }
+
+  // What we were in the middle of when we went down.
+  on after_a_fall() {
+    for i in 0 to length(wards) - 1 {
+      ended = "{me}/{wards[i].name}.ended"
+      if wards[i].pulse != "" and files.exists(ended) {
+        files.remove(ended) else { }
+        send self.note("{wards[i].name} is up again. It hung, so I ended it, and Linux started all of us again")
+      }
+      if not blind and files.exists("{me}/{wards[i].name}.new") {
+        send self.try_again(i)
+      }
+    }
   }
 
   // ---- what is right ----
@@ -95,7 +112,7 @@ body Guardian {
     }
     if known == "" and (files.exists("{me}/list.1") or files.exists("{me}/list.2")) {
       set blind = true
-      send self.note("My list is damaged, both copies of it. I only watch and restart. To trust what is here now, stop me and remove the folder {me}")
+      send self.note("My list is damaged, both copies of it. I only watch. To trust what is here now, stop me and remove the folder {me}")
       return
     }
     for i in 0 to length(wards) - 1 {
@@ -119,7 +136,31 @@ body Guardian {
       }
     }
     send self.write_list()
+    if wards[i].pulse != "" {
+      send self.spare(i)
+    }
     send self.note("I keep a sealed copy of {name}, {part(wards[i].right, 0, 12)}")
+  }
+
+  // In this order one of the two fits to the sum at any moment, even if the power goes out in the middle.
+  on spare(i: whole) {
+    files.make_folder("spare") else { }
+    name = wards[i].name
+    letters_ = files.read_base64(name) else {
+      return
+    }
+    send self.put_spare("spare/{name}.1", letters_)
+    files.save("spare/{name}.sum.part", wards[i].right) else { }
+    files.move("spare/{name}.sum.part", "spare/{name}.sum") else { }
+    send self.put_spare("spare/{name}.2", letters_)
+  }
+
+  on put_spare(path: text, letters_: text) {
+    files.save_base64("{path}.part", letters_) else {
+      send self.note("I can't keep a spare copy of the Core")
+      return
+    }
+    files.move("{path}.part", path) else { }
   }
 
   on write_list() {
@@ -134,29 +175,65 @@ body Guardian {
     }
   }
 
-  // ---- starting and stopping ----
+  // ---- what the Core tells us ----
 
-  on start_all() {
-    for i in 0 to length(wards) - 1 {
-      send self.start(i)
+  on see(name: text, state: text, nth: whole, falls: whole, why: text) {
+    i = place_of(wards, name)
+    if i < 0 {
+      return
+    }
+    set wards[i].state = state
+    set wards[i].since = clock.now()
+    if state == "up" and wards[i].trial == "placed" {
+      // The Core started it without asking, because we were away.
+      set wards[i].trial = "tried"
+    }
+    if state == "asks" {
+      send self.examine(i, nth, falls, why)
+    } else if state == "steady" and not blind {
+      // This start went well, so what it began with was fine.
+      for one in wards[i].memory {
+        files.move("{me}/{plain(one)}.start", "{me}/{plain(one)}.good") else { }
+      }
     }
   }
 
-  on start(i: whole) {
-    if wards[i].asleep or wards[i].state == "well" or wards[i].state == "new" {
-      return
-    }
-    name = wards[i].name
+  // Before each start.
+  on examine(i: whole, nth: whole, falls: whole, why: text) {
     if not blind {
-      if files.exists("{me}/{name}.new") {
-        send self.try_again(i)
+      if wards[i].trial == "placed" {
+        set wards[i].trial = "tried"
+      } else {
+        if wards[i].trial == "tried" {
+          send self.refuse(i, why)
+        }
+        set wards[i].looks = why != "" and length(wards[i].did) == 0
+        send self.mend(i)
       }
-      set wards[i].looks = wards[i].fell > 0
-      send self.mend(i)
-      send self.bring_memory(i)
+      send self.bring_memory(i, why != "")
+      if falls == 3 {
+        send self.recall(i, "last")
+      } else if falls == 4 {
+        send self.recall(i, "good")
+      }
+      send self.seal_start(i)
     }
-    set wards[i].state = "well"
-    send self.launch_it(i)
+    send self.let_go(i, nth)
+  }
+
+  // What it begins with. If this start goes well, that was fine.
+  on seal_start(i: whole) {
+    for one in wards[i].memory {
+      files.remove("{me}/{plain(one)}.start") else { }
+      if files.exists(one) {
+        vault.lock_file(one, "{me}/{plain(one)}.start", key) else { }
+      }
+    }
+  }
+
+  on let_go(i: whole, nth: whole) {
+    emit go(wards[i].name, nth, what_it_took(wards[i], blind))
+    set wards[i].did = [] of text
   }
 
   // We went down in the middle of trying a new one, so nobody knows whether it is good. That happens when a new
@@ -187,11 +264,11 @@ body Guardian {
     add "went back to the version before" to wards[i].did
   }
 
-  on bring_memory(i: whole) {
+  on bring_memory(i: whole, after: truth) {
     name = wards[i].name
     for one in wards[i].memory {
       if files.exists(one) {
-        if wards[i].fell > 0 {
+        if after {
           send self.note("  {one}, where {name} remembers things, is there")
         }
       } else if files.exists("{me}/{plain(one)}.last") {
@@ -204,95 +281,6 @@ body Guardian {
         }
       }
     }
-  }
-
-  on launch_it(i: whole) {
-    set wards[i].since = clock.now()
-    set wards[i].proven = false
-    set wards[i].hung = false
-    set wards[i].told = false
-    set wards[i].steady = false
-    if not blind {
-      for one in wards[i].memory {
-        // What it begins with. If this start goes well, that was fine.
-        files.remove("{me}/{plain(one)}.start") else { }
-        if files.exists(one) {
-          vault.lock_file(one, "{me}/{plain(one)}.start", key) else { }
-        }
-      }
-    }
-    tools.open(wards[i].name, "./{wards[i].name}", [] of text)
-    if wards[i].fell > 0 {
-      send self.note("  I started {wards[i].name}, and wait for its sign of life")
-    } else {
-      send self.note("I started {wards[i].name}")
-    }
-  }
-
-  on wrote(name: text, words: text) {
-    screen.write(words)
-  }
-
-  on ended(name: text, result: whole, output: text) {
-    i = place_of(wards, name)
-    if i < 0 {
-      return
-    }
-    lived = clock.now() - wards[i].since
-    if wards[i].state == "leaves" {
-      // The new one starts in a moment.
-      return
-    }
-    if wards[i].state == "ends" {
-      // We asked for that.
-      set wards[i].state = "waits"
-      set wards[i].fell = clock.now()
-      set wards[i].went = "was closed, because its program was damaged or changed"
-      send self.note("{name} is closed. I start it again with the right program")
-      send self.start(i)
-      return
-    }
-    why = "ended by itself"
-    if wards[i].hung {
-      set why = "hung"
-    } else if result > 128 {
-      set why = "{signal_words(result - 128)}"
-    } else if result < 0 {
-      set why = "couldn't be started"
-    } else if result != 0 {
-      set why = "stopped with a problem: {last_line(output)}"
-    }
-    if not wards[i].hung {
-      set wards[i].fell = clock.now()
-    }
-    set wards[i].went = why
-    if wards[i].state == "new" {
-      send self.refuse(i, why)
-      return
-    }
-    if lived > 60000 {
-      set wards[i].falls = 0
-    }
-    set wards[i].falls = wards[i].falls + 1
-    set wards[i].state = "waits"
-    falls = wards[i].falls
-    // Longer and longer, so that a sick one doesn't take all our time.
-    pause = [1.0, 2.0, 3.0, 5.0, 30.0, 300.0][min(falls, 6) - 1]
-    send self.note("{name} {why}, after {how_long(lived)}. I start it again in {how_long(round(pause * 1000.0))}")
-    if falls > 1 {
-      send self.note("  That was fall number {falls} in a row, so I wait a little longer")
-    }
-    if not blind {
-      if falls == 3 {
-        send self.recall(i, "last")
-      } else if falls == 4 {
-        send self.recall(i, "good")
-      }
-    }
-    if falls == 6 {
-      send self.note("{name} doesn't stay up. Please look at it. I go on trying every 5 minutes")
-    }
-    clock.ring("start {name}", pause)
   }
 
   // Maybe it can't live with what it remembers. Give it back what was fine before.
@@ -317,89 +305,83 @@ body Guardian {
   // ---- looking after them ----
 
   on rang(name: text) {
-    if name == "round" {
+    if name == "doctor" {
       now = clock.now()
       // If we stood still ourselves, or the computer slept, nothing can be said about the others yet.
       if now - last_round < 6000 {
-        send self.listen()
+        send self.feel_pulses()
+      } else {
+        for i in 0 to length(wards) - 1 {
+          if wards[i].beaten > 0 {
+            set wards[i].beaten = now
+          }
+        }
       }
       set last_round = now
-      if round mod 3 == 0 {
-        send self.look_for_new()
-      }
-      if round mod 15 == 0 and not blind {
-        send self.check_all(round mod 300 == 0)
+      if not blind {
+        send self.judge()
+        if round mod 3 == 0 {
+          send self.look_for_new()
+        }
+        if round mod 15 == 0 {
+          send self.check_all(round mod 300 == 0)
+        }
       }
       set round = round + 1
-      clock.ring("round", 2.0)
-    } else if starts(name, "new ") {
-      send self.begin_new(part(name, 4, length(name)))
-    } else if starts(name, "start ") {
-      i = place_of(wards, part(name, 6, length(name)))
-      if i >= 0 {
-        send self.start(i)
+      clock.ring("doctor", 2.0)
+    }
+  }
+
+  // A new version that has run for 30 seconds stays.
+  on judge() {
+    for i in 0 to length(wards) - 1 {
+      if wards[i].trial == "tried" and is_up(wards[i]) and clock.now() - wards[i].since > 30000 {
+        set wards[i].trial = ""
+        files.remove("{me}/{wards[i].name}.new") else { }
+        send self.note("The new {wards[i].name} does well, so it stays")
+        send self.trust(i)
       }
     }
   }
 
-  // Programs made with Perigree give a sign of life every second. Without any for 20 seconds, one hangs.
-  on listen() {
+  // Linux starts the Core. If the Core hangs, Linux doesn't notice, but we do. First we
+  // try to wake it, because then nobody has to start again. If that doesn't help within 20 seconds, we end it. Then
+  // Linux starts it again, and it starts us.
+  on feel_pulses() {
+    now = clock.now()
     for i in 0 to length(wards) - 1 {
       one = wards[i]
-      up = one.state == "well" or one.state == "new"
-      if up and one.hung {
+      if one.pulse == "" {
         skip
       }
-      if up and tools.silent(one.name) > 20000 {
-        send self.note("{one.name} gave no sign of life for 20 seconds, so it hangs. I stop it")
-        set wards[i].hung = true
-        set wards[i].fell = clock.now() - tools.silent(one.name)
-        tools.end(one.name)
-      } else if up {
-        send self.see_how(i)
+      beat = files.read(one.pulse) else ""
+      if beat != one.beat {
+        // What we find first may be old. It counts from the first change on.
+        if one.beat != "" {
+          set wards[i].beaten = now
+        }
+        set wards[i].beat = beat
+        if one.woken > 0 {
+          set wards[i].woken = 0
+          send self.note("{one.name} is up again. It was frozen, and I woke it. It was away for {how_long(now - one.beaten)}")
+        }
+      } else if one.beaten > 0 and one.woken == 0 and now - one.beaten > 20000 {
+        set wards[i].woken = now
+        send self.note("{one.name} gave no sign of life for 20 seconds, so it hangs. I try to wake it")
+        send self.signal(one.name, "CONT")
+      } else if one.woken > 0 and now - one.woken > 20000 {
+        set wards[i].woken = now
+        send self.note("{one.name} doesn't wake up. I end it, so that Linux starts it again")
+        files.save("{me}/{one.name}.ended", "") else { }
+        send self.signal(one.name, "KILL")
       }
     }
   }
 
-  on see_how(i: whole) {
-    lived = clock.now() - wards[i].since
-    name = wards[i].name
-    quiet = tools.silent(name)
-    if not wards[i].told and lived > 1500 and quiet >= 0 and quiet < 3000 {
-      set wards[i].told = true
-      if wards[i].fell > 0 {
-        away = how_long(clock.now() - wards[i].fell)
-        if wards[i].went == "hung" {
-          set away = "{away}, and frozen for 20 of them"
-        }
-        send self.note("{name} is up again. It {wards[i].went}. {what_it_took(wards[i], blind)} It was away for {away}")
-        set wards[i].did = [] of text
-      } else {
-        send self.note("{name} is up")
-        set wards[i].did = [] of text
-      }
-    }
-    if lived > 60000 and not wards[i].steady {
-      set wards[i].steady = true
-      if wards[i].fell > 0 {
-        send self.note("{name} has run well for a minute, so all is well")
-        set wards[i].fell = 0
-      }
-    }
-    if wards[i].state == "new" and lived > 30000 {
-      set wards[i].state = "well"
-      set wards[i].falls = 0
-      files.remove("{me}/{name}.new") else { }
-      send self.note("The new {name} does well, so it stays")
-      send self.trust(i)
-    }
-    if lived > 60000 and not wards[i].proven and not blind {
-      // This start went well, so what it began with was fine.
-      set wards[i].proven = true
-      for one in wards[i].memory {
-        files.move("{me}/{plain(one)}.start", "{me}/{plain(one)}.good") else { }
-      }
-    }
+  // Only to the program of that name in our own folder.
+  on signal(name: text, which: text) {
+    look = "for id in $(pgrep -x -u \"$(id -u)\" \"$1\"); do [ \"$(readlink /proc/$id/exe | sed 's/ (deleted)$//')\" = \"$(pwd -P)/$1\" ] && kill -$2 $id; done"
+    tools.run("signal", "sh", ["-c", look, "sh", name, which], "")
   }
 
   on check_all(deep: truth) {
@@ -408,26 +390,36 @@ body Guardian {
       send self.note("My key was damaged. I wrote it again")
     }
     for i in 0 to length(wards) - 1 {
-      if wards[i].state != "new" and wards[i].state != "leaves" and wards[i].right != "" {
+      if wards[i].trial == "" and wards[i].right != "" {
         send self.mend(i)
         if deep {
           send self.check_copies(i)
         }
       }
-      if wards[i].state == "well" {
+      if is_up(wards[i]) {
         send self.keep_memory(i)
       }
     }
     if deep {
       send self.write_list()
     }
+    send self.sign(deep)
+  }
+
+  // When the last checkup was, for those who watch us, such as Mint Viewer.
+  on sign(deep: truth) {
+    kind = "quick"
+    if deep {
+      set kind = "deep"
+    }
+    files.save("{me}/checked", "{clock.local()} {kind}") else { }
   }
 
   // If the program's file isn't what it has to be, put the right one in its place.
   on mend(i: whole) {
     name = wards[i].name
     // What is being tried isn't what we have a copy of.
-    if wards[i].right == "" or wards[i].state == "new" or wards[i].state == "leaves" {
+    if wards[i].right == "" or wards[i].trial != "" {
       return
     }
     there = files.exists(name)
@@ -454,19 +446,21 @@ body Guardian {
         if there {
           send self.note("{name} was damaged or changed. I repaired it from its sealed copy")
           add "replaced its program with my sealed copy" to wards[i].did
-          if wards[i].state == "well" {
+          if is_up(wards[i]) {
             // The one that runs may be damaged as well.
-            set wards[i].state = "ends"
-            tools.end(name)
+            emit again(name, "was closed, because its program was damaged or changed")
           }
         } else {
           if length(wards[i].did) > 0 {
             // We took the bad one away ourselves.
             send self.note("  I put the right {name} back from its sealed copy")
+            if is_up(wards[i]) {
+              emit again(name, "was closed, because I went back to the version before")
+            }
           } else {
             send self.note("{name} was gone. I put it back from its sealed copy")
           }
-          if wards[i].state == "well" and not said and length(wards[i].did) == 0 {
+          if is_up(wards[i]) and not said and length(wards[i].did) == 0 {
             send self.note("  It kept running all the while, so it needs no restart")
           } else if length(wards[i].did) == 0 {
             add "put its missing program back from my sealed copy" to wards[i].did
@@ -493,6 +487,15 @@ body Guardian {
       }
     }
     files.remove("{me}/try") else { }
+    if wards[i].pulse != "" and (vault.hash_file(name) else "") == wards[i].right {
+      sum = files.read("spare/{name}.sum") else ""
+      one = vault.hash_file("spare/{name}.1") else ""
+      other = vault.hash_file("spare/{name}.2") else ""
+      if trim(sum) != wards[i].right or one != wards[i].right or other != wards[i].right {
+        send self.spare(i)
+        send self.note("A spare copy of {name} was damaged or missing. I made it again")
+      }
+    }
   }
 
   on keep_memory(i: whole) {
@@ -510,14 +513,11 @@ body Guardian {
   // ---- new versions ----
 
   on look_for_new() {
-    if blind {
-      return
-    }
     found = ""
     for i in 0 to length(wards) - 1 {
       name = wards[i].name
       from = "new/{name}"
-      if files.exists(from) and (wards[i].state == "well" or wards[i].state == "waits") {
+      if files.exists(from) and wards[i].trial == "" and wards[i].state != "asks" {
         // It may still be on its way, so it has to look the same twice.
         now = vault.hash_file(from) else ""
         set found = "{found} {now}"
@@ -541,7 +541,7 @@ body Guardian {
       return
     }
     files.allow(name)
-    if wards[i].asleep {
+    if wards[i].pulse != "" {
       send self.note("There is a new {name}. It begins with its next start")
       send self.trust(i)
       return
@@ -550,22 +550,9 @@ body Guardian {
       files.save("{me}/{name}.new", "") else { }
     }
     send self.note("There is a new {name}. I try it for 30 seconds")
-    clock.forget("start {name}")
-    if wards[i].state == "well" {
-      tools.end(name)
-    }
-    set wards[i].state = "leaves"
-    clock.ring("new {name}", 1.0)
-  }
-
-  on begin_new(name: text) {
-    i = place_of(wards, name)
-    if i >= 0 {
-      set wards[i].state = "new"
-      set wards[i].fell = 0
-      set wards[i].did = [] of text
-      send self.launch_it(i)
-    }
+    set wards[i].trial = "placed"
+    set wards[i].did = [] of text
+    emit again(name, "")
   }
 
   on refuse(i: whole, why: text) {
@@ -574,54 +561,16 @@ body Guardian {
     files.remove("{me}/{name}.new") else { }
     send self.note("The new {name} {why}. I go back to the one before; the new one is in {me}/{name}.refused")
     add "went back to the version before" to wards[i].did
-    set wards[i].state = "waits"
-    send self.start(i)
+    set wards[i].trial = ""
   }
-
-  // ---- the log ----
 
   on note(words: text) {
-    line = "{when_()}  {words}"
-    screen.show(line)
-    if files.size("{me}.log") > 500000 {
-      files.move("{me}.log", "{me}.log.old") else { }
-    }
-    files.append("{me}.log", "{line}\n") else { }
+    write_down(me, words)
   }
 }
 
-// A path as one name.
-fn plain(path: text) -> text {
-  return replace(path, "/", "_")
-}
-
-fn same(a: text, b: text) -> truth {
-  first = vault.hash_file(a) else ""
-  return first != "" and first == (vault.hash_file(b) else "")
-}
-
-// What is in a locked text of which there are two copies, or nothing.
-fn opened(path: text, key: text) -> text {
-  for n in 1 to 2 {
-    locked = files.read("{path}.{n}") else ""
-    words = vault.unlock(locked, key) else ""
-    if words != "" {
-      return words
-    }
-  }
-  return ""
-}
-
-// What the numbers mean that Linux ends a program with.
-fn signal_words(n: whole) -> text {
-  if n == 9 {
-    return "was killed by force (signal 9)"
-  } else if n == 15 or n == 2 or n == 1 or n == 3 {
-    return "was told to close (signal {n})"
-  } else if n == 11 or n == 7 or n == 4 or n == 6 or n == 8 {
-    return "crashed (signal {n})"
-  }
-  return "was ended by signal {n}"
+fn is_up(one: Ward) -> truth {
+  return one.state == "up" or one.state == "steady"
 }
 
 fn what_it_took(one: Ward, blind: truth) -> text {
@@ -634,30 +583,6 @@ fn what_it_took(one: Ward, blind: truth) -> text {
   return "Its program was undamaged, so a restart was enough."
 }
 
-fn how_long(ms: whole) -> text {
-  s = max((ms + 500) / 1000, 1)
-  if s == 1 {
-    return "1 second"
-  } else if s < 120 {
-    return "{s} seconds"
-  } else if s < 7200 {
-    return "{s / 60} minutes"
-  } else if s < 172800 {
-    return "{s / 3600} hours"
-  }
-  return "{s / 86400} days"
-}
-
-fn last_line(output: text) -> text {
-  best = "it didn't say which"
-  for line in split(output, "\n") {
-    if starts(line, "Problem") {
-      set best = replace(line, "Problem: ", "")
-    }
-  }
-  return best
-}
-
 fn place_of(wards: list of Ward, name: text) -> whole {
   for i in 0 to length(wards) - 1 {
     if wards[i].name == name {
@@ -667,33 +592,18 @@ fn place_of(wards: list of Ward, name: text) -> whole {
   return -1
 }
 
-fn two(n: whole) -> text {
-  if n < 10 {
-    return "0{n}"
-  }
-  return "{n}"
-}
-
-fn when_() -> text {
-  d = date_of(clock.local())
-  return "{d.year}-{two(d.month)}-{two(d.day)} {two(d.hour)}:{two(d.minute)}:{two(d.second)}"
-}
-
-fn ward(name: text, memory: list of text, asleep: truth) -> Ward {
+fn ward(name: text, memory: list of text) -> Ward {
   return Ward {
     name = name,
     memory = memory,
-    asleep = asleep,
-    state = "waits",
+    pulse = "",
+    beat = "",
+    beaten = 0,
+    woken = 0,
+    state = "",
     since = 0,
-    falls = 0,
     right = "",
-    proven = false,
-    hung = false,
-    fell = 0,
-    told = false,
-    steady = false,
-    went = "",
+    trial = "",
     did = [] of text,
     looks = false,
   }

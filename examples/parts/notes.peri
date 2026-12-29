@@ -1,0 +1,94 @@
+// What the Core and Doctor Moon have in common: their log, and the words that they use in it.
+
+dock clock, files, screen, vault
+
+// A line in the log of "moon" or "core_keeps".
+fn write_down(me: text, words: text) {
+  line = "{when_()}  {words}"
+  screen.show(line)
+  if files.size("{me}.log") > 500000 {
+    files.move("{me}.log", "{me}.log.old") else { }
+  }
+  files.append("{me}.log", "{line}\n") else { }
+}
+
+// What stands in wards.txt: in each line a program, and after it the files that it keeps things in.
+fn lines_of_wards() -> list of text {
+  out = [] of text
+  for line in split(files.read("wards.txt") else "", "\n") {
+    if trim(line) != "" and not starts(line, "#") {
+      add trim(line) to out
+    }
+  }
+  return out
+}
+
+// A path as one name.
+fn plain(path: text) -> text {
+  return replace(path, "/", "_")
+}
+
+fn same(a: text, b: text) -> truth {
+  first = vault.hash_file(a) else ""
+  return first != "" and first == (vault.hash_file(b) else "")
+}
+
+// What is in a locked text of which there are two copies, or nothing.
+fn opened(path: text, key: text) -> text {
+  for n in 1 to 2 {
+    locked = files.read("{path}.{n}") else ""
+    words = vault.unlock(locked, key) else ""
+    if words != "" {
+      return words
+    }
+  }
+  return ""
+}
+
+// What the numbers mean that Linux ends a program with.
+fn signal_words(n: whole) -> text {
+  if n == 9 {
+    return "was killed by force (signal 9)"
+  } else if n == 15 or n == 2 or n == 1 or n == 3 {
+    return "was told to close (signal {n})"
+  } else if n == 11 or n == 7 or n == 4 or n == 6 or n == 8 {
+    return "crashed (signal {n})"
+  }
+  return "was ended by signal {n}"
+}
+
+fn how_long(ms: whole) -> text {
+  s = max((ms + 500) / 1000, 1)
+  if s == 1 {
+    return "1 second"
+  } else if s < 120 {
+    return "{s} seconds"
+  } else if s < 7200 {
+    return "{s / 60} minutes"
+  } else if s < 172800 {
+    return "{s / 3600} hours"
+  }
+  return "{s / 86400} days"
+}
+
+fn last_line(output: text) -> text {
+  best = "it didn't say which"
+  for line in split(output, "\n") {
+    if starts(line, "Problem") {
+      set best = replace(line, "Problem: ", "")
+    }
+  }
+  return best
+}
+
+fn two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}
+
+fn when_() -> text {
+  d = date_of(clock.local())
+  return "{d.year}-{two(d.month)}-{two(d.day)} {two(d.hour)}:{two(d.minute)}:{two(d.second)}"
+}

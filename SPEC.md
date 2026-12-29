@@ -1055,8 +1055,9 @@ has started this way ends together with it, whatever the reason. On Windows and 
 
 ### Doctor Moon
 
-`examples/doctor_moon.peri` is a guardian for the programs on a Linux computer, and `examples/core.peri` looks after the guardian.
-Both are made of `examples/parts/guardian.peri`, which is short enough to read. Put them into a folder with the programs, and a file
+`examples/core.peri`, the Core, runs the programs of a Linux computer side by side, and starts one again when it crashes or hangs. One of them is
+`examples/doctor_moon.peri`, the doctor of all the others: he repairs what gets damaged, from sealed copies. When he goes down, the rest goes on. They are
+made of `runner.peri` and `doctor.peri` in `examples/parts`, which are short enough to read. Put the two into a folder with the programs, and a file
 `wards.txt` with a line for each: its name, and then the files that it keeps things in, like `house_server house.txt`. Start `core`.
 
 | What happens | What it does |
@@ -1066,13 +1067,14 @@ Both are made of `examples/parts/guardian.peri`, which is short enough to read. 
 | its file is damaged, changed or gone | puts back a sealed copy, within 30 seconds, and starts that |
 | it crashes 3 times soon after its start | gives it what it remembered before, and keeps the other as `.bad` |
 | a copy is damaged | makes it again from the other one, within 10 minutes |
-| Doctor Moon itself crashes, hangs or is damaged | the Core does the same for it |
+| Doctor Moon himself crashes, hangs or is damaged | the Core does the same for him. Until he is back, it starts the others without him |
+| the Core hangs | after 20 seconds Doctor Moon wakes it. If that doesn't help, he ends it, and Linux starts it again |
 | the Core's file is damaged | Doctor Moon puts it back |
 
 A new version of a program goes into the folder `new`, under the same name. Doctor Moon tries it for 30 seconds, and goes back to the
 one before if it crashes or hangs. All that happened is in `moon.log` and `core_keeps.log`,
-step by step: what went wrong, what was looked at, what had to be done, and when the program was up again. What the Core did
-for Doctor Moon is in `core_keeps.log`; `tail -q -f moon.log core_keeps.log` shows both.
+step by step: what went wrong, what was looked at, what had to be done, and when the program was up again.
+`tail -q -f moon.log core_keeps.log` shows both.
 
 The copies are locked with a key, so a damaged or exchanged one is noticed. The key is on the same computer, though, so this
 protects against accidents and not against someone who already runs programs as you.
@@ -1088,12 +1090,16 @@ StartLimitIntervalSec=0
 [Service]
 WorkingDirectory=%h/doctor-moon
 ExecStart=%h/doctor-moon/core
+NotifyAccess=all
+WatchdogSignal=SIGKILL
 Restart=always
 RestartSec=2
 
 [Install]
 WantedBy=default.target
 ```
+
+The Core asks Linux to watch it. If it is silent for a minute, Linux starts all of them again.
 
 Then `systemctl --user enable --now doctor-moon`, and once `loginctl enable-linger`, so that it runs without you signing in.
 
@@ -1624,6 +1630,15 @@ Whoever joined like that can also watch the board: after `near.tell(who, "watch"
 `screen.show`, beginning with the last 20 lines, as `log 4711 12 3 It is warm`. That is a number which differs with each start, the
 number of the line, how many seconds ago it was, and the line, in pieces of up to 120 letters. Every 3 seconds comes `tick`. The Board
 viewer and Live output in the Forge do this, so with `wifi.updates` they can show any board.
+
+It answers three more words. After `about` it looks at both halves of its flash, which takes a few seconds, and says for example
+`about 4 664848 477766163 whole hurt 812 80608`: its number, how large its program is, the sum of that, whether the sum is right (`whole` or `hurt`, or
+`old` for a program from before v0.62.5), the same for the other half or `none`, for how many seconds it has run, and how much memory is left. After
+`copy` it sends its program like a picture with the name `program`: then `near.showed` comes, and `near.keep` saves it. In front of what `near.update`
+sends belong 64 KB that can be anything. After `restart` it starts again.
+
+**A copy contains the password of your Wi-Fi**, as the program itself does. So whoever knows the code can get at it. That was so before, since he could put a
+program of his own on the board, but don't give the code away, and lock such copies. `examples/drones.peri` does, and looks after boards this way.
 
 Three can be there at once. If someone else comes, those who don't show the right code make room first, then one that
 has been silent for 5 seconds, and then one that only watches. On its cable a board says when it turned someone away.

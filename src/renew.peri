@@ -18,6 +18,16 @@
 // 1136 in the room: 20 times when (8 bytes), how long (8) and 120 letters. 1144 is the number of the
 // line that is being written, 1152 the number of this start, and 1160 when the last tick was. In the
 // place of someone who watches, 192 is 1, and 200 the number of the next line for them.
+//
+// After the word "about" it looks at both halves of its flash and says: "about", its number, how many bytes its program has,
+// their sum, whether that is right ("whole", "hurt", or "old" for one without a sum), the same for the other half or "none",
+// how many seconds it has run and how much memory is left. After "copy" it sends its program, in parts like a picture that is called
+// "program", and after "restart" it starts again. Doctor Moon uses these. They tell nobody more than he could find
+// out anyway: whoever knows the code can put any program on the board, also one that reads this one.
+//
+// 1168 in the room is where this look is: 0 nowhere, 1 in our half, 2 in the other; 1176 where that begins, 1184 its size, 1192
+// how far we are, 1200 the sum so far, 1208 to 1232 what was found, and 1240 when this program began. In the place of the one who asks,
+// 224 is 1 while he waits for "about", and 232 how much of the copy he has, plus one.
 
 fn up_turn(yes: truth) {
   if yes {
@@ -38,6 +48,7 @@ fn wf_updates(name: whole, code: whole) {
     while not os_random(s + 1152, 3) {
       os_sleep(1000000)
     }
+    raw_store(s + 1240, ch_steps())
   }
   up_turn(false)
   rt_keep(name)
@@ -68,6 +79,8 @@ fn up_look() -> truth {
     }
     nr_look()
     up_show()
+    up_check()
+    up_copy()
   } else if nr_open() {
     nr_stop(true)
   }
@@ -136,6 +149,8 @@ fn up_met(q: whole) {
     return
   }
   raw_store(q + 192, 0)
+  raw_store(q + 224, 0)
+  raw_store(q + 232, 0)
   mark = raw_load(raw_global(3))
   rt_put(raw_addr("board "))
   rt_put(ch_name())
@@ -190,6 +205,19 @@ fn up_heard(q: whole, p: whole, count: whole) -> truth {
       raw_store(q + 192, 1)
       // The line that is being written took the place of the oldest.
       raw_store(q + 200, max(0, raw_load(nr_state() + 1144) - 19))
+    } else if rt_same_bytes(p, raw_addr("about") + 16, 5) {
+      raw_store(q + 224, 1)
+      if raw_load(nr_state() + 1168) == 0 {
+        up_look_at(1)
+      }
+    }
+  } else if count == 4 {
+    if rt_same_bytes(p, raw_addr("copy") + 16, 4) {
+      raw_store(q + 232, 1)
+    }
+  } else if count == 7 {
+    if rt_same_bytes(p, raw_addr("restart") + 16, 7) and raw_load(raw_global(766)) == 0 {
+      up_soon()
     }
   }
   return true
@@ -293,4 +321,171 @@ fn up_take(q: whole, p: whole, count: whole) -> truth {
 // Start again in 1.5 seconds, so that the last words get out and files can be put away.
 fn up_soon() {
   raw_store(raw_global(766), ch_steps() + 24000000)
+}
+
+// ---- is it whole, and a copy of it ----
+
+// Where a half of the flash begins: 1 the one that runs, 2 the other. The number of a program says it: odd ones are in the first.
+fn up_half(which: whole) -> whole {
+  number = max(1, raw_and(raw_call(ch_door(37)), 4294967295))
+  if (number + which) mod 2 == 0 {
+    return 65536
+  }
+  return 1703936
+}
+
+// How large the program in this half is, without its sum, or 0 if there is none.
+fn up_size(half: whole) -> whole {
+  p = rt_alloc(16)
+  size = 0
+  if raw_call(ch_door(24), half + 589824, p, 16) == 1 and raw_four(p) == 1230128464 {
+    set size = (589824 + raw_four(p + 12) + raw_four(p + 4) + 15) / 16 * 16
+  }
+  rt_free(p, 16)
+  if size > 1638392 {
+    return 0
+  }
+  return size
+}
+
+fn up_look_at(which: whole) {
+  s = nr_state()
+  half = up_half(which)
+  raw_store(s + 1168, which)
+  raw_store(s + 1176, half)
+  raw_store(s + 1184, up_size(half))
+  raw_store(s + 1192, 0)
+  raw_store(s + 1200, 4294967295)
+}
+
+// The next 4 KB, so that the program goes on meanwhile. The sum is the usual CRC-32, half a byte at a time.
+fn up_check() {
+  s = nr_state()
+  which = raw_load(s + 1168)
+  if which == 0 {
+    return
+  }
+  size = raw_load(s + 1184)
+  at = raw_load(s + 1192)
+  if at < size {
+    p = rt_alloc(1088)
+    table = p + 1024
+    for i in 0 to 15 {
+      n = i
+      for k in 1 to 4 {
+        if raw_and(n, 1) == 1 {
+          set n = raw_xor(raw_shr(n, 1), 3988292384)
+        } else {
+          set n = raw_shr(n, 1)
+        }
+      }
+      raw_set_four(table + i * 4, n)
+    }
+    sum = raw_load(s + 1200)
+    for part_ in 1 to 4 {
+      count = min(1024, size - at)
+      if count > 0 {
+        raw_call(ch_door(24), raw_load(s + 1176) + at, p, count)
+        for i in 0 to count - 1 {
+          set sum = raw_xor(sum, raw_byte(p + i))
+          set sum = raw_xor(raw_shr(sum, 4), raw_four(table + raw_and(sum, 15) * 4))
+          set sum = raw_xor(raw_shr(sum, 4), raw_four(table + raw_and(sum, 15) * 4))
+        }
+        set at = at + count
+      }
+    }
+    rt_free(p, 1088)
+    raw_store(s + 1200, sum)
+    raw_store(s + 1192, at)
+    return
+  }
+  // All of this half. 0 there is none, 1 whole, 2 hurt, 3 it has no sum.
+  found = 0
+  sum = raw_xor(raw_load(s + 1200), 4294967295)
+  if size > 0 {
+    p = rt_alloc(16)
+    set found = 3
+    if raw_call(ch_door(24), raw_load(s + 1176) + size, p, 8) == 1 and raw_four(p) == 827151699 {
+      set found = 2
+      if raw_four(p + 4) == sum {
+        set found = 1
+      }
+    }
+    rt_free(p, 16)
+  }
+  if which == 1 {
+    raw_store(s + 1208, size)
+    raw_store(s + 1216, sum)
+    raw_store(s + 1224, found)
+    up_look_at(2)
+    return
+  }
+  raw_store(s + 1232, found)
+  raw_store(s + 1168, 0)
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("about "))
+  rt_put_whole(raw_call(ch_door(37)))
+  rt_put_byte(32)
+  rt_put_whole(raw_load(s + 1208))
+  rt_put_byte(32)
+  rt_put_whole(raw_load(s + 1216))
+  up_put_state(raw_load(s + 1224))
+  up_put_state(found)
+  rt_put_byte(32)
+  rt_put_whole((ch_steps() - raw_load(s + 1240)) / 16000000)
+  rt_put_byte(32)
+  rt_put_whole(ch_left())
+  words = rt_take(mark)
+  for i in 0 to nr_last() {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 and raw_load(q + 224) == 1 {
+      raw_store(q + 224, 0)
+      up_tell(q, words)
+    }
+  }
+  rt_text_free(words)
+}
+
+fn up_put_state(n: whole) {
+  if n == 1 {
+    rt_put(raw_addr(" whole"))
+  } else if n == 2 {
+    rt_put(raw_addr(" hurt"))
+  } else if n == 3 {
+    rt_put(raw_addr(" old"))
+  } else {
+    rt_put(raw_addr(" none"))
+  }
+}
+
+// The next KB of our program for those who want it, when nothing else waits to go to them.
+fn up_copy() {
+  s = nr_state()
+  for i in 0 to nr_last() {
+    q = s + 2048 + i * 256
+    if raw_load(q) == 4 and raw_load(q + 232) > 0 and raw_load(q + 48) == 0 {
+      at = raw_load(q + 232) - 1
+      half = up_half(1)
+      size = up_size(half) + 8
+      count = min(1024, size - at)
+      if count > 0 {
+        // Its parts look like those of a picture: how large it is, where this goes, and the name.
+        room = count + 64
+        box = nr_map(room)
+        p = rt_alloc(1024)
+        raw_call(ch_door(24), half + at, p, count)
+        raw_set_four(box + 5, size)
+        raw_set_four(box + 9, at)
+        raw_set_byte(box + 13, 7)
+        raw_copy(box + 14, raw_addr("program") + 16, 7)
+        raw_copy(box + 21, p, count)
+        rt_free(p, 1024)
+        nr_pass_box(q, 8, box, room, count + 16)
+        raw_store(q + 232, at + count + 1)
+      }
+      if count < 1024 {
+        raw_store(q + 232, 0)
+      }
+    }
+  }
 }

@@ -1,42 +1,85 @@
-// Doctor Moon watches the programs of a Linux computer, such as the backup controller of the house. If one
-// crashes or hangs, it starts it again. If one gets damaged, it puts back a copy that it keeps sealed.
+// Doctor Moon keeps the programs of a Linux computer healthy, such as the backup controller of the house. He has sealed
+// copies of them, repairs one that gets damaged, tries new versions, and wakes the Core if it hangs. He starts nothing: the
+// Core runs all programs, and him as well. So they go on when he goes down.
 //
-// Put these into one folder: doctor_moon, core (from core.peri), the programs, and a file wards.txt with
+// Put these into one folder: core (from core.peri), doctor_moon, the programs, and a file wards.txt with
 // a line for each: its name, and after that the files that it keeps things in. For the house:
 //   house_server house.txt
-// Then start core. It starts Doctor Moon and looks after it, and Doctor Moon looks after core's file.
-// SPEC.md says how the computer starts core by itself.
+// Then start core. SPEC.md says how the computer starts core by itself.
 //
 // A new version of a program goes into the folder new. It is tried for 30 seconds first. If you change
-// the program itself instead, that counts as damage, and it is put back. What happened is in moon.log.
-use "parts/guardian.peri"
+// the program itself instead, that counts as damage, and it is put back. What happened is in moon.log and core_keeps.log.
+use "parts/doctor.peri"
+dock clock, files, screen
 
-// All but the first.
-fn rest(pieces: list of text) -> list of text {
-  out = [] of text
-  for i in 1 to length(pieces) - 1 {
-    if pieces[i] != "" {
-      add pieces[i] to out
+// What the Core writes into the folder talk, and what we tell it.
+body Voice {
+  names = [] of text
+  seen = [] of text
+  emits news(name: text, state: text, nth: whole, falls: whole, why: text)
+
+  on begin(all: list of text) {
+    set names = all
+    for i in 1 to length(names) {
+      add "" to seen
+    }
+    send self.read()
+  }
+
+  on rang(what: text) {
+    if what == "read" {
+      send self.read()
     }
   }
-  return out
+
+  on read() {
+    for i in 0 to length(names) - 1 {
+      now = files.read("talk/{names[i]}") else ""
+      if now != "" and now != seen[i] {
+        set seen[i] = now
+        p = split(now, "\t")
+        if length(p) == 4 {
+          emit news(names[i], p[0], to_whole(p[1]) else 0, to_whole(p[2]) else 0, p[3])
+        }
+      }
+    }
+    clock.ring("read", 0.25)
+  }
+
+  on go(name: text, nth: whole, took: text) {
+    screen.show("@go\t{name}\t{nth}\t{took}")
+  }
+
+  on again(name: text, why: text) {
+    screen.show("@again\t{name}\t{why}")
+  }
 }
 
 mission {
   wards = [] of Ward
-  for line in split(files.read("wards.txt") else "", "\n") {
-    pieces = split(trim(line), " ")
-    if pieces[0] != "" and not starts(line, "#") {
-      add ward(pieces[0], rest(pieces), false) to wards
+  names = [] of text
+  for line in lines_of_wards() {
+    memory = [] of text
+    p = split(line, " ")
+    for i in 1 to length(p) - 1 {
+      if p[i] != "" {
+        add p[i] to memory
+      }
     }
+    add ward(p[0], memory) to wards
+    add p[0] to names
   }
-  if length(wards) == 0 {
-    screen.show("There is no file wards.txt here, or nothing in it. It needs a line for each program, like: house_server house.txt")
-  }
-  add ward("core", [] of text, true) to wards
-  guardian = launch Guardian
-  link clock.rang -> guardian.rang
-  link tools.done -> guardian.ended
-  link tools.wrote -> guardian.wrote
-  send guardian.begin("moon", wards)
+  // The Core runs us, and we look after the Core.
+  core = ward("core", [] of text)
+  set core.pulse = "core_keeps/alive"
+  add core to wards
+  doctor = launch Doctor
+  voice = launch Voice
+  link voice.news -> doctor.see
+  link doctor.go -> voice.go
+  link doctor.again -> voice.again
+  link clock.rang -> doctor.rang
+  link clock.rang -> voice.rang
+  send doctor.begin("moon", wards)
+  send voice.begin(names)
 }

@@ -1,0 +1,319 @@
+// The part of the Core that runs all programs, Doctor Moon among them. It starts them side by side, notices when
+// one crashes or hangs, and starts it again. It repairs nothing. That is the work of a doctor (doctor.peri).
+//
+// Before a start it asks the doctor of that program, who has a look at it and answers with "go". If he is away or doesn't
+// answer, it starts the program without him, because running comes first.
+use "notes.peri"
+dock clock, files, tools
+
+shape Runs {
+  name: text
+  // "waits" for its next start, "asks" the doctor, "up", or "ends" because we want that
+  state: text
+  // Which start this is, so that an answer to an earlier question isn't taken for a new one.
+  nth: whole
+  since: whole
+  // How often it went down shortly after a start.
+  falls: whole
+  hung: truth
+  // When it went down, or 0, until it has been well again for a minute.
+  fell: whole
+  // Whether we have said that this start is up, and that it holds.
+  told: truth
+  steady: truth
+  // What happened to it, and what the doctor did, for one sentence when it is up again.
+  went: text
+  took: text
+}
+
+body Runner {
+  me = ""
+  runs = [] of Runs
+  round = 0
+  last_round = 0
+  // What Doctor Moon said that isn't a whole line yet.
+  half = ""
+  // Whether Linux wants to hear from us. Then it ends all of us and starts us again if we are silent for a minute.
+  watched = true
+  // How a program is, for its doctor: "asks", "up", "steady" after a minute, or "waits".
+  emits tells(name: text, state: text, nth: whole, falls: whole, why: text)
+
+  on begin(name: text, names: list of text) {
+    set me = name
+    set last_round = clock.now()
+    files.make_folder(me) else { }
+    for one in names {
+      add Runs {
+        name = one,
+        state = "waits",
+        nth = 0,
+        since = 0,
+        falls = 0,
+        hung = false,
+        fell = 0,
+        told = false,
+        steady = false,
+        went = "",
+        took = "",
+      } to runs
+    }
+    write_down(me, "I am on duty, and run {join(names, ", ")}")
+    for one in names {
+      send self.ask(one)
+    }
+    clock.ring("round", 1.0)
+  }
+
+  // ---- starting ----
+
+  on ask(name: text) {
+    i = place_in(runs, name)
+    if runs[i].state != "waits" {
+      return
+    }
+    set runs[i].state = "asks"
+    set runs[i].nth = runs[i].nth + 1
+    set runs[i].took = ""
+    emit tells(name, "asks", runs[i].nth, runs[i].falls, runs[i].went)
+    if name != "doctor_moon" and not doctor_there(runs) {
+      send self.start_alone(name, runs[i].nth)
+    } else {
+      clock.ring("late {name}", 10.0)
+    }
+  }
+
+  // Without its doctor.
+  on start_alone(name: text, nth: whole) {
+    i = place_in(runs, name)
+    if runs[i].state == "asks" and runs[i].nth == nth {
+      write_down(me, "  Its doctor is away, so I start {name} without a look at it")
+      send self.go(name, nth, "I restarted it. Its program gets looked at as soon as its doctor is back.")
+    }
+  }
+
+  // The doctor has had a look.
+  on go(name: text, nth: whole, took: text) {
+    i = place_in(runs, name)
+    if i < 0 {
+      return
+    }
+    if runs[i].state != "asks" or runs[i].nth != nth {
+      return
+    }
+    clock.forget("late {name}")
+    set runs[i].state = "up"
+    set runs[i].since = clock.now()
+    set runs[i].hung = false
+    set runs[i].told = false
+    set runs[i].steady = false
+    set runs[i].took = took
+    emit tells(name, "up", nth, runs[i].falls, "")
+    tools.open(name, "./{name}", [] of text)
+    if runs[i].fell > 0 {
+      write_down(me, "  I started {name}, and wait for its sign of life")
+    } else {
+      write_down(me, "I started {name}")
+    }
+  }
+
+  // The doctor wants it to begin again, because its file is another one now. "why" is "" for a new version.
+  on again(name: text, why: text) {
+    i = place_in(runs, name)
+    if i < 0 {
+      return
+    }
+    set runs[i].went = why
+    if why == "" {
+      set runs[i].fell = 0
+      set runs[i].falls = 0
+    }
+    if runs[i].state == "up" {
+      set runs[i].state = "ends"
+      tools.end(name)
+    } else if runs[i].state == "waits" {
+      clock.forget("start {name}")
+      send self.ask(name)
+    }
+  }
+
+  // ---- what they say ----
+
+  // Doctor Moon tells us things in lines that begin with @. The rest is his log.
+  on wrote(name: text, words: text) {
+    if name != "doctor_moon" {
+      return
+    }
+    all = split("{half}{words}", "\n")
+    for i in 0 to length(all) - 2 {
+      p = split(all[i], "\t")
+      if p[0] == "@go" and length(p) == 4 {
+        send self.go(p[1], to_whole(p[2]) else 0, p[3])
+      } else if p[0] == "@again" and length(p) == 3 {
+        send self.again(p[1], p[2])
+      }
+    }
+    set half = all[length(all) - 1]
+  }
+
+  on ended(name: text, result: whole, output: text) {
+    if name == "linux" and result != 0 {
+      set watched = false
+    }
+    i = place_in(runs, name)
+    if i < 0 {
+      return
+    }
+    lived = clock.now() - runs[i].since
+    if name == "doctor_moon" {
+      set half = ""
+    }
+    wanted = runs[i].state == "ends"
+    set runs[i].state = "waits"
+    if wanted {
+      // Its doctor asked for that.
+      if runs[i].went != "" {
+        set runs[i].fell = clock.now()
+      }
+      send self.ask(name)
+      return
+    }
+    why = "ended by itself"
+    if runs[i].hung {
+      set why = "hung"
+    } else if result > 128 {
+      set why = "{signal_words(result - 128)}"
+    } else if result < 0 {
+      set why = "couldn't be started"
+    } else if result != 0 {
+      set why = "stopped with a problem: {last_line(output)}"
+    }
+    if not runs[i].hung {
+      set runs[i].fell = clock.now()
+    }
+    set runs[i].went = why
+    if lived > 60000 {
+      set runs[i].falls = 0
+    }
+    set runs[i].falls = runs[i].falls + 1
+    falls = runs[i].falls
+    // Longer and longer, so that a sick one doesn't take all our time.
+    pause = [1.0, 2.0, 3.0, 5.0, 30.0, 300.0][min(falls, 6) - 1]
+    write_down(me, "{name} {why}, after {how_long(lived)}. I start it again in {how_long(round(pause * 1000.0))}")
+    if falls > 1 {
+      write_down(me, "  That was fall number {falls} in a row, so I wait a little longer")
+    }
+    if falls == 6 {
+      write_down(me, "{name} doesn't stay up. Please look at it. I go on trying every 5 minutes")
+    }
+    emit tells(name, "waits", runs[i].nth, falls, why)
+    clock.ring("start {name}", pause)
+    if name == "doctor_moon" {
+      // Those that wait for his answer won't get one.
+      for one in runs {
+        if one.state == "asks" and one.name != name {
+          send self.start_alone(one.name, one.nth)
+        }
+      }
+    }
+  }
+
+  // ---- watching them ----
+
+  on rang(what: text) {
+    if what == "round" {
+      now = clock.now()
+      // If we stood still ourselves, or the computer slept, nothing can be said about the others yet.
+      if now - last_round < 6000 {
+        for i in 0 to length(runs) - 1 {
+          if runs[i].state == "up" {
+            send self.look(i)
+          }
+        }
+      }
+      set last_round = now
+      if round mod 3 == 0 {
+        // So that Doctor Moon sees that we don't hang.
+        files.save("{me}/alive", "{now}") else { }
+      }
+      if watched and round mod 5 == 0 {
+        // The first one also asks Linux to watch us. If this doesn't work, it never begins to.
+        tools.run("linux", "systemd-notify", ["WATCHDOG=1", "WATCHDOG_USEC=60000000"], "")
+      }
+      set round = round + 1
+      clock.ring("round", 2.0)
+    } else if starts(what, "start ") {
+      send self.ask(part(what, 6, length(what)))
+    } else if starts(what, "late ") {
+      name = part(what, 5, length(what))
+      i = place_in(runs, name)
+      if i >= 0 {
+        send self.start_alone(name, runs[i].nth)
+      }
+    }
+  }
+
+  // Programs made with Perigree give a sign of life every second. Without any for 20 seconds, one hangs.
+  on look(i: whole) {
+    name = runs[i].name
+    if runs[i].state != "up" or runs[i].hung {
+      return
+    }
+    quiet = tools.silent(name)
+    lived = clock.now() - runs[i].since
+    if quiet > 20000 {
+      write_down(me, "{name} gave no sign of life for 20 seconds, so it hangs. I stop it")
+      set runs[i].hung = true
+      set runs[i].fell = clock.now() - quiet
+      tools.end(name)
+      return
+    }
+    if not runs[i].told and lived > 1500 and quiet >= 0 and quiet < 3000 {
+      set runs[i].told = true
+      if runs[i].fell > 0 {
+        away = how_long(clock.now() - runs[i].fell)
+        if runs[i].went == "hung" {
+          set away = "{away}, and frozen for 20 of them"
+        }
+        write_down(me, "{name} is up again. It {runs[i].went}. {runs[i].took} It was away for {away}")
+      } else {
+        write_down(me, "{name} is up")
+      }
+    }
+    if lived > 60000 and not runs[i].steady {
+      set runs[i].steady = true
+      emit tells(name, "steady", runs[i].nth, 0, "")
+      if runs[i].fell > 0 {
+        write_down(me, "{name} has run well for a minute, so all is well")
+        set runs[i].fell = 0
+      }
+    }
+  }
+}
+
+fn place_in(runs: list of Runs, name: text) -> whole {
+  for i in 0 to length(runs) - 1 {
+    if runs[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+// Whether Doctor Moon can answer. Right after his start he hasn't given a sign of life yet.
+fn doctor_there(runs: list of Runs) -> truth {
+  i = place_in(runs, "doctor_moon")
+  if i < 0 {
+    return false
+  }
+  if runs[i].state == "asks" {
+    return runs[i].falls == 0
+  }
+  if runs[i].state != "up" or runs[i].hung {
+    return false
+  }
+  quiet = tools.silent("doctor_moon")
+  if quiet < 0 {
+    return clock.now() - runs[i].since < 10000
+  }
+  return quiet < 3000
+}

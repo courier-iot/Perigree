@@ -195,6 +195,7 @@ impl Asm {
         Some(self.after_radio(RADIO, entry, data_from))
     }
 
+    /// The part for Wi-Fi and then ours, for one of the two halves of the flash.
     fn after_radio(self, radio: &str, entry: usize, data_from: usize) -> Vec<u8> {
         let mut f = kept::bytes(radio).to_vec();
         f.resize(AFTER_RADIO, 0xFF);
@@ -205,6 +206,12 @@ impl Asm {
         f.extend(&self.code);
         f.extend(&self.data);
         f.resize(f.len().next_multiple_of(16), 0);
+        // So that the board can tell whether all of it is as it was; see renew.peri. The first 64 KB start the chip and are apart.
+        let sum = !f[0x10000..].iter().fold(u32::MAX, |sum, b| {
+            (0..8).fold(sum ^ *b as u32, |s, _| s >> 1 ^ if s & 1 == 1 { 0xEDB8_8320 } else { 0 })
+        });
+        f.extend(b"SUM1");
+        f.extend(sum.to_le_bytes());
         f
     }
 

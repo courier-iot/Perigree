@@ -2686,7 +2686,7 @@ fn doctor_moon() {
     std::fs::write(at(&helm), "nonsense").unwrap();
     kill();
     let repaired = wait(&|| starts() == 3) && std::fs::read(at(&helm)).unwrap() == right;
-    let log = std::fs::read_to_string(at("moon.log")).unwrap_or_default();
+    let log: String = ["moon.log", "core_keeps.log"].iter().map(|f| std::fs::read_to_string(at(f)).unwrap_or_default()).collect();
     let _ = core.kill();
     let _ = core.wait();
     let ended = wait(&|| !Command::new("pgrep").args(["-r", "S,R,D,T", "-x", &helm]).stdout(Stdio::null()).status().unwrap().success());

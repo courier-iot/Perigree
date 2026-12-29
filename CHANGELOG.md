@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.62.6
+
+A night of tests found a rare freeze of the camera.
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- An ESP32-CAM no longer waits without an end when the wires to its camera stay busy while it opens. It goes on after 20 thousandths
+  of a second and tries once more. The guard had to restart the board for that about once in 250 openings
+
+## v0.62.5
+
+Boards that can be repaired from afar.
+
+**Added**
+- A board with `wifi.updates` answers three more words from those who know its code: `about` says whether its program is whole and how it does, `copy`
+  sends a copy of it, and `restart` starts it again
+- Programs for boards with Wi-Fi carry a sum, so a board can tell whether its program got damaged
+- `examples/drones.peri` uses this: it keeps sealed copies of what runs on the boards, and brings a program back if a board lost it
+- The mission plan has the way to a second core on another computer
+
+**Removed**
+- `examples/parts/guardian.peri`; `runner.peri`, `doctor.peri` and `notes.peri` take its place
+
+**Changed**
+- The Core runs all programs side by side, and Doctor Moon only repairs. When he goes down, the rest goes on. Before, he had started them. If you use these examples,
+  stop the Core, replace all of them at once, and remove the folders `moon` and `core_keeps`
+- Doctor Moon wakes the Core if it hangs, and the Core asks Linux to watch it
+
 ## v0.62.0
 
 The vault, made to last.

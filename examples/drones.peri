@@ -1,0 +1,472 @@
+// The drones of Doctor Moon. They visit the boards over the Wi-Fi: is the program on it whole, and still the right one? They
+// keep a sealed copy of each program that has done well for 10 minutes, and bring it back if a board lost it.
+//
+// A board helps itself first: it starts again when its program stops or hangs, and goes back to the program before if a new one
+// is no good. The drones are for what that can't do: if the program in its flash got damaged, the board runs an older one, or a
+// broken one. They leave alone whatever its owner put on it, as long as it is whole.
+//
+// A board needs a program made with Perigree v0.62.5 or later, with wifi.updates. Their codes are in
+// boards_code.txt, one in each line; without that file they are those of the examples.
+//
+//   boards.txt            what they know, a line for each board
+//   boards/<name>.1, .2   its sealed copy, twice. Whoever has it could read the password of the Wi-Fi in it, so it is locked
+use "parts/notes.peri"
+dock near, clock, files, tools, vault, screen
+
+shape Board {
+  name: text
+  // "esp32" or "esp32-c3"
+  kind: text
+  // The program that we have a copy of: its sum, its size and its number on the board. The sum is "" if there is none yet.
+  good: text
+  size: whole
+  number: whole
+  // The one that it had before, by its sum and number. Only to that one can the board have gone back by itself.
+  before: text
+  before_number: whole
+  // How often we brought it back today, and which day that is.
+  times: whole
+  day: text
+  address: text
+  // When we saw it last, and when we want to visit it next.
+  seen: whole
+  due: whole
+  // "fine", "new" for a program that has to prove itself, "old" if it can't tell us about it, "ill", "away" or "stuck"
+  state: text
+  // Whether we have said that it is away, or that it has an old program.
+  told: truth
+  // Which of our codes it has.
+  code: whole
+}
+
+body Drones {
+  codes = ["STAR-2077", "MOON-4185"]
+  key = ""
+  boards = [] of Board
+  // Whom we visit now, or "", what we do there ("look", "copy" or "mend"), and since when.
+  at = ""
+  job = ""
+  since = 0
+  met_ = false
+  // What it said about its program, before we fetch or bring one.
+  sum = ""
+  size = 0
+  number = 0
+  why = ""
+
+  on begin() {
+    own = [] of text
+    for one in split(files.read("boards_code.txt") else "", "\n") {
+      if trim(one) != "" {
+        add trim(one) to own
+      }
+    }
+    if length(own) > 0 {
+      set codes = own
+    }
+    files.make_folder("boards") else { }
+    set key = vault.kept("drones")
+    if key == "" {
+      set key = vault.key()
+      if not vault.keep("drones", key) {
+        send self.note("The drones can't keep their key here")
+      }
+    }
+    for line in split(files.read("boards.txt") else "", "\n") {
+      p = split(line, "\t")
+      if length(p) == 12 {
+        add Board {
+          name = p[0],
+          kind = p[1],
+          good = p[2],
+          size = to_whole(p[3]) else 0,
+          number = to_whole(p[4]) else 0,
+          before = p[10],
+          before_number = to_whole(p[11]) else 0,
+          times = to_whole(p[5]) else 0,
+          day = p[6],
+          address = p[7],
+          seen = to_whole(p[8]) else 0,
+          due = 0,
+          state = "away",
+          told = true,
+          code = 0,
+        } to boards
+      }
+    }
+    near.family("Perigree boards")
+    send self.note("The drones are ready, and know {length(boards)} of the boards")
+    clock.ring("search", 1.0)
+    clock.ring("next", 3.0)
+  }
+
+  // Mint Viewer reads this too.
+  on keep() {
+    out = [] of text
+    for b in boards {
+      add "{b.name}\t{b.kind}\t{b.good}\t{b.size}\t{b.number}\t{b.times}\t{b.day}\t{b.address}\t{b.seen}\t{b.state}\t{b.before}\t{b.before_number}" to out
+    }
+    files.save("boards.txt.new", "{join(out, "\n")}\n") else {
+      return
+    }
+    files.move("boards.txt.new", "boards.txt") else { }
+  }
+
+  on note(words: text) {
+    write_down("drones", words)
+  }
+
+  // ---- who is there ----
+
+  on found(name: text, address: text) {
+    i = place_of(boards, name)
+    if i < 0 {
+      add Board {
+        name = name,
+        kind = "",
+        good = "",
+        size = 0,
+        number = 0,
+        before = "",
+        before_number = 0,
+        times = 0,
+        day = "",
+        address = address,
+        seen = clock.now(),
+        due = 0,
+        state = "new",
+        told = false,
+        code = 0,
+      } to boards
+      return
+    }
+    set boards[i].address = address
+    set boards[i].seen = clock.now()
+    if boards[i].state == "away" {
+      set boards[i].state = "new"
+      if boards[i].told and boards[i].good != "" {
+        set boards[i].due = 0
+      }
+      set boards[i].told = false
+    }
+  }
+
+  on rang(what: text) {
+    if what == "search" {
+      near.search()
+      clock.ring("search", 45.0)
+    } else if what == "next" {
+      send self.next()
+      clock.ring("next", 3.0)
+    }
+  }
+
+  // One after the other, so that no board has much to do with us.
+  on next() {
+    now = clock.now()
+    if at != "" {
+      limit = 60000
+      if job == "copy" or job == "mend" {
+        set limit = 240000
+      }
+      if not met_ {
+        set limit = 20000
+      }
+      if now - since > limit {
+        send self.leave(120000)
+      }
+      return
+    }
+    for i in 0 to length(boards) - 1 {
+      if boards[i].state != "away" and now - boards[i].seen > 600000 {
+        set boards[i].state = "away"
+        set boards[i].told = true
+        send self.keep()
+      }
+    }
+    best = -1
+    for i in 0 to length(boards) - 1 {
+      if boards[i].address != "" and now - boards[i].seen < 100000 and now >= boards[i].due {
+        if best < 0 {
+          set best = i
+        } else if boards[i].due < boards[best].due {
+          set best = i
+        }
+      }
+    }
+    if best >= 0 {
+      set at = boards[best].name
+      set job = "look"
+      set since = now
+      set met_ = false
+      near.join(boards[best].address, "Drone", codes[boards[best].code])
+    }
+  }
+
+  // Off again, and back after a while.
+  on leave(pause: whole) {
+    i = place_of(boards, at)
+    if i >= 0 {
+      set boards[i].due = clock.now() + pause
+    }
+    set at = ""
+    near.leave()
+    files.remove("boards/in.part") else { }
+    files.remove("boards/out.part") else { }
+    send self.keep()
+  }
+
+  on failed(problem: text) {
+    if at != "" {
+      if has(problem, "code is wrong") and not has(problem, "closed") {
+        i = place_of(boards, at)
+        if i >= 0 {
+          set boards[i].code = (boards[i].code + 1) mod length(codes)
+          if boards[i].code > 0 {
+            send self.leave(5000)
+            return
+          }
+        }
+        // None of our codes, so it isn't in our care.
+        send self.leave(3600000)
+      } else {
+        send self.leave(30000)
+      }
+    }
+  }
+
+  on left(who: text) {
+    if at != "" and job != "mend" {
+      send self.leave(30000)
+    } else if at != "" {
+      send self.leave(20000)
+    }
+  }
+
+  // ---- what they say ----
+
+  on heard(who: text, words: text) {
+    i = place_of(boards, at)
+    p = split(words, " ")
+    if i < 0 {
+      return
+    }
+    if p[0] == "board" and length(p) == 3 and job == "look" {
+      set met_ = true
+      if boards[i].kind != p[1] {
+        // Another chip has this name now, so what we have of it doesn't fit.
+        set boards[i].kind = p[1]
+        set boards[i].good = ""
+        set boards[i].before = ""
+        set boards[i].number = 0
+      }
+      set boards[i].seen = clock.now()
+      near.tell(who, "about")
+      clock.ring("mute", 45.0)
+    } else if p[0] == "about" and length(p) == 8 and job == "look" {
+      clock.forget("mute")
+      send self.judge(i, who, p)
+    } else if p[0] == "done" and job == "mend" {
+      send self.brought(i)
+    } else if p[0] == "no" and job == "mend" {
+      send self.note("{at} didn't take its copy: {part(words, 3, length(words))}")
+      send self.leave(120000)
+    }
+  }
+
+  // It never answered to "about", so its program is from before v0.62.5.
+  on mute() {
+    i = place_of(boards, at)
+    if i >= 0 and job == "look" {
+      set boards[i].state = "old"
+      if not boards[i].told {
+        set boards[i].told = true
+        send self.note("{at} has a program that can't tell the drones about itself. Put it on the board once more with Stellar Forge v0.29.7 or later")
+      }
+      send self.leave(1800000)
+    }
+  }
+
+  // about, its number, how large its program is, the sum, whether that is right, how the other half is, seconds and memory
+  on judge(i: whole, who: text, p: list of text) {
+    set number = to_whole(p[1]) else 0
+    set size = to_whole(p[2]) else 0
+    set sum = p[3]
+    well = p[4] == "whole"
+    // What its owner puts on it stays, over the cable as well. So it has to be exactly the one from before, and the newer one
+    // has to lie damaged beside it.
+    fell_back = p[5] == "hurt" and sum == boards[i].before and number == boards[i].before_number and number < boards[i].number
+    if well and sum == boards[i].good {
+      if boards[i].state == "ill" {
+        send self.note("{at} is up again. I put its program back from my sealed copy, and it runs")
+      }
+      set boards[i].state = "fine"
+      set boards[i].number = number
+      send self.leave(120000)
+    } else if p[4] == "old" {
+      send self.mute()
+    } else if not well or fell_back and boards[i].good != "" {
+      if well {
+        set why = "The program of {at} got damaged, and the board went back to an older one"
+      } else {
+        set why = "The program of {at} is damaged"
+      }
+      send self.mend(i, who)
+    } else if (to_whole(p[6]) else 0) < 600 {
+      // Its owner put a new one on it. Whether that is good shows with time.
+      set boards[i].state = "new"
+      send self.leave(120000)
+    } else {
+      set job = "copy"
+      set since = clock.now()
+      near.tell(who, "copy")
+    }
+  }
+
+  // ---- fetching a copy ----
+
+  on showed(who: text, name: text) {
+    i = place_of(boards, at)
+    if i < 0 or job != "copy" or name != "program" {
+      return
+    }
+    if not near.keep(who, "boards/in.part") {
+      send self.leave(120000)
+      return
+    }
+    // Its sum comes with it, so look whether all of it arrived as it was.
+    set job = "check"
+    tools.run("check", "python3", [
+      "-I",
+      "-c",
+      "import sys,zlib;d=open('boards/in.part','rb').read();print('sum',zlib.crc32(d[:-8]),d[-8:-4]==b'SUM1' and zlib.crc32(d[:-8])==int.from_bytes(d[-4:],'little'))",
+    ], "")
+  }
+
+  on ended(name: text, result: whole, output: text) {
+    i = place_of(boards, at)
+    if i < 0 {
+      return
+    }
+    if name == "check" and job == "check" {
+      if trim(output) != "sum {sum} True" {
+        send self.note("The copy of {at} didn't arrive as it was. I try again later")
+        send self.leave(120000)
+        return
+      }
+      for n in 1 to 2 {
+        vault.lock_file("boards/in.part", "boards/{plain(at)}.{n}", key) else problem {
+          send self.note("I can't keep a copy of {at}: {problem}")
+          send self.leave(600000)
+          return
+        }
+      }
+      set boards[i].before = boards[i].good
+      set boards[i].before_number = boards[i].number
+      set boards[i].good = sum
+      set boards[i].size = size
+      set boards[i].number = number
+      set boards[i].state = "fine"
+      send self.note("The drones keep a sealed copy of the program on {at}, {size / 1024} KB")
+      send self.leave(120000)
+    } else if name == "ready" and job == "mend" {
+      for one in split(output, "\n") {
+        if starts(one, "to ") {
+          if near.update(part(one, 3, length(one)), "boards/out.part") {
+            return
+          }
+        }
+      }
+      send self.note("I couldn't send the copy to {at}")
+      send self.leave(120000)
+    }
+  }
+
+  // ---- bringing it back ----
+
+  on mend(i: whole, who: text) {
+    today = part(when_(), 0, 10)
+    if boards[i].day != today {
+      set boards[i].day = today
+      set boards[i].times = 0
+    }
+    if boards[i].good == "" {
+      if boards[i].state != "stuck" {
+        send self.note("{why}, and I have no copy of it yet. Please put it on the board again")
+      }
+      set boards[i].state = "stuck"
+      send self.leave(600000)
+      return
+    }
+    if boards[i].times >= 3 {
+      if boards[i].state != "stuck" {
+        send self.note("{why}, again. I brought it back 3 times today, so something else is wrong with the board. Please look at it")
+      }
+      set boards[i].state = "stuck"
+      send self.leave(3600000)
+      return
+    }
+    opened_ = false
+    for n in 1 to 2 {
+      if not opened_ {
+        // A copy that was changed or damaged doesn't open at all.
+        got = vault.unlock_file("boards/{plain(at)}.{n}", "boards/in.part", key) else -1
+        set opened_ = got > 0
+      }
+    }
+    if not opened_ {
+      send self.note("{why}, and both of my copies are damaged. Please put it on the board again")
+      set boards[i].state = "stuck"
+      set boards[i].good = ""
+      send self.leave(600000)
+      return
+    }
+    set boards[i].state = "ill"
+    set boards[i].times = boards[i].times + 1
+    send self.note("{why}. I bring back my sealed copy")
+    send self.keep()
+    set job = "mend"
+    set since = clock.now()
+    // A file for a board begins with 64 KB that only the cable needs. They don't get sent.
+    tools.run("ready", "sh", [
+      "-c",
+      "(head -c 65536 /dev/zero; cat boards/in.part) > boards/out.part && printf 'to %s\\n' \"$1\"",
+      "sh",
+      who,
+    ], "")
+  }
+
+  on brought(i: whole) {
+    send self.note("  All of it is on {at}, and it starts now")
+    set boards[i].number = number + 1
+    send self.leave(25000)
+  }
+
+  on ring_mute(what: text) {
+    if what == "mute" {
+      send self.mute()
+    }
+  }
+}
+
+fn place_of(boards: list of Board, name: text) -> whole {
+  for i in 0 to length(boards) - 1 {
+    if boards[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+mission {
+  drones = launch Drones
+  link near.found -> drones.found
+  link near.heard -> drones.heard
+  link near.showed -> drones.showed
+  link near.left -> drones.left
+  link near.failed -> drones.failed
+  link tools.done -> drones.ended
+  link clock.rang -> drones.rang
+  link clock.rang -> drones.ring_mute
+  send drones.begin()
+}
