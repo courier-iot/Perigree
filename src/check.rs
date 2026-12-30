@@ -102,6 +102,9 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("cv_picture", "canvas", "picture", &[Whole, Real, Real, Real, Real], Nothing),
         ("pc_wide", "canvas", "picture_width", &[Whole], Whole),
         ("pc_high", "canvas", "picture_height", &[Whole], Whole),
+        // Its last one is really a list of whole.
+        ("pc_dots", "canvas", "dots", &[Whole, Whole, Nothing], Whole),
+        ("pc_colors", "canvas", "colors", &[Whole], Whole), // really a list of whole
         ("cv_disc", "canvas", "disc", &[Whole, Real, Real, Real, Real], Nothing),
         ("sd_play", "sound", "play", &[Text, Real], Nothing),
         ("sd_tone", "sound", "tone", &[Real, Real, Real], Nothing),
@@ -417,7 +420,7 @@ pub fn phone_result(function: &str) -> Type {
         "ph_old_settings" => words(Type::Text),
         "fx_levels" | "sn_motion" => Type::List(Box::new(Type::Real)),
         "qr_rows" | "vl_codes" => Type::List(Box::new(Type::Text)),
-        "mu_songs" | "ps_all" | "vd_all" | "fx_bands" => Type::List(Box::new(Type::Whole)),
+        "mu_songs" | "ps_all" | "vd_all" | "fx_bands" | "pc_colors" => Type::List(Box::new(Type::Whole)),
         _ => PHONE.iter().find(|p| p.0 == function).unwrap().4.clone(),
     }
 }

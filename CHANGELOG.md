@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.62.7
+
+Programs can paint dot by dot. Stellar Chart needs this.
+
+**Added**
+- `canvas.dots` makes a picture out of a list of colors, or puts new dots into one, fast enough for every frame
+- `canvas.colors` gives the colors of all dots of a picture
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing
+
 ## v0.62.6
 
 A night of tests found a rare freeze of the camera.

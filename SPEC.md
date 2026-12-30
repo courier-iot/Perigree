@@ -383,7 +383,14 @@ Pictures are PNG or JPEG files, or on phones also WebP, from the folder given to
 | `canvas.picture_width(picture)`, `picture_height` | its size in its own dots, as `whole`; 0 if there is no picture |
 | `canvas.open(path)` | gives a picture from a file, such as one that `web.save` made; can fail |
 | `canvas.save(picture, path)` | saves a picture or a layer as a JPEG file, and gives its size in bytes; can fail |
+| `canvas.dots(picture, width, colors)` | a picture out of a `list of whole` with a color for each dot, row after row, `width` in each row. 0 as the picture makes a new one, and gives it; any other puts the new dots into that one. Gives 0 if it has fewer than 2 rows or columns, or more than 8192 |
+| `canvas.colors(picture)` | the other way around: the colors of all dots of a picture, as `list of whole` |
 | `canvas.forget(picture)` | frees the memory of a picture; don't use it afterwards |
+
+With `canvas.dots` a program can paint anything dot by dot, also many times a second: keep the picture and give it new dots each
+time. Colors come from `canvas.color` and `canvas.see_through`, or put them together: red + 256 * green + 65536 * blue + 16777216 *
+how much it covers, each from 0 to 255. A picture that is smaller than where you draw it is made larger smoothly, so half as many dots across
+often look nearly as good and take a quarter of the time.
 
 JPEG photos that say how the camera was held are turned the right way up.
 

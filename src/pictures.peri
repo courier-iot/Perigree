@@ -198,6 +198,74 @@ fn pc_sizes(dots: whole, wide: whole, high: whole) -> whole {
   return picture
 }
 
+// Make a picture out of colors, 'wide' of them in each row, or put them into the one with this number. 0 if that isn't possible.
+fn pc_dots(number: whole, wide: whole, colors: whole) -> whole {
+  if wide < 2 or wide > 8192 {
+    return 0
+  }
+  high = raw_load(colors + 8) / wide
+  if high < 2 or high > 8192 {
+    return 0
+  }
+  size = wide * high * 4
+  picture = 0
+  if number >= 1 and number <= ui_get(117) {
+    set picture = pc_find(number)
+  }
+  if picture != 0 {
+    if raw_load(picture) != 1 or raw_load(picture + 392) != 2 or raw_load(picture + 16) * raw_load(picture + 24) * 4 != size {
+      // Another size than before. Nobody draws on it right now.
+      ly_home()
+      for n in 0 to raw_load(picture) - 1 {
+        p = picture + 8 + n * 24
+        rt_free(raw_load(p), raw_load(p + 8) * raw_load(p + 16) * 4)
+      }
+      raw_store(picture + 8, rt_alloc(size))
+    }
+  } else {
+    set picture = rt_alloc(400)
+    raw_store(picture + 8, rt_alloc(size))
+  }
+  raw_store(picture, 1)
+  raw_store(picture + 16, wide)
+  raw_store(picture + 24, high)
+  raw_store(picture + 392, 2)
+  from = colors + 24
+  to_ = raw_load(picture + 8)
+  end = to_ + size
+  while to_ < end {
+    raw_set_four(to_, raw_load(from))
+    set from = from + 8
+    set to_ = to_ + 4
+  }
+  if number >= 1 and number <= ui_get(117) {
+    if pc_find(number) == picture {
+      return number
+    }
+  }
+  return max(0, pc_add(0, picture))
+}
+
+// The colors of all dots of a picture, row after row.
+fn pc_colors(number: whole) -> whole {
+  picture = pc_find(number)
+  if picture == 0 {
+    return rt_list(0)
+  }
+  ly_home()
+  count = raw_load(picture + 16) * raw_load(picture + 24)
+  out = rt_list(count)
+  from = raw_load(picture + 8)
+  to_ = out + 24
+  end = to_ + count * 8
+  while to_ < end {
+    raw_store(to_, raw_four(from))
+    set from = from + 4
+    set to_ = to_ + 8
+  }
+  return out
+}
+
 fn pc_drop(picture: whole) {
   if picture != 0 {
     for n in 0 to raw_load(picture) - 1 {

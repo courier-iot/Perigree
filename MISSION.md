@@ -25,6 +25,8 @@ Each one counts when it has been shown to work, not when the code is written.
   doesn't fit, remembers attacks and warns the other devices. We test it by attacking it ourselves, on purpose.
   Begun in December 2026 with `examples/shield.peri`, which learns and warns, and blocks nothing yet.
 - [ ] **6. Star chart.** A map in three dimensions of real stars, from public data, that you can fly through.
+  Begun in December 2026 with the app Stellar Chart: 109,401 stars and our solar system, with the planets within 0.2 degrees of an
+  astronomy library. Still to come: millions of stars, with the graphics card.
 - [ ] **7. Navigator.** It plans a trip from Earth to Mars that agrees with published numbers. After that come routes between
   stars, with honest travel times.
 - [ ] **8. Ship's mind.** An AI at the core that runs on our own hardware, without the internet. It knows the state of every
