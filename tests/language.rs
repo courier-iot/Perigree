@@ -2588,6 +2588,10 @@ fn chips_and_their_parts() {
         ("dock display\nmission {\ndisplay.open(21, 22)\ndisplay.write(\"21 °C\", 128 - display.width(\"a\", 2), 0, 2, true)\ndisplay.show()\n}\n", "esp32", ""),
         ("dock display, wifi\nmission {\ndisplay.open(0, 1)\ndisplay.bright(0.5)\nwifi.join(\"a\", \"b\")\n}\n", "esp32-c3", ""),
         ("dock display\nmission {\ndisplay.open(0, 1)\n}\n", "linux", "only a small chip has display"),
+        (MOTORS, "esp32-c3", ""),
+        (MOTORS, "esp32", ""),
+        (MOTORS, "linux", "only a small chip has motors"),
+        (MOTORS, "uno", "no motors dock yet"),
         ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32-c3", "only an ESP32 has"),
         ("dock pins, wifi, screen\nmission {\nwifi.join(\"a\", \"b\")\nscreen.show(pins.beside())\n}\n", "esp32", "a program of its own"),
         ("dock pins, sensors, files\nmission {\nfiles.card(13, 14, 15, 2)\nfiles.save(\"a\", \"{pins.beside()}{sensors.air_heat(4) else 0.0}\")\n}\n", "esp32", ""),
@@ -3155,3 +3159,5 @@ fn simple_mistakes_get_repaired() {
     let (code, out, _) = perigree(&["spec", "--json"], "");
     assert!(code == 0 && out.starts_with("{\n  \"perigree\"") && out.contains("\"name\": \"files.read\", \"form\": \"files.read(path)\", \"gives\": \"text\", \"can_fail\": true"));
 }
+
+const MOTORS: &str = "dock motors, screen, wifi\nmission {\na = motors.driver(4, 5)\nb = motors.coils(0, 1, 2, 3)\nmotors.speed(a, 2000, 8000)\nmotors.guard(18, false)\nmotors.home(a, 19, false, -500) else problem {\nscreen.show(problem)\n}\nmotors.plan(a, 10)\nmotors.plan(b, -4)\nmotors.go()\nmotors.move(b, 3) else { }\nmotors.ignore(18)\nmotors.rest(b)\nscreen.show(motors.place(a))\n}\n";

@@ -266,7 +266,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `harbor` | see The harbor |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
-| `pins`, `sensors`, `display`, `cable`, `wifi` | see Small chips |
+| `pins`, `sensors`, `motors`, `display`, `cable`, `wifi` | see Small chips |
 
 `clock.wait(seconds)` does nothing for that long. The whole program waits, also its canvas and its signals. To let
 the rest go on, use `clock.ring`.
@@ -1740,6 +1740,52 @@ The `sensors` dock knows parts that speak in a way of their own. Most of these c
 What a microphone hears stays on the chip; a program gets the loudness and the claps, not the sound. On the older ESP32 such a program goes
 on top of the part for Wi-Fi, also without Wi-Fi, because that part starts the fast clock that the microphone needs.
 
+### Stepper motors
+
+The `motors` dock turns up to six stepper motors on an ESP32-C3 or an ESP32. An Uno doesn't have it.
+
+```
+dock motors, screen
+
+mission {
+  left = motors.driver(5, 6)
+  up = motors.driver(7, 10)
+  motors.speed(left, 2000, 8000)
+  motors.speed(up, 2000, 8000)
+  motors.guard(20, false)
+  motors.home(left, 3, false, -20000)
+  motors.home(up, 4, false, -20000)
+  motors.plan(left, 1600)
+  motors.plan(up, 400)
+  motors.go() else problem {
+    screen.show("{problem}, at {motors.place(left)}")
+  }
+}
+```
+
+| Action | What it does |
+|---|---|
+| `motors.driver(step, direction)` | gives the number of a motor behind a driver board that takes steps, such as an A4988, DRV8825, TMC2209 or TB6600. The pins are STEP and DIR (or PUL and DIR) |
+| `motors.coils(a, b, c, d)` | gives the number of a small motor like the 28BYJ-48 behind a ULN2003 board, whose pins are IN1 to IN4. One turn of that motor is 4076 steps |
+| `motors.speed(motor, fastest, gain)` | at most this many steps a second, up to 20000, and how many more each second it may do. Without this it is 500 and 1000 |
+| `motors.move(motor, steps)` | turns it that far, the other way if that is less than 0; can fail |
+| `motors.plan(motor, steps)`, `motors.go()` | several motors together: they start and arrive at the same time, in a straight line. `go` can fail |
+| `motors.home(motor, pin, pressed, steps)` | looks for the switch at the end: at most this many steps that way, at a quarter of the speed, then slowly off it again. There the motor's place is 0. `pressed` is how the pin reads when the switch is pressed; can fail |
+| `motors.guard(pin, normal)` | a switch that stops all motors at once, without slowing down first, when the pin isn't `normal` any more. The move fails, and so does each one after it until the switch is well again |
+| `motors.ignore(pin)` | takes no notice of that switch any more, for example to drive away from it |
+| `motors.place(motor)` | how many steps it is away from where it started, or from the switch |
+| `motors.rest(motor)` | switches the coils of a motor from `motors.coils` off, so that it doesn't get warm. A driver board has a pin for that, often called EN: use `pins.turn` |
+
+- **For a switch that stops, use one that is closed while all is well,** between the pin and G, with `motors.guard(pin, false)`. Then a broken wire stops the motors too.
+  Pins 34 to 39 of an ESP32 need a resistor of 10 kilo-ohms to 3.3 volts for that.
+- The program waits while motors turn. Nothing arrives meanwhile, also not over the Wi-Fi: **a stop button of an app isn't a stop button.** A machine that can
+  hurt someone needs a switch that takes its power away, without any program in between.
+- A motor that can't keep up loses steps, and nobody notices: `motors.place` counts the steps that were asked for.
+- Each line starts and ends standing still. Curves out of many short lines work, but slowly. For a 3D printer or a milling machine, a board with
+  firmware made for that is better, and a program can talk to it.
+- With a driver board that splits steps, 200 steps for a turn become 3200 at 16 parts. Set the current of the board before the first
+  move, and never connect or disconnect a motor while the board has power.
+
 ### A small screen
 
 `dock display` draws on a screen of 128 x 64 dots with the four pins VCC, GND, SCL and SDA, 0.96 or 1.3 inches large. It gets **3.3 volts**.
@@ -1792,7 +1838,7 @@ there is a port. On computers it always gives `""`.
 
 What is different on a chip:
 
-- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors`, `display`, `files`, `wifi` and `near`. `screen` and `keyboard` go over the USB cable, or over pins 20
+- It has `screen`, `keyboard`, `clock`, `dice`, `pins`, `cable`, `sensors`, `motors`, `display`, `files`, `wifi` and `near`. `screen` and `keyboard` go over the USB cable, or over pins 20
   and 21 at 115200 baud if no computer is there
 - `clock.now()` gives the milliseconds since it started, because it doesn't know the date. There is no `clock.local`
 - There are about 350 KB for the program and all its values together, so lists of many thousands don't fit

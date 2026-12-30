@@ -522,7 +522,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
         if let Some(what) = [("cm_show", "show"), ("cm_wide", "wide"), ("cm_flip", "flip"), ("cm_mirror", "mirror"), ("cm_tune", "tune"), ("cm_wire", "wire"), ("cm_dark", "dark")].into_iter().find(|w| program.uses.contains(w.0)) {
             return Some(format!("only an ESP32 with a camera has camera.{}\n\nTry: perigree build <file> --for esp32", what.1));
         }
-        let dock = ["pins", "sensors", "display", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
+        let dock = ["pins", "sensors", "motors", "display", "wifi"].into_iter().find(|p| program.docks.iter().any(|d| d == p));
         let memory = program.uses.contains("tm_memory").then_some("clock.memory");
         return dock.or(card.then_some("files.card")).or(memory).map(|what| {
             format!("only a small chip has {what}\n\nTry: perigree build <file> --for esp32-c3, or --for esp32")
@@ -540,7 +540,7 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     if program.uses.iter().any(|u| u.starts_with("fd_")) {
         return Some("a small chip has too little memory for fields\n\nTry: a list, or do this part on a computer".into());
     }
-    let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "display", "files", "wifi", "near", "camera"];
+    let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "motors", "display", "files", "wifi", "near", "camera"];
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
         return Some(format!("a small chip has no {dock} dock\n\nIt has: {}", can.join(", ")));
     }

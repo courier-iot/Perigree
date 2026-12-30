@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.67.2
+
+**Added**
+- `dock motors` turns stepper motors with an ESP32-C3 or an ESP32: small ones through a ULN2003, and larger ones like a NEMA 17 through a driver
+  board such as the A4988, DRV8825 or TMC2209. They get faster and slower gently, and up to six move together in a straight line
+- `motors.home` finds the switch at the end, and `motors.guard` stops all motors when a switch opens
+
+**Removed**
+- Nothing
+
+**Changed**
+- Nothing
+
 ## v0.67.1
 
 **If a program uses `dock forge` on a PC, build it again with this version.** With v0.67.0, about half of them crashed.

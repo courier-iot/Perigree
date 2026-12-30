@@ -1,0 +1,333 @@
+// The motors dock: stepper motors on a small chip, through a driver board that takes steps (A4988, DRV8825, TMC2209, TB6600) or
+// through four switches (ULN2003). All that are planned move together and arrive together.
+//
+// Global 670 has the place of what is kept here: 0 how many motors, 8 the pins that guard, 16 which of them are high while all
+// is well, and from 64 on 128 bytes for each motor: 0 its kind (1 a driver board, 2 four coils), 8 to 32 the bits of its pins, 40 its speed in steps a
+// second, 48 how much faster it may get in a second, 56 where it is, 64 how far it is planned to go, 72 which of the eight
+// ways its coils are on, 80 which way it goes, 88 what it owes, 96 how many steps that are.
+//
+// Time is in steps of the chip's clock, 16 for a millionth of a second. The time between two motor steps is kept 256 times
+// as fine. It gets shorter as in "Generate stepper-motor speed profiles in real time" by David Austin.
+
+fn mo_all() -> whole {
+  p = raw_load(raw_global(670))
+  if p == 0 {
+    set p = rt_alloc(832)
+    for i in 0 to 103 {
+      raw_store(p + i * 8, 0)
+    }
+    raw_store(raw_global(670), p)
+  }
+  return p
+}
+
+fn mo_find(number: whole) -> whole {
+  all = mo_all()
+  if number < 0 or number >= raw_load(all) {
+    rt_stop_with(raw_addr("Problem: there is no motor with this number\n\nTry: use what motors.driver or motors.coils gave\n"))
+  }
+  return all + 64 + number * 128
+}
+
+fn mo_new(kind: whole) -> whole {
+  all = mo_all()
+  number = raw_load(all)
+  if number == 6 {
+    rt_stop_with(raw_addr("Problem: a chip can turn at most 6 motors\n"))
+  }
+  raw_store(all, number + 1)
+  p = all + 64 + number * 128
+  raw_store(p, kind)
+  raw_store(p + 40, 500)
+  raw_store(p + 48, 1000)
+  return p
+}
+
+fn mo_number(p: whole) -> whole {
+  return (p - mo_all() - 64) / 128
+}
+
+fn mo_driver(step: whole, direction: whole) -> whole {
+  pn_turn(step, false)
+  pn_turn(direction, false)
+  p = mo_new(1)
+  raw_store(p + 8, raw_shl(1, step))
+  raw_store(p + 16, raw_shl(1, direction))
+  return mo_number(p)
+}
+
+fn mo_coils(a: whole, b: whole, c: whole, d: whole) -> whole {
+  pn_turn(a, false)
+  pn_turn(b, false)
+  pn_turn(c, false)
+  pn_turn(d, false)
+  p = mo_new(2)
+  raw_store(p + 8, raw_shl(1, a))
+  raw_store(p + 16, raw_shl(1, b))
+  raw_store(p + 24, raw_shl(1, c))
+  raw_store(p + 32, raw_shl(1, d))
+  return mo_number(p)
+}
+
+fn mo_speed(number: whole, fastest: whole, gain: whole) {
+  p = mo_find(number)
+  if fastest < 1 or fastest > 20000 or gain < 1 or gain > 1000000 {
+    rt_stop_with(raw_addr("Problem: a motor's speed is from 1 to 20000 steps a second, and it gets faster by 1 to 1000000 in a second\n"))
+  }
+  raw_store(p + 40, fastest)
+  raw_store(p + 48, gain)
+}
+
+fn mo_place(number: whole) -> whole {
+  return raw_load(mo_find(number) + 56)
+}
+
+fn mo_rest(number: whole) {
+  p = mo_find(number)
+  if raw_load(p) == 2 {
+    ch_low(raw_load(p + 8) + raw_load(p + 16) + raw_load(p + 24) + raw_load(p + 32))
+  }
+}
+
+fn mo_guard(pin: whole, normal: truth) {
+  pn_read(pin)
+  all = mo_all()
+  bit = raw_shl(1, pin)
+  if raw_and(raw_load(all + 8), bit) == 0 {
+    raw_store(all + 8, raw_load(all + 8) + bit)
+  }
+  high = raw_load(all + 16) - raw_and(raw_load(all + 16), bit)
+  if normal {
+    set high = high + bit
+  }
+  raw_store(all + 16, high)
+}
+
+fn mo_ignore(pin: whole) {
+  all = mo_all()
+  bit = raw_shl(1, pin)
+  raw_store(all + 8, raw_load(all + 8) - raw_and(raw_load(all + 8), bit))
+  raw_store(all + 16, raw_load(all + 16) - raw_and(raw_load(all + 16), bit))
+}
+
+// Whether a switch among these pins says stop. Motors make noise on wires, so it has to say it three times in a row.
+fn mo_tripped(guards: whole, fine: whole) -> truth {
+  for i in 1 to 3 {
+    if raw_and(ch_see(), guards) == fine {
+      return false
+    }
+    ch_wait(80)
+  }
+  return true
+}
+
+fn mo_say_tripped(guards: whole, fine: whole) {
+  now = raw_and(ch_see(), guards)
+  pin = 0
+  for i in 0 to 39 {
+    bit = raw_shl(1, i)
+    if raw_and(guards, bit) != 0 and raw_and(now, bit) != raw_and(fine, bit) {
+      set pin = i
+    }
+  }
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("the switch at pin "))
+  rt_put_whole(pin)
+  rt_put(raw_addr(" stopped the motors"))
+  rt_say(rt_take(mark))
+}
+
+fn mo_plan(number: whole, steps: whole) {
+  p = mo_find(number)
+  raw_store(p + 64, raw_load(p + 64) + steps)
+}
+
+// Which way it goes from now on. A driver board wants to know that a little before the step.
+fn mo_way(p: whole, way: whole) {
+  raw_store(p + 80, way)
+  if raw_load(p) == 1 {
+    if way > 0 {
+      ch_high(raw_load(p + 16))
+    } else {
+      ch_low(raw_load(p + 16))
+    }
+  }
+}
+
+// One step of a motor. Gives the pin of a driver board that has to go low again.
+fn mo_step(p: whole) -> whole {
+  way = raw_load(p + 80)
+  raw_store(p + 56, raw_load(p + 56) + way)
+  if raw_load(p) == 1 {
+    ch_high(raw_load(p + 8))
+    return raw_load(p + 8)
+  }
+  // One coil, then two, then the next one.
+  phase = raw_and(raw_load(p + 72) + way, 7)
+  raw_store(p + 72, phase)
+  on_ = raw_load(p + 8 + phase / 2 * 8)
+  if phase mod 2 == 1 {
+    set on_ = on_ + raw_load(p + 8 + raw_and(phase / 2 + 1, 3) * 8)
+  }
+  ch_low(raw_load(p + 8) + raw_load(p + 16) + raw_load(p + 24) + raw_load(p + 32) - on_)
+  ch_high(on_)
+  return 0
+}
+
+fn mo_root(n: whole) -> whole {
+  x = n
+  next = (n + 1) / 2
+  while next < x {
+    set x = next
+    set next = (x + n / x) / 2
+  }
+  return x
+}
+
+fn mo_go() {
+  all = mo_all()
+  many = raw_load(all)
+  most = 0
+  for m in 0 to many - 1 {
+    p = all + 64 + m * 128
+    raw_store(p + 96, abs(raw_load(p + 64)))
+    set most = max(most, raw_load(p + 96))
+  }
+  if most == 0 {
+    return
+  }
+  // The one with the most steps sets the pace, but no other may get too fast by that.
+  fastest = 20000
+  gain = 1000000
+  for m in 0 to many - 1 {
+    p = all + 64 + m * 128
+    size = raw_load(p + 96)
+    if size > 0 {
+      set fastest = min(fastest, max(1, raw_load(p + 40) * most / size))
+      set gain = min(gain, max(1, raw_load(p + 48) * most / size))
+      if raw_load(p + 64) > 0 {
+        mo_way(p, 1)
+      } else {
+        mo_way(p, -1)
+      }
+      raw_store(p + 88, most / 2)
+    }
+    raw_store(p + 64, 0)
+  }
+  guards = raw_load(all + 8)
+  fine = raw_load(all + 16)
+  least = 4096000000 / fastest
+  // 0.676 times the time that the first step takes, times 256.
+  gap = max(least, mo_root(512000000000000 / gain) * 173)
+  ramp = 0
+  ch_wait(160)
+  next = ch_steps()
+  for i in 1 to most {
+    if raw_and(ch_see(), guards) != fine and mo_tripped(guards, fine) {
+      mo_say_tripped(guards, fine)
+      return
+    }
+    up = 0
+    for m in 0 to many - 1 {
+      p = all + 64 + m * 128
+      size = raw_load(p + 96)
+      if size > 0 {
+        owes = raw_load(p + 88) + size
+        if owes >= most {
+          set owes = owes - most
+          set up = up + mo_step(p)
+        }
+        raw_store(p + 88, owes)
+      }
+    }
+    if up != 0 {
+      ch_wait(80)
+      ch_low(up)
+    }
+    left = most - i
+    if left > 0 and left <= ramp {
+      set gap = gap + 2 * gap / (4 * left - 1)
+    } else if left > 0 and gap > least {
+      set ramp = ramp + 1
+      set gap = max(least, gap - 2 * gap / (4 * ramp + 1))
+    }
+    set next = next + gap / 256
+    now = ch_steps()
+    if now < next {
+      ch_wait(next - now)
+    } else {
+      set next = now
+    }
+  }
+}
+
+fn mo_move(number: whole, steps: whole) {
+  mo_plan(number, steps)
+  mo_go()
+}
+
+// ---- finding the end ----
+
+// Go one way slowly until a pin is as wanted. Gives 1 if that came, 0 if not, and -1 if a switch that guards said stop.
+fn mo_crawl(p: whole, way: whole, bit: whole, want: whole, most: whole, gap: whole) -> whole {
+  all = mo_all()
+  guards = raw_load(all + 8) - raw_and(raw_load(all + 8), bit)
+  fine = raw_and(raw_load(all + 16), guards)
+  mo_way(p, way)
+  ch_wait(160)
+  for i in 0 to most {
+    if mo_tripped(guards, fine) {
+      mo_say_tripped(guards, fine)
+      return -1
+    }
+    if raw_and(ch_see(), bit) == want {
+      ch_wait(80)
+      if raw_and(ch_see(), bit) == want {
+        return 1
+      }
+    }
+    if i < most {
+      up = mo_step(p)
+      if up != 0 {
+        ch_wait(80)
+        ch_low(up)
+      }
+      ch_wait(gap)
+    }
+  }
+  return 0
+}
+
+fn mo_home(number: whole, pin: whole, pressed: truth, steps: whole) {
+  p = mo_find(number)
+  pn_read(pin)
+  bit = raw_shl(1, pin)
+  yes = 0
+  no = bit
+  if pressed {
+    set yes = bit
+    set no = 0
+  }
+  way = 1
+  if steps < 0 {
+    set way = -1
+  }
+  gap = 64000000 / raw_load(p + 40)
+  // If it stands on the switch already, away from it first. Then up to it, and slowly off it again.
+  went = mo_crawl(p, 0 - way, bit, no, abs(steps), gap)
+  if went == 1 {
+    set went = mo_crawl(p, way, bit, yes, abs(steps), gap)
+  }
+  if went == 1 {
+    set went = mo_crawl(p, 0 - way, bit, no, abs(steps), gap * 4)
+  }
+  if went == 1 {
+    raw_store(p + 56, 0)
+  } else if went == 0 {
+    mark = raw_load(raw_global(3))
+    rt_put(raw_addr("the switch at pin "))
+    rt_put_whole(pin)
+    rt_put(raw_addr(" didn't change on the way"))
+    rt_say(rt_take(mark))
+  }
+}

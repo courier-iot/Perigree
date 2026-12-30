@@ -330,6 +330,7 @@ fn attempt(
             if has(&["pn_beside"]) { kept::text("beside.peri") } else { "" },
             if ["sensors", "display"].iter().any(|d| has_dock(program, d)) || has(&["pn_beside"]) { kept::text("sensors.peri") } else { NO_SENSORS },
             if has_dock(program, "display") { kept::text("display.peri") } else { "" },
+            if has_dock(program, "motors") { kept::text("motors.peri") } else { "" },
             match system {
                 _ if !hears(program) => NO_MIC,
                 System::Esp32 => kept::text("mic.peri mic_esp32.peri"),
