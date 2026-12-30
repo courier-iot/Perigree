@@ -12,7 +12,7 @@ const LIBRARY: &str = include_str!("library.peri");
 
 /// What the library has, for "did you mean" hints.
 pub const LIBRARY_NAMES: &[&str] = &[
-    "floor", "power", "angle", "replace", "upper", "lower", "date_of", "time_of", "read_time", "read_json", "json_at",
+    "floor", "power", "exp", "log", "raise", "angle", "replace", "upper", "lower", "date_of", "time_of", "read_time", "read_json", "json_at",
     "json_text", "json_number", "json_whole", "json_truth", "json_list", "json_quote", "write_json",
 ];
 
@@ -24,6 +24,7 @@ pub fn load(file: &str, source: &str) -> Result<(Vec<Item>, usize), Vec<Error>> 
     all.seen.extend(Path::new(file).canonicalize());
     all.take(items, Path::new(file), false).map_err(|e| vec![*e.or_kind("rule")])?;
     let own = all.out.len();
+    crate::bridge::build(&mut all.out).map_err(|e| vec![*e.or_kind("rule")])?;
     add_library(&mut all.out).map_err(|e| vec![*e.or_kind("name")])?;
     Ok((all.out, own))
 }
@@ -152,6 +153,7 @@ fn json_functions(items: &[Item], writes: bool, reads: bool) -> String {
         let id = |t: &TypeName| type_text(t).replace(' ', "_");
         let me = id(&t);
         let (write, read) = match &t.kind {
+            TypeKind::Numbers(_) => unreachable!("not in JSON"),
             TypeKind::Named(n) if n == "text" => ("return json_quote(v)".into(), PLAIN.replace("KIND", "text").replace("ZERO", "\"\"").replace("VALUE", "j.text")),
             TypeKind::Named(n) if n == "truth" => ("return \"{v}\"".into(), PLAIN.replace("KIND", "truth").replace("ZERO", "false").replace("VALUE", "j.text == \"true\"")),
             TypeKind::Named(n) if n == "whole" => (
@@ -218,6 +220,7 @@ const PLAIN: &str = "if j.kind == \"nothing\" {\nreturn ZERO\n}\nif j.kind != \"
 /// Bodies can't be written out, and neither can shapes that hold them.
 fn can_be_json(t: &TypeName, shapes: &[(&str, Vec<(&str, &TypeName)>)], open: &mut Vec<String>) -> bool {
     match &t.kind {
+        TypeKind::Numbers(_) => false,
         TypeKind::List(inner) => can_be_json(inner, shapes, open),
         TypeKind::Table(_, inner) => can_be_json(inner, shapes, open),
         TypeKind::Named(n) => {

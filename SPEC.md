@@ -43,6 +43,7 @@ mission {
 | `truth` | true or false | `true` |
 | `list of T` | items of one type | `[1, 2]`, `[] of whole` |
 | `table of K to V` | values found by a key | `["Ana" to 31]`, `table of text to whole` |
+| `field of K` | many small numbers of one kind | `field of f32 with 1000`, see Fields |
 | a shape's name | a group of named values | `Planet { name = "Mars" }` |
 | a body's name | a launched body | `launch Probe` |
 
@@ -260,6 +261,8 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `page` | see Web pages in the app |
 | `fx`, `photos`, `videos`, `camera`, `codes` | see the parts with those names; `codes` is with the camera |
 | `web` | see The web |
+| `forge` | see The forge |
+| `bridge` | see The bridge |
 | `harbor` | see The harbor |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
@@ -1019,6 +1022,73 @@ For a line that stays open, a page asks with the method `"LINE"`. `harbor.accept
   anything that matters, and ask for a password only over a VPN such as Tailscale, which locks all by itself.
 - It works on computers and Android, not on small chips yet. Lines can only go to a number like 192.168.1.20 and to `localhost`.
 
+## The bridge
+
+With `dock bridge` a program offers tools to an AI. A tool is an `on` of a body with a level, and a few words that tell the AI what
+it is for:
+
+```
+dock bridge, screen
+
+body House {
+  lamp = 0
+
+  tool look on state() "How bright the lamp is" {
+    return "The lamp is at {lamp}"
+  }
+
+  tool free on dim(level: whole) "Dims the lamp, from 0 (off) to 100" {
+    if level < 0 or level > 100 {
+      fail "the level goes from 0 to 100"
+    }
+    set lamp = level
+  }
+
+  tool ask on unlock(why: text) "Unlocks the front door" every 60 {
+    screen.show("The door is open: {why}")
+  }
+}
+
+mission {
+  house = launch House
+  bridge = launch Bridge { name = "My house" }
+  link bridge.called -> house.tools
+  link bridge.did -> screen.show
+}
+```
+
+| Level | What happens when the AI uses it |
+|---|---|
+| `look` | it runs. For tools that only tell something |
+| `free` | it runs |
+| `ask` | it waits until the owner says yes, each time. No answer within two minutes counts as a no |
+
+- A `look` or `free` tool can't use `tools`, `portal`, or actions such as `files.remove` and `phone.install`, also not through functions of the program
+  or signals to itself. If you are sure, write `tool free anyway`. What other bodies do with signals that the tool emits isn't checked. And whether a `look`
+  tool really changes nothing is up to you.
+- `every 60` lets it be used only once in 60 seconds.
+- `return` gives the AI a `text`, `fail` a reason why it didn't work. Without either it hears "Done". A tool has to answer within a minute.
+- Tools take text, numbers, truths, lists, tables by text, and shapes of those. Wrong or missing values don't get as far as the tool.
+- The program can send the same signals itself, as with any `on`: `send house.dim(20)`.
+- Each tool of a program needs its own name, also in different bodies.
+
+`Bridge { name = "...", port = 8790, who = "home" }`: `who` is `"home"` for devices in the same network, or `"me"` for this one only. If the
+program has web pages of its own, on the same harbor, add `alone = false`.
+
+| Signal | When |
+|---|---|
+| `ready(ai: text, owner: text)` | the two addresses, once it is open |
+| `wants(number: whole, what: text)` | a tool waits for a yes. Answer with `send bridge.allow(number)` or `send bridge.refuse(number)` |
+| `did(what: text)` | something to show: the addresses, questions and results |
+
+**The two addresses are keys.** The first is for the AI's app (MCP, over HTTP). The second is the owner's page, where you say yes or no. Never give
+that one to an AI. Both stay the same, in `bridge-keys.json`; delete that file to get new ones. The way there isn't encrypted, so keep it in your own network.
+
+- `bridge-rules.json` next to the program makes tools stricter without building it again: `{"dim": "ask", "unlock": "off"}`. It can never make one freer.
+- Each use goes into `bridge.log`, refused ones too. Each line has the sum of the one before, and the vault keeps the last one.
+  `check_bridge_log("bridge.log")` gives how many there are, or fails if a line was changed, taken out or cut off.
+  This finds changes by others; it can't stop somebody who has the same rights as the program itself.
+
 ## Running other programs
 
 `tools.run(name, tool, values, input)` starts a program and returns at once. `values` is a
@@ -1768,6 +1838,9 @@ When you know what is coming, `read Shape from text` is shorter; see Saving shap
 | `round(real)` | `whole`; halves go away from zero |
 | `floor(real)` | `whole`, rounding down |
 | `sqrt(real)`, `power(real, whole)` | `real` |
+| `exp(real)`, `log(real)` | `real`: e to the power of it, and the natural logarithm. Both can fail |
+| `raise(real, real)` | `real`: a number above 0 to any power, also `0.5`; can fail |
+| `to_list(field)`, `text_of(field of u8)` | a field as a list, and bytes as `text`; see Fields |
 | `sin(degrees)`, `cos(degrees)` | `real` from `real` |
 | `angle(x, y)` | `real`: the direction of a point, in degrees from 0.0 to 360.0 |
 | `abs(n)`, `min(a, b)`, `max(a, b)` | same number type as given |
@@ -1786,12 +1859,137 @@ screen.show("{now.day}.{now.month}.{now.year}")
 `Date`, `Json` and the functions from `floor` to `write_json` that you don't use take no space, and
 your own functions and shapes can have those names instead.
 
+## Fields
+
+A field is a row of many small numbers: the dots of a picture, a sound, the weights of a model. A list of `real` takes
+8 bytes for each number and gets copied when it is changed in two places. A field takes as little as its kind says.
+
+| Kind | One number | Bytes |
+|---|---|---|
+| `f32` | `real` with about 7 digits | 4 |
+| `f16`, `bf16` | `real` with about 3 digits; `bf16` reaches as far as `f32` | 2 |
+| `i8`, `u8` | `whole` from -128 to 127, or from 0 to 255: a byte | 1 |
+| `u16` | `whole` from 0 to 65535 | 2 |
+| `i32` | `whole` up to about 2 billion, both ways | 4 |
+
+```
+dock screen
+
+mission {
+  sky = field of f32 with 4
+  set sky[2] = 1.5
+  screen.show("{sky} {length(sky)} {sky[2]}")
+  small = field of i8 from [1, -2, 300]
+  bytes = field of u8 from "héllo"
+  screen.show("{small} {bytes} {text_of(bytes)}")
+}
+```
+
+This shows `[0.0, 0.0, 1.5, 0.0] 4 1.5` and `[1, -2, 127] [104, 195, 169, 108, 108, 111] héllo`.
+
+- `field of f32 with n` makes one with n zeros. Its length stays as it is.
+- `field of f32 from x` takes a list, another field, or for `u8` a text. Numbers become the nearest that the kind
+  has. From a `field of u8` nothing is converted: its bytes get read as numbers of that kind, without copying. If the
+  bytes don't divide evenly into numbers, that is a problem.
+- `f[i]` and `set f[i] = x` work like in a list, also with `else`.
+- `part(f, from, count)` is a view of a piece. It takes no time, whatever the size.
+- `to_list(f)` makes a list, `text_of(f)` a text out of bytes; bytes that aren't UTF-8 are a problem. `==` compares numbers.
+
+**Giving a field to a function, another body or another name never copies it.** Only when one of those who have it changes a
+number does that one get a copy, so nobody ever sees a change of somebody else, as with lists.
+
+| Files action | What it does |
+|---|---|
+| `files.map(path)` | gives a file as `field of u8`, at once, whatever its size: the system reads the parts that get used |
+| `files.save_field(path, field)` | saves its bytes, the small end first |
+| `files.append_field(path, field)` | adds them to the end of a file |
+
+Don't make a mapped file shorter while a program uses it: the system then stops the program. Programs with fields work on Linux, Windows and Android. `perigree run`
+compiles them first. Small chips don't have fields.
+
+## The forge
+
+`dock forge` calculates with whole fields. It uses the instructions for eight numbers at a time if the processor has them.
+**The results are the same to the last bit on each processor and system**, because everything gets added up in the same order.
+
+Unless it says otherwise, these take and give `field of f32`. Rows lie behind one another in one field.
+
+| Action | What it gives |
+|---|---|
+| `forge.plus(x, y)`, `forge.multiply(x, y)` | number by number |
+| `forge.plus_scaled(x, y, amount)` | x plus amount times y |
+| `forge.scale(x, amount)` | each number times amount |
+| `forge.dot(x, y)` | `real`: the sum of all products |
+| `forge.exp(x)`, `forge.silu(x)`, `forge.gelu(x)` | that function of each number |
+| `forge.softmax(x, width)` | each row of this width as shares that add up to 1 |
+| `forge.matmul(x, y, rows)` | the product of two matrices; x has this many rows |
+| `forge.times(weights, x, rows)` | what a layer with this many rows of weights makes of each row in x. The weights can be of any kind |
+| `forge.pack(x, bits)` | `field of u8`: weights with 8 or 4 bits each, in pieces of 32 numbers with a scale, as in GGUF's Q8_0 and Q4_0 |
+| `forge.unpack(packed, bits)` | the numbers again, nearly |
+| `forge.times_packed(weights, bits, x, rows)` | like `times`, with packed weights. A row has to divide by 32 |
+| `forge.join(list of field)` | one field out of a list of them |
+
+And what a language model needs besides:
+
+| Action | What it gives |
+|---|---|
+| `forge.norm(x, weights, small)` | RMSNorm of each row |
+| `forge.angles(from, count, width, base)` | the angles for turned places (RoPE), for this many places from this one on |
+| `forge.turn(x, angles, width, beside)` | x turned by them; `beside` is `true` if pairs lie next to each other, `false` if half a head apart |
+| `forge.attend(ask, names, values, width, heads, groups)` | attention, where each place sees itself and those before; heads can share names and values in groups |
+| `forge.best(x)` | `whole`: the place of the largest number |
+| `forge.pick(x, heat, top, share, chance)` | `whole`: a place by chance, out of the likeliest `top` (0 for all) that make up this share. `chance` is a number from 0 to 1, such as `dice.share()` |
+| `forge.surprise(x, tokens)` | `real`: how wrong the guesses were, on average (cross entropy) |
+
+`examples/small_mind.peri` runs a whole model with these.
+
+## Working on several cores
+
+```
+dock screen
+
+fn count_primes(from: whole, to_: whole) -> whole {
+  count = 0
+  for n in from to to_ {
+    d = 2
+    while d * d <= n and n mod d != 0 {
+      set d = d + 1
+    }
+    if d * d > n {
+      set count = count + 1
+    }
+  }
+  return count
+}
+
+mission {
+  parts = crew of count_primes(k * 10000 + 2, k * 10000 + 10001) for k in 0 to 7
+  all = 0
+  for p in parts {
+    set all = all + p
+  }
+  screen.show(all)
+}
+```
+
+`crew of f(k, ...) for k in a to b` works out a call for each k, on all cores, and gives a list of the results in order.
+The steps after it wait until all are there. The result is always the same as with one core.
+
+- No two can get in each other's way, and that is checked before the program runs: the function has to be one of the program's own, gives something back,
+  and only calculates. It can't use docks (except `forge`), launch bodies or send signals.
+- It can't `fail`. Deal with problems inside, with `else`. If something does stop one, such as a missing item, the program stops with the
+  first of these problems, as it would without a crew.
+- What the function takes isn't copied. What it gives back is, except for fields.
+- It has to be a line's whole value: `x = crew of ...`, `set x = ...`, `add ... to x` or `return ...`.
+- A round costs about 30 millionths of a second, so give each part more to do than that.
+- `perigree run` and small chips do the parts one after the other. An Uno has no room for it.
+
 ## Reserved words
 
 `dock shape fn body emits on mission launch link send emit set add to if else while for
 in return stop skip true false and or not mod list of self orbit`
 
-`use`, `table`, `remove`, `fail` and `read` are only special where they start something.
+`use`, `table`, `remove`, `fail`, `read`, `field`, `crew` and `tool` are only special where they start something.
 
 ## Commands
 
@@ -1817,6 +2015,24 @@ a space, and what is being done. They are for programs that show it. What a chip
 
 `perigree check --for esp32-c3 file.peri` (or `esp32` or `uno`) also says when a program uses something that a small chip
 doesn't have. For an Uno it also says if the program is too big.
+
+### The flight recorder
+
+`perigree run --record trip.flight file.peri` writes down everything that comes into a program from outside: the time, dice, typing,
+files, the web, other programs, and in which order. `perigree run --replay trip.flight file.peri` runs it again with exactly that. The output is the same to the last byte,
+also when the program crashed, and nothing outside gets touched: no file is written and nothing is sent.
+
+Repair the program, and replay it: it says when the program got past the problem that stopped it. If the program now does something else than
+in the recording, it says where. A program that records or replays is always compiled first.
+
+**A recording holds everything the program read, also passwords and keys.** Look after it as you would after those.
+
+### Repairs, and the language as data
+
+`perigree fix file.peri` repairs mistakes that have one sensible answer: misspelled names, a missing `set`, `=` instead of `==`, `4` where `4.0` is
+needed. It tries each repair, and shows only those that solve the problem. `--write` changes the file, and `--json` tells about it as data.
+
+`perigree spec --json` gives the types, docks, actions, signals and chapters of this reference as data, for programs and for AI helpers.
 
 ### Programs with a window
 

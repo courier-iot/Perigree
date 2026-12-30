@@ -1,0 +1,44 @@
+// How crew.peri begins threads and waits on Windows.
+
+fn os_cr_cores() -> whole {
+  return max(1, raw_and(win_GetActiveProcessorCount(65535), 65535))
+}
+
+// Each worker waits for a semaphore of its own, or a quick one could take the call that was meant for another.
+fn os_cr_ready() {
+  raw_store(raw_main(220), rt_alloc(512))
+  for i in 0 to 63 {
+    raw_store(raw_load(raw_main(220)) + i * 8, win_CreateSemaphoreW(0, 0, 2, 0))
+  }
+  raw_store(raw_main(221), win_CreateSemaphoreW(0, 0, 64, 0))
+}
+
+// 65536: the size is what to set aside, not what to fill right away.
+fn os_cr_worker() -> truth {
+  return win_CreateThread(0, 17825792, entry_cr_work(), 0, 65536, 0) != 0
+}
+
+fn os_cr_go(many: whole) {
+  for i in 0 to many - 1 {
+    win_ReleaseSemaphore(raw_load(raw_load(raw_main(220)) + i * 8), 1, 0)
+  }
+}
+
+fn os_cr_await() {
+  if raw_load(raw_global(239)) == 0 {
+    raw_store(raw_global(239), raw_take(raw_main(234), 1) + 1)
+  }
+  win_WaitForSingleObject(raw_load(raw_load(raw_main(220)) + (raw_load(raw_global(239)) - 1) * 8), 4294967295)
+}
+
+fn os_cr_ring() {
+  win_ReleaseSemaphore(raw_load(raw_main(221)), 1, 0)
+}
+
+fn os_cr_wait() {
+  win_WaitForSingleObject(raw_load(raw_main(221)), 4294967295)
+}
+
+fn os_cr_sleep() {
+  win_Sleep(4294967295)
+}

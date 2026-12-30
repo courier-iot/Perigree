@@ -2968,3 +2968,172 @@ false
 "
     );
 }
+
+/// Work on several cores, fields, and the math on them. The same everywhere, to the last digit.
+#[test]
+fn crews_and_fields() {
+    program(include_str!("crew.peri"), include_str!("crew.txt").trim_end());
+    program(include_str!("crew_more.peri"), include_str!("crew_more.txt").trim_end());
+    let (code, out, errors) = with_files(include_str!("fields.peri"), &|_| {});
+    assert_eq!((code, out.as_str()), (0, include_str!("fields.txt")), "{errors}");
+    // A problem in one of a crew stops the program as it would without one.
+    let (code, out, errors) = command("run", "dock screen\nfn at(n: whole, all: list of whole) -> whole {\n  return all[n]\n}\nmission {\n  screen.show(\"before\")\n  a = crew of at(k * 2, [1, 2, 3]) for k in 0 to 9\n  screen.show(a)\n}\n");
+    assert_eq!((code, out.trim_end()), (1, "before"));
+    assert!(errors.starts_with("Problem: there is no item 4 in this list"), "{errors}");
+    for (steps, what) in [
+        ("a = crew of loud(k) for k in 0 to 3", "because it uses a dock"),
+        ("a = crew of weak(k) for k in 0 to 3", "'weak' can fail"),
+        ("a = [crew of fine(k) for k in 0 to 3]", "a line of its own"),
+        ("while length(crew of fine(k) for k in 0 to 3) > 9 { }", "a line of its own"),
+        ("f = field of f64 with 3", "can't be made of 'f64'"),
+        ("f = field of f32 with 3\n  set f[0] = 1", "must be real, but this is whole"),
+        ("f = field of f32 with 3\n  add 1.0 to f", "'add' puts things in a list"),
+        ("f = field of f32 with 3\n  remove f[0]", "always keeps its length"),
+        ("f = field of f32 from \"abc\"", "those are u8"),
+        ("x = forge.dot(field of f32 with 3, field of f16 with 3)", "must be field of f32"),
+    ] {
+        let source = format!("dock screen, forge\nfn loud(n: whole) -> whole {{\n  screen.show(n)\n  return n\n}}\nfn weak(n: whole) -> whole {{\n  if n > 1 {{\n    fail \"no\"\n  }}\n  return n\n}}\nfn fine(n: whole) -> whole {{\n  return n\n}}\nmission {{\n  {steps}\n}}\n");
+        let (code, _, errors) = command("check", &source);
+        assert!(code == 1 && errors.contains(what), "{steps}\n{errors}");
+    }
+    let (code, _, errors) = command("run", "dock screen, forge\nmission {\n  screen.show(forge.dot(field of f32 with 3, field of f32 with 4))\n}\n");
+    assert!(code == 1 && errors.contains("two fields of the same length") && errors.contains("line 3"), "{errors}");
+}
+
+/// What comes from outside is written down, and a run can be repeated from that.
+#[test]
+fn flights_can_be_repeated() {
+    if !can_build() {
+        return;
+    }
+    let base = temp("");
+    std::fs::remove_file(&base).unwrap();
+    std::fs::create_dir(&base).unwrap();
+    let at = |name: &str| base.join(name).to_string_lossy().replace('\\', "/");
+    std::fs::write(at("here.txt"), "kept words").unwrap();
+    let source = format!(
+        "dock screen, keyboard, dice, files, clock\nbody Watch {{\n  on rang(name: text) {{\n    screen.show(\"{{name}} {{clock.ticks()}}\")\n  }}\n}}\nmission {{\n  who = keyboard.ask(\"? \")\n  n = dice.roll(4, 9)\n  screen.show(\"{{who}} {{n}} {{dice.share()}} {{files.read(\"{}\")}} {{files.read(\"{}\") else \"none\"}}\")\n  w = launch Watch\n  link clock.rang -> w.rang\n  clock.ring(\"soon\", 0.02)\n  MORE\n}}\n",
+        at("here.txt"),
+        at("gone.txt")
+    );
+    std::fs::write(at("p.peri"), source.replace("MORE", "")).unwrap();
+    std::fs::write(at("q.peri"), source.replace("MORE", "screen.show([1, 2][n])")).unwrap();
+    std::fs::write(at("r.peri"), source.replace("MORE", "screen.show([1, 2][n] else 0)")).unwrap();
+    std::fs::write(at("s.peri"), "dock screen, dice\nmission {\n  screen.show(dice.roll(1, 2))\n}\n").unwrap();
+    let play = |how: &str, flight: &str, program: &str, input: &str| perigree(&["run", how, &at(flight), &at(program)], input);
+    let one = play("--record", "p.flight", "p.peri", "Ana Ü\n");
+    let two = play("--record", "q.flight", "q.peri", "Bo\n");
+    assert_eq!((one.0, two.0), (0, 1), "{} {}", one.2, two.2);
+    assert!(one.1.contains("Ana Ü") && one.1.contains("kept words none") && one.1.contains("soon "), "{}", one.1);
+    std::fs::remove_file(at("here.txt")).unwrap();
+    std::fs::write(at("gone.txt"), "there now").unwrap();
+    assert_eq!(play("--replay", "p.flight", "p.peri", ""), one);
+    assert_eq!(play("--replay", "q.flight", "q.peri", ""), two);
+    // A program that was repaired gets past the problem. Another one is noticed.
+    let (code, out, errors) = play("--replay", "q.flight", "r.peri", "");
+    assert!(code == 0 && out.ends_with("\n0\n") && errors.contains("got past the problem"), "{out}{errors}");
+    let (code, _, errors) = play("--replay", "p.flight", "s.peri", "");
+    assert!(code == 1 && errors.contains("something else than in the recording"), "{errors}");
+    // With a window, too. Where none can open, a program says so, recorded or not.
+    if cfg!(target_os = "linux") {
+        std::fs::write(at("w.peri"), "dock canvas\nmission {\n  canvas.clear(1)\n}\n").unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_perigree")).args(["run", "--record", &at("w.flight"), &at("w.peri")]).env_remove("DISPLAY").output().unwrap();
+        assert!(String::from_utf8_lossy(&o.stderr).starts_with("Problem: "), "{o:?}");
+    }
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// What an AI may do is decided by the program and its owner.
+#[test]
+fn tools_keep_to_their_rules() {
+    let body = |tool: &str| format!("dock bridge, tools\nbody B {{\n  on later() {{\n    near()\n  }}\n\n  {tool} {{\n    WORK\n  }}\n}}\n\nfn near() {{\n  far()\n}}\n\nfn far() {{\n  files.remove(\"x\") else {{ }}\n  if false {{\n    near()\n  }}\n}}\n\nmission {{\n  b = launch B\n}}\n");
+    for (tool, work, what) in [
+        ("tool free on go() \"Goes\"", "tools.run(\"x\", \"ls\", [\"/\"], \"\")", "can do a lot of harm"),
+        ("tool look on go() \"Goes\"", "files.remove(\"x\")", "can do a lot of harm"),
+        ("tool free on go() \"Goes\"", "far()", "uses files.remove"),
+        ("tool free on go() \"Goes\"", "send self.later()", "uses files.remove"),
+        ("tool all on go() \"Goes\"", "", "a tool can't be 'all'"),
+        ("tool ask on go() \"\"", "", "say what 'go' does"),
+        ("tool ask on go(b: B) \"Goes\"", "", "an AI can't send B"),
+    ] {
+        let (code, _, errors) = command("check", &body(tool).replace("WORK", work));
+        assert!(code == 1 && errors.contains(what), "{tool}\n{errors}");
+    }
+    let fine = body("tool free anyway on go() \"Goes\" every 5").replace("WORK", "tools.run(\"x\", \"ls\", [\"/\"], \"\")\n    return \"gone\"");
+    assert_eq!(command("check", &fine).0, 0);
+    assert_eq!(command("format", &fine).0, 0);
+    let (code, _, errors) = command("check", "dock screen\nbody B {\n  tool look on go() \"Goes\" {\n  }\n}\nmission {\n  b = launch B\n}\n");
+    assert!(code == 1 && errors.contains("dock bridge"), "{errors}");
+    if !can_build() || !runner().is_empty() || cfg!(windows) {
+        return;
+    }
+    let base = temp("");
+    std::fs::remove_file(&base).unwrap();
+    std::fs::create_dir(&base).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let source = include_str!("../examples/bridge.peri").replace("launch Bridge { name = \"My house\" }", &format!("launch Bridge {{ name = \"My house\", port = {port}, who = \"me\" }}"));
+    std::fs::write(base.join("p.peri"), source).unwrap();
+    std::fs::write(base.join("bridge-rules.json"), "{\"dim\": \"off\", \"unlock\": \"free\"}").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_perigree")).args(["build", "p.peri", "-o", "p"]).current_dir(&base).stdout(Stdio::null()).spawn().unwrap();
+    assert!(child.wait().unwrap().success());
+    let mut child = settle(|| Command::new(base.join("p")).current_dir(&base).stdout(Stdio::piped()).spawn());
+    let mut said = String::new();
+    let mut out = child.stdout.take().unwrap();
+    while said.matches("http://").count() < 2 || !said.ends_with('\n') {
+        let mut some = [0; 512];
+        let n = out.read(&mut some).unwrap();
+        assert!(n > 0, "{said}");
+        said += std::str::from_utf8(&some[..n]).unwrap();
+    }
+    let paths: Vec<String> = said.split("http://").skip(1).map(|p| p[p.find('/').unwrap()..].split_whitespace().next().unwrap().to_string()).collect();
+    let ask = move |path: &str, kind: &str, content: &str| {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}", content.len()).unwrap();
+        let mut all = String::new();
+        s.read_to_string(&mut all).unwrap();
+        all
+    };
+    let ai = paths[0].clone();
+    let call = move |tool: &str, values: &str| ask(&ai, "application/json", &format!("{{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {{\"name\": \"{tool}\", \"arguments\": {values}}}}}"));
+    let form = "application/x-www-form-urlencoded";
+    assert!(call("state", "{}").contains("locked"));
+    // Its owner turned one off. The file can't make another one freer.
+    assert!(call("dim", "{\"level\": 5}").contains("turned this tool off"));
+    let other = call.clone();
+    let waits = std::thread::spawn(move || other("unlock", "{\"why\": \"test\"}"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(!waits.is_finished() && call("state", "{}").contains("locked"));
+    // The AI's own address can't say yes.
+    assert!(ask(&paths[0].replace("/mcp", "/yes"), form, "number=3").starts_with("HTTP/1.1 404"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!waits.is_finished());
+    for n in 1..6 {
+        ask(&format!("{}yes", paths[1]), form, &format!("number={n}"));
+    }
+    assert!(waits.join().unwrap().contains("Done"));
+    assert!(call("state", "{}").contains("open"));
+    assert!(call("unlock", "{\"why\": \"again\"}").contains("once in 60"));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(std::fs::read_to_string(base.join("bridge.log")).unwrap().lines().count(), 6);
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// Simple repairs, and the language as data.
+#[test]
+fn simple_mistakes_get_repaired() {
+    let source = "mission {\n  n = lenght(\"abc\")\n  n = n + 1\n  set z = 4\n  screen.shwo(\"{n} {z}\")\n  a = [1.0, 2]\n  if n = 4 {\n    screen.show(a[0] * 2)\n  }\n}\n";
+    let p = temp(source);
+    let path = p.to_str().unwrap();
+    let (code, out, _) = perigree(&["fix", "--json", path], "");
+    assert!(code == 0 && out.contains("\"ok\": true") && out.contains("write 'length' instead of 'lenght'"), "{out}");
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), source);
+    assert_eq!(perigree(&["fix", "--write", path], "").0, 0);
+    let (code, out, errors) = perigree(&["run", path], "");
+    assert_eq!((code, out.as_str()), (0, "4 4\n2.0\n"), "{errors}");
+    std::fs::write(&p, "mission {\n  nobody_knows(3)\n}\n").unwrap();
+    assert_eq!(perigree(&["fix", path], "").0, 1);
+    std::fs::remove_file(p).unwrap();
+    let (code, out, _) = perigree(&["spec", "--json"], "");
+    assert!(code == 0 && out.starts_with("{\n  \"perigree\"") && out.contains("\"name\": \"files.read\", \"form\": \"files.read(path)\", \"gives\": \"text\", \"can_fail\": true"));
+}

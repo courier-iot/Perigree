@@ -284,6 +284,41 @@ impl Parser {
             let params = self.params()?;
             return Ok(MemberKind::On(name, params, self.block()?));
         }
+        if matches!(self.peek(), Tok::Name(n) if n == "tool") && matches!(self.peek_next(), Tok::Name(_)) {
+            self.next();
+            let pos = self.pos();
+            let level = self.lower_name("what an AI may do with it")?;
+            if !["look", "ask", "free"].contains(&level.as_str()) {
+                return err_hint(pos, format!("a tool can't be '{level}'"), "it can be look (only reads), ask (someone has to say yes each time) or free");
+            }
+            let anyway = matches!(self.peek(), Tok::Name(n) if n == "anyway");
+            if anyway {
+                self.next();
+            }
+            self.need_word("on")?;
+            let name = self.lower_name("a name for the tool")?;
+            let params = self.params()?;
+            let pos = self.pos();
+            let Tok::Text(parts) = self.peek().clone() else {
+                return err_hint(pos, "say what this tool does", "write it like this: tool ask on dim(level: whole) \"Dims the lamp, from 0 to 100\" {");
+            };
+            self.next();
+            let what = match &self.text_parts(parts)?[..] {
+                [TextPart::Lit(t)] => t.clone(),
+                _ => return err(pos, "this text has to be the same all the time, so it can't have values in it"),
+            };
+            let mut every = 0.0;
+            if matches!(self.peek(), Tok::Name(n) if n == "every") {
+                self.next();
+                let pos = self.pos();
+                every = match self.expr()?.kind {
+                    ExprKind::Real(n) => n,
+                    ExprKind::Whole(n) => n as f64,
+                    _ => return err_hint(pos, "'every' needs a number of seconds", "write it like this: every 60"),
+                };
+            }
+            return Ok(MemberKind::Tool(Tool { level, anyway, name, params, what, every, block: self.block()? }));
+        }
         if self.at_word("fn") {
             return err_hint(
                 self.pos(),
@@ -332,6 +367,10 @@ impl Parser {
         } else if self.at_table() {
             let (key, value) = self.table_type()?;
             TypeKind::Table(Box::new(key), Box::new(value))
+        } else if self.at_field() {
+            self.next();
+            self.next();
+            TypeKind::Numbers(self.name("a kind of number, like f32")?)
         } else {
             TypeKind::Named(self.name("a type")?)
         };
@@ -342,6 +381,11 @@ impl Parser {
     /// 'table' is only special when 'of' follows.
     fn at_table(&self) -> bool {
         matches!(self.peek(), Tok::Name(n) if n == "table") && self.peek_next() == &Tok::Word("of")
+    }
+
+    /// So is 'field'.
+    fn at_field(&self) -> bool {
+        matches!(self.peek(), Tok::Name(n) if n == "field") && self.peek_next() == &Tok::Word("of")
     }
 
     fn table_type(&mut self) -> Res<(TypeName, TypeName)> {
@@ -705,6 +749,35 @@ impl Parser {
                 }
                 self.next();
                 ExprKind::Read(ty, Box::new(self.postfix()?))
+            }
+            Tok::Name(_) if self.at_field() => {
+                self.next();
+                self.next();
+                let kind = self.name("a kind of number, like f32")?;
+                let new = matches!(self.peek(), Tok::Name(n) if n == "with");
+                if !new && !matches!(self.peek(), Tok::Name(n) if n == "from") {
+                    return self.unexpected("'with' and how many, or 'from' and what to make it from");
+                }
+                self.next();
+                ExprKind::Numbers(kind, new, Box::new(self.postfix()?))
+            }
+            Tok::Name(n) if n == "crew" && matches!(self.peek_next(), Tok::Word("of")) => {
+                self.next();
+                self.next();
+                let call = self.postfix()?;
+                if !matches!(call.kind, ExprKind::Call(..)) {
+                    return err_hint(
+                        call.pos,
+                        "a crew needs a function of yours to work on",
+                        "write it like this: parts = crew of paint(k) for k in 0 to 7",
+                    );
+                }
+                self.need_word("for")?;
+                let name = self.lower_name("a variable name")?;
+                self.need_word("in")?;
+                let first = self.expr()?;
+                self.need_word("to")?;
+                ExprKind::Crew(Box::new(call), name, Box::new(first), Box::new(self.expr()?))
             }
             Tok::Name(n) => {
                 self.next();

@@ -1,0 +1,48 @@
+// How crew.peri begins threads and waits on Linux and Android. The waiting is done by the system (futex).
+
+fn os_cr_cores() -> whole {
+  room = rt_alloc(128)
+  size = raw_syscall(sys_affinity(), 0, 128, room, 0, 0, 0)
+  count = 0
+  for i in 0 to size - 1 {
+    byte = raw_byte(room + i)
+    while byte > 0 {
+      set count = count + byte mod 2
+      set byte = byte / 2
+    }
+  }
+  rt_free(room, 128)
+  return max(1, count)
+}
+
+fn os_cr_ready() { }
+
+fn os_cr_go(many: whole) {
+  raw_take(raw_main(220), 1)
+  raw_syscall(sys_futex(), raw_main(220), 129, many, 0, 0, 0)
+}
+
+fn os_cr_await() {
+  heard = raw_load(raw_global(239))
+  while raw_take(raw_main(220), 0) == heard {
+    raw_syscall(sys_futex(), raw_main(220), 128, raw_and(heard, 2147483647), 0, 0, 0)
+  }
+  raw_store(raw_global(239), heard + 1)
+}
+
+fn os_cr_ring() {
+  raw_take(raw_main(221), 1)
+  raw_syscall(sys_futex(), raw_main(221), 129, 1, 0, 0, 0)
+}
+
+fn os_cr_wait() {
+  heard = raw_load(raw_main(233))
+  while raw_take(raw_main(221), 0) == heard {
+    raw_syscall(sys_futex(), raw_main(221), 128, raw_and(heard, 2147483647), 0, 0, 0)
+  }
+  raw_store(raw_main(233), heard + 1)
+}
+
+fn os_cr_sleep() {
+  raw_syscall(sys_ppoll(), 0, 0, 0, 0, 0, 0)
+}

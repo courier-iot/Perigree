@@ -12,8 +12,116 @@ fn floor(n: real) -> whole {
   return close_
 }
 
+// e to the power of n. e is about 2.71828.
+fn exp(n: real) -> real {
+  out = lib_exp(n) else problem {
+    fail problem
+  }
+  return out
+}
+
+fn lib_exp(n: real) -> real {
+  if n > 709.78 {
+    fail "e to the power of {n} is too large for a real"
+  } else if n < -745.0 {
+    return 0.0
+  }
+  half = 0.5
+  if n < 0.0 {
+    set half = -0.5
+  }
+  twos = to_whole(n * 1.4426950408889634 + half)
+  rest = n - to_real(twos) * 0.693147180369123816490 - to_real(twos) * 0.000000000190821492927058770002
+  out = 1.0
+  for i in 1 to 14 {
+    set out = 1.0 + out * rest / to_real(15 - i)
+  }
+  // Halves until nothing is left, or twice as much each time.
+  step_ = 2.0
+  left = abs(twos)
+  if twos < 0 {
+    set step_ = 0.5
+  }
+  while left > 0 {
+    if left mod 2 == 1 {
+      set out = out * step_
+    }
+    set left = left / 2
+    if left > 0 {
+      set step_ = step_ * step_
+    }
+  }
+  return out
+}
+
+// The other way around: e to the power of which number is n?
+fn log(n: real) -> real {
+  out = lib_log(n) else problem {
+    fail problem
+  }
+  return out
+}
+
+fn lib_log(n: real) -> real {
+  if n <= 0.0 {
+    fail "only numbers above 0 have a logarithm"
+  }
+  m = n
+  twos = 0
+  large = 13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084096.0
+  size = 512
+  for i in 1 to 10 {
+    if m >= large {
+      set m = m / large
+      set twos = twos + size
+    } else if m * large < 1.0 {
+      set m = m * large
+      set twos = twos - size
+    }
+    set large = sqrt(large)
+    set size = size / 2
+  }
+  while m < 1.0 {
+    set m = m * 2.0
+    set twos = twos - 1
+  }
+  if m > 1.4142135623730951 {
+    set m = m / 2.0
+    set twos = twos + 1
+  }
+  f = (m - 1.0) / (m + 1.0)
+  s = f * f
+  p = 0.0
+  for i in 0 to 12 {
+    set p = (p + 1.0 / to_real(27 - i * 2)) * s
+  }
+  return to_real(twos) * 0.000000000190821492927058770002 + (2.0 * f * p + 2.0 * f) + to_real(twos) * 0.693147180369123816490
+}
+
+// n to the power of a number that doesn't have to be whole.
+fn raise(n: real, to_: real) -> real {
+  if n == 0.0 and to_ > 0.0 {
+    return 0.0
+  } else if n <= 0.0 {
+    fail "only numbers above 0 can be raised to any power; for whole powers there is power(...)"
+  }
+  whole_ = to_whole(to_)
+  if to_real(whole_) == to_ and abs(whole_) <= 64 {
+    return lib_power(n, whole_)
+  }
+  l = lib_log(n) else 0.0
+  out = lib_exp(l * to_) else {
+    fail "{n} to the power of {to_} is too large for a real"
+  }
+  return out
+}
+
 // A number times itself 'times' times. Below 0, 1 divided by that.
 fn power(n: real, times: whole) -> real {
+  return lib_power(n, times)
+}
+
+fn lib_power(n: real, times: whole) -> real {
   left = abs(times)
   now = n
   out = 1.0

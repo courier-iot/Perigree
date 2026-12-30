@@ -276,4 +276,19 @@ mission {
   screen.show(lc)
   screen.show(ld)
   screen.show(le)
+  for x in [0.0, 1.0, -1.0, 0.5, 700.0, -700.0, 0.0000001, 20.25] {
+    screen.show("{exp(x)}")
+  }
+  for x in [
+    1.0,
+    2.718281828459045,
+    10.0,
+    1000000.0,
+    0.001,
+    0.0000000000000000000000000001,
+    1.4142135623730951,
+  ] {
+    screen.show("{log(x)}")
+  }
+  screen.show("{raise(2.0, 0.5)} {raise(10.0, -3.0)} {raise(9.0, 1.5)} {power(2.0, 10)} {log(-1.0) else 0.0} {exp(800.0) else -1.0}")
 }

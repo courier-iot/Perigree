@@ -62,6 +62,10 @@ const T2: u32 = 17;
 const LIMIT: u32 = 23;
 const ZERO: u32 = 31;
 
+/// How much stack each worker of a crew has, and how much of it is kept for the last calls. Its globals need a page above that.
+pub const WORKER_STACK: usize = 16 << 20;
+const WORKER_SPARE: usize = 1 << 20;
+
 /// Conditions, as x86-64 numbers them. 'B' and 'A' are below and above, for
 /// numbers without a sign; 'S' is negative.
 pub const B: u8 = 0x2;
@@ -136,6 +140,8 @@ pub struct Asm {
     pub chip: Chip,
     pub code: Vec<u8>,
     pub data: Vec<u8>,
+    /// Whether this is the workers' copy of the code; see crew.peri.
+    pub lent: bool,
     pub imports: Vec<String>,
     labels: Vec<Option<usize>>,
     pub(crate) fixes: Vec<(usize, Goal)>,
@@ -156,6 +162,7 @@ impl Asm {
             chip,
             code: vec![],
             data: vec![],
+            lent: false,
             imports: vec![],
             labels: vec![],
             fixes: vec![],
@@ -646,6 +653,110 @@ impl Asm {
     }
 
     /// Afterwards, condition B means the stack is full.
+    /// A worker's globals are right above its stack, a fixed way from its limit.
+    pub fn worker_global(&mut self, offset: usize) {
+        let at = (WORKER_STACK - WORKER_SPARE) as i32 + offset as i32;
+        if self.x64() {
+            self.put(&[0x49, 0x8D, 0x87]); // lea rax, [r15 + at]
+            self.put(&at.to_le_bytes());
+        } else {
+            self.a64_add(0, LIMIT, at);
+        }
+    }
+
+    /// The bits of a number of four bytes in VALUE become those of a real, and the other way around.
+    pub fn from_single(&mut self) {
+        if self.x64() {
+            self.put(&[0x66, 0x0F, 0x6E, 0xC0, 0xF3, 0x0F, 0x5A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+        } else {
+            [0x1E270000, 0x1E22C000, 0x9E660000].into_iter().for_each(|i| self.a64(i));
+        }
+    }
+    pub fn to_single(&mut self) {
+        if self.x64() {
+            self.put(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x0F, 0x5A, 0xC0, 0x66, 0x0F, 0x7E, 0xC0]);
+        } else {
+            [0x9E670000, 0x1E624000, 0x1E260000].into_iter().for_each(|i| self.a64(i));
+        }
+    }
+
+    /// Add SECOND to the 8 bytes at VALUE while no other core can touch them. VALUE gets what was there before.
+    pub fn take(&mut self) {
+        if self.x64() {
+            self.put(&[0xF0, 0x48, 0x0F, 0xC1, 0x08, 0x48, 0x89, 0xC8]);
+        } else {
+            self.a64(0xC85FFC00 | T1); // ldaxr x16, [x0]
+            self.a64(0x8B000000 | 1 << 16 | T1 << 5 | T2); // add x17, x16, x1
+            self.a64(0xC8000000 | THIRD as u32 * 0x10000 | 0xFC00 | T2); // stlxr w2, x17, [x0]
+            self.a64(0x35000000 | ((-3i32 as u32) & 0x7FFFF) << 5 | THIRD as u32); // cbnz w2, again
+            self.a64_move(0, T1);
+        }
+    }
+
+    /// Begin a thread on Linux that runs a function which never returns. VALUE is memory for its stack, with its globals above.
+    pub fn worker(&mut self, function: Label) {
+        let parent = self.label();
+        // It shares everything with us.
+        const FLAGS: i32 = 0x50F00;
+        if self.x64() {
+            KEPT_X64.into_iter().for_each(|r| self.push(r));
+            self.put(&[0x48, 0x8D, 0xB0]); // lea rsi, [rax + size]
+            self.put(&(WORKER_STACK as i32).to_le_bytes());
+            self.put(&[0xBF]); // mov edi, flags
+            self.put(&FLAGS.to_le_bytes());
+            self.put(&[0x31, 0xD2, 0x45, 0x31, 0xD2, 0x45, 0x31, 0xC0]); // rdx, r10 and r8 = 0
+            self.put(&[0xB8, 56, 0, 0, 0, 0x0F, 0x05]);
+            self.test(VALUE);
+            self.jump_if(NE, parent);
+            self.worker_begins();
+            self.call(function);
+            self.here(parent);
+            for (n, reg) in KEPT_X64.into_iter().rev().enumerate() {
+                self.load(reg, TOP, n as i32 * 8);
+            }
+            self.discard(4);
+        } else {
+            self.a64_add(1, 0, WORKER_STACK as i32);
+            for (reg, n) in [(0, FLAGS as i64), (2, 0), (3, 0), (4, 0), (8, 220)] {
+                self.a64_set(reg, n);
+            }
+            self.a64(0xD4000001);
+            self.test(VALUE);
+            self.jump_if(NE, parent);
+            self.a64_move(28, 1);
+            self.worker_begins();
+            // Code that isn't ours, like forge.c, uses the processor's own stack. It gets the lower half of what is spare.
+            self.a64_add(T1, LIMIT, -(WORKER_SPARE as i32) / 2);
+            self.a64(0x91000000 | T1 << 5 | 31);
+            self.call(function);
+            self.here(parent);
+        }
+    }
+
+    /// Where a new thread that the system made begins, on Windows and Android.
+    pub fn worker_entry(&mut self, function: Label) {
+        if self.x64() {
+            // The globals go to the beginning of the stack, page by page.
+            self.put(&[0x48, 0x81, 0xE4, 0, 0xF0, 0xFF, 0xFF]); // and rsp, -4096
+            self.put(&[0x48, 0x81, 0xEC, 0, 0x10, 0, 0]); // sub rsp, 4096
+            self.put(&[0x48, 0x83, 0x0C, 0x24, 0]); // or qword [rsp], 0
+        } else {
+            self.a64_add(28, 0, WORKER_STACK as i32);
+        }
+        self.worker_begins();
+        self.call(function);
+    }
+
+    /// TOP is at the globals of a new worker, so everything else follows from that.
+    fn worker_begins(&mut self) {
+        let down = (WORKER_STACK - WORKER_SPARE) as i32;
+        if self.x64() {
+            self.limit_below_top(down);
+        } else {
+            self.a64_add(LIMIT, 28, -down);
+        }
+    }
+
     pub fn compare_stack_limit(&mut self) {
         if self.riscv() {
             return self.r_compare_stack_limit();
@@ -1438,6 +1549,19 @@ impl Asm {
         if self.riscv() {
             return self.r_count_up(VALUE, 0);
         }
+        if self.lent {
+            // What the program lent to a worker has a count beyond 32 bits. Nobody touches that.
+            if self.x64() {
+                self.put(&[0x83, 0x78, 0x04, 0x00, 0x75, 0x03, 0x48, 0xFF, 0x00]);
+            } else {
+                self.a64_mem(true, T1, 0, 0);
+                self.a64(0xD360FC00 | T1 << 5 | T2); // lsr x17, x16, 32
+                self.a64(0xB5000000 | 3 << 5 | T2); // cbnz x17, past the next two
+                self.a64(0x91000400 | T1 << 5 | T1);
+                self.a64_mem(false, T1, 0, 0);
+            }
+            return;
+        }
         if self.x64() {
             self.put(&[0x48, 0xFF, 0x00]);
         } else {
@@ -1449,6 +1573,20 @@ impl Asm {
     pub fn unkeep(&mut self) {
         if self.riscv() {
             return self.r_unkeep();
+        }
+        if self.lent {
+            if self.x64() {
+                self.put(&[0x83, 0x78, 0x04, 0x00, 0x75, 0x03, 0x48, 0xFF, 0x08]);
+            } else {
+                self.a64_mem(true, T1, 0, 0);
+                self.a64(0xD360FC00 | T1 << 5 | T2);
+                self.a64(0xF100001F | T2 << 5); // cmp x17, 0
+                self.a64(0x54000001 | 3 << 5); // b.ne, past the next two
+                self.multiplied = false;
+                self.a64(0xF1000400 | T1 << 5 | T1); // subs x16, x16, 1
+                self.a64_mem(false, T1, 0, 0);
+            }
+            return;
         }
         if self.x64() {
             self.put(&[0x48, 0xFF, 0x08]);

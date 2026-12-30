@@ -57,7 +57,7 @@ pub fn kind<T>(kind: &'static str, r: Res<T>) -> Res<T> {
     r.map_err(|e| e.or_kind(kind))
 }
 
-fn json_text(s: &str) -> String {
+pub fn json_text(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {

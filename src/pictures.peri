@@ -215,7 +215,7 @@ fn pc_dots(number: whole, wide: whole, colors: whole) -> whole {
   if picture != 0 {
     if raw_load(picture) != 1 or raw_load(picture + 392) != 2 or raw_load(picture + 16) * raw_load(picture + 24) * 4 != size {
       // Another size than before. Nobody draws on it right now.
-      ly_home()
+      ly_leave(picture)
       for n in 0 to raw_load(picture) - 1 {
         p = picture + 8 + n * 24
         rt_free(raw_load(p), raw_load(p + 8) * raw_load(p + 16) * 4)
@@ -252,7 +252,6 @@ fn pc_colors(number: whole) -> whole {
   if picture == 0 {
     return rt_list(0)
   }
-  ly_home()
   count = raw_load(picture + 16) * raw_load(picture + 24)
   out = rt_list(count)
   from = raw_load(picture + 8)
@@ -479,9 +478,9 @@ fn pc_add(name: whole, picture: whole) -> whole {
 }
 
 fn cv_forget(number: whole) {
-  ly_home()
   if number >= 1 and number <= ui_get(117) {
     p = pc_room() + 368 + number * 16
+    ly_leave(raw_load(p + 8))
     pc_drop(raw_load(p + 8))
     raw_store(p + 8, 0)
     t = raw_load(p)

@@ -7,6 +7,8 @@ pub enum TypeKind {
     Named(String),
     List(Box<TypeName>),
     Table(Box<TypeName>, Box<TypeName>),
+    /// A field, and the kind of its numbers.
+    Numbers(String),
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +83,10 @@ pub enum ExprKind {
     EmptyTable(TypeName, TypeName),
     /// Something that can fail, and the value to use then.
     Else(Box<Expr>, Box<Expr>),
+    /// A new field: the kind of its numbers, and how many of them ('with'), or what to make it from ('from').
+    Numbers(String, bool, Box<Expr>),
+    /// One function for each number in a range, all at once: the call, the name, and from where to where.
+    Crew(Box<Expr>, String, Box<Expr>, Box<Expr>),
     /// Turn JSON into a value of this type.
     Read(TypeName, Box<Expr>),
     Shape(String, Vec<FieldInit>),
@@ -168,4 +174,20 @@ pub enum MemberKind {
     Field(String, Expr),
     Emits(String, Vec<Param>),
     On(String, Vec<Param>, Block),
+    /// An 'on' that an AI may use too.
+    Tool(Tool),
+}
+
+#[derive(Clone, Debug)]
+pub struct Tool {
+    /// "look", "ask" or "free".
+    pub level: String,
+    /// Free although it does something risky.
+    pub anyway: bool,
+    pub name: String,
+    pub params: Vec<Param>,
+    pub what: String,
+    /// At most once in this many seconds; 0 for as often as someone wants.
+    pub every: f64,
+    pub block: Block,
 }

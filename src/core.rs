@@ -21,6 +21,29 @@ pub enum Type {
     Table(Box<Type>, Box<Type>),
     Shape(usize),
     Body(usize),
+    /// A field: a long row of small numbers.
+    Numbers(Num),
+}
+
+/// How the numbers of a field are kept. fields.peri counts them in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Num {
+    F32, F16, Bf16, I8, U8, U16, I32,
+    /// Only for what actions take: whatever kind it is.
+    Any,
+}
+
+pub const NUMS: [(&str, Num); 7] =
+    [("f32", Num::F32), ("f16", Num::F16), ("bf16", Num::Bf16), ("i8", Num::I8), ("u8", Num::U8), ("u16", Num::U16), ("i32", Num::I32)];
+
+impl Num {
+    pub fn name(self) -> &'static str {
+        NUMS.iter().find(|n| n.1 == self).map_or("any kind", |n| n.0)
+    }
+    /// What one of them is in a calculation.
+    pub fn one(self) -> Type {
+        if matches!(self, Num::F32 | Num::F16 | Num::Bf16) { Type::Real } else { Type::Whole }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,7 +151,7 @@ pub enum Ex {
 
 /// Whether values of a type count how many uses they have.
 pub fn counted(t: &Type) -> bool {
-    matches!(t, Type::Text | Type::List(_) | Type::Table(..) | Type::Shape(_) | Type::Body(_))
+    matches!(t, Type::Text | Type::List(_) | Type::Table(..) | Type::Shape(_) | Type::Body(_) | Type::Numbers(_))
 }
 
 macro_rules! visit_parts {
@@ -248,6 +271,8 @@ pub enum St {
     Orbit(usize, usize, Code),
     ForRange(usize, Ex, Ex, Code),
     ForEach(usize, Ex, Code),
+    /// A function for each number in a range, on all cores.
+    Crew(Box<Crew>),
     Return(Option<Ex>),
     /// Leave a function because something went wrong. Outside one, stop.
     Fail(Ex, Pos, bool),
@@ -259,6 +284,22 @@ pub enum St {
     Send(Ex, usize, Vec<Ex>, Pos),
     Emit(usize, Vec<Ex>),
     Do(Ex),
+}
+
+#[derive(Clone, Debug)]
+pub struct Crew {
+    /// The slots for the finished list, and for the first and last number.
+    pub out: usize,
+    pub from: usize,
+    pub to: usize,
+    pub function: usize,
+    /// Fills a list for each of the function's values, with one for each number.
+    pub prepare: Code,
+    pub lists: Vec<usize>,
+    /// Empties those lists again.
+    pub tidy: Code,
+    /// The same work, one after the other. Where there is only one core, this is all.
+    pub alone: Code,
 }
 
 /// Something that runs: its slots hold parameters first, then variables.
@@ -331,6 +372,7 @@ impl Program {
             Type::Table(k, v) => format!("table of {} to {}", self.type_name(k), self.type_name(v)),
             Type::Shape(i) => self.shapes[*i].name.clone(),
             Type::Body(i) => self.bodies[*i].name.clone(),
+            Type::Numbers(n) => format!("field of {}", n.name()),
         }
     }
 
@@ -423,6 +465,10 @@ impl Program {
             St::ForEach(n, e, code) => {
                 *o += &format!("each ${n} {}\n", self.ex(e));
                 self.code(o, code, d + 1);
+            }
+            St::Crew(c) => {
+                *o += &format!("crew ${}\n", c.out);
+                self.code(o, &c.alone, d + 1);
             }
             St::Return(None) => *o += "return\n",
             St::Return(Some(e)) => *o += &format!("return {}\n", self.ex(e)),

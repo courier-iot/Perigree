@@ -88,21 +88,30 @@ The Core runs everything on one computer. A second one, on another computer, mak
   used, and writes every use into a log that the guardian seals. *(Goalposts 5 and 8)*
   - Proof: an AI sees the tools of a phone, a PC and a chip in one list and uses one on each. Without a yes, a tool that has to
     ask does nothing.
-- [ ] **v0.64.0, the flight recorder.** A run can be recorded and played again exactly. The language describes itself as data, and
+  - Proof so far: without a yes, nothing happens; two minutes of silence count as a no; a changed log line is noticed.
+  - Still open: one list for several devices, and a real AI app that uses it.
+- [x] **v0.64.0, the flight recorder.** A run can be recorded and played again exactly. The language describes itself as data, and
   offers simple repairs for mistakes. *(Goalposts 4 and 8)*
   - Proof: an outage of the house server, recorded and played again with the same result to the last byte.
+    Shown in December 2026, with a house server that took over from its twin.
 
 **Then: the engine**
 
-- [ ] **v0.65.0, fields.** Large rows of small numbers that are handed over and never copied, files that open at once whatever their
+- [x] **v0.65.0, fields.** Large rows of small numbers that are handed over and never copied, files that open at once whatever their
   size, and the bytes of a text. *(Goalposts 6 and 8)*
   - Proof: 500 MB handed from one body to another in less than a thousandth of a second.
-- [ ] **v0.66.0, the forge.** Fast math on fields, with the wide instructions of each processor. *(Goalposts 6, 7 and 8)*
+    Shown in December 2026 on Linux, ARM and Windows.
+- [x] **v0.66.0, the forge.** Fast math on fields, with the wide instructions of each processor. *(Goalposts 6, 7 and 8)*
   - Proof: the same results as a known library, within a stated tolerance, for all sizes, also odd ones.
+    Shown in December 2026: a millionth part off NumPy's for single functions, five millionths for long sums, and the
+    same to the last bit on Intel, AMD and ARM chips.
 - [ ] **v0.67.0, the crew.** Work spread over all cores, where no two workers can write to the same place. Weights of
   8 and 4 bits, so that larger models fit. *(Goalposts 6, 7 and 8)*
   - Proof: four cores are at least 3.3 times as fast as one. Then the first own model runs without Python, and picks the same
     word as the original at each of 1,000 places.
+  - Proof so far: two cores are 1.95 times as fast as one. A test model made with PyTorch, with 28 million numbers, runs without
+    Python and picks the same word at all 1,000 places.
+  - Still open: a computer with four cores or more, and the first own model.
 - [ ] **v0.68.0, words that hold.** Answers of an AI that always have the shape a program asked for, and a memory that is searched by
   meaning and kept locked. *(Goalpost 8)*
   - Proof: 1,000 tool calls in a row, all of them valid.

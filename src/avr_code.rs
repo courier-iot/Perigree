@@ -1991,7 +1991,7 @@ impl Gen<'_> {
                 self.op("ldi", 19, 0);
                 self.replace(keep, &list, 2);
             }
-            St::Orbit(..) => {}
+            St::Orbit(..) | St::Crew(_) => {}
             St::Return(e) => {
                 if let Some(e) = e {
                     let t = self.type_of(e);

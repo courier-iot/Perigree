@@ -1,0 +1,61 @@
+dock screen, forge
+
+fn deep(n: whole) -> whole {
+  if n == 0 {
+    return 0
+  }
+  return deep(n - 1) + 1
+}
+
+fn pair(n: whole) -> list of whole {
+  inner = crew of deep(k) for k in 1 to n
+  return inner
+}
+
+body Maker {
+  all = [0.5]
+
+  on go(n: whole) {
+    set all = crew of half(k, all) for k in 1 to n
+    screen.show("{all}")
+    if n > 1 {
+      send self.go(n - 1)
+    }
+  }
+}
+
+fn half(n: whole, seen: list of real) -> real {
+  return to_real(n) / 2.0 + seen[0]
+}
+
+fn careful(n: whole, all: list of whole, names: table of text to field of f32) -> text {
+  a = all[n] else -1
+  b = to_whole("x{n}") else n * 2
+  c = to_whole("{n}7") else 0
+  f = part(names["a"], n, 2) else problem {
+    return "{a} {b} {c} {problem}"
+  }
+  set f[0] = 9.5
+  g = forge.plus(f, f)
+  r = to_real("{n}.25") else 0.0
+  return "{a} {b} {c} {f} {g} {r} {length(names["a"])}"
+}
+
+mission {
+  a = crew of pair(k) for k in 0 to 6
+  screen.show("{a}")
+  m = launch Maker
+  send m.go(5)
+  b = crew of deep(k * 1000) for k in 0 to 5
+  screen.show("{b}")
+  names = ["a" to field of f32 from [1.0, 2.0, 3.0, 4.0]]
+  for i in 1 to 20 {
+    out = crew of careful(k, [5, 6, 7], names) for k in 0 to 9
+    if i == 20 {
+      for one in out {
+        screen.show(one)
+      }
+    }
+  }
+  screen.show("{names}")
+}

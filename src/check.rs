@@ -1,7 +1,7 @@
 //! Checks a program and turns it into Core.
 
 use crate::ast::*;
-use crate::core::{self, Builtin, Code, Dock, Ex, Place, Program, Root, Routine, Signal, St, Step, Target, Type};
+use crate::core::{self, Builtin, Code, Dock, Ex, Num, Place, Program, Root, Routine, Signal, St, Step, Target, Type, NUMS};
 use crate::error::{err, err_hint, kind, Error, Pos, Res};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +25,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("widget", "show, buttons, width and height"),
     ("page", "open, close, cookies and forget"),
     ("web", "get, ask, save, fetch, upload and read"),
+    ("forge", "dot, plus, multiply, plus_scaled, scale, silu, gelu, exp, softmax, times, times_packed, pack, unpack, matmul, norm, angles, turn, attend, pick, best, surprise and join"),
     ("harbor", "open, close, address, content, header, value, answer, begin, more, finish, file, safe, accept, call, tell and hang_up"),
     ("tools", "run, open, say, end, silent and board"),
     ("portal", "open, say, finish, close, running, internet, graphics, folder, limit, setting, tool, mend, wall, offer and reach"),
@@ -58,7 +59,35 @@ const FILES: &[(&str, Dock, usize, Type)] = &[
 /// a file near it, dock, name, what it takes, result.
 pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
     use Type::*;
+    const F: Type = Numbers(Num::F32);
+    const B: Type = Numbers(Num::U8);
+    const ANY: Type = Numbers(Num::Any);
     &[
+        ("fd_dot", "forge", "dot", &[F, F], Real),
+        ("fd_add", "forge", "plus", &[F, F], F),
+        ("fd_mul", "forge", "multiply", &[F, F], F),
+        ("fd_add_scaled", "forge", "plus_scaled", &[F, F, Real], F),
+        ("fd_scale", "forge", "scale", &[F, Real], F),
+        ("fd_silu", "forge", "silu", &[F], F),
+        ("fd_gelu", "forge", "gelu", &[F], F),
+        ("fd_exp", "forge", "exp", &[F], F),
+        ("fd_softmax", "forge", "softmax", &[F, Whole], F),
+        ("fd_times", "forge", "times", &[ANY, F, Whole], F),
+        ("fd_times_packed", "forge", "times_packed", &[B, Whole, F, Whole], F),
+        ("fd_pack", "forge", "pack", &[F, Whole], B),
+        ("fd_unpack", "forge", "unpack", &[B, Whole], F),
+        ("fd_matmul", "forge", "matmul", &[F, F, Whole], F),
+        ("fd_norm", "forge", "norm", &[F, F, Real], F),
+        ("fd_angles", "forge", "angles", &[Whole, Whole, Whole, Real], F),
+        ("fd_turn", "forge", "turn", &[F, F, Whole, Truth], F),
+        ("fd_attend", "forge", "attend", &[F, F, F, Whole, Whole, Whole], F),
+        ("fd_pick", "forge", "pick", &[F, Real, Whole, Real, Real], Whole),
+        ("fd_best", "forge", "best", &[F], Whole),
+        ("fd_surprise", "forge", "surprise", &[F, ANY], Real),
+        ("fd_join", "forge", "join", &[Nothing], F),
+        ("fd_map", "files", "map", &[Text], B),
+        ("fd_save", "files", "save_field", &[Text, ANY], Nothing),
+        ("fd_append", "files", "append_field", &[Text, ANY], Nothing),
         ("cv_width", "canvas", "width", &[], Real),
         ("cv_height", "canvas", "height", &[], Real),
         ("cv_clear", "canvas", "clear", &[Whole], Nothing),
@@ -417,6 +446,10 @@ pub fn action_named(function: &str) -> Option<(&'static str, &'static str)> {
 /// What one of those functions gives.
 pub fn phone_result(function: &str) -> Type {
     match function {
+        "fd_new" | "fd_wholes" | "fd_reals" | "fd_bytes" | "fd_as" | "fd_part" => Type::Numbers(Num::Any),
+        "fd_list" => Type::List(Box::new(Type::Real)),
+        "fd_list_whole" => Type::List(Box::new(Type::Whole)),
+        "fd_text" => Type::Text,
         "ph_old_settings" => words(Type::Text),
         "fx_levels" | "sn_motion" => Type::List(Box::new(Type::Real)),
         "qr_rows" | "vl_codes" => Type::List(Box::new(Type::Text)),
@@ -426,7 +459,7 @@ pub fn phone_result(function: &str) -> Type {
 }
 
 /// Those that can fail with a reason of their own, for 'else'.
-pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "ln_more", "ln_line", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_password", "vl_lock_age", "vl_lock_twice", "vl_unlock_twice", "vl_codes", "vl_recover", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "sn_loud", "dp_open", "fl_card", "fl_format", "wf_update"];
+pub const GIVES_REASON: &[&str] = &["wb_read", "fl_packed", "fl_unpack", "fl_base64", "fl_save_base64", "fl_part", "ln_more", "ln_line", "fl_add_base64", "cd_read", "qr_rows", "fl_zip", "fl_unzip", "vl_lock", "vl_unlock", "vl_lock_file", "vl_unlock_file", "vl_new_password", "vl_lock_age", "vl_lock_twice", "vl_unlock_twice", "vl_codes", "vl_recover", "vl_new_key", "vl_hash_file", "mu_save_wav", "cv_save", "sn_air_heat", "sn_air_damp", "sn_probe_heat", "sn_distance", "sn_motion", "sn_time", "sn_set_time", "sn_loud", "dp_open", "fl_card", "fl_format", "wf_update", "fd_new", "fd_as", "fd_part", "fd_text", "fd_map", "fd_save", "fd_append", "fd_dot", "fd_add", "fd_mul", "fd_add_scaled", "fd_softmax", "fd_times", "fd_times_packed", "fd_pack", "fd_unpack", "fd_matmul", "fd_norm", "fd_angles", "fd_turn", "fd_attend", "fd_pick", "fd_best", "fd_surprise"];
 
 /// Those that look for a file packed into the app.
 const NEEDS_FILE: &[&str] = &["cv_load", "cv_font", "cv_open_file", "sd_play", "mu_play_file"];
@@ -510,7 +543,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
 
 const BUILTINS: &[&str] = &[
     "length", "letters", "split", "join", "is_whole", "is_number", "to_whole", "to_real", "round",
-    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "sort", "to_json", "lib_byte", "lib_cut", "lib_stop",
+    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "to_list", "text_of", "sort", "to_json", "lib_byte", "lib_cut", "lib_stop",
 ];
 
 /// Raw functions: name, type of each value, how many, result.
@@ -542,6 +575,18 @@ const RAW: &[(&str, Type, usize, Type)] = &[
     ("raw_global", Type::Whole, 1, Type::Whole),
     ("raw_and", Type::Whole, 2, Type::Whole),
     ("raw_xor", Type::Whole, 2, Type::Whole),
+    // For crews: one of the program's own globals, a sum that no other core can get between, a function by its address, and a new thread.
+    ("raw_main", Type::Whole, 1, Type::Whole),
+    ("raw_take", Type::Whole, 2, Type::Whole),
+    ("raw_ask", Type::Whole, 2, Type::Whole),
+    ("raw_worker", Type::Whole, 1, Type::Whole),
+    ("entry_cr_work", Type::Whole, 0, Type::Whole),
+    // For fields: forge.c, and numbers of four bytes.
+    ("raw_forge", Type::Whole, 1, Type::Nothing),
+    ("raw_single", Type::Whole, 1, Type::Real),
+    ("raw_narrow", Type::Real, 1, Type::Whole),
+    ("sys_affinity", Type::Whole, 0, Type::Whole),
+    ("sys_futex", Type::Whole, 0, Type::Whole),
     ("sys_fcntl", Type::Whole, 0, Type::Whole),
     ("sys_lseek", Type::Whole, 0, Type::Whole),
     ("raw_shl", Type::Whole, 2, Type::Whole),
@@ -655,7 +700,7 @@ const SYSTEM: &[&str] = &[
     "win_CreatePipe", "win_SetHandleInformation", "win_GetExitCodeProcess", "win_WaitForSingleObject", "win_TerminateProcess", "win_CreateProcessW", "win_PeekNamedPipe",
     "win_GetSystemDirectoryW", "win_ShellExecuteW", "win_Shell_NotifyIconW", "win_GetOpenFileNameW", "win_GetSaveFileNameW", "win_TranslateMessage",
     "win_CreateDirectoryW", "win_MoveFileExW", "win_FileTimeToLocalFileTime",
-    "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_RemoveDirectoryW", "win_ExitProcess", "win_FindClose",
+    "win_CreateFileMappingW", "win_MapViewOfFile", "win_UnmapViewOfFile", "win_CreateThread", "win_CreateSemaphoreW", "win_ReleaseSemaphore", "win_GetActiveProcessorCount", "win_CloseHandle", "win_CreateFileW", "win_DeleteFileW", "win_RemoveDirectoryW", "win_ExitProcess", "win_FindClose",
     "win_FindFirstFileW", "win_FindNextFileW", "win_GetConsoleMode", "win_GetFileAttributesW",
     "win_GetLastError", "win_GetStdHandle", "win_GetSystemTimeAsFileTime", "win_ReadConsoleW",
     "win_ReadFile", "win_VirtualAlloc", "win_VirtualFree", "win_WriteConsoleW", "win_WriteFile",
@@ -732,6 +777,8 @@ struct Ctx {
     broken: HashSet<String>,
     /// Steps that must come before the one being checked.
     before: Code,
+    /// Whether a crew may begin here: only as the whole value of a step of its own.
+    crew: bool,
 }
 
 #[derive(Default)]
@@ -749,6 +796,107 @@ struct Checker {
     /// Whether something needs the program to be compiled.
     native: Cell<bool>,
     uses: RefCell<std::collections::BTreeSet<&'static str>>,
+    /// The functions that crews work on, and where.
+    crews: RefCell<Vec<(usize, Pos)>>,
+}
+
+/// What a function or one that it calls does besides calculating, if anything.
+fn busy(fns: &[Routine], f: usize, shapes: &[core::Shape]) -> Option<&'static str> {
+    fn body(t: &Type, shapes: &[core::Shape], seen: &mut Vec<usize>) -> bool {
+        match t {
+            Type::Body(_) => true,
+            Type::List(t) => body(t, shapes, seen),
+            Type::Table(k, v) => body(k, shapes, seen) || body(v, shapes, seen),
+            Type::Shape(n) if !seen.contains(n) => {
+                seen.push(*n);
+                shapes[*n].fields.iter().any(|f| body(&f.1, shapes, seen))
+            }
+            _ => false,
+        }
+    }
+    fn look(e: &Ex, todo: &mut Vec<usize>, found: &mut Option<&'static str>) {
+        match e {
+            // Fields and the forge only calculate, too.
+            Ex::Dock(Dock::Phone(name, _), ..) if name.starts_with("fd_") && !["fd_map", "fd_save", "fd_append"].contains(name) => {}
+            Ex::Dock(..) => *found = Some("a dock"),
+            Ex::Launch(..) | Ex::SelfBody => *found = Some("a body"),
+            Ex::Call(f, ..) => todo.push(*f),
+            _ => {}
+        }
+        e.parts(&mut |x| look(x, todo, found));
+    }
+    let (mut todo, mut done, mut found) = (vec![f], vec![], None);
+    while let Some(f) = todo.pop() {
+        if done.contains(&f) {
+            continue;
+        }
+        done.push(f);
+        if fns[f].slots.iter().any(|s| body(&s.1, shapes, &mut vec![])) || body(&fns[f].ret, shapes, &mut vec![]) {
+            return Some("a body");
+        }
+        let mut code = fns[f].code.clone();
+        if crate::inline::any_step(&code, &|s| matches!(s, St::Orbit(..) | St::Send(..) | St::Emit(..) | St::Link(..) | St::LinkDock(..))) {
+            return Some("bodies or signals");
+        }
+        crate::inline::each_value(&mut code, &mut |e| look(e, &mut todo, &mut found));
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// One of these names that is nearly the same.
+pub fn closest_name<'a>(name: &str, all: &[&'a str]) -> Option<&'a str> {
+    let hint = closest(name, all.iter().copied())?;
+    all.iter().copied().find(|n| hint == format!("did you mean '{n}'?"))
+}
+
+/// The docks, and what each has.
+pub fn dock_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DOCKS.iter().copied()
+}
+
+fn plain(t: &Type) -> String {
+    match t {
+        Type::Whole => "whole".into(),
+        Type::Real => "real".into(),
+        Type::Text => "text".into(),
+        Type::Truth => "truth".into(),
+        Type::List(i) => format!("list of {}", plain(i)),
+        Type::Table(k, v) => format!("table of {} to {}", plain(k), plain(v)),
+        Type::Numbers(n) => format!("field of {}", n.name()),
+        _ => "nothing".into(),
+    }
+}
+
+/// What an action like "files.read" gives.
+pub fn gives_named(name: &str) -> Option<String> {
+    let (dock, action) = name.split_once('.')?;
+    if let Some(p) = PHONE.iter().find(|p| p.1 == dock && p.2 == action) {
+        return Some(plain(&phone_result(p.0)));
+    }
+    if dock == "files" {
+        let f = FILES.iter().find(|f| f.0 == action)?;
+        return Some(if action == "list" { "list of text".into() } else { plain(&f.3) });
+    }
+    match name {
+        "clock.now" | "clock.local" | "dice.roll" => Some("whole".into()),
+        "keyboard.ask" => Some("text".into()),
+        "screen.show" | "screen.write" => Some("nothing".into()),
+        _ => None,
+    }
+}
+
+/// Whether 'else' works after it.
+pub fn can_fail_named(name: &str) -> bool {
+    let Some((dock, action)) = name.split_once('.') else {
+        return ["to_whole", "to_real", "text_of", "read_json", "json_at", "json_text", "json_number", "json_whole", "json_truth", "json_list", "read_time", "log", "exp", "raise"].contains(&name);
+    };
+    if let Some(p) = PHONE.iter().find(|p| p.1 == dock && p.2 == action) {
+        return GIVES_REASON.contains(&p.0) || NEEDS_FILE.contains(&p.0);
+    }
+    name == "keyboard.ask" || dock == "files" && action != "exists"
 }
 
 /// The closest known name, for "did you mean" hints.
@@ -846,7 +994,22 @@ impl Checker {
             Type::Table(k, v) => format!("table of {} to {}", self.show(k), self.show(v)),
             Type::Shape(i) => self.shapes[*i].name.clone(),
             Type::Body(i) => self.bodies[*i].name.clone(),
+            Type::Numbers(n) => format!("field of {}", n.name()),
         }
+    }
+
+    fn num(&self, name: &str, pos: Pos) -> Res<Num> {
+        match NUMS.iter().find(|n| n.0 == name) {
+            Some(n) => Ok(n.1),
+            None => err_hint(pos, format!("a field can't be made of '{name}'"), "it can have f32, f16, bf16, i8, u8, u16 or i32"),
+        }
+    }
+
+    /// Something that fields.peri does.
+    fn numbers(&self, function: &'static str, args: Vec<Ex>, pos: Pos) -> Ex {
+        self.native.set(true);
+        self.uses.borrow_mut().insert(function);
+        Ex::Dock(Dock::Phone(function, false), args, pos)
     }
 
     fn key_type(&self, t: Type, pos: Pos) -> Res<Type> {
@@ -864,6 +1027,7 @@ impl Checker {
                 let k = self.key_type(self.resolve(key)?, key.pos)?;
                 Ok(Type::Table(Box::new(k), Box::new(self.resolve(value)?)))
             }
+            TypeKind::Numbers(n) => Ok(Type::Numbers(self.num(n, t.pos)?)),
             TypeKind::Named(n) => match n.as_str() {
                 "whole" => Ok(Type::Whole),
                 "real" => Ok(Type::Real),
@@ -1039,7 +1203,7 @@ impl Checker {
     }
 
     fn ctx(&self, place: Where, ret: Type) -> Ctx {
-        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], before: vec![], loops: 0, broken: HashSet::new() }
+        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], before: vec![], crew: false, loops: 0, broken: HashSet::new() }
     }
 
     fn program(mut self, items: &[Item]) -> Result<Program, Vec<Error>> {
@@ -1145,6 +1309,16 @@ impl Checker {
             problems.sort_by_key(|e| (e.pos.file, e.pos.line, e.pos.col));
             return Err(problems);
         }
+        for (f, pos) in self.crews.into_inner() {
+            if let Some(what) = busy(&fns, f, &self.shapes) {
+                let e = err_hint::<()>(
+                    pos,
+                    format!("a crew can't work on '{}', because it uses {what}", fns[f].name),
+                    "a crew only calculates. Do the rest before or after it, and hand over what it needs as values",
+                );
+                return Err(vec![*e.unwrap_err()]);
+            }
+        }
         let phone: Vec<&str> = ["canvas", "sound", "music", "phone", "web", "tools", "portal", "photos", "near", "fx", "videos", "camera", "widget", "page", "cable", "harbor"]
             .into_iter()
             .filter(|p| self.docks.iter().any(|d| d == p))
@@ -1243,7 +1417,7 @@ impl Checker {
 
     fn need(&self, ctx: &mut Ctx, e: &Expr, want: &Type, what: &str) -> Res<Ex> {
         let (x, t) = self.value(ctx, e)?;
-        if &t != want {
+        if &t != want && !(*want == Type::Numbers(Num::Any) && matches!(t, Type::Numbers(_))) {
             return self.mismatch(e.pos, want, &t, what);
         }
         Ok(x)
@@ -1274,6 +1448,12 @@ impl Checker {
     }
 
     fn stmt(&self, ctx: &mut Ctx, s: &Stmt) -> Res<Option<St>> {
+        ctx.crew = match &s.kind {
+            StmtKind::Create(_, e) | StmtKind::Set(_, e) | StmtKind::Add(e, _) | StmtKind::Return(Some(e)) => {
+                matches!(e.kind, ExprKind::Crew(..))
+            }
+            _ => false,
+        };
         Ok(Some(match &s.kind {
             StmtKind::Comment(_) => return Ok(None),
             StmtKind::Create(n, e) => {
@@ -1303,6 +1483,11 @@ impl Checker {
             }
             StmtKind::Remove(p) => {
                 let (place, _) = self.place(ctx, p)?;
+                if let ExprKind::Index(x, _) = &p.kind {
+                    if matches!(self.place(ctx, x)?.1, Type::Numbers(_)) {
+                        return err_hint(p.pos, "a field always keeps its length", "make a shorter one with part(...)");
+                    }
+                }
                 if !matches!(place.path.last(), Some(Step::Index(..))) {
                     return err_hint(
                         p.pos,
@@ -1663,10 +1848,11 @@ impl Checker {
     fn position(&self, ctx: &mut Ctx, t: &Type, i: &Expr, pos: Pos) -> Res<(Ex, Box<Type>)> {
         match t {
             Type::List(inner) => Ok((self.need(ctx, i, &Type::Whole, "a list position")?, inner.clone())),
+            Type::Numbers(n) => Ok((self.need(ctx, i, &Type::Whole, "a place in a field")?, Box::new(n.one()))),
             Type::Table(key, inner) => Ok((self.need(ctx, i, key, "a key of this table")?, inner.clone())),
             _ => {
                 let hint = (*t == Type::Text).then(|| "letters(...) gives a list of single letters".into());
-                let message = format!("only lists and tables have items in them, but this is {}", self.show(t));
+                let message = format!("only lists, tables and fields have items in them, but this is {}", self.show(t));
                 with_hint("type", pos, message, hint)
             }
         }
@@ -1808,6 +1994,29 @@ impl Checker {
                 };
                 (Ex::Call(id, vec![x], pos, true), t)
             }
+            ExprKind::Numbers(kind, new, x) => {
+                let kind = self.num(kind, pos)?;
+                let code = Ex::Whole(NUMS.iter().position(|n| n.1 == kind).unwrap() as i64);
+                let all = Type::Numbers(kind);
+                if *new {
+                    let n = self.need(ctx, x, &Type::Whole, "how many numbers this field has")?;
+                    return Ok((self.numbers("fd_new", vec![code, n], pos), all));
+                }
+                let (y, t) = self.value(ctx, x)?;
+                let function = match &t {
+                    Type::Numbers(_) => "fd_as",
+                    Type::Text if kind == Num::U8 => "fd_bytes",
+                    Type::Text => return err_hint(x.pos, "a text is made of bytes, and those are u8", "write it like this: field of u8 from name"),
+                    Type::List(i) if **i == Type::Whole => "fd_wholes",
+                    Type::List(i) if **i == Type::Real => "fd_reals",
+                    _ => {
+                        let message = format!("a field can't be made from {}", self.show(&t));
+                        return err_hint(x.pos, message, "it can be made from a list of numbers, another field or a text, or empty: field of f32 with 100");
+                    }
+                };
+                (self.numbers(function, vec![code, y], pos), all)
+            }
+            ExprKind::Crew(call, name, a, z) => return self.crew(ctx, pos, call, name, a, z),
             ExprKind::Else(a, b) => {
                 let (x, t) = self.value(ctx, a)?;
                 self.fallible(&x, pos)?;
@@ -1876,6 +2085,57 @@ impl Checker {
         })
     }
 
+    /// A function for each number in a range. The values for it are worked out first, one after the other.
+    fn crew(&self, ctx: &mut Ctx, pos: Pos, call: &Expr, name: &str, a: &Expr, z: &Expr) -> Res<(Ex, Type)> {
+        if !std::mem::take(&mut ctx.crew) || ctx.place == Where::Start {
+            return err_hint(pos, "a crew needs a line of its own", "write it like this: parts = crew of paint(k) for k in 0 to 7");
+        }
+        let ExprKind::Call(n, args) = &call.kind else { unreachable!("parsed so") };
+        let Some(&function) = self.fn_ids.get(n) else {
+            return err_hint(call.pos, format!("'{n}' isn't a function of this program"), "a crew works on a function that you wrote yourself");
+        };
+        let sig = &self.fns[function];
+        let ret = sig.ret.clone();
+        if ret == Type::Nothing {
+            return err_hint(call.pos, format!("'{n}' doesn't give back anything"), "each of a crew works by itself, so what it made has to come back with 'return'");
+        }
+        if sig.fails {
+            return err_hint(call.pos, format!("'{n}' can fail"), "a crew's function has to deal with that inside, with 'else'");
+        }
+        self.crews.borrow_mut().push((function, call.pos));
+        let first = self.need(ctx, a, &Type::Whole, "the first number")?;
+        let last = self.need(ctx, z, &Type::Whole, "the last number")?;
+        let slot = |ctx: &mut Ctx, t: Type| {
+            ctx.slots.push(("_".into(), t));
+            ctx.slots.len() - 1
+        };
+        let all = Type::List(Box::new(ret.clone()));
+        let (from, to, out) = (slot(ctx, Type::Whole), slot(ctx, Type::Whole), slot(ctx, all.clone()));
+        ctx.scopes.push(HashMap::new());
+        let made = self.create(ctx, pos, name, Type::Whole, true).and_then(|k| Ok((k, self.args(ctx, pos, n, &sig.params, args)?)));
+        ctx.scopes.pop();
+        let (k, args) = made?;
+        let local = |n: usize| Place { root: Root::Local(n), path: vec![] };
+        let (mut prepare, mut fill, mut tidy, mut lists) = (vec![], vec![], vec![], vec![]);
+        for (t, x) in sig.params.iter().zip(&args) {
+            let list = slot(ctx, Type::List(Box::new(t.clone())));
+            prepare.push(St::Create(list, Ex::List(t.clone(), vec![])));
+            fill.push(St::Add(local(list), x.clone()));
+            tidy.push(St::Set(local(list), Ex::List(t.clone(), vec![])));
+            lists.push(list);
+        }
+        prepare.push(St::ForRange(k, Ex::Local(from), Ex::Local(to), fill));
+        let one = St::Add(local(out), Ex::Call(function, args, call.pos, false));
+        let alone = vec![
+            St::Create(out, Ex::List(ret, vec![])),
+            St::ForRange(k, Ex::Local(from), Ex::Local(to), vec![one]),
+        ];
+        ctx.before.push(St::Create(from, first));
+        ctx.before.push(St::Create(to, last));
+        ctx.before.push(St::Crew(Box::new(core::Crew { out, from, to, function, prepare, lists, tidy, alone })));
+        Ok((Ex::Local(out), all))
+    }
+
     fn binary(&self, ctx: &mut Ctx, pos: Pos, op: BinOp, a: &Expr, b: &Expr) -> Res<(Ex, Type)> {
         use BinOp::*;
         if matches!(op, And | Or) {
@@ -1932,6 +2192,24 @@ impl Checker {
                 closest(name, known)
             };
             return with_hint("name", pos, format!("there is no function called '{name}'"), hint);
+        }
+        if matches!(name, "to_list" | "part" | "text_of") && !args.is_empty() {
+            let depth = ctx.slots.len();
+            let (x, t) = self.value(ctx, &args[0])?;
+            if let Type::Numbers(kind) = t {
+                let more = self.args(ctx, pos, name, if name == "part" { &[Type::Whole, Type::Whole] } else { &[] }, &args[1..])?;
+                return Ok(match name {
+                    "part" => (self.numbers("fd_part", [vec![x], more].concat(), pos), t),
+                    "to_list" if kind.one() == Type::Real => (self.numbers("fd_list", vec![x], pos), Type::List(Box::new(Type::Real))),
+                    "to_list" => (self.numbers("fd_list_whole", vec![x], pos), Type::List(Box::new(Type::Whole))),
+                    _ if kind == Num::U8 => (self.numbers("fd_text", vec![x], pos), Type::Text),
+                    _ => return err(args[0].pos, format!("a text is made from a field of u8, but this is {}", self.show(&t))),
+                });
+            }
+            ctx.slots.truncate(depth);
+            if name != "part" {
+                return err(args[0].pos, format!("'{name}' works on a field, but this is {}", self.show(&t)));
+            }
         }
         let texts = Type::List(Box::new(Type::Text));
         let fixed: Option<(Builtin, Vec<Type>, Type)> = match name {
@@ -2005,7 +2283,7 @@ impl Checker {
             xs.push(self.need(ctx, &args[1], &t, &format!("value 2 of '{name}'"))?);
         }
         let (b, ret) = match (name, &t) {
-            ("length", Type::Text | Type::List(_) | Type::Table(..)) => (Builtin::Length, Type::Whole),
+            ("length", Type::Text | Type::List(_) | Type::Table(..) | Type::Numbers(_)) => (Builtin::Length, Type::Whole),
             ("to_whole", Type::Text) => (Builtin::TextToWhole, Type::Whole),
             ("to_whole", Type::Real) => (Builtin::RealToWhole, Type::Whole),
             ("to_real", Type::Text) => (Builtin::TextToReal, Type::Real),
@@ -2063,6 +2341,8 @@ impl Checker {
                         words(Type::Whole)
                     } else if ["tools", "portal", "music"].contains(&dock) {
                         Type::List(Box::new(Type::Text))
+                    } else if dock == "forge" {
+                        Type::List(Box::new(Type::Numbers(Num::F32)))
                     } else if dock == "canvas" {
                         Type::List(Box::new(Type::Whole))
                     } else {

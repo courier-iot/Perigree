@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.67.0
+
+Five steps of the mission at once: v0.63 to v0.67.
+
+**Added**
+- The bridge: `dock bridge` and `tool` offer what a program can do to an AI (MCP). Each tool only tells something, runs freely, or asks the owner each
+  time. Every use goes into a log that shows if somebody changed it. Example: `examples/bridge.peri`
+- The flight recorder: `perigree run --record` writes down all that comes into a program, and `--replay` runs it again with exactly that
+- `perigree fix` repairs simple mistakes, and `perigree spec --json` gives the language as data
+- Fields: `field of f32`, `f16`, `bf16`, `i8`, `u8`, `u16` and `i32` hold many small numbers, and are handed over without copying.
+  `files.map` opens a file of any size at once; `files.save_field` and `files.append_field` save fields
+- The forge: `dock forge` has 22 kinds of fast math on fields, up to what a language model needs, and weights with 8 or 4 bits. The results are the same
+  to the last bit on each system. Example: `examples/small_mind.peri` runs a model without Python
+- The crew: `crew of f(k) for k in a to b` works on all cores. What could get in each other's way is refused before the program runs
+- `exp`, `log` and `raise`
+
+**Removed**
+- Nothing
+
+**Changed**
+- `canvas.dots`, `canvas.colors` and `canvas.forget` no longer end drawing on another layer
+- On a computer, what a program with a window says with `screen.show` appears at once. When it drew all the time, it waited until the window closed
+- `field`, `crew` and `tool` now start something in some places. They still work as names
+
 ## v0.62.7
 
 Programs can paint dot by dot. Stellar Chart needs this.

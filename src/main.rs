@@ -17,6 +17,8 @@ mod kept;
 mod keyfile;
 mod lexer;
 mod load;
+mod bridge;
+mod fix;
 mod native;
 mod pack;
 mod parser;
@@ -35,6 +37,9 @@ const HELP: &str = "\
 Usage: perigree <command> <file.peri>
 
   run <file>              run a program
+                          add --record <flight> to write down all that comes in from
+                          outside, also what you type; --replay <flight> then runs it
+                          again with exactly that, without touching anything outside
   build <file>            make a program that runs by itself on this kind of computer
                           add --for and linux, linux-arm, windows, android or
                           esp32-c3, esp32 or uno to choose
@@ -72,11 +77,14 @@ Usage: perigree <command> <file.peri>
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
   check <file>            look for mistakes without running
+  fix <file>              show simple repairs for mistakes; each was tried and helps
+                          add --write to keep them
   format <file>           tidy a file in place
   format --check <file>   say whether a file is tidy, without changing it
   core <file>             show the program's Core
   actions                 list all actions and signals, with what they take
   spec                    print the language reference (handy for an AI chat)
+                          add --json for docks, actions, signals and chapters as data
   version                 show the version
 
 Add --json to get problems as data. 'check' prints it as normal output;
@@ -107,12 +115,12 @@ struct How<'a> {
     out: Option<&'a str>,
     /// For apps: name, id, version, key file, icon, folder to pack in and
     /// folder with tools, and the folder that a preview stays in.
-    app: [Option<&'a str>; 13],
+    app: [Option<&'a str>; 15],
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), quiet: false, out: None, system: System::here(), app: [None; 13] };
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), quiet: false, out: None, system: System::here(), app: [None; 15] };
     if has("--steps") {
         steps::begin();
     }
@@ -137,11 +145,11 @@ fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview", "--alias", "--answers", "--knows", "--widget", "--launch"].into_iter().enumerate() {
+    for (n, flag) in ["--name", "--id", "--version", "--key", "--icon", "--with", "--tools", "--preview", "--alias", "--answers", "--knows", "--widget", "--launch", "--record", "--replay"].into_iter().enumerate() {
         // 'perigree --version' alone still shows Perigree's own version.
         let Some(at) = args.iter().skip(1).position(|a| *a == flag).map(|at| at + 1) else { continue };
         // The name and packed files also mean something for a window.
-        let anywhere = ["--name", "--with"].contains(&flag);
+        let anywhere = ["--name", "--with", "--record", "--replay"].contains(&flag);
         if at + 1 == args.len() || !anywhere && how.system != System::Android {
             let only = if anywhere { "" } else { ", and only works with build --for android" };
             eprintln!("Problem: {flag} needs something after it{only}");
@@ -172,6 +180,10 @@ fn command(args: &[String]) -> ExitCode {
             print!("{ACTIONS}");
             ExitCode::SUCCESS
         }
+        ["spec"] if how.json => {
+            print!("{}", fix::facts());
+            ExitCode::SUCCESS
+        }
         ["spec"] => {
             print!("{}", kept::text("SPEC.md"));
             ExitCode::SUCCESS
@@ -198,6 +210,8 @@ fn command(args: &[String]) -> ExitCode {
         ["decompile", program] => decompile(program, None),
         ["decompile", program, "-o", out] | ["decompile", "-o", out, program] => decompile(program, Some(out)),
         ["format", "--check", file] => with_file("format-check", file, &how),
+        ["fix", file] => with_file("fix", file, &how),
+        ["fix", "--write", file] | ["fix", file, "--write"] => with_file("fix-write", file, &how),
         [cmd @ ("run" | "build" | "check" | "format" | "core"), file] => with_file(cmd, file, &how),
         _ => {
             eprintln!("I don't understand that command.\n\n{HELP}");
@@ -258,7 +272,7 @@ fn put_on_chip(file: &str, port: Option<&str>, system: Option<flash::Kind>) -> E
                 System::Uno
             }
         };
-        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system, app: [None; 13] };
+        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system, app: [None; 15] };
         let code = with_file("build", file, &how);
         if code != ExitCode::SUCCESS {
             return code;
@@ -319,6 +333,31 @@ fn show(file: &str, source: &str, problems: &[Error]) {
 }
 
 fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<Error>> {
+    if cmd.starts_with("fix") {
+        let (new, fixes, left) = fix::mend(file, source);
+        if cmd == "fix-write" && !fixes.is_empty() {
+            if let Err(e) = std::fs::write(file, &new) {
+                eprintln!("Problem: I can't write {file}: {e}");
+                return Ok(ExitCode::from(2));
+            }
+        }
+        if how.json {
+            print!("{}", fix::to_json(file, &new, &fixes, &left));
+        } else {
+            for f in &fixes {
+                println!("line {}: {}\n  {}\n  - {}\n  + {}\n", f.line, f.problem, f.what, f.before.trim(), f.after.trim());
+            }
+            match (fixes.len(), left.len()) {
+                (0, 0) => println!("{file} looks good; there is nothing to repair"),
+                (n, 0) => println!("{n} repaired, and then it looks good{}", if cmd == "fix-write" { "" } else { ". To keep this, add --write" }),
+                (n, m) => println!("{n} repaired and {m} left, which need someone who knows what the program is for:"),
+            }
+            if !left.is_empty() {
+                show(file, &new, &left);
+            }
+        }
+        return Ok(if left.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+    }
     if cmd.starts_with("format") {
         let items = parser::parse(source).map_err(|e| vec![*e.or_kind("syntax")])?;
         let tidy = format::format(&items);
@@ -376,7 +415,7 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         "check" => println!("{file} looks good"),
         "build" => return Ok(build(&program, &items[..own], file, source, how)),
         "core" => print!("{}", program.listing()),
-        _ if program.native => return Ok(run_built(&program, file, source, how)),
+        _ if program.native || how.app[13].is_some() || how.app[14].is_some() => return Ok(run_built(&program, file, source, how)),
         _ => run::run(&program).map_err(|e| vec![*e.or_kind("running")])?,
     }
     Ok(ExitCode::SUCCESS)
@@ -491,9 +530,15 @@ fn chip_problem(program: &core::Program, system: System) -> Option<String> {
     }
     if system == System::Uno {
         let can = ["screen", "clock", "dice", "pins", "sensors", "display"];
+        if program.uses.iter().any(|u| u.starts_with("fd_")) {
+            return Some("an Uno has too little memory for fields".into());
+        }
         return program.docks.iter().find(|d| !can.contains(&d.as_str())).map(|dock| {
             format!("an Arduino Uno has no {dock} dock yet\n\nIt has: {}", can.join(", "))
         }).or_else(|| program.uses.contains("clock.local").then(|| "an Uno doesn't know the date\n\nTry: clock.now(), which gives the milliseconds since it started".into()));
+    }
+    if program.uses.iter().any(|u| u.starts_with("fd_")) {
+        return Some("a small chip has too little memory for fields\n\nTry: a list, or do this part on a computer".into());
     }
     let can = ["screen", "keyboard", "clock", "dice", "pins", "cable", "sensors", "display", "files", "wifi", "near", "camera"];
     if let Some(dock) = program.docks.iter().find(|d| !can.contains(&d.as_str()) && (*d != "files" || program.uses.contains("files"))) {
@@ -579,7 +624,8 @@ fn extras(file: &str, how: &How) -> Result<native::Extras, String> {
         gather(Path::new(folder), "", &mut files)?;
         files.sort();
     }
-    Ok(native::Extras { title, files, fence: how.app[7].map(String::from) })
+    let tape = how.app[13].map(|p| (p.to_string(), false)).or(how.app[14].map(|p| (p.to_string(), true)));
+    Ok(native::Extras { title, files, fence: how.app[7].map(String::from), tape })
 }
 
 /// A file's name without its folder and ending.
@@ -615,7 +661,7 @@ fn make_app(
     how: &How,
 ) -> Result<Vec<u8>, String> {
     let stem = name_of(file);
-    let [name, id, version, key, icon, _, tools_in, _, alias, answers, knows, widget, launch] = how.app;
+    let [name, id, version, key, icon, _, tools_in, _, alias, answers, knows, widget, launch, _, _] = how.app;
     let mut tools = vec![];
     if let Some(folder) = tools_in {
         gather(Path::new(folder), "", &mut tools)?;

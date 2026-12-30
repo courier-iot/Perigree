@@ -1582,6 +1582,13 @@ fn cv_draw_on(number: whole) {
   }
 }
 
+// Back to the screen, but only if this is the layer that is drawn on.
+fn ly_leave(picture: whole) {
+  if picture != 0 and ui_get(416) != 0 and ui_get(64) == picture + 8 {
+    ly_home()
+  }
+}
+
 // Back to the screen.
 fn ly_home() {
   if ui_get(416) != 0 {

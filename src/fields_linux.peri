@@ -1,0 +1,17 @@
+// Files as memory, on Linux and Android.
+
+fn os_map_size(file: whole) -> whole {
+  return raw_syscall(sys_lseek(), file, 0, 2, 0, 0, 0)
+}
+
+fn os_map_file(file: whole, size: whole) -> whole {
+  p = raw_syscall(sys_mmap(), 0, size, 1, 2, file, 0)
+  if p < 0 and p > -4096 {
+    return 0
+  }
+  return p
+}
+
+fn os_map_end(at: whole, size: whole) {
+  raw_syscall(sys_munmap(), at, size, 0, 0, 0, 0)
+}

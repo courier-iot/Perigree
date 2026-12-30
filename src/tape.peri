@@ -1,0 +1,293 @@
+// The flight recorder: 'perigree run --record' writes down all that comes into a program from outside, and '--replay'
+// gives it the same again, without touching anything outside. native.rs calls these around each action of a dock.
+//
+// A recording has one line for each thing, and what a line begins with says what it is:
+//   c name: an action worked. Its result comes next, unless it has none   f name: it failed, with a text why
+//   e number: a signal of a dock, with its values   s: the program stopped with a problem, with what it said
+//   w whole, r real (its bits), y truth, t text (how many bytes, then the bytes), l list and k table (how many, then what is in it),
+//   n field (kind and how many bytes, then those)
+//
+// Globals: 241 the file, 242 where the recording is in memory, 243 its end, 244 how far we are, 245 how many lines so far,
+//   246 whether we are recording (1) or playing (2), 247 what is being tried
+
+fn tp_begin(path: whole, how: whole) {
+  raw_store(raw_global(246), how)
+  if how == 1 {
+    file = os_open(path, 1)
+    if file < 0 {
+      raw_store(raw_global(246), 0)
+      rt_stop_with(raw_addr("Problem: the recording can't be written there\n"))
+    }
+    raw_store(raw_global(241), file)
+    mark = raw_load(raw_global(3))
+    rt_put(raw_addr("perigree-flight 1\n"))
+    tp_out(mark)
+    return
+  }
+  // All of it at once. It grows as needed.
+  file = os_open(path, 0)
+  if file < 0 {
+    raw_store(raw_global(246), 0)
+    rt_stop_with(raw_addr("Problem: the recording can't be read\n"))
+  }
+  room = 1048576
+  p = os_map(room)
+  size = 0
+  got = 1
+  while got > 0 {
+    if size == room {
+      q = os_map(room * 2)
+      raw_copy(q, p, size)
+      os_unmap(p, room)
+      set p = q
+      set room = room * 2
+    }
+    set got = os_get(file, p + size, room - size)
+    set size = size + max(0, got)
+  }
+  os_close(file)
+  raw_store(raw_global(242), p)
+  raw_store(raw_global(243), p + size)
+  raw_store(raw_global(244), p)
+  head = raw_addr("perigree-flight 1\n")
+  if size < 18 or not rt_same_bytes(p, head + 16, 18) {
+    raw_store(raw_global(246), 0)
+    rt_stop_with(raw_addr("Problem: this isn't a recording of a Perigree program\n"))
+  }
+  raw_store(raw_global(244), p + 18)
+}
+
+// Write what was put into the builder since 'mark', right away: after a crash the last line is what matters.
+fn tp_out(mark: whole) {
+  from = raw_load(raw_global(2)) + mark
+  left = raw_load(raw_global(3)) - mark
+  done = 1
+  while left > 0 and done > 0 {
+    set done = os_put(raw_load(raw_global(241)), from, left)
+    set from = from + done
+    set left = left - done
+  }
+  raw_store(raw_global(3), mark)
+  raw_store(raw_global(245), raw_load(raw_global(245)) + 1)
+}
+
+fn tp_line(kind: whole, what: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_byte(kind)
+  rt_put_byte(32)
+  rt_put(what)
+  rt_put_byte(10)
+  tp_out(mark)
+}
+
+fn tp_number(kind: whole, n: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put_byte(kind)
+  rt_put_byte(32)
+  rt_put_whole(n)
+  rt_put_byte(10)
+  tp_out(mark)
+}
+
+fn tp_note_whole(n: whole) {
+  tp_number(119, n)
+}
+
+fn tp_note_real(n: whole) {
+  tp_number(114, n)
+}
+
+fn tp_note_truth(n: whole) {
+  tp_number(121, n)
+}
+
+fn tp_note_text(t: whole) {
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("t "))
+  rt_put_whole(raw_load(t + 8))
+  rt_put_byte(32)
+  rt_put(t)
+  rt_put_byte(10)
+  tp_out(mark)
+}
+
+// What is tried now. If the program stops before that worked, the recording says at what.
+fn tp_trying(name: whole) {
+  raw_store(raw_global(247), name)
+}
+
+fn tp_worked(name: whole) {
+  raw_store(raw_global(247), 0)
+  tp_line(99, name)
+}
+
+// Why comes from global 200, if the program wants to know. It stays there.
+fn tp_failed(name: whole) {
+  tp_line(102, name)
+  why = raw_load(raw_global(200))
+  if why == 0 {
+    tp_note_text(raw_addr(""))
+  } else {
+    tp_note_text(why)
+  }
+}
+
+fn tp_event(number: whole) {
+  if raw_load(raw_global(246)) == 1 {
+    tp_number(101, number)
+  }
+}
+
+// The program stops with a problem. Its words are part of the flight.
+fn tp_stopped(t: whole) {
+  if raw_load(raw_global(246)) == 1 {
+    raw_store(raw_global(246), 0)
+    if raw_load(raw_global(247)) != 0 {
+      tp_line(115, raw_load(raw_global(247)))
+    } else {
+      tp_line(115, raw_addr("itself"))
+    }
+    tp_note_text(t)
+  }
+}
+
+// ---- playing ----
+
+fn tp_other(why: whole) {
+  raw_store(raw_global(246), 0)
+  mark = raw_load(raw_global(3))
+  rt_put(raw_addr("Problem: here the program does something else than in the recording. It "))
+  rt_put(why)
+  rt_put(raw_addr(", at line "))
+  rt_put_whole(raw_load(raw_global(245)) + 2)
+  rt_put_byte(10)
+  rt_stop_with(rt_take(mark))
+}
+
+fn tp_over() {
+  raw_store(raw_global(246), 0)
+  rt_flush()
+  note = raw_addr("The recording ends here.\n")
+  rt_write(2, note + 16, raw_load(note + 8))
+  os_exit(0)
+}
+
+// The recording ended with a problem, and this program did better.
+fn tp_past() {
+  raw_store(raw_global(246), 0)
+  rt_flush()
+  note = raw_addr("The recording ends here. This program got past the problem that stopped it then.\n")
+  rt_write(2, note + 16, raw_load(note + 8))
+  os_exit(0)
+}
+
+// What the next line begins with, or 0 at the end.
+fn tp_kind() -> whole {
+  if raw_load(raw_global(244)) >= raw_load(raw_global(243)) {
+    return 0
+  }
+  return raw_byte(raw_load(raw_global(244)))
+}
+
+// The number behind the first letter. Goes on behind it and the sign after it.
+fn tp_take(kind: whole) -> whole {
+  if tp_kind() == 0 {
+    tp_over()
+  }
+  if tp_kind() != kind {
+    tp_other(raw_addr("wants a value of another kind"))
+  }
+  p = raw_load(raw_global(244)) + 2
+  below = raw_byte(p) == 45
+  if below {
+    set p = p + 1
+  }
+  n = 0
+  while raw_byte(p) >= 48 and raw_byte(p) <= 57 {
+    // Below zero all the way, because the smallest number has no partner above.
+    set n = n * 10 - (raw_byte(p) - 48)
+    set p = p + 1
+  }
+  raw_store(raw_global(244), p + 1)
+  raw_store(raw_global(245), raw_load(raw_global(245)) + 1)
+  if below {
+    return n
+  }
+  return -n
+}
+
+fn tp_next_whole() -> whole {
+  return tp_take(119)
+}
+
+fn tp_next_real() -> whole {
+  return tp_take(114)
+}
+
+fn tp_next_truth() -> whole {
+  return tp_take(121)
+}
+
+fn tp_next_text() -> whole {
+  size = tp_take(116)
+  p = raw_load(raw_global(244))
+  if p + size > raw_load(raw_global(243)) {
+    tp_over()
+  }
+  raw_store(raw_global(244), p + size + 1)
+  return rt_text(p, size)
+}
+
+// An action comes: what happened then? 1 if it worked and 0 if it failed; then why is in global 200.
+fn tp_want(name: whole) -> whole {
+  while tp_kind() == 101 {
+    tp_play(tp_take(101))
+  }
+  kind = tp_kind()
+  if kind == 0 {
+    tp_over()
+  }
+  p = raw_load(raw_global(244)) + 2
+  size = 0
+  while raw_byte(p + size) != 10 {
+    set size = size + 1
+  }
+  if kind == 115 {
+    if size != raw_load(name + 8) or not rt_same_bytes(p, name + 16, size) {
+      tp_past()
+    }
+    raw_store(raw_global(244), p + size + 1)
+    raw_store(raw_global(246), 0)
+    rt_stop_with(tp_next_text())
+  }
+  if kind != 99 and kind != 102 or size != raw_load(name + 8) or not rt_same_bytes(p, name + 16, size) {
+    mark = raw_load(raw_global(3))
+    rt_put(raw_addr("uses "))
+    rt_put(name)
+    tp_other(rt_take(mark))
+  }
+  raw_store(raw_global(244), p + size + 1)
+  raw_store(raw_global(245), raw_load(raw_global(245)) + 1)
+  if kind == 102 {
+    rt_say(tp_next_text())
+    return 0
+  }
+  return 1
+}
+
+// In place of waiting for something from outside.
+fn tp_run() {
+  rt_deliver()
+  while tp_kind() == 101 {
+    while tp_kind() == 101 {
+      tp_play(tp_take(101))
+    }
+    rt_deliver()
+  }
+  if tp_kind() == 115 {
+    tp_past()
+  }
+  if tp_kind() != 0 {
+    tp_other(raw_addr("has nothing left to do"))
+  }
+}

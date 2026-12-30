@@ -442,6 +442,7 @@ impl<'p> Machine<'p> {
                     }
                 }
             }
+            St::Crew(c) => return self.code(&c.alone),
             St::Return(None) => return Ok(Flow::Return(Value::Nothing)),
             St::Return(Some(e)) => return Ok(Flow::Return(self.ex(e)?)),
             St::Fail(e, pos, in_function) => {

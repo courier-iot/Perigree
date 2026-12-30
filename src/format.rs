@@ -30,6 +30,7 @@ pub fn type_text(t: &TypeName) -> String {
     match &t.kind {
         TypeKind::Named(n) => n.clone(),
         TypeKind::List(inner) => format!("list of {}", type_text(inner)),
+        TypeKind::Numbers(n) => format!("field of {n}"),
         TypeKind::Table(key, value) => format!("table of {} to {}", type_text(key), type_text(value)),
     }
 }
@@ -64,8 +65,8 @@ pub fn real_text(n: f64) -> String {
 
 fn level(e: &Expr) -> u8 {
     match &e.kind {
-        ExprKind::Else(..) => 0,
-        ExprKind::Read(..) => 8,
+        ExprKind::Else(..) | ExprKind::Crew(..) => 0,
+        ExprKind::Read(..) | ExprKind::Numbers(..) => 8,
         ExprKind::Binary(op, ..) => op.level(),
         ExprKind::Not(_) => 3,
         ExprKind::Neg(_) => 7,
@@ -120,7 +121,7 @@ impl Fmt {
         self.line(&format!("{head} {{"), &None);
         self.depth += 1;
         for (i, m) in ms.iter().enumerate() {
-            let is_on = |m: &Member| matches!(m.kind, MemberKind::On(..));
+            let is_on = |m: &Member| matches!(m.kind, MemberKind::On(..) | MemberKind::Tool(_));
             let after_note = i > 0 && matches!(ms[i - 1].kind, MemberKind::Comment(_));
             if i > 0 && (m.blank_before || is_on(&ms[i - 1]) || (is_on(m) && !after_note)) {
                 self.out.push('\n');
@@ -134,6 +135,14 @@ impl Fmt {
                     self.line(&format!("{n} = {v}"), t);
                 }
                 MemberKind::Emits(n, ps) => self.line(&format!("emits {n}{}", params(ps)), t),
+                MemberKind::Tool(x) => {
+                    let anyway = if x.anyway { " anyway" } else { "" };
+                    let every = match x.every {
+                        0.0 => String::new(),
+                        n => format!(" every {n}"),
+                    };
+                    self.block(&format!("tool {}{anyway} on {}{} \"{}\"{every}", x.level, x.name, params(&x.params), escape(&x.what)), &x.block, t)
+                }
                 MemberKind::On(n, ps, b) => self.block(&format!("on {n}{}", params(ps)), b, t),
             }
         }
@@ -290,6 +299,12 @@ fn expr(e: &Expr, wrap: Option<usize>) -> String {
             group("[", "]", parts, wrap, "")
         }
         ExprKind::EmptyTable(k, v) => format!("table of {} to {}", type_text(k), type_text(v)),
+        ExprKind::Crew(call, name, a, z) => {
+            format!("crew of {} for {name} in {} to {}", expr(call, wrap), wrapped(a, 1, wrap), wrapped(z, 1, wrap))
+        }
+        ExprKind::Numbers(kind, new, x) => {
+            format!("field of {kind} {} {}", if *new { "with" } else { "from" }, wrapped(x, 9, wrap))
+        }
         ExprKind::Read(t, x) => format!("read {} from {}", type_text(t), wrapped(x, 9, wrap)),
         ExprKind::Else(a, b) => format!("{} else {}", wrapped(a, 1, wrap), expr(b, wrap)),
         ExprKind::EmptyList(t) => format!("[] of {}", type_text(t)),

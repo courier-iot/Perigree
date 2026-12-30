@@ -1,0 +1,25 @@
+// Files as memory, on Windows.
+
+fn os_map_size(file: whole) -> whole {
+  room = rt_alloc(8)
+  size = -1
+  if win_SetFilePointerEx(file, 0, room, 2) != 0 {
+    set size = raw_load(room)
+  }
+  rt_free(room, 8)
+  return size
+}
+
+fn os_map_file(file: whole, size: whole) -> whole {
+  map = win_CreateFileMappingW(file, 0, 2, 0, 0, 0)
+  if map == 0 {
+    return 0
+  }
+  at = win_MapViewOfFile(map, 4, 0, 0, 0)
+  win_CloseHandle(map)
+  return at
+}
+
+fn os_map_end(at: whole, size: whole) {
+  win_UnmapViewOfFile(at)
+}

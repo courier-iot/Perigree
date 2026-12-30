@@ -160,6 +160,10 @@ fn os_present(number: whole) {
     ui_set(145, now + 16666667)
   }
   mu_feed()
+  // What the program said shouldn't wait until the window closes.
+  if raw_load(raw_global(5)) > 0 {
+    rt_flush()
+  }
   wn_sys_show(number)
 }
 

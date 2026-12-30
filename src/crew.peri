@@ -1,0 +1,143 @@
+// Work on several cores at once. The program's own thread hands out numbers and waits; the workers here
+// take one after the other and work out a function for each. That code is made twice: the workers' copy
+// has memory of its own, and never touches how often a value is used if the program lent it out.
+//
+// The program's globals, which the workers reach with raw_main:
+//   220 go: goes up when there is work (or what Windows waits for), 221 ring: the same for the end,
+//   222 the next number, 223 how many, 224 how many workers are still busy, 225 the function,
+//   226 its values, 227 results, 228 problems, 229 who made each, 230 how many workers there are,
+//   231 what to do: 1 work or 2 let go of the results, 232 how to let go, 233 the last ring heard,
+//   234 how many workers on Windows have a number
+// A worker's own: 238 the number it is at, 239 the last go it heard, or its number on Windows
+
+// ---- the program's side ----
+
+fn cr_run(from: whole, to_: whole, values: whole, function: whole, free: whole, clone: whole) -> whole {
+  count = to_ - from + 1
+  if from > to_ {
+    return rt_list(0)
+  }
+  if raw_load(raw_main(230)) == 0 {
+    os_cr_ready()
+    // One worker for each core. We only wait meanwhile.
+    many = max(1, min(64, cr_cores()))
+    for i in 1 to many {
+      if os_cr_worker() {
+        raw_store(raw_main(230), raw_load(raw_main(230)) + 1)
+      }
+    }
+    if raw_load(raw_main(230)) == 0 {
+      rt_stop_with(raw_addr("Problem: this system won't let me use its cores\n"))
+    }
+  }
+  room = rt_alloc(count * 24)
+  for i in 0 to count * 3 - 1 {
+    raw_store(room + i * 8, 0)
+  }
+  raw_store(raw_main(223), count)
+  raw_store(raw_main(225), function)
+  raw_store(raw_main(226), values)
+  raw_store(raw_main(227), room)
+  raw_store(raw_main(228), room + count * 8)
+  raw_store(raw_main(229), room + count * 16)
+  raw_store(raw_main(232), free)
+  cr_all(1)
+  for i in 0 to count - 1 {
+    trouble = raw_load(room + count * 8 + i * 8)
+    if trouble != 0 {
+      rt_stop_with(trouble)
+    }
+  }
+  out = rt_list(count)
+  for i in 0 to count - 1 {
+    value = raw_load(room + i * 8)
+    if clone != 0 {
+      raw_store(out + 24 + i * 8, raw_ask(clone, value))
+    } else {
+      raw_store(out + 24 + i * 8, value)
+    }
+  }
+  if clone != 0 {
+    // Everyone tidies up what they made, because it is in their memory.
+    cr_all(2)
+  }
+  rt_free(room, count * 24)
+  return out
+}
+
+fn cr_all(what: whole) {
+  many = raw_load(raw_main(230))
+  raw_store(raw_main(231), what)
+  raw_store(raw_main(222), 0)
+  raw_store(raw_main(224), many)
+  os_cr_go(many)
+  os_cr_wait()
+}
+
+fn cr_cores() -> whole {
+  return os_cr_cores()
+}
+
+// ---- the workers' side ----
+
+fn cr_work() {
+  while true {
+    os_cr_await()
+    count = raw_load(raw_main(223))
+    if raw_load(raw_main(231)) == 1 {
+      function = raw_load(raw_main(225))
+      i = raw_take(raw_main(222), 1)
+      while i < count {
+        raw_store(raw_global(238), i)
+        value = raw_ask(function, i)
+        raw_store(raw_load(raw_main(227)) + i * 8, value)
+        raw_store(raw_load(raw_main(229)) + i * 8, raw_global(0))
+        set i = raw_take(raw_main(222), 1)
+      }
+    } else {
+      free = raw_load(raw_main(232))
+      for i in 0 to count - 1 {
+        if raw_load(raw_load(raw_main(229)) + i * 8) == raw_global(0) {
+          value = raw_load(raw_load(raw_main(227)) + i * 8)
+          cr_less(value)
+          if raw_load(value) == 0 {
+            raw_ask(free, value)
+          }
+        }
+      }
+    }
+    cr_done()
+  }
+}
+
+fn cr_done() {
+  if raw_take(raw_main(224), -1) == 1 {
+    os_cr_ring()
+  }
+}
+
+// In place of rt_stop_with: the program's own thread says it, once everyone is done.
+fn cr_stop(t: whole) {
+  raw_store(raw_load(raw_main(228)) + raw_load(raw_global(238)) * 8, t)
+  cr_done()
+  while true {
+    os_cr_sleep()
+  }
+}
+
+// One use fewer, unless it is lent.
+fn cr_less(p: whole) {
+  if raw_load(p) < 4294967296 {
+    raw_store(p, raw_load(p) - 1)
+  }
+}
+
+fn cr_more(p: whole) {
+  if raw_load(p) < 4294967296 {
+    raw_store(p, raw_load(p) + 1)
+  }
+}
+
+fn rt_text_clone(t: whole) -> whole {
+  return rt_text(t + 16, raw_load(t + 8))
+}

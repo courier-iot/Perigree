@@ -27,7 +27,7 @@ use std::collections::HashMap;
 
 
 /// What a program without gradients, curves, fonts and layers has instead of paths.peri.
-const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  return color\n}\nfn gd_box(left: whole, top: whole, right: whole, bottom: whole, color: whole) { }\nfn gd_round(x: real, y: real, right: real, bottom: real, corner: real, color: whole) { }\nfn gd_hoop(x: real, y: real, outer: real, inner: real, color: whole) { }\nfn gd_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) { }\nfn gd_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) { }\nfn gd_dot(p: whole, x: whole, y: whole, color: whole, much: whole) { }\nfn ft_on() -> truth {\n  return false\n}\nfn ft_text_width(t: whole, size: real) -> real {\n  return 0.0\n}\nfn ft_write(t: whole, x: real, y: real, size: real, color: whole) { }\nfn cv_new_path() { }\nfn cv_move_to(x: real, y: real) { }\nfn cv_line_to(x: real, y: real) { }\nfn cv_curve_to(cx: real, cy: real, x: real, y: real) { }\nfn cv_bend_to(cx: real, cy: real, dx: real, dy: real, x: real, y: real) { }\nfn cv_arc_to(x: real, y: real, radius: real, from: real, degrees: real) { }\nfn cv_close_path() { }\nfn cv_use_font(font: whole) { }\nfn cv_draw_on(number: whole) { }\nfn ly_home() { }\nfn ly_quick(picture: whole, left: whole, top: whole, wide: whole, high: whole) -> truth {\n  return false\n}\nfn cv_face() -> whole {\n  return ui_get(76)\n}\n";
+const PLAIN: &str = "fn gd_fainter(color: whole, part: whole) -> whole {\n  return color\n}\nfn gd_box(left: whole, top: whole, right: whole, bottom: whole, color: whole) { }\nfn gd_round(x: real, y: real, right: real, bottom: real, corner: real, color: whole) { }\nfn gd_hoop(x: real, y: real, outer: real, inner: real, color: whole) { }\nfn gd_line(x1: real, y1: real, x2: real, y2: real, thickness: real, color: whole) { }\nfn gd_triangle(x1: real, y1: real, x2: real, y2: real, x3: real, y3: real, color: whole) { }\nfn gd_dot(p: whole, x: whole, y: whole, color: whole, much: whole) { }\nfn ft_on() -> truth {\n  return false\n}\nfn ft_text_width(t: whole, size: real) -> real {\n  return 0.0\n}\nfn ft_write(t: whole, x: real, y: real, size: real, color: whole) { }\nfn cv_new_path() { }\nfn cv_move_to(x: real, y: real) { }\nfn cv_line_to(x: real, y: real) { }\nfn cv_curve_to(cx: real, cy: real, x: real, y: real) { }\nfn cv_bend_to(cx: real, cy: real, dx: real, dy: real, x: real, y: real) { }\nfn cv_arc_to(x: real, y: real, radius: real, from: real, degrees: real) { }\nfn cv_close_path() { }\nfn cv_use_font(font: whole) { }\nfn cv_draw_on(number: whole) { }\nfn ly_home() { }\nfn ly_leave(picture: whole) { }\nfn ly_quick(picture: whole, left: whole, top: whole, wide: whole, high: whole) -> truth {\n  return false\n}\nfn cv_face() -> whole {\n  return ui_get(76)\n}\n";
 
 /// What an app that has nothing to do with others has instead of others.peri.
 const ALONE: &str = "fn ot_first() { }\nfn ot_told(what: whole, thing: whole) {\n  if thing != 0 {\n    jv_do(22, thing, 0, 0, 0)\n  }\n}\nfn ot_more_state(maker: whole) { }\nfn ot_more_note(maker: whole) { }\nfn ot_pressed(n: whole) { }\n";
@@ -154,6 +154,8 @@ pub struct Extras {
     pub files: Vec<(String, Vec<u8>)>,
     /// For a preview inside another app: the folder that it has to stay in.
     pub fence: Option<String>,
+    /// For the flight recorder: where the recording is, and whether to play it.
+    pub tape: Option<(String, bool)>,
 }
 
 /// `shown` is the file name and source to use in messages about problems.
@@ -225,6 +227,10 @@ fn attempt(
         done: 0,
         stubs: vec![],
         in_runtime: false,
+        crews: vec![],
+        tape: extras.tape.as_ref().map_or(0, |t| if t.1 { 2 } else { 1 }),
+        taping: false,
+        tape_at: 0,
     };
     // Windows, touch, pictures and sounds. An app always has a screen of its own.
     let small = system.small();
@@ -240,6 +246,8 @@ fn attempt(
         g.title = g.text(&extras.title);
     }
     if rich {
+        // The font is the first thing in the data.
+        g.font = g.a.data.len();
         g.a.data.extend(kept::bytes("font.bin"));
         g.bold = g.a.data.len();
         if has(&["cv_bold"]) {
@@ -259,6 +267,9 @@ fn attempt(
         g.packed = g.pack_files(if system == System::Android && extras.fence.is_none() { &[] } else { &extras.files });
     }
     g.fence = g.text(extras.fence.as_deref().unwrap_or_default());
+    if let Some((path, _)) = &extras.tape {
+        g.tape_at = g.text(path);
+    }
     let start = g.start();
     let all = program.fns.len() + program.bodies.len();
     for (i, f) in program.fns.iter().enumerate() {
@@ -276,12 +287,33 @@ fn attempt(
     for b in 0..program.bodies.len() {
         g.body_helpers(b);
     }
+    let mut play = String::new();
     for n in 0..DOCK_SIGNALS.len() {
         if rich || small && ["clock", "pins", "cable", "sensors", "wifi", "near", "camera"].contains(&DOCK_SIGNALS[n].0) {
             g.emitter(&format!("cv_emit{n}"), &carries(n), false);
+            if g.tape != 0 {
+                // The recorder writes each signal down before it goes out, and can send it again.
+                let (mut note, mut next, mut all) = (format!("tp_event({n})\n"), String::new(), String::new());
+                for (i, t) in carries(n).iter().enumerate() {
+                    note += &format!("{}(v{i})\n", g.tape_name(t, "note"));
+                    next += &format!("v{i} = {}()\n", g.tape_name(t, "next"));
+                    all += &format!("v{i}, ");
+                }
+                let begin = g.extra.rfind(&format!("fn cv_emit{n}(")).expect("just made");
+                let at = begin + g.extra[begin..].find("{\n").unwrap() + 2;
+                g.extra.insert_str(at, &format!("if raw_load(raw_global(246)) == 1 {{\n{note}}}\n"));
+                play += &format!("if n == {n} {{\n{next}cv_emit{n}({all}raw_load(raw_global({})))\n}}\n", DOCK_LINKS + n);
+            }
         }
     }
-    g.type_helpers();
+    if g.tape != 0 {
+        g.extra += &format!("fn tp_play(n: whole) {{\n{play}}}\n");
+    }
+    if g.crews.is_empty() {
+        g.type_helpers();
+    } else {
+        g.workers();
+    }
 
     let near = near_for_chips();
     // Updates come to a room like those of near.
@@ -423,12 +455,53 @@ fn attempt(
         Chip::Riscv | Chip::Xtensa => kept::text("arm.peri root.peri"),
     };
     let runtime = kept::text("runtime.peri");
-    let text = format!("{runtime}\n{os}\n{arm}\n{}\nmission {{ }}\n", g.extra);
+    let crew = match system {
+        _ if g.crews.is_empty() => String::new(),
+        System::Windows => kept::text("crew.peri crew_windows.peri").into(),
+        _ => {
+            let begin = if system == System::Android { "ndk_pthread_create(raw_global(205), 0, entry_cr_work(), p) == 0" } else { "raw_worker(p) > 0" };
+            let size = crate::asm::WORKER_STACK + 4096;
+            let worker = format!("fn os_cr_worker() -> truth {{\n  p = os_map({size})\n  return p != 0 and {begin}\n}}\n");
+            kept::text("crew.peri crew_linux.peri").to_string() + &worker
+        }
+    };
+    let fields = match system {
+        _ if !program.uses.iter().any(|u| u.starts_with("fd_")) => "",
+        System::Windows => kept::text("fields.peri fields_windows.peri"),
+        _ => kept::text("fields.peri fields_linux.peri"),
+    };
+    let (runtime, tape) = match g.tape {
+        0 => (runtime.to_string(), ""),
+        _ => {
+            let fields = if fields.is_empty() { "" } else { " fields_tape.peri" };
+            (runtime.replace("fn rt_stop_with(t: whole) {\n", "fn rt_stop_with(t: whole) {\n  tp_stopped(t)\n"), kept::text(&format!("tape.peri{fields}")))
+        }
+    };
+    let text = format!("{runtime}\n{os}\n{arm}\n{tape}\n{crew}\n{fields}\n{}\nmission {{ }}\n", g.extra);
     let ready = |e: Vec<Error>| -> Program { panic!("runtime: {}", e[0].render("runtime.peri", &text)) };
     let runtime = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
     g.runtime(&improve(&runtime));
+    if !g.crews.is_empty() {
+        // The workers' copy. It leaves alone how often something is used if that was lent, and it can't stop the program by itself.
+        let text = text.replace("fn rt_stop_with(", "fn rt_stopped_with(").replace("fn cr_stop(", "fn rt_stop_with(");
+        let text = text.replace("fn rt_keep(", "fn rt_kept(").replace("fn cr_more(", "fn rt_keep(");
+        let text = lending(&text);
+        let theirs = parse(&text).map_err(|e| vec![*e]).and_then(|i| check_runtime(&i)).unwrap_or_else(ready);
+        g.a.lent = true;
+        g.runtime(&improve(&theirs));
+        let work = g.name("cr_work");
+        g.a.lent = false;
+        if matches!(system, System::Windows | System::Android) {
+            let l = g.name("entry_cr_work");
+            g.a.here(l);
+            g.a.worker_entry(work);
+        }
+    }
     if let Some(l) = g.names.get("quick").copied() {
         g.a.quick_code(l, if system.chip() == Chip::Arm64 { include_bytes!("quick.arm") } else { include_bytes!("quick.x64") }, if system == System::Windows { 0 } else { HEADERS });
+    }
+    if let Some(l) = g.names.get("forge").copied() {
+        g.a.quick_code(l, if system.chip() == Chip::Arm64 { include_bytes!("forge.arm") } else { include_bytes!("forge.x64") }, if system == System::Windows { 0 } else { HEADERS });
     }
     let (mut created, mut wake) = (None, None);
     if system == System::Android {
@@ -519,6 +592,30 @@ struct Gen<'p> {
     done: Label,
     stubs: Vec<(Label, Stub)>,
     in_runtime: bool,
+    /// 1 to write down what comes from outside, 2 to play that again, and whether the next action is written down already.
+    tape: u8,
+    taping: bool,
+    tape_at: usize,
+    /// The functions that crews work on. While the workers' copy is made, 'a.lent' is true.
+    crews: Vec<usize>,
+}
+
+/// The support code as workers need it: one use fewer only if the value wasn't lent.
+fn lending(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let less = line.trim_start().strip_prefix("raw_store(").and_then(|l| {
+            let (what, rest) = l.split_once(", raw_load(")?;
+            (rest == format!("{what}) - 1)")).then_some(what)
+        });
+        match less {
+            // cr_less itself stays as it is.
+            Some(what) if !line.starts_with("    raw_store(p,") || !out.ends_with("if raw_load(p) < 4294967296 {\n") => out += &format!("cr_less({what})"),
+            _ => out += line,
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Loops keep their place in extra slots; this many are needed.
@@ -528,6 +625,7 @@ fn loops(code: &Code) -> usize {
             St::If(arms, last) => arms.iter().map(|a| loops(&a.1)).sum::<usize>() + loops(last),
             St::While(_, c) | St::Orbit(_, _, c) | St::Rescue(_, _, _, c) => loops(c),
             St::ForRange(_, _, _, c) | St::ForEach(_, _, c) => 2 + loops(c),
+            St::Crew(c) => loops(&c.prepare) + loops(&c.alone),
             _ => 0,
         })
         .sum()
@@ -571,6 +669,8 @@ fn linux_number(name: &str, chip: Chip) -> i32 {
         "sys_mprotect" => (10, 226),
         "sys_mremap" => (25, 216),
         "sys_random" => (318, 278),
+        "sys_affinity" => (204, 123),
+        "sys_futex" => (202, 98),
         "sys_bind" => (49, 200),
         "sys_listen" => (50, 201),
         "sys_accept" => (288, 242),
@@ -688,6 +788,11 @@ impl Uses {
                     self.code(code, inner);
                 }
                 St::Return(Some(e)) | St::Do(e) | St::Fail(e, ..) => self.ex(e, times),
+                St::Crew(c) => {
+                    self.code(&c.prepare, times);
+                    self.code(&c.alone, times);
+                    self.code(&c.tidy, times);
+                }
                 St::Return(None) | St::Stop | St::Skip => {}
                 St::Link(e, _, to, _) => {
                     self.ex(e, times);
@@ -743,6 +848,13 @@ fn conditions(op: BinOp) -> (u8, u8) {
 
 impl<'p> Gen<'p> {
     fn name(&mut self, name: &str) -> Label {
+        let workers;
+        let name = if self.a.lent && !name.starts_with("entry_") && name != "quick" && name != "forge" {
+            workers = format!("w:{name}");
+            &workers
+        } else {
+            name
+        };
         if let Some(l) = self.names.get(name) {
             return *l;
         }
@@ -810,6 +922,9 @@ impl<'p> Gen<'p> {
     }
 
     fn free_name(&mut self, t: &Type) -> String {
+        if let Type::Numbers(_) = t {
+            return "fd_free".into();
+        }
         if *t == Type::Text { "rt_text_free".into() } else { format!("t{}_free", self.type_id(t)) }
     }
 
@@ -821,6 +936,7 @@ impl<'p> Gen<'p> {
             Type::Truth => "rt_put_truth".into(),
             Type::Text if inside => "rt_put_quoted".into(),
             Type::Text => "rt_put".into(),
+            Type::Numbers(_) => "fd_show".into(),
             _ => {
                 let id = self.type_id(t);
                 if !self.visible.contains(&id) {
@@ -844,6 +960,7 @@ impl<'p> Gen<'p> {
         match t {
             Type::Real => format!("raw_real({a}) == raw_real({b})"),
             Type::Text => format!("rt_text_same({a}, {b})"),
+            Type::Numbers(_) => format!("fd_same({a}, {b})"),
             Type::List(_) | Type::Table(..) | Type::Shape(_) => format!("t{}_same({a}, {b})", self.type_id(t)),
             _ => format!("{a} == {b}"),
         }
@@ -941,6 +1058,82 @@ return q
 }}
 return p
 }}"),
+            // For the flight recorder: write a value down, and read it again.
+            ("note", Type::List(i)) => {
+                let one = self.tape_name(&i, "note");
+                format!("(p: whole) {{\ntp_number(108, raw_load(p + 8))\nfor i in 0 to raw_load(p + 8) - 1 {{\n{one}(raw_load(p + 24 + i * 8))\n}}\n}}")
+            }
+            ("next", Type::List(i)) => {
+                let one = self.tape_name(&i, "next");
+                format!("() -> whole {{\nq = rt_list(tp_take(108))\nfor i in 0 to raw_load(q + 8) - 1 {{\nraw_store(q + 24 + i * 8, {one}())\n}}\nreturn q\n}}")
+            }
+            ("note", Type::Table(k, v)) => {
+                let (k, v) = (self.tape_name(&Type::List(k), "note"), self.tape_name(&Type::List(v), "note"));
+                format!("(p: whole) {{\ntp_number(107, raw_load(p + 8))\n{k}(raw_load(p + 16))\n{v}(raw_load(p + 24))\n}}")
+            }
+            ("next", Type::Table(k, v)) => {
+                let (k, v) = (self.tape_name(&Type::List(k), "next"), self.tape_name(&Type::List(v), "next"));
+                format!("() -> whole {{\ncount = tp_take(107)\nkeys = {k}()\nvalues = {v}()\nq = rt_alloc(48)\nraw_store(q, 1)\nraw_store(q + 8, count)\nraw_store(q + 16, keys)\nraw_store(q + 24, values)\nraw_store(q + 32, 0)\nraw_store(q + 40, 0)\nreturn q\n}}")
+            }
+            // Lend a value to the workers, or take it back: 'by' goes to every count of uses inside.
+            ("lend", t) => {
+                let program = self.p;
+                let shapes = &program.shapes;
+                let mut inside = |t: &Type, value: &str| match t {
+                    Type::Text => format!("raw_store({value}, raw_load({value}) + by)\n"),
+                    Type::Numbers(_) => format!("fd_lend({value}, by)\n"),
+                    t if counted(t) => format!("{}({value}, by)\n", self.tool(t, "lend")),
+                    _ => String::new(),
+                };
+                let more = match &t {
+                    Type::List(i) if counted(i) => format!("for i in 0 to raw_load(p + 8) - 1 {{\n{}}}\n", inside(i, "raw_load(p + 24 + i * 8)")),
+                    Type::Table(k, v) => {
+                        // Workers can't make the index when they first need it.
+                        let find = find_key(k);
+                        let index = format!("if raw_load(p + 8) > 0 {{\n{find}(p, raw_load(raw_load(p + 16) + 24))\n}}\n").replace(&format!("{find}("), &format!("first = {find}("));
+                        let (keys, values) = (Type::List(k.clone()), Type::List(v.clone()));
+                        index + &inside(&keys, "raw_load(p + 16)") + &inside(&values, "raw_load(p + 24)")
+                    }
+                    Type::Shape(s) => {
+                        let fields = shapes[*s].fields.clone();
+                        fields.iter().enumerate().map(|(n, (_, t))| inside(t, &format!("raw_load(p + {})", 8 + n * 8))).collect()
+                    }
+                    _ => String::new(),
+                };
+                format!("(p: whole, by: whole) {{\nraw_store(p, raw_load(p) + by)\n{more}}}")
+            }
+            // A copy that shares nothing with the first one.
+            ("clone", t) => {
+                let program = self.p;
+                let shapes = &program.shapes;
+                let mut inside = |t: &Type, value: &str| match t {
+                    Type::Text => format!("rt_text({value} + 16, raw_load({value} + 8))"),
+                    Type::Numbers(_) => format!("fd_clone({value})"),
+                    t if counted(t) => format!("{}({value})", self.tool(t, "clone")),
+                    _ => value.into(),
+                };
+                match &t {
+                    Type::List(i) if counted(i) => {
+                        let one = inside(i, "raw_load(p + 24 + i * 8)");
+                        format!("(p: whole) -> whole {{\nq = rt_list(raw_load(p + 8))\nfor i in 0 to raw_load(p + 8) - 1 {{\nraw_store(q + 24 + i * 8, {one})\n}}\nreturn q\n}}")
+                    }
+                    Type::List(_) => "(p: whole) -> whole {\nq = rt_list(raw_load(p + 8))\nraw_copy(q + 24, p + 24, raw_load(p + 8) * 8)\nreturn q\n}".into(),
+                    Type::Table(k, v) => {
+                        let keys = inside(&Type::List(k.clone()), "raw_load(p + 16)");
+                        let values = inside(&Type::List(v.clone()), "raw_load(p + 24)");
+                        format!("(p: whole) -> whole {{\nq = rt_alloc(48)\nraw_store(q, 1)\nraw_store(q + 8, raw_load(p + 8))\nraw_store(q + 16, {keys})\nraw_store(q + 24, {values})\nraw_store(q + 32, 0)\nraw_store(q + 40, 0)\nreturn q\n}}")
+                    }
+                    Type::Shape(s) => {
+                        let fields = shapes[*s].fields.clone();
+                        let all: String = fields.iter().enumerate().map(|(n, (_, t))| {
+                            let at = 8 + n * 8;
+                            format!("raw_store(q + {at}, {})\n", inside(t, &format!("raw_load(p + {at})")))
+                        }).collect();
+                        format!("(p: whole) -> whole {{\nq = rt_shape({})\n{all}return q\n}}", 8 + fields.len() * 8)
+                    }
+                    _ => unreachable!("only values have copies"),
+                }
+            }
             ("has", Type::List(inner)) => {
                 let eq = self.same_source(&inner, "raw_load(p + 24 + i * 8)", "what");
                 format!("(p: whole, what: whole) -> truth {{
@@ -1135,6 +1328,19 @@ set i = i + 2
             self.a.r_fault(fault, stop);
             return start;
         }
+        if self.tape != 0 {
+            self.a.data_address(self.tape_at);
+            self.a.push(VALUE);
+            self.a.set(VALUE, self.tape as i64);
+            self.a.push(VALUE);
+            self.call("tp_begin", 2);
+        }
+        if self.tape == 2 {
+            self.call("mission", 0);
+            self.call("tp_run", 0);
+            self.call("rt_finish", 0);
+            return start;
+        }
         let canvas = self.p.canvas;
         if canvas {
             self.call("cv_open", 0);
@@ -1184,7 +1390,7 @@ set i = i + 2
 
     fn runtime(&mut self, runtime: &Program) {
         // Runtime code can't fail or use the program's types, so only names differ.
-        if !self.system.small() {
+        if !self.system.small() && !self.a.lent {
             for (n, f) in runtime.fns.iter().enumerate() {
                 steps::part(45, 85, n, runtime.fns.len(), || format!("runtime {} at {:#010x}", f.name, self.a.code.len()));
                 self.routine_with(&f.name, f, None, Some(runtime));
@@ -1194,7 +1400,7 @@ set i = i + 2
         // A small chip has no room to spare, so only what is called goes in.
         let mut left: Vec<&Routine> = runtime.fns.iter().collect();
         loop {
-            let (now, later): (Vec<_>, Vec<_>) = left.into_iter().partition(|f| self.names.contains_key(&f.name));
+            let (now, later): (Vec<_>, Vec<_>) = left.into_iter().partition(|f| self.names.contains_key(&if self.a.lent { format!("w:{}", f.name) } else { f.name.clone() }));
             if now.is_empty() {
                 return;
             }
@@ -1372,6 +1578,100 @@ set i = i + 2
         }
     }
 
+    /// The workers' copy of the program's functions, and what hands them their values.
+    fn workers(&mut self) {
+        let crews = self.crews.clone();
+        self.a.lent = true;
+        for f in &crews {
+            let l = self.name(&format!("crew {f}"));
+            self.a.here(l);
+            self.a.enter();
+            // The addresses of the lists are on the program's stack, the last one lowest.
+            let params = &self.p.fns[*f].params;
+            for n in 0..params.len() {
+                self.a.global_address(226 * 8);
+                self.a.load(VALUE, VALUE, 0);
+                self.a.load(VALUE, VALUE, (params.len() - 1 - n) as i32 * 8);
+                self.a.load(SECOND, FRAME, 16);
+                self.a.load_spot(8, VALUE, Spot { base: VALUE, eights: Some(SECOND), at: 24 });
+                self.a.push(VALUE);
+            }
+            self.call(&format!("fn {f}"), params.len());
+            self.a.leave();
+        }
+        // Only what they call, and what that calls.
+        let mut made = vec![false; self.p.fns.len()];
+        while let Some(f) = (0..made.len()).find(|f| !made[*f] && self.names.contains_key(&format!("w:fn {f}"))) {
+            made[f] = true;
+            self.routine(&format!("fn {f}"), &self.p.fns[f], None);
+        }
+        let work = self.name("cr_work");
+        self.a.lent = false;
+        let _ = work;
+        self.type_helpers();
+    }
+
+    /// Hand a crew its work and wait for it.
+    fn crew(&mut self, c: &Crew, rt: Option<&Program>) {
+        self.code_in(&c.prepare, rt);
+        if !self.crews.contains(&c.function) {
+            self.crews.push(c.function);
+        }
+        let lend = |g: &mut Self, by: i64| {
+            for list in &c.lists {
+                let t = g.slots[*list].clone();
+                let name = g.tool(&t, "lend");
+                g.a.push_mem(FRAME, g.slot_at(*list));
+                g.a.set(VALUE, by);
+                g.a.push(VALUE);
+                g.call(&name, 2);
+            }
+        };
+        lend(self, 1 << 50);
+        for list in &c.lists {
+            self.a.push_mem(FRAME, self.slot_at(*list));
+        }
+        // The place of the last one is the address of them all.
+        self.a.move_reg(THIRD, TOP);
+        self.a.push(THIRD);
+        for slot in [c.from, c.to] {
+            self.set_simple(VALUE, self.places[slot]);
+            self.a.push(VALUE);
+        }
+        self.a.push_mem(TOP, 16);
+        let ret = self.p.fns[c.function].ret.clone();
+        self.a.lent = true;
+        let function = self.name(&format!("crew {}", c.function));
+        self.a.lent = false;
+        self.a.code_address(function);
+        self.a.push(VALUE);
+        if counted(&ret) {
+            let free = self.free_name(&ret);
+            self.a.lent = true;
+            let l = self.name(&free);
+            self.a.lent = false;
+            self.a.code_address(l);
+            self.a.push(VALUE);
+            let clone = match ret {
+                Type::Text => "rt_text_clone".to_string(),
+                Type::Numbers(_) => "fd_clone".to_string(),
+                _ => self.tool(&ret, "clone"),
+            };
+            let l = self.name(&clone);
+            self.a.code_address(l);
+        } else {
+            self.a.set(VALUE, 0);
+            self.a.push(VALUE);
+        }
+        self.a.push(VALUE);
+        self.call("cr_run", 6);
+        self.a.discard(c.lists.len() + 1);
+        let t = self.slots[c.out].clone();
+        self.replace(self.places[c.out], &t);
+        lend(self, -(1 << 50));
+        self.code_in(&c.tidy, rt);
+    }
+
     /// Unpacks a message and runs the 'on' block it is for.
     fn deliverer(&mut self, b: usize, h: usize, r: &Routine) {
         let l = self.name(&format!("deliver {b} {h}"));
@@ -1511,6 +1811,7 @@ set i = i + 2
             },
             Ex::Index(x, ..) => match self.type_of(x) {
                 Type::List(t) | Type::Table(_, t) => *t,
+                Type::Numbers(n) => n.one(),
                 _ => unreachable!("checked: list or table"),
             },
             Ex::Table(k, v, _) => Type::Table(Box::new(k.clone()), Box::new(v.clone())),
@@ -1528,6 +1829,12 @@ set i = i + 2
             },
             Ex::Choose(_, a, _) => self.type_of_in(a, rt),
             Ex::With(_, x) => self.type_of_in(x, rt),
+            // What kind of field these give follows from their values.
+            Ex::Dock(Dock::Phone("fd_part", _), args, _) => self.type_of_in(&args[0], rt),
+            Ex::Dock(Dock::Phone("fd_new" | "fd_wholes" | "fd_reals" | "fd_bytes" | "fd_as", _), args, _) => match args[0] {
+                Ex::Whole(n) => Type::Numbers(NUMS[n as usize].1),
+                _ => unreachable!("checked: a kind"),
+            },
             Ex::Dock(d, ..) => match d {
                 Dock::KeyboardAsk => Type::Text,
                 Dock::ClockNow | Dock::ClockLocal => Type::Whole,
@@ -1761,6 +2068,11 @@ set i = i + 2
             return self.a.load_item(LIST);
         }
         self.position(i, pos, rt);
+        if let Type::Numbers(_) = from {
+            self.a.push(VALUE);
+            self.a.push(SECOND);
+            return self.call("fd_at", 2);
+        }
         self.a.load_item(LIST);
     }
 
@@ -1808,7 +2120,7 @@ set i = i + 2
 
     /// Remember how much text has been built so far.
     fn push_mark(&mut self) {
-        self.a.global_address(3 * 8);
+        self.own_global(3);
         self.a.push_mem(VALUE, 0);
     }
 
@@ -2001,6 +2313,26 @@ set i = i + 2
             }
             Ex::Builtin(Builtin::Raw(name), args, _) => self.raw(name, args, rt),
             Ex::Builtin(b, args, pos) => self.builtin(*b, args, *pos, rt),
+            Ex::Dock(d, args, _) if self.tape == 2 && self.outside(*d) => {
+                if *d == Dock::KeyboardAsk {
+                    self.print(&args[0], false);
+                    self.call_named("tp_want", *d);
+                } else {
+                    self.play(*d, args);
+                }
+                let t = self.type_of(e);
+                if t != Type::Nothing {
+                    let name = self.tape_name(&t, "next");
+                    self.call(&name, 0);
+                }
+            }
+            Ex::Dock(d, ..) if self.outside(*d) && !std::mem::take(&mut self.taping) => {
+                self.call_named("tp_trying", *d);
+                self.taping = true;
+                self.ex(e, rt);
+                let t = self.type_of(e);
+                self.note(&t, *d);
+            }
             Ex::Dock(d, args, pos) => match d {
                 Dock::ScreenShow => self.print(&args[0], true),
                 Dock::ScreenWrite => self.print(&args[0], false),
@@ -2045,10 +2377,67 @@ set i = i + 2
         }
     }
 
+    /// VALUE = the address of a global: a worker's own, in the workers' copy.
+    fn own_global(&mut self, n: usize) {
+        if self.a.lent { self.a.worker_global(n * 8) } else { self.a.global_address(n * 8) }
+    }
+
+    // ---- the flight recorder; see tape.peri ----
+
+    /// Whether what this gives comes from outside, so that a recording needs it.
+    fn outside(&self, d: Dock) -> bool {
+        self.tape != 0
+            && match d {
+                Dock::ScreenShow | Dock::ScreenWrite => false,
+                Dock::Phone(f, _) => !(f.starts_with("fd_") && !["fd_map", "fd_save", "fd_append"].contains(&f)) && !["cv_color", "cv_see_through"].contains(&f),
+                _ => true,
+            }
+    }
+
+    fn call_named(&mut self, function: &str, d: Dock) {
+        let name = if let Dock::Phone(f, _) = d { f.to_string() } else { format!("{d:?}") };
+        self.push_text(&name);
+        self.call(function, 1);
+    }
+
+    /// The function that writes a value down, or reads the next one.
+    fn tape_name(&mut self, t: &Type, what: &'static str) -> String {
+        match t {
+            Type::Whole => format!("tp_{what}_whole"),
+            Type::Real => format!("tp_{what}_real"),
+            Type::Truth => format!("tp_{what}_truth"),
+            Type::Text => format!("tp_{what}_text"),
+            Type::Numbers(_) => format!("fd_{what}"),
+            _ => self.tool(t, what),
+        }
+    }
+
+    /// Write VALUE down, and leave it as it is.
+    fn note(&mut self, t: &Type, d: Dock) {
+        if *t == Type::Nothing {
+            return self.call_named("tp_worked", d);
+        }
+        self.a.push(VALUE);
+        self.call_named("tp_worked", d);
+        let name = self.tape_name(t, "note");
+        self.call(&name, 0);
+        self.a.pop(VALUE);
+    }
+
+    /// An action while playing: its values are worked out as always, but nothing is done with them.
+    fn play(&mut self, d: Dock, args: &[Ex]) {
+        for a in args {
+            let owned = self.look(a, None);
+            self.a.push(VALUE);
+            if owned { self.drop_top(&self.type_of(a)) } else { self.a.discard(1) }
+        }
+        self.call_named("tp_want", d);
+    }
+
     /// Jump if a function that just ended has failed, leaving VALUE alone.
     fn jump_failed(&mut self, to: Label) {
         self.a.push(VALUE);
-        self.a.global_address(200 * 8);
+        self.own_global(200);
         self.a.load(SECOND, VALUE, 0);
         self.a.pop(VALUE);
         self.a.test(SECOND);
@@ -2480,6 +2869,7 @@ set i = i + 2
         self.a.push(VALUE);
         match &t {
             Type::Text => self.call("rt_text_same", 0),
+            Type::Numbers(_) => self.call("fd_same", 0),
             Type::List(_) | Type::Table(..) | Type::Shape(_) => {
                 let name = format!("t{}_same", self.type_id(&t));
                 self.call(&name, 0);
@@ -2559,6 +2949,35 @@ set i = i + 2
     fn attempt(&mut self, e: &Ex, failed: Label) {
         let (bad, end) = (self.a.label(), self.a.label());
         match e {
+            Ex::Dock(d, args, _) if self.tape == 2 && self.outside(*d) => {
+                if *d == Dock::KeyboardAsk {
+                    self.print(&args[0], false);
+                    self.call_named("tp_want", *d);
+                } else {
+                    self.play(*d, args);
+                }
+                self.a.test(VALUE);
+                self.a.jump_if(E, bad);
+                let t = self.type_of(e);
+                if t != Type::Nothing {
+                    let name = self.tape_name(&t, "next");
+                    self.call(&name, 0);
+                }
+                self.a.jump(end);
+                self.a.here(bad);
+                if !self.tell {
+                    self.call("rt_unsay", 0);
+                }
+            }
+            Ex::Dock(d, ..) if self.outside(*d) && !std::mem::take(&mut self.taping) => {
+                self.taping = true;
+                self.attempt(e, bad);
+                let t = self.type_of(e);
+                self.note(&t, *d);
+                self.a.jump(end);
+                self.a.here(bad);
+                self.call_named("tp_failed", *d);
+            }
             Ex::Index(x, i, _) => {
                 let from = self.type_of(x);
                 if x.can_fail() { self.attempt(x, failed) } else { self.ex(x, None) }
@@ -2582,9 +3001,19 @@ set i = i + 2
                         self.a.jump_if(AE, bad);
                         (Type::Nothing, (**found).clone())
                     }
+                    Type::Numbers(kind) => {
+                        self.a.move_reg(SECOND, VALUE);
+                        self.a.load(VALUE, TOP, 8);
+                        self.a.math_mem(Math::Compare, SECOND, VALUE, 8);
+                        self.a.jump_if(AE, bad);
+                        self.call("fd_at", 0);
+                        (Type::Nothing, kind.one())
+                    }
                     _ => unreachable!("checked: list or table"),
                 };
-                self.a.load_item(LIST);
+                if !matches!(from, Type::Numbers(_)) {
+                    self.a.load_item(LIST);
+                }
                 if counted(&found) {
                     self.keep_rax();
                 }
@@ -2652,7 +3081,7 @@ set i = i + 2
                 self.call(read, 0);
                 self.a.test_truth();
                 self.a.jump_if(E, bad);
-                self.a.global_address(12 * 8);
+                self.own_global(12);
                 self.a.load(VALUE, VALUE, 0);
                 let tidy = |g: &mut Self| if owned { g.drop_top(&Type::Text) } else { g.a.discard(1) };
                 tidy(self);
@@ -2781,7 +3210,7 @@ set i = i + 2
                 let bad = self.stub(Stub::Read(at));
                 self.a.test_truth();
                 self.a.jump_if(E, bad);
-                self.a.global_address(12 * 8);
+                self.own_global(12);
                 self.a.load(VALUE, VALUE, 0);
                 if owned { self.drop_top(&Type::Text) } else { self.a.discard(1) }
             }
@@ -2869,6 +3298,19 @@ set i = i + 2
             let at = if name == "raw_font" { self.font } else { self.bold };
             return self.a.data_address(at);
         }
+        if let ("raw_worker", Some(block)) = (name, args.first()) {
+            self.ex(block, rt);
+            let lent = std::mem::replace(&mut self.a.lent, true);
+            let l = self.name("cr_work");
+            self.a.lent = lent;
+            return self.a.worker(l);
+        }
+        if let ("raw_main", Ex::Whole(n)) = (name, &args[0]) {
+            return self.a.global_address(*n as usize * 8);
+        }
+        if let ("raw_global", true, Ex::Whole(n)) = (name, self.a.lent, &args[0]) {
+            return self.a.worker_global(*n as usize * 8);
+        }
         if let ("raw_global", Ex::Whole(n)) = (name, &args[0]) {
             return self.a.global_address(*n as usize * 8);
         }
@@ -2899,6 +3341,18 @@ set i = i + 2
             "raw_set_four" => self.a.store_four(),
             "raw_and" => self.a.and_pair(),
             "raw_xor" => self.a.xor_pair(),
+            "raw_forge" => {
+                let l = self.name("forge");
+                self.a.quick(l);
+            }
+            "raw_single" => self.a.from_single(),
+            "raw_narrow" => self.a.to_single(),
+            "raw_take" => self.a.take(),
+            "raw_ask" => {
+                self.a.push(SECOND);
+                self.a.call_reg(VALUE);
+                self.a.discard(1);
+            }
             "raw_shl" => self.a.shift_pair(true),
             "raw_shr" => self.a.shift_pair(false),
             "raw_bits" | "raw_real" | "raw_addr" => {}
@@ -3238,6 +3692,19 @@ set i = i + 2
                 self.ex(e, rt);
                 self.replace(place, &t);
             }
+            St::Set(p, e) if matches!(self.holder(p), Type::Numbers(_)) => {
+                self.push_value(e, rt);
+                let (_, keys) = self.find(p, p.path.len() - 1, rt);
+                self.a.push(VALUE);
+                self.a.push_mem(TOP, 8);
+                self.a.push_mem(TOP, (keys.len() as i32 + 2) * 8);
+                let Some(Step::Index(_, pos)) = p.path.last() else { unreachable!("checked: a place in a field") };
+                let place = self.place(*pos);
+                self.push_text(&place);
+                self.call("fd_put", 4);
+                self.drop_keys(&keys);
+                self.a.discard(1);
+            }
             St::Set(p, e) if matches!(self.holder(p), Type::Table(..)) => {
                 self.push_value(e, rt);
                 let (t, mut keys) = self.find(p, p.path.len() - 1, rt);
@@ -3439,6 +3906,8 @@ set i = i + 2
                 self.a.set(VALUE, 0);
                 self.replace(Simple::Slot(FRAME, list_at), &list);
             }
+            St::Crew(c) if self.system.small() || self.a.lent => self.code_in(&c.alone, rt),
+            St::Crew(c) => self.crew(c, rt),
             St::Orbit(from, to, code) => {
                 self.call("rt_orbit_begin", 0);
                 self.open.push(Open::Orbit(*from, *to));

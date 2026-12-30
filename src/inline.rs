@@ -187,8 +187,21 @@ fn rename(e: &mut Ex, now: &[Ex]) {
     e.parts_mut(&mut |x| rename(x, now));
 }
 
+/// Whether some step, or one inside it, is like that.
+pub fn any_step(code: &Code, like: &dyn Fn(&St) -> bool) -> bool {
+    code.iter().any(|s| {
+        like(s)
+            || match s {
+                St::Rescue(_, _, _, c) | St::While(_, c) | St::Orbit(_, _, c) | St::ForRange(_, _, _, c) | St::ForEach(_, _, c) => any_step(c, like),
+                St::If(arms, last) => arms.iter().any(|a| any_step(&a.1, like)) || any_step(last, like),
+                St::Crew(c) => any_step(&c.alone, like),
+                _ => false,
+            }
+    })
+}
+
 /// Visit every calculation in some code.
-fn each_value(code: &mut Code, f: &mut dyn FnMut(&mut Ex)) {
+pub fn each_value(code: &mut Code, f: &mut dyn FnMut(&mut Ex)) {
     for s in code {
         match s {
             St::Create(_, e) | St::Do(e) | St::Return(Some(e)) | St::Fail(e, ..) => f(e),
@@ -227,6 +240,11 @@ fn each_value(code: &mut Code, f: &mut dyn FnMut(&mut Ex)) {
                 f(a);
                 f(z);
                 each_value(code, f);
+            }
+            St::Crew(c) => {
+                each_value(&mut c.prepare, f);
+                each_value(&mut c.alone, f);
+                each_value(&mut c.tidy, f);
             }
             St::Return(None) | St::Stop | St::Skip => {}
             St::Link(from, _, to, _) => {

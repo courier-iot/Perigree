@@ -682,7 +682,7 @@ impl<'p> Gen<'p> {
             Type::List(_) => (4, 2),
             Type::Shape(id) => (5, 3 + self.p.shapes[*id].fields.len() * 4),
             Type::Body(_) => (6, 2),
-            Type::Table(..) => (0, 0),
+            Type::Table(..) | Type::Numbers(_) => (0, 0),
         };
         let n = self.data.len();
         self.kinds.insert((t.clone(), size), n);
@@ -950,6 +950,7 @@ impl<'p> Gen<'p> {
                 self.scan_ex(c);
                 self.scan_code(code);
             }
+            St::Crew(_) => self.cannot("an Uno has only one core and little memory, so it can't use a crew\n\nTry: do the work in a 'for' loop"),
             St::Orbit(..) => self.cannot("an Uno has too little memory for orbits\n\nTry: launch what is needed at the beginning, and keep it"),
             St::ForRange(slot, first, last, code) => {
                 let (first, last) = (self.scan_ex(first), self.scan_ex(last));

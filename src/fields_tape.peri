@@ -1,0 +1,24 @@
+// Fields in a recording; see tape.peri.
+
+fn fd_note(p: whole) {
+  tp_number(110, raw_load(p + 32))
+  bytes = raw_load(p + 8) * fd_size(raw_load(p + 32))
+  tp_note_whole(raw_load(p + 8))
+  mark = raw_load(raw_global(3))
+  rt_put_bytes(raw_load(p + 16), bytes)
+  rt_put_byte(10)
+  tp_out(mark)
+}
+
+fn fd_next() -> whole {
+  kind = tp_take(110)
+  p = fd_make(kind, tp_next_whole())
+  bytes = raw_load(p + 8) * fd_size(kind)
+  from = raw_load(raw_global(244))
+  if from + bytes > raw_load(raw_global(243)) {
+    tp_over()
+  }
+  raw_copy(p + 48, from, bytes)
+  raw_store(raw_global(244), from + bytes + 1)
+  return p
+}

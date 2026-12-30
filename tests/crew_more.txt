@@ -1,0 +1,18 @@
+[[], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6]]
+[0, 1000, 2000, 3000, 4000, 5000]
+5 0 7 [9.5, 2.0] [19.0, 4.0] 0.25 4
+6 2 17 [9.5, 3.0] [19.0, 6.0] 1.25 4
+7 4 27 [9.5, 4.0] [19.0, 8.0] 2.25 4
+-1 6 37 the field doesn't reach that far
+-1 8 47 the field doesn't reach that far
+-1 10 57 the field doesn't reach that far
+-1 12 67 the field doesn't reach that far
+-1 14 77 the field doesn't reach that far
+-1 16 87 the field doesn't reach that far
+-1 18 97 the field doesn't reach that far
+["a" to [1.0, 2.0, 3.0, 4.0]]
+[1.0, 1.5, 2.0, 2.5, 3.0]
+[1.5, 2.0, 2.5, 3.0]
+[2.0, 2.5, 3.0]
+[2.5, 3.0]
+[3.0]

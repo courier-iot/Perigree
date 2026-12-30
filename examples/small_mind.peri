@@ -1,0 +1,203 @@
+// Runs a small language model without anything else: a transformer with RMSNorm, turned places (RoPE), grouped heads
+// and SwiGLU, from a safetensors file. Give it model.safetensors, model.json and exam.bin (tokens as u16) in its folder.
+// It says what it would write after each token of the exam, and then writes on by itself.
+dock screen, files, forge, clock
+
+shape Mind {
+  // The whole file, and where each part of it is: from, how many numbers.
+  all: field of u8
+  places: table of text to Place
+  heads: whole
+  groups: whole
+  wide: whole
+  layers: whole
+}
+
+shape Place {
+  from: whole
+  count: whole
+}
+
+// What a layer still knows about the tokens before.
+shape Memory {
+  names: field of f32
+  values: field of f32
+}
+
+shape Setup {
+  heads: whole
+  groups: whole
+}
+
+fn weights(m: Mind, name: text) -> field of f32 {
+  p = m.places[name]
+  return field of f32 from part(m.all, p.from, p.count * 4)
+}
+
+fn open_mind(path: text, setup: Setup) -> Mind {
+  all = files.map(path) else problem {
+    fail "{path}: {problem}"
+  }
+  // A safetensors file: how long the list of its parts is, that list as JSON, and then the numbers.
+  size = (field of i32 from part(all, 0, 8))[0]
+  head = read_json(text_of(part(all, 8, size))) else problem {
+    fail "{path}: {problem}"
+  }
+  places = ["" to Place { from = 0, count = 0 }]
+  layers = 0
+  for name in keys(head.fields) {
+    if name != "__metadata__" {
+      one = head.fields[name]
+      from = json_whole(one, "data_offsets.0") else 0
+      to_ = json_whole(one, "data_offsets.1") else 0
+      if (json_text(one, "dtype") else "") != "F32" {
+        fail "{name} isn't made of F32"
+      }
+      set places[name] = Place { from = 8 + size + from, count = (to_ - from) / 4 }
+      if ends(name, ".qkv.weight") {
+        set layers = layers + 1
+      }
+    }
+  }
+  return Mind {
+    all = all,
+    places = places,
+    heads = setup.heads,
+    groups = setup.groups,
+    wide = places["norm.weight"].count,
+    layers = layers,
+  }
+}
+
+// ---- work for several cores ----
+
+fn some_places(k: whole, w: field of f32, x: field of f32, rows: whole, wide: whole, each: whole) -> field of f32 {
+  from = k * each
+  return forge.times(w, part(x, from * wide, min(each, length(x) / wide - from) * wide), rows)
+}
+
+fn some_rows(k: whole, w: field of f32, x: field of f32, rows: whole, each: whole) -> field of f32 {
+  wide = length(x)
+  many = min(each, rows - k * each)
+  return forge.times(part(w, k * each * wide, many * wide), x, many)
+}
+
+// Weights with this many rows, times each place in x. Many places are shared out by place, a single one by rows of the weights.
+fn times(w: field of f32, x: field of f32, rows: whole) -> field of f32 {
+  wide = length(w) / rows
+  places = length(x) / wide
+  if places * length(w) < 200000 {
+    return forge.times(w, x, rows)
+  } else if places > 1 {
+    each = places / 16 + 1
+    parts = crew of some_places(k, w, x, rows, wide, each) for k in 0 to (places - 1) / each
+    return forge.join(parts)
+  }
+  each = rows / 16 + 1
+  parts = crew of some_rows(k, w, x, rows, each) for k in 0 to (rows - 1) / each
+  return forge.join(parts)
+}
+
+// Columns from 'from' on, of each row.
+fn columns(x: field of f32, wide: whole, from: whole, many: whole) -> field of f32 {
+  all = [] of field of f32
+  for r in 0 to length(x) / wide - 1 {
+    add part(x, r * wide + from, many) to all
+  }
+  return forge.join(all)
+}
+
+// ---- the model ----
+
+shape Step {
+  numbers: field of f32
+  memory: list of Memory
+}
+
+// What it thinks after each of these tokens, which come after 'before' others that it remembers.
+fn think(m: Mind, tokens: list of whole, before: whole, memory: list of Memory) -> Step {
+  table_ = weights(m, "embed.weight")
+  rows = [] of field of f32
+  for t in tokens {
+    add part(table_, t * m.wide, m.wide) to rows
+  }
+  x = forge.join(rows)
+  head = m.wide / m.heads
+  shared = m.groups * head
+  angles = forge.angles(before, length(tokens), head, 10000.0)
+  now = memory
+  for l in 0 to m.layers - 1 {
+    y = times(weights(m, "blocks.{l}.qkv.weight"), forge.norm(x, weights(m, "blocks.{l}.norm1.weight"), 0.000001), m.wide + 2 * shared)
+    all = m.wide + 2 * shared
+    asks = forge.turn(columns(y, all, 0, m.wide), angles, head, true)
+    names = forge.join([
+      now[l].names,
+      forge.turn(columns(y, all, m.wide, shared), angles, head, true),
+    ])
+    values = forge.join([now[l].values, columns(y, all, m.wide + shared, shared)])
+    set now[l] = Memory { names = names, values = values }
+    heard = forge.attend(asks, names, values, head, m.heads, m.groups)
+    set x = forge.plus(x, times(weights(m, "blocks.{l}.proj.weight"), heard, m.wide))
+    z = forge.norm(x, weights(m, "blocks.{l}.norm2.weight"), 0.000001)
+    w1 = weights(m, "blocks.{l}.w1.weight")
+    hidden = length(w1) / m.wide
+    gate = forge.silu(times(w1, z, hidden))
+    inner = forge.multiply(gate, times(weights(m, "blocks.{l}.w3.weight"), z, hidden))
+    set x = forge.plus(x, times(weights(m, "blocks.{l}.w2.weight"), inner, m.wide))
+  }
+  out = times(table_, forge.norm(x, weights(m, "norm.weight"), 0.000001), length(table_) / m.wide)
+  return Step { numbers = out, memory = now }
+}
+
+fn nothing_yet(m: Mind) -> list of Memory {
+  out = [] of Memory
+  for l in 1 to m.layers {
+    add Memory { names = field of f32 with 0, values = field of f32 with 0 } to out
+  }
+  return out
+}
+
+mission {
+  setup = read Setup from files.read("model.json")
+  m = open_mind("model.safetensors", setup)
+  exam = to_list(field of u16 from files.map("exam.bin"))
+  many = length(table_of(m)) / m.wide
+  screen.show("{m.layers} layers, {m.wide} wide, {many} tokens")
+
+  // The exam, in pieces of 250 tokens.
+  start = clock.ticks()
+  files.save_field("ours.bin", field of f32 with 0)
+  picks = [] of whole
+  for piece in 0 to length(exam) / 250 - 1 {
+    tokens = [] of whole
+    for i in piece * 250 to piece * 250 + 249 {
+      add exam[i] to tokens
+    }
+    step_ = think(m, tokens, 0, nothing_yet(m))
+    files.append_field("ours.bin", step_.numbers)
+    for i in 0 to 249 {
+      add forge.best(part(step_.numbers, i * many, many)) to picks
+    }
+  }
+  screen.show("exam: {length(picks)} places in {(clock.ticks() - start) / 1000000} ms")
+  files.save("picks.json", to_json(picks))
+
+  // Writing on: 100 more tokens, one at a time.
+  said = [] of whole
+  for i in 0 to 19 {
+    add exam[i] to said
+  }
+  now = think(m, said, 0, nothing_yet(m))
+  set start = clock.ticks()
+  for i in 1 to 100 {
+    next = forge.best(part(now.numbers, length(now.numbers) - many, many))
+    add next to said
+    set now = think(m, [next], length(said) - 1, now.memory)
+  }
+  screen.show("writing: 100 tokens in {(clock.ticks() - start) / 1000000} ms")
+  screen.show(to_json(said))
+}
+
+fn table_of(m: Mind) -> field of f32 {
+  return weights(m, "embed.weight")
+}

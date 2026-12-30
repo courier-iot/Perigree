@@ -1,0 +1,50 @@
+dock screen
+
+shape Spot {
+  name: text
+  at: list of real
+  score: table of text to whole
+}
+
+fn square(n: whole) -> whole {
+  return n * n
+}
+
+fn slow(n: whole, seed: whole) -> whole {
+  x = seed + n
+  for i in 1 to 20000 {
+    set x = (x * 1103515245 + 12345) mod 2147483648
+  }
+  return x
+}
+
+fn words(n: whole, all: list of text, about: table of text to whole) -> Spot {
+  s = Spot { name = "{n}: {all[n mod length(all)]}", at = [] of real, score = about }
+  for i in 0 to n {
+    add to_real(i) / 3.0 to s.at
+  }
+  set s.score["key{n mod 12}"] = n
+  return s
+}
+
+mission {
+  a = crew of square(k) for k in 1 to 20
+  screen.show("{a}")
+  none = crew of square(k) for k in 5 to 4
+  screen.show("{none}")
+  names = ["ant", "bee", "cat"]
+  about = ["z" to 0]
+  for i in 0 to 11 {
+    set about["key{i}"] = i * 100
+  }
+  for turn in 1 to 40 {
+    spots = crew of words(k, names, about) for k in 0 to 30
+    if turn == 40 {
+      screen.show("{spots[7]} {spots[30]}")
+    }
+    add "x{turn}" to names
+  }
+  screen.show("{about} {length(names)}")
+  b = crew of slow(k * 2, 7) for k in 0 to 15
+  screen.show("{b}")
+}

@@ -1,0 +1,341 @@
+// Lets an AI use what a program offers: 'dock bridge' adds this. load.rs makes the list of tools, their rules, and what
+// passes a call on to the right body. It speaks MCP over the harbor, like the connector for boards.
+
+shape BridgeRule {
+  known: truth
+  // "look", "ask", "free" or "off"
+  level: text
+  // Not more often than once in this many seconds.
+  every: real
+}
+
+shape BridgeCall {
+  number: whole
+  visit: whole
+  // What the AI called this question, as JSON.
+  id: text
+  tool: text
+  values: text
+  level: text
+  // "asks" or "runs", and since when.
+  state: text
+  since: whole
+}
+
+shape BridgeKeys {
+  ai: text
+  owner: text
+}
+
+shape BridgeLine {
+  time: text
+  tool: text
+  values: text
+  level: text
+  result: text
+  before: text
+}
+
+body Bridge {
+  name = "A Perigree program"
+  port = 8790
+  who = "home"
+  // Whether this answers all visitors. Say false if the program has pages of its own.
+  alone = true
+  keys_ = BridgeKeys { ai = "", owner = "" }
+  calls = [] of BridgeCall
+  used = ["" to 0]
+  rules = ["" to ""]
+  last = ""
+  count = 0
+  emits called(visit: whole, tool: text, values: text)
+  emits ready(ai: text, owner: text)
+  emits wants(number: whole, what: text)
+  emits did(what: text)
+
+  on begin() {
+    set keys_ = read BridgeKeys from (files.read("bridge-keys.json") else "") else BridgeKeys { ai = "", owner = "" }
+    if length(keys_.ai) < 32 or length(keys_.owner) < 32 {
+      set keys_ = BridgeKeys { ai = vault.hash(vault.key()), owner = vault.hash(vault.key()) }
+      files.save("bridge-keys.json", to_json(keys_)) else { }
+    }
+    set rules = read table of text to text from (files.read("bridge-rules.json") else "") else ["" to ""]
+    set last = vault.kept("bridge-log")
+    if harbor.open(port, who) {
+      place = harbor.address()
+      if who == "me" or place == "" {
+        set place = "localhost:{port}"
+      }
+      emit ready("http://{place}/{keys_.ai}/mcp", "http://{place}/{keys_.owner}/")
+      emit did("For your AI's app: http://{place}/{keys_.ai}/mcp")
+      emit did("Only for you, to say yes or no: http://{place}/{keys_.owner}/")
+    } else {
+      emit did("the bridge can't use port {port}; something else has it")
+    }
+    clock.ring("lib bridge", 1.0)
+  }
+
+  on asked(visit: whole, method: text, path: text) {
+    steps = split(path, "/")
+    first = steps[1] else ""
+    more = steps[2] else ""
+    set first = vault.hash(first)
+    if first == vault.hash(keys_.ai) and more == "mcp" or path == "/mcp" and vault.hash(harbor.header(visit, "authorization")) == vault.hash("Bearer {keys_.ai}") {
+      if method == "POST" {
+        send self.hear(visit, harbor.content(visit))
+      } else {
+        harbor.answer(visit, 405, "text/plain", "")
+      }
+    } else if first == vault.hash(keys_.owner) {
+      send self.page(visit, method, more)
+    } else if alone or more == "mcp" or path == "/mcp" {
+      harbor.answer(visit, 404, "text/plain", "")
+    }
+  }
+
+  // One message of the AI's app.
+  on hear(visit: whole, words: text) {
+    message = read_json(words) else {
+      harbor.answer(visit, 400, "application/json", lib_bridge_trouble("null", -32700, "that isn't JSON"))
+      return
+    }
+    id = write_json(json_at(message, "id") else read_json("null") else message)
+    method = json_text(message, "method") else ""
+    if method == "" {
+      harbor.answer(visit, 400, "application/json", lib_bridge_trouble(id, -32600, "a message needs a method"))
+      return
+    } else if id == "null" {
+      harbor.answer(visit, 202, "text/plain", "")
+      return
+    }
+    about = "\"capabilities\": \{\"tools\": \{\}\}, \"instructions\": \"Tools of {lib_bridge_plain(name)}. Some wait until the owner says yes, which can take two minutes. Never call one again and again to get around a no.\""
+    server = "\{\"name\": \"perigree-bridge\", \"title\": \"{lib_bridge_plain(name)}\", \"version\": \"1\"\}"
+    if method == "initialize" {
+      wanted = json_text(message, "params.protocolVersion") else ""
+      if not has(["2025-11-25", "2025-06-18", "2025-03-26"], wanted) {
+        set wanted = "2025-11-25"
+      }
+      harbor.answer(visit, 200, "application/json", lib_bridge_fine(id, "\"protocolVersion\": \"{wanted}\", \"serverInfo\": {server}, {about}", server))
+    } else if method == "server/discover" {
+      harbor.answer(visit, 200, "application/json", lib_bridge_fine(id, "\"supportedVersions\": [\"2026-07-28\", \"2025-11-25\", \"2025-06-18\", \"2025-03-26\"], {about}, \"ttlMs\": 300000, \"cacheScope\": \"private\"", server))
+    } else if method == "ping" {
+      harbor.answer(visit, 200, "application/json", "\{\"jsonrpc\": \"2.0\", \"id\": {id}, \"result\": \{\}\}")
+    } else if method == "tools/list" {
+      harbor.answer(visit, 200, "application/json", lib_bridge_fine(id, "\"tools\": {lib_bridge_tools()}, \"ttlMs\": 300000, \"cacheScope\": \"private\"", server))
+    } else if method == "tools/call" {
+      tool = json_text(message, "params.name") else ""
+      values = "\{\}"
+      if (json_at(message, "params.arguments") else read_json("0") else message).kind == "table" {
+        set values = write_json(json_at(message, "params.arguments") else message)
+      }
+      send self.call(visit, id, tool, values)
+    } else {
+      harbor.answer(visit, 200, "application/json", lib_bridge_trouble(id, -32601, "I don't know this method"))
+    }
+  }
+
+  on call(visit: whole, id: text, tool: text, values: text) {
+    rule = lib_bridge_rule(tool)
+    if not rule.known {
+      harbor.answer(visit, 200, "application/json", lib_bridge_trouble(id, -32602, "there is no such tool"))
+      return
+    }
+    level = lib_bridge_lower(rule.level, rules[tool] else rule.level)
+    set count = count + 1
+    one = BridgeCall {
+      number = count,
+      visit = visit,
+      id = id,
+      tool = tool,
+      values = values,
+      level = level,
+      state = "runs",
+      since = clock.now(),
+    }
+    before = used[tool] else 0
+    if level == "off" {
+      send self.finish(one, false, "the owner turned this tool off")
+    } else if rule.every > 0.0 and before > 0 and to_real(clock.now() - before) < rule.every * 1000.0 {
+      send self.finish(one, false, "this tool can only be used once in {rule.every} seconds; try again later")
+    } else if level == "ask" {
+      waiting = 0
+      for c in calls {
+        if c.state == "asks" {
+          set waiting = waiting + 1
+        }
+      }
+      if waiting >= 10 {
+        send self.finish(one, false, "too many questions wait for the owner already")
+        return
+      }
+      set one.state = "asks"
+      add one to calls
+      emit wants(one.number, "{tool} {values}")
+      emit did("waits for your yes: {tool} {values}")
+    } else {
+      set used[tool] = clock.now()
+      add one to calls
+      emit called(one.number, tool, values)
+    }
+  }
+
+  // The owner says yes or no. Only the program itself and the owner's page can send these.
+  on allow(number: whole) {
+    for i in 0 to length(calls) - 1 {
+      if calls[i].number == number and calls[i].state == "asks" {
+        set calls[i].state = "runs"
+        set calls[i].since = clock.now()
+        set used[calls[i].tool] = clock.now()
+        emit called(number, calls[i].tool, calls[i].values)
+      }
+    }
+  }
+
+  on refuse(number: whole) {
+    send self.leave(number, false, "the owner said no", "asks")
+  }
+
+  // What a tool gave back.
+  on told(number: whole, fine: truth, words: text) {
+    send self.leave(number, fine, words, "runs")
+  }
+
+  on leave(number: whole, fine: truth, words: text, state: text) {
+    for i in 0 to length(calls) - 1 {
+      if calls[i].number == number and calls[i].state == state {
+        one = calls[i]
+        remove calls[i]
+        send self.finish(one, fine, words)
+        return
+      }
+    }
+  }
+
+  // Answer, and write it into the log. Each line has the sum of the one before, so a changed or missing line shows.
+  on finish(one: BridgeCall, fine: truth, words: text) {
+    server = "\{\"name\": \"perigree-bridge\", \"title\": \"{lib_bridge_plain(name)}\", \"version\": \"1\"\}"
+    harbor.answer(one.visit, 200, "application/json", lib_bridge_fine(one.id, "\"content\": [\{\"type\": \"text\", \"text\": {json_quote(words)}\}], \"isError\": {not fine}", server))
+    result = words
+    if not fine {
+      set result = "refused: {words}"
+    }
+    d = date_of(clock.now())
+    time = "{d.year}-{lib_bridge_two(d.month)}-{lib_bridge_two(d.day)}T{lib_bridge_two(d.hour)}:{lib_bridge_two(d.minute)}:{lib_bridge_two(d.second)}Z"
+    line = to_json(BridgeLine {
+      time = time,
+      tool = one.tool,
+      values = one.values,
+      level = one.level,
+      result = result,
+      before = last,
+    })
+    files.append("bridge.log", "{line}\n") else {
+      emit did("the bridge can't write its log")
+    }
+    set last = vault.hash(line)
+    if not vault.keep("bridge-log", last) {
+      emit did("the bridge can't keep the sum of its log")
+    }
+    emit did("{one.tool} {one.values}: {result}")
+  }
+
+  on rang(what: text) {
+    if what != "lib bridge" {
+      return
+    }
+    clock.ring("lib bridge", 1.0)
+    now = clock.now()
+    for c in calls {
+      if c.state == "asks" and now - c.since > 120000 {
+        send self.leave(c.number, false, "nobody answered within two minutes, so this counts as a no", "asks")
+      } else if c.state == "runs" and now - c.since > 60000 {
+        send self.leave(c.number, false, "the tool didn't answer within a minute", "runs")
+      }
+    }
+  }
+
+  // The owner's page: what waits for a yes.
+  on page(visit: whole, method: text, more: text) {
+    if method == "POST" {
+      number = to_whole(harbor.value(visit, "number")) else 0
+      if more == "yes" {
+        send self.allow(number)
+      } else if more == "no" {
+        send self.refuse(number)
+      }
+      harbor.answer(visit, 200, "text/html", "<meta http-equiv=\"refresh\" content=\"0; url=/{keys_.owner}/\">")
+      return
+    }
+    rows = ""
+    for c in calls {
+      if c.state == "asks" {
+        set rows = "{rows}<form method=\"post\"><p><b>{harbor.safe(c.tool)}</b><br>{harbor.safe(c.values)}</p><input type=\"hidden\" name=\"number\" value=\"{c.number}\"><button formaction=\"/{keys_.owner}/yes\">Yes, this once</button> <button formaction=\"/{keys_.owner}/no\">No</button></form>"
+      }
+    }
+    if rows == "" {
+      set rows = "<p>Nothing waits for you.</p>"
+    }
+    harbor.answer(visit, 200, "text/html", "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"refresh\" content=\"4\"><title>{harbor.safe(name)}</title><style>body\{background:#0b0507;color:#f3e9ea;font:17px sans-serif;margin:24px\}form\{border:1px solid #f43749;padding:12px;margin:12px 0\}button\{background:#f43749;border:0;padding:12px 18px;font-size:16px\}</style><h2>{harbor.safe(name)}</h2>{rows}")
+  }
+}
+
+fn lib_bridge_two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}
+
+fn lib_bridge_plain(t: text) -> text {
+  q = json_quote(t)
+  return part(q, 1, length(q) - 2)
+}
+
+fn lib_bridge_fine(id: text, result: text, server: text) -> text {
+  return "\{\"jsonrpc\": \"2.0\", \"id\": {id}, \"result\": \{{result}, \"resultType\": \"complete\", \"_meta\": \{\"io.modelcontextprotocol/serverInfo\": {server}\}\}\}"
+}
+
+fn lib_bridge_trouble(id: text, code_: whole, words: text) -> text {
+  return "\{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": \{\"code\": {code_}, \"message\": {json_quote(words)}\}\}"
+}
+
+// The stricter of what the program says and what the file says. A file can never allow more.
+fn lib_bridge_lower(own: text, wish: text) -> text {
+  order = ["off", "ask", "free"]
+  if wish == "off" {
+    return "off"
+  } else if own == "look" {
+    if wish == "ask" {
+      return "ask"
+    }
+    return "look"
+  }
+  for level in order {
+    if own == level or wish == level {
+      return level
+    }
+  }
+  return "off"
+}
+
+// Whether nobody changed the log of a bridge. Gives how many calls are in it.
+fn check_bridge_log(path: text) -> whole {
+  before = ""
+  count = 0
+  for line in split(files.read(path) else "", "\n") {
+    if line != "" {
+      set count = count + 1
+      one = read BridgeLine from line else {
+        fail "line {count} isn't a line of a bridge's log"
+      }
+      if one.before != before {
+        fail "something was changed or taken out before line {count}"
+      }
+      set before = vault.hash(line)
+    }
+  }
+  if before != vault.kept("bridge-log") {
+    fail "the end of the log was changed or taken off"
+  }
+  return count
+}

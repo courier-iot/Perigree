@@ -1,0 +1,64 @@
+dock screen, forge, files, clock
+
+shape Layer {
+  weights: field of f32
+  wide: whole
+}
+
+fn half_of(k: whole, all: field of f32) -> field of f32 {
+  n = length(all) / 2
+  return forge.scale(part(all, k * n, n), 10.0)
+}
+
+body Holder {
+  kept = field of i32 with 3
+
+  on take(f: field of i32) {
+    set kept = f
+    set kept[1] = kept[1] + 1
+    screen.show("{kept} {f}")
+  }
+}
+
+mission {
+  a = field of f32 with 5
+  set a[2] = 1.5
+  set a[4] = 0.1
+  b = a
+  set b[0] = 7.0
+  screen.show("{a} {b} {length(a)} {a[4]} {a == b} {a == a}")
+  c = field of i8 from [1, -2, 300, -300]
+  screen.show("{c} {c[1]}")
+  h = field of f16 from [1.0, 0.333333, 100000.0, -2.5]
+  screen.show("{h} {field of f32 from h} {field of bf16 from h}")
+  u = field of u8 from "héllo"
+  screen.show("{u} {text_of(u)} {text_of(part(u, 0, 1))}")
+  bad = text_of(part(u, 0, 2)) else "not text"
+  screen.show(bad)
+  l = Layer { weights = field of f32 from [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], wide = 3 }
+  set l.weights[5] = 60.0
+  y = forge.times(l.weights, field of f32 from [1.0, 1.0, 1.0], 2)
+  screen.show("{y} {l} {forge.dot(y, y)} {to_list(c)}")
+  screen.show("{forge.softmax(field of f32 from [1.0, 2.0, 3.0], 3)[2]}")
+  ms = [a, b]
+  set ms[1][3] = 9.0
+  screen.show("{ms}")
+  parts = crew of half_of(k, l.weights) for k in 0 to 1
+  screen.show("{parts} {forge.join(parts)}")
+  holder = launch Holder
+  send holder.take(field of i32 from [5, 6, 7])
+  files.save_field("nums.bin", field of u16 from [1, 2, 65535])
+  files.append_field("nums.bin", field of u16 from [4])
+  m = field of u16 from files.map("nums.bin")
+  screen.show("{m} {m[2]}")
+  none = files.map("nothing.bin") else field of u8 with 0
+  screen.show("{none} {a[9] else -1.0}")
+  screen.show("{forge.matmul(l.weights, field of f32 from [1.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)}")
+  p = forge.pack(field of f32 with 64, 4)
+  screen.show("{length(p)} {forge.unpack(p, 4)[63]} {forge.best(y)} {forge.pick(y, 0.0, 0, 1.0, 0.5)}")
+  big = field of f32 with 3000000
+  t = clock.ticks()
+  other = big
+  piece = part(other, 5000, 1000000)
+  screen.show("{length(piece)} {clock.ticks() - t < 1000000}")
+}

@@ -1,0 +1,39 @@
+// Lets an AI look after a few things at home, with rules. It prints an address for your AI's app, and another one for you:
+// there you say yes or no to what the AI wants to do.
+dock bridge, screen
+
+shape State {
+  lamp: whole
+  door: text
+}
+
+body House {
+  lamp = 0
+  door = "locked"
+
+  tool look on state() "How the lamp and the door are" {
+    return to_json(State { lamp = lamp, door = door })
+  }
+
+  tool free on dim(level: whole) "Dims the lamp, from 0 (off) to 100" {
+    if level < 0 or level > 100 {
+      fail "the level goes from 0 to 100"
+    }
+    set lamp = level
+    screen.show("The lamp is at {level}")
+    return "The lamp is at {level} now"
+  }
+
+  tool ask on unlock(why: text) "Unlocks the front door" every 60 {
+    set door = "open"
+    screen.show("The door is open: {why}")
+  }
+}
+
+mission {
+  house = launch House
+  bridge = launch Bridge { name = "My house" }
+  link bridge.called -> house.tools
+  link bridge.did -> screen.show
+  send house.dim(20)
+}
