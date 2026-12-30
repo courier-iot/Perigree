@@ -1729,7 +1729,8 @@ impl Asm {
     /// The machine code of those loops. What it reads has to be lined up in memory.
     pub fn quick_code(&mut self, l: Label, code: &[u8], headers: usize) {
         if self.x64() {
-            while !(self.code.len() + headers).is_multiple_of(16) {
+            // The wide instructions of forge.c want their constants at a multiple of 32, wherever the code before it ends.
+            while !(self.code.len() + headers).is_multiple_of(64) {
                 self.code.push(0xCC);
             }
         }

@@ -1,0 +1,49 @@
+dock screen, forge, vault
+
+fn numbers(from: whole, count: whole) -> field of f32 {
+  out = field of f32 with count
+  for i in 0 to count - 1 {
+    set out[i] = to_real((i * 7919 + from * 104729) mod 2003 - 1001) / 317.0
+  }
+  return out
+}
+
+// Everything that dock forge can do, once. The answers have to be right to the last digit on every device.
+fn forge_answers() -> list of text {
+  x = numbers(1, 256)
+  y = numbers(2, 256)
+  w = numbers(3, 1024)
+  p8 = forge.pack(w, 8)
+  p4 = forge.pack(w, 4)
+  turned = forge.turn(x, forge.angles(3, 8, 16, 10000.0), 16, true)
+  return [
+    "dot {forge.dot(x, y)}",
+    "plus {forge.plus(x, y)}",
+    "multiply {forge.multiply(x, y)}",
+    "plus_scaled {forge.plus_scaled(x, y, 0.37)}",
+    "scale {forge.scale(x, 0.37)}",
+    "silu {forge.silu(x)}",
+    "gelu {forge.gelu(x)}",
+    "exp {forge.exp(x)}",
+    "softmax {forge.softmax(x, 32)}",
+    "times {forge.times(w, part(x, 0, 128), 32)}",
+    "pack {p8} {p4}",
+    "unpack {forge.unpack(p8, 8)} {forge.unpack(p4, 4)}",
+    "times_packed {forge.times_packed(p8, 8, x, 32)} {forge.times_packed(p4, 4, x, 32)}",
+    "matmul {forge.matmul(x, y, 16)}",
+    "norm {forge.norm(x, part(y, 0, 32), 0.000001)}",
+    "turn {turned}",
+    "attend {forge.attend(turned, turned, x, 16, 2, 2)}",
+    "pick {forge.pick(x, 0.8, 40, 0.95, 0.7)} {forge.best(x)}",
+    "surprise {forge.surprise(x, field of u16 from [3, 1, 4, 1, 5, 9, 2, 6])}",
+    "join {forge.join([part(x, 0, 5), part(y, 3, 9)])}",
+    "exp and log {exp(1.25) else 0.0} {log(7.5) else 0.0} {raise(2.5, 0.3) else 0.0}",
+  ]
+}
+
+mission {
+  for a in forge_answers() {
+    screen.show(part(vault.hash(a), 0, 16))
+    screen.show(part(a, 0, 90))
+  }
+}

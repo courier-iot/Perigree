@@ -613,7 +613,8 @@ fn fd_surprise(x: whole, tokens: whole) -> whole {
       return fd_wrong(raw_addr("forge.surprise needs tokens that are places in a row"))
     }
   }
-  return fd_one(19, x, tokens, width, rows, raw_load(tokens + 32))
+  all = raw_real(fd_one(19, x, tokens, width, rows, raw_load(tokens + 32)))
+  return raw_bits(0.0 - all / to_real(rows))
 }
 
 fn fd_join(all: whole) -> whole {

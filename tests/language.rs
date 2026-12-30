@@ -2996,6 +2996,24 @@ fn crews_and_fields() {
         let (code, _, errors) = command("check", &source);
         assert!(code == 1 && errors.contains(what), "{steps}\n{errors}");
     }
+    // Everything the forge can do. What comes before it in a program moves it, and that may not matter.
+    program(include_str!("forge.peri"), include_str!("forge.txt").trim_end());
+    let forge = include_bytes!("../src/forge.x64");
+    for (n, source) in [include_str!("forge.peri"), include_str!("crew_more.peri"), include_str!("fields.peri"), include_str!("../examples/small_mind.peri")].iter().enumerate() {
+        for system in ["linux", "windows"] {
+            for more in 0..4 {
+                // Steps that stay in: each program needs another place for what follows.
+                let (file, out) = (temp(&source.replace("mission {\n", &format!("mission {{\n{}", "  screen.write(\"\")\n".repeat(more)))), temp("").with_extension("exe"));
+                assert_eq!(perigree(&["build", "--for", system, file.to_str().unwrap(), "-o", out.to_str().unwrap()], "").0, 0);
+                let made = std::fs::read(&out).unwrap();
+                let at = made.windows(64).position(|w| w == &forge[..64]).unwrap_or_else(|| panic!("no forge in {n} {system} {more}"));
+                assert_eq!(at % 32, 0, "{n} {system} {more}");
+                std::fs::remove_file(file).unwrap();
+                std::fs::remove_file(&out).unwrap();
+                std::fs::remove_file(out.with_extension("peri")).unwrap();
+            }
+        }
+    }
     let (code, _, errors) = command("run", "dock screen, forge\nmission {\n  screen.show(forge.dot(field of f32 with 3, field of f32 with 4))\n}\n");
     assert!(code == 1 && errors.contains("two fields of the same length") && errors.contains("line 3"), "{errors}");
 }

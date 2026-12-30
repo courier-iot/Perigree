@@ -1328,6 +1328,11 @@ set i = i + 2
             self.a.r_fault(fault, stop);
             return start;
         }
+        let canvas = self.p.canvas;
+        if canvas && self.tape != 2 {
+            self.call("cv_open", 0);
+        }
+        // Only now: what a window says while it opens reaches nobody, because the mission hasn't linked anything yet.
         if self.tape != 0 {
             self.a.data_address(self.tape_at);
             self.a.push(VALUE);
@@ -1340,10 +1345,6 @@ set i = i + 2
             self.call("tp_run", 0);
             self.call("rt_finish", 0);
             return start;
-        }
-        let canvas = self.p.canvas;
-        if canvas {
-            self.call("cv_open", 0);
         }
         self.call("mission", 0);
         if canvas {

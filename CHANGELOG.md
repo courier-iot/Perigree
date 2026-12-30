@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.67.1
+
+**If a program uses `dock forge` on a PC, build it again with this version.** With v0.67.0, about half of them crashed.
+
+**Added**
+- Nothing
+
+**Removed**
+- Nothing
+
+**Changed**
+- Programs with `dock forge` no longer crash on PCs with Intel and AMD processors, depending on how large the program is
+- `forge.surprise` gives the average, as the reference says. It gave the sum, below zero
+- A recording of a program with a window plays again also if the program listens for `canvas.sized`
+
 ## v0.67.0
 
 Five steps of the mission at once: v0.63 to v0.67.
