@@ -1,0 +1,128 @@
+dock screen, dice, forge, clock
+
+shape Spot {
+  x: real
+  y: whole
+}
+
+shape Order {
+  room: text
+  level: whole
+  on_now: truth
+  colors: list of text
+  spots: list of Spot
+  notes: table of text to real
+}
+
+fn wrong_piece(g: Guide, piece: whole) -> text {
+  a = answer_add(g, answer_begin(g), piece) else problem {
+    return problem
+  }
+  return "fine: {answer_text(a)}"
+}
+
+fn wrong_schema(schema: text, pieces: Pieces) -> text {
+  g = guide_of(schema, pieces) else problem {
+    return problem
+  }
+  return "fine: {length(g.kinds)}"
+}
+
+mission {
+  words = [] of text
+  for i in 0 to 127 {
+    add letter(i) to words
+  }
+  for w in [
+    "\": ",
+    ", \"",
+    "\": \"",
+    "\", \"",
+    "\"room",
+    "level",
+    "\": 1",
+    "true",
+    "false",
+    "null",
+    "é",
+    "日本",
+    "abc",
+    " the",
+    "\}]",
+    "\"]",
+    "[]",
+    "\{\"",
+    "12",
+    "-",
+    ".5",
+    "\\n",
+    "\\",
+    "😀",
+    "on_now\": t",
+    "\"\}",
+    "0",
+    "00",
+    "e",
+    "name",
+    "\{\"name\": \"dim\", \"arguments\": \{",
+  ] {
+    add w to words
+  }
+  pieces = pieces_of(words)
+  many = length(words)
+  s = schema_of(Order)
+  screen.show(s)
+  g = guide_of(s, pieces)
+  dice.seed(7)
+  start = clock.ticks()
+  steps = 0
+  longest = 0
+  for turn in 1 to 120 {
+    a = answer_begin(g)
+    room = 69 + turn mod 100
+    while not a.over {
+      scores = field of f32 with many
+      for i in 0 to many - 1 {
+        set scores[i] = dice.share() * 6.0
+      }
+      scored = answer_scores(g, a, scores, room)
+      n = forge.pick(scored, 1.0, 0, 1.0, dice.share())
+      set a = answer_add(g, a, n)
+      set room = room - 1
+      set steps = steps + 1
+    }
+    t = answer_text(a)
+    o = read Order from t
+    set longest = max(longest, length(t))
+    if turn < 4 or turn mod 60 == 0 {
+      screen.show(t)
+    }
+  }
+  screen.show("{steps} pieces, longest {longest}")
+  // Tools of an AI, and what can't be promised.
+  tools = "[\{\"name\": \"dim\", \"inputSchema\": \{\"type\": \"object\", \"properties\": \{\"level\": \{\"type\": \"integer\"\}\}\}\}, \{\"name\": \"dimmer\", \"inputSchema\": \{\"type\": \"object\", \"properties\": \{\"how\": \{\"enum\": [\"up\", \"upper\", null]\}, \"list\": \{\"type\": \"array\", \"items\": \{\"type\": [\"integer\", \"null\"]\}, \"minItems\": 2, \"maxItems\": 3\}\}\}\}]"
+  h = guide_of(calls_of(tools), pieces)
+  for turn in 1 to 6 {
+    a = answer_begin(h)
+    room = answer_needs(h, a) + 60
+    while not a.over {
+      scores = field of f32 with many
+      for i in 0 to many - 1 {
+        set scores[i] = dice.share() * 6.0
+      }
+      set a = answer_add(h, a, forge.best(answer_scores(h, a, scores, room)))
+      set room = room - 1
+    }
+    screen.show(answer_text(a))
+  }
+  screen.show(wrong_piece(h, code("x")))
+  for bad in [
+    "\{\"type\": \"string\"\}",
+    "\{\"type\": \"object\", \"properties\": \{\"a\": \{\"type\": \"string\", \"pattern\": \"x+\"\}\}\}",
+    "\{\"$ref\": \"#/$defs/me\", \"$defs\": \{\"me\": \{\"$ref\": \"#/$defs/me\"\}\}\}",
+    "[",
+  ] {
+    screen.show(wrong_schema(bad, pieces))
+  }
+  screen.show(wrong_schema(s, pieces_of(["a", "b"])))
+}

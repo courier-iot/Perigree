@@ -1,0 +1,58 @@
+dock recall, screen, dice, clock, vault, files
+
+body Look {
+  round_ = 0
+
+  on ready(count: whole) {
+    screen.show("ready with {count}")
+  }
+
+  on found(question: text, all: list of Memory) {
+    screen.show("{question}:")
+    for m in all {
+      screen.show("  {m.name}: {m.words} ({round(m.near * 1000.0)})")
+    }
+  }
+
+  on trouble(what: text) {
+    screen.show("trouble: {what}")
+  }
+
+  on rang(name: text) {
+    // What is locked looks different each time, so it can't be compared.
+    files.remove("m.vault")
+    screen.show("over")
+  }
+}
+
+fn v(a: real, b: real, c: real) -> field of f32 {
+  return field of f32 from [a, b, c]
+}
+
+mission {
+  look = launch Look
+  memory = launch Recall
+  link memory.ready -> look.ready
+  link memory.found -> look.found
+  link memory.trouble -> look.trouble
+  none = field of f32 with 0
+  send memory.keep("early", "nobody hears this", none)
+  send memory.open("m.vault", "moonbeam")
+  send memory.keep("tea", "The owner likes green tea in the morning", v(1.0, 0.1, 0.0))
+  send memory.keep("lamp", "The lamp in the kitchen is a C3", v(0.0, 1.0, 0.2))
+  send memory.keep("cat", "The cat is called Émile and sleeps in the kitchen", v(0.0, 0.4, 1.0))
+  send memory.keep("plain", "Kitchen kitchen kitchen", none)
+  send memory.find("words", "kitchen lamp?", none, 3)
+  send memory.find("meaning", "", v(0.9, 0.2, 0.0), 2)
+  send memory.find("both", "émile", v(0.0, 1.0, 0.0), 3)
+  send memory.keep("lamp", "The lamp moved to the hall", v(0.1, 1.0, 0.0))
+  send memory.drop("plain")
+  send memory.find("after", "kitchen", none, 5)
+  send memory.keep("odd", "x", field of f32 from [1.0, 2.0])
+  send memory.open("m.vault", "moonbeam")
+  send memory.find("again", "kitchen lamp hall", v(0.0, 1.0, 0.0), 5)
+  send memory.open("m.vault", "wrong")
+  send memory.find("shut", "kitchen", none, 5)
+  clock.ring("end", 0.0)
+  link clock.rang -> look.rang
+}

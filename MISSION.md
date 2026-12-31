@@ -59,7 +59,8 @@ A step counts when its proof has been shown.
   watch and steer printers for resin, for filament and for paper. *(Goalposts 3 and 8)*
   - Proof so far: the wall opens the right devices and no others, and one program showed three pretend printers, paused and stopped
     prints, and sent a page to a test printer.
-  - Still open: a real card behind the wall, a real print, and a real paper printer.
+    Shown in December 2026: a real card, an RTX 2060, that stays shut behind the wall until its owner opens it.
+  - Still open: a real print, and a real paper printer.
 - [x] **v0.62.0, the vault, made to last.** It locks files of any size in pieces, with a version in each file, and a password can
   be changed without locking everything again. What older versions locked still opens. Backups can be opened with the tool age, and
   two of three codes give a forgotten password back. *(Goalposts 4 and 8)*
@@ -89,7 +90,8 @@ The Core runs everything on one computer. A second one, on another computer, mak
   - Proof: an AI sees the tools of a phone, a PC and a chip in one list and uses one on each. Without a yes, a tool that has to
     ask does nothing.
   - Proof so far: without a yes, nothing happens; two minutes of silence count as a no; a changed log line is noticed.
-  - Still open: one list for several devices, and a real AI app that uses it.
+    A real AI app, Claude Code, found the bridge and connected.
+  - Still open: one list for several devices, and an AI that uses a tool by itself.
 - [x] **v0.64.0, the flight recorder.** A run can be recorded and played again exactly. The language describes itself as data, and
   offers simple repairs for mistakes. *(Goalposts 4 and 8)*
   - Proof: an outage of the house server, recorded and played again with the same result to the last byte.
@@ -111,10 +113,13 @@ The Core runs everything on one computer. A second one, on another computer, mak
     word as the original at each of 1,000 places.
   - Proof so far: two cores are 1.95 times as fast as one. A test model made with PyTorch, with 28 million numbers, runs without
     Python and picks the same word at all 1,000 places.
-  - Still open: a computer with four cores or more, and the first own model.
-- [ ] **v0.68.0, words that hold.** Answers of an AI that always have the shape a program asked for, and a memory that is searched by
+    A PC with 12 threads was 5.7 times as fast with all of them, and a phone 4.4 times.
+  - Still open: the first own model.
+- [x] **v0.68.0, words that hold.** Answers of an AI that always have the shape a program asked for, and a memory that is searched by
   meaning and kept locked. *(Goalpost 8)*
   - Proof: 1,000 tool calls in a row, all of them valid.
+    Shown in December 2026: 1,000 calls for 1,000 different lists of tools, from a pretend model that wanted to write anything at all, checked by another
+    program. The search found the same ten memories in the same order as a second program, for 200 questions.
 - [ ] **v0.69.0, small ears.** Small chips recognize a word or a sound by themselves, and only then wake the rest. The ESP32-S3
   joins the chips, because it is much faster at this. *(Goalposts 3 and 8)*
   - Proof: a chip that knows its word, with less than one false alarm a day.

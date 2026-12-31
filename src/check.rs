@@ -40,6 +40,7 @@ const DOCKS: &[(&str, &str)] = &[
     ("cable", "open, tell and close"),
     ("wifi", "join, host, guests, leave, address, strength, tries, trouble, updates and update"),
     ("display", "open, show, clear, write, width, dot, line, box, bright, turn and shift"),
+    ("lights", "chain, color, wheel, fill, fade, dim and show"),
     ("motors", "driver, coils, speed, plan, go, move, home, guard, ignore, place and rest"),
     ("sensors", "air_heat, air_damp, probe_heat, distance, motion, time, set_time, remote, dial, loud and claps"),
 ];
@@ -207,6 +208,13 @@ pub const PHONE: &[(&str, &str, &str, &[Type], Type)] = {
         ("mo_ignore", "motors", "ignore", &[Whole], Nothing),
         ("mo_place", "motors", "place", &[Whole], Whole),
         ("mo_rest", "motors", "rest", &[Whole], Nothing),
+        ("li_chain", "lights", "chain", &[Whole, Whole], Whole),
+        ("li_color", "lights", "color", &[Whole, Whole, Whole, Whole, Whole], Nothing),
+        ("li_wheel", "lights", "wheel", &[Whole, Whole, Real, Real], Nothing),
+        ("li_fill", "lights", "fill", &[Whole, Whole, Whole, Whole], Nothing),
+        ("li_fade", "lights", "fade", &[Whole, Real], Nothing),
+        ("li_dim", "lights", "dim", &[Whole, Real], Nothing),
+        ("li_show", "lights", "show", &[Whole], Nothing),
         ("sn_air_heat", "sensors", "air_heat", &[Whole], Real),
         ("sn_air_damp", "sensors", "air_damp", &[Whole], Real),
         ("sn_probe_heat", "sensors", "probe_heat", &[Whole], Real),
@@ -555,7 +563,7 @@ pub const DOCK_SIGNALS: &[(&str, &str, &[Type])] = &[
 
 const BUILTINS: &[&str] = &[
     "length", "letters", "split", "join", "is_whole", "is_number", "to_whole", "to_real", "round",
-    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "to_list", "text_of", "sort", "to_json", "lib_byte", "lib_cut", "lib_stop",
+    "sqrt", "abs", "min", "max", "sin", "cos", "has", "keys", "code", "letter", "find", "trim", "starts", "ends", "part", "to_list", "text_of", "sort", "to_json", "schema_of", "lib_byte", "lib_cut", "lib_stop",
 ];
 
 /// Raw functions: name, type of each value, how many, result.
@@ -1018,6 +1026,29 @@ impl Checker {
     }
 
     /// Something that fields.peri does.
+    /// The JSON schema of a type, or nothing if JSON can't hold it.
+    fn schema(&self, t: &Type, open: &mut Vec<usize>) -> Option<String> {
+        Some(match t {
+            Type::Whole => r#"{"type": "integer"}"#.into(),
+            Type::Real => r#"{"type": "number"}"#.into(),
+            Type::Text => r#"{"type": "string"}"#.into(),
+            Type::Truth => r#"{"type": "boolean"}"#.into(),
+            Type::List(i) => format!(r#"{{"type": "array", "items": {}}}"#, self.schema(i, open)?),
+            Type::Table(k, v) if **k == Type::Text => format!(r#"{{"type": "object", "additionalProperties": {}}}"#, self.schema(v, open)?),
+            Type::Shape(n) if !open.contains(n) => {
+                open.push(*n);
+                let (mut parts, mut names) = (vec![], vec![]);
+                for (name, t) in &self.shapes[*n].fields {
+                    parts.push(format!("\"{name}\": {}", self.schema(t, open)?));
+                    names.push(format!("\"{name}\""));
+                }
+                open.pop();
+                format!(r#"{{"type": "object", "properties": {{{}}}, "required": [{}], "additionalProperties": false}}"#, parts.join(", "), names.join(", "))
+            }
+            _ => return None,
+        })
+    }
+
     fn numbers(&self, function: &'static str, args: Vec<Ex>, pos: Pos) -> Ex {
         self.native.set(true);
         self.uses.borrow_mut().insert(function);
@@ -2205,6 +2236,16 @@ impl Checker {
             };
             return with_hint("name", pos, format!("there is no function called '{name}'"), hint);
         }
+        if let ("schema_of", [one]) = (name, args) {
+            let found = if let ExprKind::Name(n) = &one.kind { self.shapes.iter().position(|s| s.name == *n) } else { None };
+            let Some(n) = found else {
+                return err_hint(one.pos, "'schema_of' wants the name of a shape", "schema_of(State), where State is a shape of this program");
+            };
+            let Some(words) = self.schema(&Type::Shape(n), &mut vec![]) else {
+                return err_hint(one.pos, "JSON can't hold everything in this shape", "use text, numbers, truths, lists, tables by text, and shapes of those");
+            };
+            return Ok((Ex::Text(words.as_str().into()), Type::Text));
+        }
         if matches!(name, "to_list" | "part" | "text_of") && !args.is_empty() {
             let depth = ctx.slots.len();
             let (x, t) = self.value(ctx, &args[0])?;
@@ -2363,7 +2404,7 @@ impl Checker {
                 }
                 let args = self.args(ctx, pos, &format!("{dock}.{name}"), &takes, args)?;
                 // Waiting needs nothing special, and pins mean another kind of program.
-                if !["tm_wait", "tm_ticks"].contains(function) && dock != "dice" && dock != "pins" && dock != "sensors" && dock != "motors" && dock != "display" && dock != "wifi" && *function != "fl_card" && *function != "fl_format" {
+                if !["tm_wait", "tm_ticks"].contains(function) && dock != "dice" && dock != "pins" && dock != "sensors" && dock != "motors" && dock != "lights" && dock != "display" && dock != "wifi" && *function != "fl_card" && *function != "fl_format" {
                     self.native.set(true);
                 }
                 self.uses.borrow_mut().insert(*function);

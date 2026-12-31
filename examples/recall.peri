@@ -1,0 +1,104 @@
+// A memory that you can ask: type something to keep it, or a question with ? at its end to look for it. It finds by words.
+// All of it stays locked in memory.vault.
+//
+// To find by meaning too, run a model for that on this computer, such as llama-server with an embedding model:
+//   llama-server --embedding -m nomic-embed-text-v1.5.Q8_0.gguf --port 8080
+// Then give its address below. Give all memories the same model, or their numbers don't fit each other.
+dock recall, screen, keyboard, web, clock
+
+address = ""
+
+shape Wish {
+  words: text
+  asks: truth
+}
+
+shape Meaning {
+  embedding: list of real
+}
+
+shape Meanings {
+  data: list of Meaning
+}
+
+body Keeper {
+  wishes = [] of Wish
+  emits keep(name: text, words: text, vector: field of f32)
+  emits find(question: text, words: text, vector: field of f32, most: whole)
+
+  on ready(count: whole) {
+    screen.show("I remember {count} things. An empty line ends this")
+    send self.next()
+  }
+
+  on next() {
+    words = trim(keyboard.ask("> "))
+    if words == "" {
+      return
+    }
+    wish = Wish { words = words, asks = ends(words, "?") }
+    if address == "" {
+      send self.go(wish, field of f32 with 0)
+      return
+    }
+    add wish to wishes
+    // This model wants to know which of the two it is.
+    kind = "search_document"
+    if wish.asks {
+      set kind = "search_query"
+    }
+    web.ask("meaning", "POST", "{address}/v1/embeddings", ["Content-Type" to "application/json"], "\{\"input\": {json_quote("{kind}: {words}")}\}")
+  }
+
+  on answered(name: text, answer: text) {
+    all = read Meanings from answer else Meanings { data = [] of Meaning }
+    vector = field of f32 with 0
+    if length(all.data) > 0 {
+      set vector = field of f32 from all.data[0].embedding
+    }
+    send self.go(wishes[length(wishes) - 1], vector)
+  }
+
+  on failed(name: text, why: text) {
+    screen.show("(only by words: {why})")
+    send self.go(wishes[length(wishes) - 1], field of f32 with 0)
+  }
+
+  on go(wish: Wish, vector: field of f32) {
+    if wish.asks {
+      emit find(wish.words, wish.words, vector, 5)
+    } else {
+      emit keep("{clock.now()}", wish.words, vector)
+      screen.show("kept")
+      send self.next()
+    }
+  }
+
+  on found(question: text, all: list of Memory) {
+    if length(all) == 0 {
+      screen.show("nothing")
+    }
+    for m in all {
+      screen.show("- {m.words}")
+    }
+    send self.next()
+  }
+
+  on trouble(what: text) {
+    screen.show(what)
+  }
+}
+
+mission {
+  password = keyboard.ask("Password: ")
+  keeper = launch Keeper
+  memory = launch Recall
+  link keeper.keep -> memory.keep
+  link keeper.find -> memory.find
+  link memory.ready -> keeper.ready
+  link memory.found -> keeper.found
+  link memory.trouble -> keeper.trouble
+  link web.answered -> keeper.answered
+  link web.failed -> keeper.failed
+  send memory.open("memory.vault", password)
+}

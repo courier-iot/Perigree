@@ -332,6 +332,11 @@ fn attempt(
             if has_dock(program, "display") { kept::text("display.peri") } else { "" },
             if has_dock(program, "motors") { kept::text("motors.peri") } else { "" },
             match system {
+                _ if !has_dock(program, "lights") => "",
+                System::Esp32 => kept::text("lights.peri lights_esp32.peri"),
+                _ => kept::text("lights.peri lights_c3.peri"),
+            },
+            match system {
                 _ if !hears(program) => NO_MIC,
                 System::Esp32 => kept::text("mic.peri mic_esp32.peri"),
                 _ => kept::text("mic.peri mic_c3.peri"),

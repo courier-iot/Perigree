@@ -1,0 +1,19 @@
+{"type": "object", "properties": {"room": {"type": "string"}, "level": {"type": "integer"}, "on_now": {"type": "boolean"}, "colors": {"type": "array", "items": {"type": "string"}}, "spots": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "integer"}}, "required": ["x", "y"], "additionalProperties": false}}, "notes": {"type": "object", "additionalProperties": {"type": "number"}}}, "required": ["room", "level", "on_now", "colors", "spots", "notes"], "additionalProperties": false}
+{"room": "}HJfalse","level":9,"on_now": true, "colors": ["}Cr?[]h, "], "spots": [], "notes": {}}
+{"room": "]5{", "level": 500, "on_now": true, "colors": [": 1eA"], "spots":[],"notes": {", ":0}}
+{"room": "_<e_66", "level":50004033,"on_now": true, "colors": [], "spots": [], "notes": {"QYWF~, ":7}}
+{"room": ": false}#f^(vE8pNe>trueW1Pe>%_\"room4Q\r>@Jév}]sc日本{:im|1CF(j[]#}]}]^?'(z0Ob v{","level": -6, "on_now": true,"colors": [], "spots": [],"notes": {"=$1éD😀c?L&Mname":8}}
+{"room": ": ", "level": 111382, "on_now":true,"colors": [], "spots": [{"x": 18.900459624912, "y": 0}],"notes":{"}T^<eHeo5 the":1}}
+12813 pieces, longest 246
+{"name": "dimmer", "arguments": {"how": "upper", "list": [-7192864,1228212,128592661213738405]}}
+{"name": "dim", "arguments":{"level":312129596030172}}
+{"name": "dim", "arguments": {"level": 1700087}}
+{"name": "dimmer", "arguments": {"how": null,"list":[null,-3856,27740723]}}
+{"name": "dimmer", "arguments":{"how": "up", "list": [null,37]}}
+{"name": "dim", "arguments": {"level":-3852620980783}}
+this piece doesn't fit here
+the schema: an answer has to be an object or a list, or one of several objects
+the schema: a: I can't promise 'pattern'
+the schema: it goes too deep, or into itself
+the schema: this isn't JSON: it ends too early
+no piece of the model is only '{'

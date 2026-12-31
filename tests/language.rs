@@ -2592,6 +2592,10 @@ fn chips_and_their_parts() {
         (MOTORS, "esp32", ""),
         (MOTORS, "linux", "only a small chip has motors"),
         (MOTORS, "uno", "no motors dock yet"),
+        (LIGHTS, "esp32-c3", ""),
+        (LIGHTS, "esp32", ""),
+        (LIGHTS, "linux", "only a small chip has lights"),
+        (LIGHTS, "uno", "no lights dock yet"),
         ("dock pins, screen\nmission {\nscreen.show(pins.beside())\n}\n", "esp32-c3", "only an ESP32 has"),
         ("dock pins, wifi, screen\nmission {\nwifi.join(\"a\", \"b\")\nscreen.show(pins.beside())\n}\n", "esp32", "a program of its own"),
         ("dock pins, sensors, files\nmission {\nfiles.card(13, 14, 15, 2)\nfiles.save(\"a\", \"{pins.beside()}{sensors.air_heat(4) else 0.0}\")\n}\n", "esp32", ""),
@@ -2973,6 +2977,24 @@ false
     );
 }
 
+/// Answers that keep to a schema whatever a model wants, and a memory that is searched and stays locked.
+#[test]
+fn answers_and_memories() {
+    program(include_str!("guide.peri"), include_str!("guide.txt").trim_end());
+    let (code, out, errors) = with_files(include_str!("recall.peri"), &|_| {});
+    assert_eq!((code, out.as_str()), (0, include_str!("recall.txt")), "{errors}");
+    for (source, what) in [
+        ("mission {\n  m = launch Recall\n}\n", "a Recall needs its dock"),
+        ("dock screen\nmission {\n  screen.show(schema_of(3))\n}\n", "wants the name of a shape"),
+        ("dock screen\nbody B {\n  a = 1\n}\nmission {\n  screen.show(schema_of(B))\n}\n", "wants the name of a shape"),
+        ("dock screen\nshape A {\n  t: table of whole to text\n}\nmission {\n  screen.show(schema_of(A))\n}\n", "JSON can't hold everything"),
+        ("dock screen\nshape A {\n  t: list of A\n}\nmission {\n  screen.show(schema_of(A))\n}\n", "JSON can't hold everything"),
+    ] {
+        let (code, _, errors) = command("check", source);
+        assert!(code == 1 && errors.contains(what), "{source}\n{errors}");
+    }
+}
+
 /// Work on several cores, fields, and the math on them. The same everywhere, to the last digit.
 #[test]
 fn crews_and_fields() {
@@ -3159,5 +3181,7 @@ fn simple_mistakes_get_repaired() {
     let (code, out, _) = perigree(&["spec", "--json"], "");
     assert!(code == 0 && out.starts_with("{\n  \"perigree\"") && out.contains("\"name\": \"files.read\", \"form\": \"files.read(path)\", \"gives\": \"text\", \"can_fail\": true"));
 }
+
+const LIGHTS: &str = "dock lights, wifi\nmission {\na = lights.chain(4, 50)\nlights.dim(a, 0.5)\nlights.color(a, 0, 255, 0, 9)\nlights.wheel(a, 1, 90.0, 1.0)\nlights.fade(a, 0.9)\nlights.show(a)\nlights.fill(a, 0, 0, 0)\nlights.show(a)\n}\n";
 
 const MOTORS: &str = "dock motors, screen, wifi\nmission {\na = motors.driver(4, 5)\nb = motors.coils(0, 1, 2, 3)\nmotors.speed(a, 2000, 8000)\nmotors.guard(18, false)\nmotors.home(a, 19, false, -500) else problem {\nscreen.show(problem)\n}\nmotors.plan(a, 10)\nmotors.plan(b, -4)\nmotors.go()\nmotors.move(b, 3) else { }\nmotors.ignore(18)\nmotors.rest(b)\nscreen.show(motors.place(a))\n}\n";

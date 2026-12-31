@@ -263,10 +263,11 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `web` | see The web |
 | `forge` | see The forge |
 | `bridge` | see The bridge |
+| `recall` | see Memory that can be searched |
 | `harbor` | see The harbor |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
-| `pins`, `sensors`, `motors`, `display`, `cable`, `wifi` | see Small chips |
+| `pins`, `sensors`, `motors`, `lights`, `display`, `cable`, `wifi` | see Small chips |
 
 `clock.wait(seconds)` does nothing for that long. The whole program waits, also its canvas and its signals. To let
 the rest go on, use `clock.ring`.
@@ -1089,6 +1090,105 @@ that one to an AI. Both stay the same, in `bridge-keys.json`; delete that file t
   `check_bridge_log("bridge.log")` gives how many there are, or fails if a line was changed, taken out or cut off.
   This finds changes by others; it can't stop somebody who has the same rights as the program itself.
 
+## Answers that keep their shape
+
+A model writes piece by piece, and nothing forces it to write JSON that a program can read. A guide does: before each piece it rules out all that
+wouldn't fit. So the answer always fits, whatever the model would rather say. Whether it is true is another matter.
+
+```
+dock forge, dice, screen
+
+shape Light {
+  room: text
+  level: whole
+}
+
+mission {
+  pieces = pieces_of(split("\{ \} [ ] \" : , 0 1 2 a e m o r l v", " "))
+  guide = guide_of(schema_of(Light), pieces)
+  answer = answer_begin(guide)
+  room = 60
+  while not answer.over {
+    scores = field of f32 with length(pieces.ends)
+    fits = answer_scores(guide, answer, scores, room)
+    piece = forge.pick(fits, 1.0, 0, 1.0, dice.share())
+    set answer = answer_add(guide, answer, piece)
+    set room = room - 1
+  }
+  light = read Light from answer_text(answer)
+  screen.show(light.level)
+}
+```
+
+Here the scores are all 0, so the letters come by chance. A real program puts in what its model thinks of each piece, as `examples/small_mind.peri` does.
+
+| Function | Gives |
+|---|---|
+| `schema_of(Shape)` | `text`: the JSON schema of a shape. Other AIs take it too, as `response_format` or `json_schema` |
+| `calls_of(tools)` | a schema for using one of several tools: `{"name": ..., "arguments": {...}}`. It takes the list of tools as MCP writes it; can fail |
+| `pieces_of(list of text)` | `Pieces`: what a model writes with. For pieces that are parts of letters, make one yourself: `Pieces { bytes = ..., ends = ... }`, with all bytes behind one another and a `list of whole` that says where each piece ends |
+| `guide_of(schema, pieces)` | `Guide`; can fail. Make it once and use it for many answers |
+| `answer_begin(guide)` | `Answer`: nothing yet |
+| `answer_scores(guide, answer, scores, room)` | the scores, with a very low one for each piece that doesn't fit. `room` is how many pieces may still come, this one included: the answer ends in time. Can fail if that is too few |
+| `answer_add(guide, answer, piece)` | `Answer` with that piece; can fail. Its `over` is `true` when it is complete |
+| `answer_text(answer)` | what it says so far |
+| `answer_needs(guide, answer)` | how many pieces it needs at most to end from here |
+
+- A schema can have the types `object`, `array`, `string`, `integer`, `number`, `boolean` and `null`, and `properties`, `items`, `enum`, `const`, `anyOf`, `oneOf`, `minItems`,
+  `maxItems`, `additionalProperties` and `$ref` inside the same schema. What can't be promised, such as `pattern` or `minimum`, is a problem from the start and not a surprise later.
+  `format` only describes, as JSON Schema has it, so nothing checks it.
+- All properties come, in their order, also those that aren't required. Whole numbers have at most 18 digits.
+- Each byte that JSON needs has to be a piece of its own, as in all models that work with bytes. Pieces with nothing in them, such as the one for the end, never fit.
+- It takes a fifth of a thousandth of a second for 8,000 pieces on a PC.
+
+## Memory that can be searched
+
+With `dock recall` a program keeps texts and finds them again, by their words, by their meaning, or both. All of it is locked by the vault.
+
+```
+dock recall, screen
+
+body Look {
+  on found(question: text, all: list of Memory) {
+    for m in all {
+      screen.show("{m.name}: {m.words}")
+    }
+  }
+}
+
+mission {
+  look = launch Look
+  memory = launch Recall
+  link memory.found -> look.found
+  link memory.trouble -> screen.show
+  none = field of f32 with 0
+  send memory.open("memory.vault", "six or seven random words")
+  send memory.keep("lamp", "The lamp in the hall is a C3", none)
+  send memory.find("where", "hall lamp", none, 5)
+}
+```
+
+| Send it | What it does |
+|---|---|
+| `open(file, password)` | opens a memory, or begins a new one |
+| `keep(name, words, vector)` | remembers something, at once and for good. What had this name before is forgotten |
+| `drop(name)` | forgets it |
+| `find(question, words, vector, most)` | looks for what fits best. `question` is only a name for this search |
+
+| Signal | When |
+|---|---|
+| `ready(count: whole)` | it is open and has so many memories |
+| `found(question: text, all: list of Memory)` | the best ones, the best first. A `Memory` has `name`, `words`, `score`, and `near`: 1.0 for the same meaning, 0.0 for nothing in common |
+| `trouble(what: text)` | something went wrong. Always link this one |
+
+- **A vector is what makes it find by meaning**: a `field of f32` that a model for that (an embedding model) makes of a text. All memories need the same model. `examples/recall.peri`
+  gets them from llama-server. Without one, give an empty field; then only words count.
+- With words and a vector it searches both ways, and joins the two lists by place (BM25 for words, the angle for meaning, and reciprocal rank fusion).
+- Words are what stands between spaces and signs. Languages without spaces are found by meaning only.
+- Each memory is a line of its own, locked and numbered. If somebody changes one, takes one out or changes their order, the memory doesn't open and says so. Lines cut
+  off at the end can't be noticed. If the power goes in the middle of writing, only that last one is lost.
+- It is all in the computer's own memory while it is open. 5,000 memories with 384 numbers each open in about 3 seconds. For passwords, see The vault.
+
 ## Running other programs
 
 `tools.run(name, tool, values, input)` starts a program and returns at once. `values` is a
@@ -1785,6 +1885,39 @@ mission {
   firmware made for that is better, and a program can talk to it.
 - With a driver board that splits steps, 200 steps for a turn become 3200 at 16 parts. Set the current of the board before the first
   move, and never connect or disconnect a motor while the board has power.
+
+### Colored lights
+
+The `lights` dock tells colored lights that each have a chip of their own (WS2812B, also called NeoPixel) what to do, on an ESP32-C3 or an ESP32. They hang behind one
+another on a single wire. An Uno doesn't have it.
+
+```
+dock lights
+
+mission {
+  chain = lights.chain(4, 8)
+  lights.fill(chain, 40, 0, 10)
+  lights.color(chain, 0, 0, 0, 255)
+  lights.show(chain)
+}
+```
+
+| Action | What it does |
+|---|---|
+| `lights.chain(pin, count)` | gives the number of a chain of 1 to 300 lights at this pin. There can be 8 chains |
+| `lights.color(chain, place, red, green, blue)` | gives a light a color, each part from 0 to 255. The first light is at place 0, and places that aren't there are left out |
+| `lights.wheel(chain, place, degrees, bright)` | a color of the rainbow: 0.0 is red, 120.0 green and 240.0 blue. `bright` is from 0.0 to 1.0 |
+| `lights.fill(chain, red, green, blue)` | gives all of them a color |
+| `lights.fade(chain, share)` | makes all of them darker, to this share. Again and again, it draws tails |
+| `lights.dim(chain, share)` | how bright the whole chain gets, whatever its colors: `0.25` until you say something else |
+| `lights.show(chain)` | sends it all. Until then nothing changes |
+
+- **Wiring:** 5 volts, GND, and the pin to DIN of the first light. Its DOUT goes to DIN of the next one. Single lights without a strip also want a capacitor of 0.1 microfarads
+  each, between 5 volts and GND.
+- **Power:** each light takes up to 60 milliamperes when it is white and at its brightest. A board on USB can feed about 8 to 10 dimmed ones. For more, use a supply with 5 volts and
+  join its GND to that of the board.
+- These lights would like 5 volts on DIN too, and a pin gives 3.3. That mostly works with a short wire. If they flicker or show wrong colors, put a 74AHCT125 in between.
+- Showing takes 30 millionths of a second for each light, and nothing else happens meanwhile.
 
 ### A small screen
 

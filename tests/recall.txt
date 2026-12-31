@@ -1,0 +1,24 @@
+trouble: this memory isn't open
+ready with 0
+words:
+  lamp: The lamp in the kitchen is a C3 (0)
+  plain: Kitchen kitchen kitchen (0)
+  cat: The cat is called Émile and sleeps in the kitchen (0)
+meaning:
+  tea: The owner likes green tea in the morning (993)
+  lamp: The lamp in the kitchen is a C3 (213)
+both:
+  cat: The cat is called Émile and sleeps in the kitchen (371)
+  lamp: The lamp in the kitchen is a C3 (981)
+  tea: The owner likes green tea in the morning (100)
+after:
+  cat: The cat is called Émile and sleeps in the kitchen (0)
+trouble: 'odd' has 2 numbers, but the others have 3. All of them need the same model
+ready with 3
+again:
+  lamp: The lamp moved to the hall (995)
+  cat: The cat is called Émile and sleeps in the kitchen (371)
+  tea: The owner likes green tea in the morning (100)
+trouble: memory 1 in m.vault can't be opened: the password is wrong, or somebody changed it
+trouble: this memory isn't open
+over

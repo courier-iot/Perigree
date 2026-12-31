@@ -1303,10 +1303,24 @@ impl Asm {
 
     /// Copy A0 bytes from A2 to A4.
     fn r_copy_piece(&mut self) {
+        let (many, few) = (self.label(), self.label());
         let (fours, ones, one, end) = (self.label(), self.label(), self.label(), self.label());
         self.rv_or(T0, A2, A4);
         self.rv_number(7, T0, T0, 3);
         self.rv_jump_if(NEQ, T0, ZERO, ones);
+        // Four at a time first: parts such as the lights are waiting for it.
+        self.rv_set(T1, 16);
+        self.here(many);
+        self.rv_jump_if(LTU, A0, T1, few);
+        for at in [0, 4, 8, 12] {
+            self.rv_load(T0, A2, at);
+            self.rv_store(T0, A4, at);
+        }
+        self.rv_plus(A2, A2, 16);
+        self.rv_plus(A4, A4, 16);
+        self.rv_plus(A0, A0, -16);
+        self.r_jump(many);
+        self.here(few);
         self.rv_set(T1, 4);
         self.here(fours);
         self.rv_jump_if(LTU, A0, T1, ones);

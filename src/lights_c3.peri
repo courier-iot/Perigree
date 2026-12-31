@@ -1,0 +1,54 @@
+// What the lights dock needs of an ESP32-C3: the part for remote controls, with 96 beats of memory for our channel.
+
+fn li_half() -> whole {
+  return 48
+}
+
+fn li_memory() -> whole {
+  return 1610703872
+}
+
+// It counts with the crystal, which swings 40 million times a second whatever the rest of the chip does.
+fn li_wake() {
+  ch_bits(1611399184, 512, 512)
+  ch_bits(1611399192, 512, 512)
+  ch_bits(1611399192, 0, 512)
+  raw_set_four(1610702952, 2147483648 + 67108864 + 3 * 16777216 + 8 + 2 + 1)
+  raw_set_four(1610702936, 48)
+}
+
+fn li_ready() -> whole {
+  // Two pieces of memory, the clock divided by 2, low when nothing is sent, and around again at the end.
+  return 2 * 65536 + 2 * 256 + 64 + 16
+}
+
+fn li_start() {
+  raw_set_four(1610702864, li_ready() + 8388608 + 4 + 2)
+  raw_set_four(1610702864, li_ready())
+  raw_set_four(1610702916, 4294967295)
+  raw_set_four(1610702864, li_ready() + 16777216)
+  raw_set_four(1610702864, li_ready() + 1)
+}
+
+// 1 once all is sent, 2 when half of its memory is free again.
+fn li_told() -> whole {
+  now = raw_four(1610702904)
+  if raw_and(now, 256) != 0 {
+    raw_set_four(1610702916, 256)
+    return 2
+  }
+  return raw_and(now, 1)
+}
+
+fn li_stop() {
+  raw_set_four(1610702864, li_ready() + 128)
+  raw_set_four(1610702864, li_ready() + 16777216)
+}
+
+fn li_joined(pin: whole, yes: truth) {
+  if yes {
+    raw_set_four(1610630484 + pin * 4, 51)
+  } else {
+    ch_plain(pin)
+  }
+}

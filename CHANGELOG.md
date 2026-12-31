@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.68.0
+
+**If a board is an ESP32-C3 and uses `pins.servo` or `pins.tone`, build its program again with this version.** See Changed.
+
+**Added**
+- `dock lights`: colored lights with a chip of their own (WS2812B), on an ESP32-C3 and an ESP32. Example: `examples/lights.peri`
+- Answers that keep their shape: a guide allows a model only what fits a JSON schema, so that what comes out can always be read. `schema_of(Shape)` gives the schema of a shape,
+  and `calls_of` one for tools
+- `dock recall`: a memory that is searched by words and by meaning, and stays locked. Example: `examples/recall.peri`
+
+**Removed**
+- Nothing
+
+**Changed**
+- `pins.servo` and `pins.tone` on an ESP32-C3 counted with a clock twice as fast as it is, so by the chip's manual tones were an octave too low and servos got wrong pulses. The older ESP32 was right
+- Small chips copy large pieces of memory about twice as fast
+
 ## v0.67.2
 
 **Added**

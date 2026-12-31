@@ -8,12 +8,13 @@ use crate::parser::{parse, parse_file};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-const LIBRARY: &str = include_str!("library.peri");
+const LIBRARY: &str = concat!(include_str!("library.peri"), "\n", include_str!("guide.peri"));
 
 /// What the library has, for "did you mean" hints.
 pub const LIBRARY_NAMES: &[&str] = &[
     "floor", "power", "exp", "log", "raise", "angle", "replace", "upper", "lower", "date_of", "time_of", "read_time", "read_json", "json_at",
-    "json_text", "json_number", "json_whole", "json_truth", "json_list", "json_quote", "write_json",
+    "json_text", "json_number", "json_whole", "json_truth", "json_list", "json_quote", "write_json", "pieces_of", "calls_of", "guide_of", "answer_begin", "answer_needs",
+    "answer_scores", "answer_add", "answer_text",
 ];
 
 /// All parts of a program. What a used file holds comes where it is used. The
@@ -102,7 +103,7 @@ fn add_library(items: &mut Vec<Item>) -> Res<()> {
     // The library's functions must get the library's own shapes and helpers.
     for (n, item) in library.iter().enumerate() {
         for name in own_name(item).filter(|_| needed[n]).into_iter().flat_map(|_| names_of(item)) {
-            let shape = ["Json", "Date", "json_at", "json_quote", "write_json", "read_json"].contains(&name.as_str());
+            let shape = ["Json", "Date", "Pieces", "Guide", "Answer", "json_at", "json_quote", "write_json", "read_json"].contains(&name.as_str());
             if shape && mine.contains(&name) {
                 let pos = items.iter().find(|i| own_name(i) == Some(&name)).map(|i| i.pos).unwrap_or_default();
                 return err_hint(

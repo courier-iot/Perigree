@@ -1,0 +1,57 @@
+// What the lights dock needs of an ESP32: the part for remote controls, with 128 beats of memory for our channel.
+
+fn li_half() -> whole {
+  return 64
+}
+
+fn li_memory() -> whole {
+  return 1073047552
+}
+
+fn li_wake() {
+  ch_bits(1072693440, 512, 512)
+  if not cm_there() {
+    ch_bits(1072693444, 512, 512)
+  }
+  ch_bits(1072693444, 0, 512)
+  raw_set_four(1073045744, 3)
+  raw_set_four(1073045712, 64)
+  // Two pieces of memory, and 20 million parts in a second.
+  raw_set_four(1073045536, 2147483648 + 2 * 16777216 + 4096 * 256 + raw_trunc(ch_clock() / 20000000.0))
+}
+
+fn li_ready() -> whole {
+  // Low when nothing is sent, and the steady clock.
+  return 524288 + 131072
+}
+
+fn li_start() {
+  raw_set_four(1073045540, li_ready() + 16 + 8)
+  raw_set_four(1073045540, li_ready())
+  raw_set_four(1073045676, 16777223)
+  raw_set_four(1073045540, li_ready() + 1)
+}
+
+// 1 once all is sent, 2 when half of its memory is free again.
+fn li_told() -> whole {
+  now = raw_four(1073045664)
+  if raw_and(now, 16777216) != 0 {
+    raw_set_four(1073045676, 16777216)
+    return 2
+  }
+  return raw_and(now, 1)
+}
+
+// Once everything is sent it stops by itself.
+fn li_stop() {
+  raw_set_four(1073045540, li_ready() + 8)
+  raw_set_four(1073045540, li_ready())
+}
+
+fn li_joined(pin: whole, yes: truth) {
+  if yes {
+    raw_set_four(1072973104 + pin * 4, 87)
+  } else {
+    ch_plain(pin)
+  }
+}

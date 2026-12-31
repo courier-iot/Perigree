@@ -781,7 +781,13 @@ impl Parser {
             }
             Tok::Name(n) => {
                 self.next();
-                if self.eat_sym("(") {
+                if n == "schema_of" && self.at_sym("(") && matches!(self.peek_next(), Tok::Name(s) if starts_upper(s)) {
+                    // The only one that takes the name of a shape.
+                    self.next();
+                    let (pos, shape) = (self.pos(), self.upper_name("a shape")?);
+                    self.need_sym(")")?;
+                    ExprKind::Call(n, vec![Expr { pos, kind: ExprKind::Name(shape) }])
+                } else if self.eat_sym("(") {
                     ExprKind::Call(n, self.args()?)
                 } else if starts_upper(&n) {
                     if !self.at_sym("{") {

@@ -1,0 +1,84 @@
+// Colored lights that each have a chip of their own (WS2812B, also called NeoPixel), on an ESP32-C3 or an ESP32. They go through a
+// few looks, one after the other. BOOT goes to the next one at once.
+//
+// Wiring: 5V to 5V, G to GND, and the pin below to DIN of the first light. Its DOUT goes to DIN of the second, and so on. Up to about
+// 10 lights can get their power from the board; more need a 5 volt supply, with its GND joined to that of the board.
+dock lights, pins, clock, dice
+
+pin = 4
+count = 8
+
+// How bright at most, from 0.0 to 1.0. A single light can take 60 milliamperes at 1.0.
+bright = 0.2
+
+// BOOT is pin 9 on an ESP32-C3, and pin 0 on an ESP32.
+boot = 9
+
+body Show {
+  chain = -1
+  look = 0
+  step_ = 0
+  spots = [] of whole
+
+  on begin() {
+    set chain = lights.chain(pin, count)
+    lights.dim(chain, bright)
+    clock.ring("step", 0.03)
+  }
+
+  on pressed(pin_: whole, high: truth) {
+    if not high {
+      set look = (look + 1) mod 5
+      set step_ = 0
+    }
+  }
+
+  on rang(name: text) {
+    clock.ring("step", 0.03)
+    if look == 0 {
+      // A rainbow that goes around.
+      for i in 0 to count - 1 {
+        lights.wheel(chain, i, to_real(i * 360 / count + step_ * 2), 1.0)
+      }
+    } else if look == 1 {
+      // A comet with a tail, back and forth.
+      lights.fade(chain, 0.75)
+      way = max(1, count * 2 - 2)
+      place = step_ / 2 mod way
+      if place >= count {
+        set place = way - place
+      }
+      lights.color(chain, place, 255, 24, 40)
+    } else if look == 2 {
+      // Breathing, in crimson.
+      share = (1.0 - cos(to_real(step_ * 3))) / 2.0
+      lights.fill(chain, round(255.0 * share), round(20.0 * share), round(36.0 * share))
+    } else if look == 3 {
+      // A fire: each light flickers by itself.
+      for i in 0 to count - 1 {
+        heat = dice.roll(90, 255)
+        lights.color(chain, i, heat, heat * heat / 700, heat / 40)
+      }
+    } else {
+      // Stars that light up and fade away.
+      lights.fade(chain, 0.92)
+      if dice.roll(1, 6) == 1 {
+        lights.color(chain, dice.roll(0, count - 1), 180, 200, 255)
+      }
+    }
+    lights.show(chain)
+    set step_ = step_ + 1
+    if step_ == 300 {
+      set look = (look + 1) mod 5
+      set step_ = 0
+    }
+  }
+}
+
+mission {
+  show = launch Show
+  link clock.rang -> show.rang
+  link pins.changed -> show.pressed
+  pins.watch(boot)
+  send show.begin()
+}

@@ -1,0 +1,949 @@
+// ---- answers that keep their shape ----
+//
+// A model writes piece by piece. A Guide knows which pieces may come next, so that the answer fits a JSON schema. The schema becomes a
+// list of parts first. What is still open is a pile of them, three numbers for each: the part, and two that say how far it is.
+
+// The pieces that a model writes with: all their bytes behind one another, and where each one ends.
+shape Pieces {
+  bytes: field of u8
+  ends: list of whole
+}
+
+shape Guide {
+  // What each part is (see lib_guide_step), two numbers for it, and the fewest bytes that it takes.
+  kinds: list of whole
+  a: list of whole
+  b: list of whole
+  least: list of whole
+  // Parts of parts, and for those in a row what comes after each at least.
+  inner: list of whole
+  rest: list of whole
+  // Fixed words: where each one starts among the bytes, how long it is, and the part that follows it, or -1.
+  bytes: list of whole
+  starts: list of whole
+  sizes: list of whole
+  then: list of whole
+  pieces: Pieces
+  // Pieces that change nothing inside a text, such as "abc".
+  plain: list of truth
+  // Whether a model has a piece for every byte that a letter can have.
+  letters: truth
+  first: whole
+}
+
+// An answer that is being written.
+shape Answer {
+  over: truth
+  open: list of whole
+  bytes: list of whole
+}
+
+// Pieces that are whole texts.
+fn pieces_of(words: list of text) -> Pieces {
+  ends = [] of whole
+  at = 0
+  for w in words {
+    set at = at + length(field of u8 from w)
+    add at to ends
+  }
+  return Pieces { bytes = field of u8 from join(words, ""), ends = ends }
+}
+
+// What an AI has to answer to use one of these tools, which are written as MCP lists them.
+fn calls_of(tools: text) -> text {
+  all = read_json(tools) else problem {
+    fail problem
+  }
+  out = [] of text
+  for t in all.items {
+    name = json_text(t, "name") else problem {
+      fail "a tool needs a name: {problem}"
+    }
+    values = json_at(t, "inputSchema") else lib_json("nothing", "")
+    if values.kind != "table" {
+      fail "the tool '{name}' has no inputSchema"
+    }
+    add "\{\"type\": \"object\", \"properties\": \{\"name\": \{\"const\": {json_quote(name)}\}, \"arguments\": {write_json(values)}\}, \"required\": [\"name\", \"arguments\"]\}" to out
+  }
+  if length(out) == 0 {
+    fail "there are no tools in this list"
+  }
+  return "\{\"anyOf\": [{join(out, ", ")}]\}"
+}
+
+fn guide_of(schema: text, pieces: Pieces) -> Guide {
+  all = read_json(schema) else problem {
+    fail "the schema: {problem}"
+  }
+  g = Guide {
+    kinds = [] of whole,
+    a = [] of whole,
+    b = [] of whole,
+    least = [] of whole,
+    inner = [] of whole,
+    rest = [] of whole,
+    bytes = [] of whole,
+    starts = [] of whole,
+    sizes = [] of whole,
+    then = [] of whole,
+    pieces = pieces,
+    plain = [] of truth,
+    letters = true,
+    first = 0,
+  }
+  made = lib_guide_part(g, all, all, 0) else problem {
+    fail "the schema: {problem}"
+  }
+  set g = made
+  set g.first = length(g.kinds) - 1
+  if not lib_guide_closed(g, g.first) {
+    fail "the schema: an answer has to be an object or a list, or one of several objects"
+  }
+  // Each byte that an answer can't do without needs a piece of its own, or it might get stuck.
+  alone = [] of truth
+  for i in 0 to 255 {
+    add false to alone
+  }
+  from = 0
+  for end in pieces.ends {
+    if end < from or end > length(pieces.bytes) {
+      fail "the pieces don't end where they say"
+    }
+    if end == from + 1 {
+      set alone[pieces.bytes[from]] = true
+    }
+    add lib_guide_plain(pieces.bytes, from, end) to g.plain
+    set from = end
+  }
+  for byte in g.bytes {
+    if not alone[byte] {
+      fail "no piece of the model is only '{letter(byte)}'"
+    }
+  }
+  for t in ["\"", "0", ":", ",", "[", "]", "\{", "\}"] {
+    if not alone[code(t)] {
+      fail "no piece of the model is only '{t}'"
+    }
+  }
+  for i in 128 to 191 {
+    if not alone[i] {
+      set g.letters = false
+    }
+  }
+  return g
+}
+
+// Whether something ends with a bracket, so that everyone knows when it is over.
+fn lib_guide_closed(g: Guide, part_: whole) -> truth {
+  kind = g.kinds[part_]
+  if kind == 9 {
+    for i in 0 to g.b[part_] - 1 {
+      if not lib_guide_closed(g, g.inner[g.a[part_] + i]) {
+        return false
+      }
+    }
+    return true
+  } else if kind == 2 {
+    for i in 0 to g.b[part_] - 1 {
+      if g.then[g.a[part_] + i] < 0 {
+        return false
+      }
+    }
+    return true
+  }
+  return kind == 1 or kind == 7 or kind == 8
+}
+
+fn lib_guide_plain(bytes: field of u8, from: whole, end: whole) -> truth {
+  if end <= from {
+    return false
+  }
+  left = 0
+  low = 128
+  high = 191
+  for i in from to end - 1 {
+    byte = bytes[i]
+    if left > 0 {
+      if byte < low or byte > high {
+        return false
+      }
+      set low = 128
+      set high = 191
+      set left = left - 1
+    } else if byte < 128 {
+      if byte < 32 or byte == 34 or byte == 92 {
+        return false
+      }
+    } else {
+      found = lib_guide_lead(byte)
+      if found == 0 {
+        return false
+      }
+      set left = found / 1000000
+      set low = found / 1000 mod 1000
+      set high = found mod 1000
+    }
+  }
+  return left == 0
+}
+
+// What has to follow the first byte of a letter in UTF-8: how many more, and from where to where the next one may be, three digits each.
+fn lib_guide_lead(byte: whole) -> whole {
+  if byte < 194 or byte > 244 {
+    return 0
+  } else if byte < 224 {
+    return 1128191
+  } else if byte == 224 {
+    return 2160191
+  } else if byte == 237 {
+    return 2128159
+  } else if byte < 240 {
+    return 2128191
+  } else if byte == 240 {
+    return 3144191
+  } else if byte == 244 {
+    return 3128143
+  }
+  return 3128191
+}
+
+// ---- from a schema to parts ----
+
+fn lib_guide_add(g: Guide, kind: whole, a: whole, b: whole, least: whole) -> Guide {
+  out = g
+  add kind to out.kinds
+  add a to out.a
+  add b to out.b
+  add least to out.least
+  return out
+}
+
+fn lib_guide_word(g: Guide, words: text, then: whole) -> Guide {
+  out = g
+  bytes = field of u8 from words
+  add length(out.bytes) to out.starts
+  add length(bytes) to out.sizes
+  add then to out.then
+  for i in 0 to length(bytes) - 1 {
+    add bytes[i] to out.bytes
+  }
+  return out
+}
+
+// One of these words. After each comes its own part, or nothing.
+fn lib_guide_choice(g: Guide, words: list of text, then: list of whole) -> Guide {
+  for i in 0 to length(words) - 1 {
+    for k in 0 to length(words) - 1 {
+      if i != k and starts(words[k], words[i]) {
+        fail "{words[i]} is there twice, or another one begins with it"
+      }
+    }
+  }
+  out = g
+  first = length(g.starts)
+  least = 1000000000
+  for i in 0 to length(words) - 1 {
+    set out = lib_guide_word(out, words[i], then[i])
+    more = 0
+    if then[i] >= 0 {
+      set more = g.least[then[i]]
+    }
+    set least = min(least, length(field of u8 from words[i]) + more)
+  }
+  return lib_guide_add(out, 2, first, length(words), least)
+}
+
+// Parts in a row.
+fn lib_guide_row(g: Guide, parts: list of whole) -> Guide {
+  out = g
+  first = length(g.inner)
+  all = 0
+  for p in parts {
+    set all = all + g.least[p]
+  }
+  left = all
+  for p in parts {
+    add p to out.inner
+    add left to out.rest
+    set left = left - g.least[p]
+  }
+  add 0 to out.inner
+  add 0 to out.rest
+  return lib_guide_add(out, 1, first, length(parts), all)
+}
+
+fn lib_guide_part(g: Guide, one: Json, all: Json, depth: whole) -> Guide {
+  if depth > 60 {
+    fail "it goes too deep, or into itself"
+  }
+  if one.kind != "table" {
+    fail "each part of it has to be an object"
+  }
+  known = [
+    "title",
+    "description",
+    "default",
+    "examples",
+    "example",
+    "$schema",
+    "$id",
+    "$comment",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "format",
+    "additionalProperties",
+    "required",
+    "type",
+    "properties",
+    "items",
+    "enum",
+    "const",
+    "anyOf",
+    "oneOf",
+    "$ref",
+    "$defs",
+    "definitions",
+    "minItems",
+    "maxItems",
+  ]
+  for k in keys(one.fields) {
+    if not has(known, k) {
+      fail "I can't promise '{k}'"
+    }
+  }
+  if has(one.fields, "$ref") {
+    at = one.fields["$ref"].text
+    if not starts(at, "#/") {
+      fail "'{at}' is somewhere else"
+    }
+    goal = json_at(all, replace(part(at, 2, length(at)), "/", ".")) else {
+      fail "there is no '{at}'"
+    }
+    done = lib_guide_part(g, goal, all, depth + 1) else problem {
+      fail problem
+    }
+    return done
+  }
+  if has(one.fields, "const") {
+    return lib_guide_choice(g, [write_json(one.fields["const"])], [-1])
+  }
+  if has(one.fields, "enum") {
+    words = [] of text
+    then = [] of whole
+    for w in one.fields["enum"].items {
+      if w.kind == "number" {
+        fail "an enum of numbers doesn't work; make them texts"
+      }
+      add write_json(w) to words
+      add -1 to then
+    }
+    if length(words) == 0 {
+      fail "an enum needs at least one value"
+    }
+    done = lib_guide_choice(g, words, then) else problem {
+      fail problem
+    }
+    return done
+  }
+  for name in ["anyOf", "oneOf"] {
+    if has(one.fields, name) {
+      done = lib_guide_any(g, one.fields[name].items, all, depth) else problem {
+        fail problem
+      }
+      return done
+    }
+  }
+  if not has(one.fields, "type") {
+    fail "a part needs a type"
+  }
+  kind = one.fields["type"]
+  if kind.kind == "list" {
+    each = [] of Json
+    for t in kind.items {
+      copy_ = one
+      set copy_.fields["type"] = t
+      add copy_ to each
+    }
+    done = lib_guide_any(g, each, all, depth) else problem {
+      fail problem
+    }
+    return done
+  }
+  if kind.text == "string" {
+    return lib_guide_add(g, 4, 0, 0, 2)
+  } else if kind.text == "integer" {
+    return lib_guide_add(g, 5, 0, 0, 1)
+  } else if kind.text == "number" {
+    return lib_guide_add(g, 6, 0, 0, 1)
+  } else if kind.text == "boolean" {
+    return lib_guide_choice(g, ["true", "false"], [-1, -1])
+  } else if kind.text == "null" {
+    return lib_guide_choice(g, ["null"], [-1])
+  } else if kind.text == "array" {
+    if not has(one.fields, "items") {
+      fail "an array has to say what its items are"
+    }
+    out = lib_guide_part(g, one.fields["items"], all, depth + 1) else problem {
+      fail problem
+    }
+    child = length(out.kinds) - 1
+    fewest = json_whole(one, "minItems") else 0
+    most = json_whole(one, "maxItems") else 1000000000
+    if fewest < 0 or most < fewest {
+      fail "minItems and maxItems don't fit together"
+    }
+    // Two parts: this one, and its numbers behind it among the inner ones.
+    first = length(out.inner)
+    for n in [child, fewest, most] {
+      add n to out.inner
+      add 0 to out.rest
+    }
+    return lib_guide_add(out, 7, first, 0, 2 + fewest * out.least[child] + max(0, fewest - 1))
+  } else if kind.text != "object" {
+    fail "I don't know the type '{kind.text}'"
+  }
+  if not has(one.fields, "properties") {
+    more = json_at(one, "additionalProperties") else lib_json("nothing", "")
+    if more.kind != "table" {
+      fail "an object has to say what is in it, with properties"
+    }
+    out = lib_guide_part(g, more, all, depth + 1) else problem {
+      fail problem
+    }
+    child = length(out.kinds) - 1
+    first = length(out.inner)
+    set out = lib_guide_choice(lib_guide_add(out, 4, 0, 0, 2), [":"], [-1])
+    set out = lib_guide_add(out, 3, 0, 0, 0)
+    here = length(out.kinds)
+    set out = lib_guide_row(out, [here - 3, here - 2, here - 1, child])
+    set first = length(out.inner)
+    for n in [here, here - 1] {
+      add n to out.inner
+      add 0 to out.rest
+    }
+    return lib_guide_add(out, 8, first, 0, 2)
+  }
+  done = lib_guide_object(g, one, all, depth, "") else problem {
+    fail problem
+  }
+  return done
+}
+
+// An object with all its properties, in order. 'said' is how it begins if that has been said already.
+fn lib_guide_object(g: Guide, one: Json, all: Json, depth: whole, said: text) -> Guide {
+  fields = one.fields["properties"].fields
+  for r in (json_at(one, "required") else lib_json("nothing", "")).items {
+    if not has(fields, r.text) {
+      fail "'{r.text}' is required, but nothing says what it is"
+    }
+  }
+  out = lib_guide_add(g, 3, 0, 0, 0)
+  space = length(out.kinds) - 1
+  parts = [] of whole
+  words = "\{"
+  first = true
+  for name in keys(fields) {
+    if first and said != "" {
+      set words = ""
+    } else {
+      set out = lib_guide_choice(out, ["{words}{json_quote(name)}:"], [-1])
+      add length(out.kinds) - 1 to parts
+      add space to parts
+      set out = lib_guide_part(out, fields[name], all, depth + 1) else problem {
+        fail "{name}: {problem}"
+      }
+      add length(out.kinds) - 1 to parts
+    }
+    set first = false
+    // The comma, and then maybe a space.
+    set words = ""
+    set out = lib_guide_choice(out, [","], [-1])
+    add length(out.kinds) - 1 to parts
+    add space to parts
+  }
+  // No comma after the last one.
+  end = "{words}\}"
+  kept = parts
+  if length(keys(fields)) > 0 {
+    set kept = [] of whole
+    for i in 0 to length(parts) - 3 {
+      add parts[i] to kept
+    }
+  }
+  set out = lib_guide_choice(out, [end], [-1])
+  add length(out.kinds) - 1 to kept
+  return lib_guide_row(out, kept)
+}
+
+// How something can begin.
+fn lib_guide_begins(g: Guide, part_: whole) -> list of truth {
+  out = [] of truth
+  for byte in 0 to 255 {
+    add length(lib_guide_step(g, [1, part_, 0, 0], byte)) > 0 to out
+  }
+  return out
+}
+
+fn lib_guide_any(g: Guide, ones: list of Json, all: Json, depth: whole) -> Guide {
+  if length(ones) == 0 {
+    fail "anyOf needs at least one part"
+  }
+  // Objects that say at once which one they are, with a fixed first property.
+  words = [] of text
+  for o in ones {
+    names = keys((json_at(o, "properties") else lib_json("nothing", "")).fields)
+    if length(names) > 0 {
+      if has(o.fields["properties"].fields[names[0]].fields, "const") {
+        add "\{{json_quote(names[0])}: {write_json(o.fields["properties"].fields[names[0]].fields["const"])}" to words
+      }
+    }
+  }
+  out = g
+  parts = [] of whole
+  if length(words) == length(ones) {
+    for i in 0 to length(ones) - 1 {
+      set out = lib_guide_object(out, ones[i], all, depth, words[i]) else problem {
+        fail problem
+      }
+      add length(out.kinds) - 1 to parts
+    }
+    done = lib_guide_choice(out, words, parts) else problem {
+      fail problem
+    }
+    return done
+  }
+  taken = [] of truth
+  for i in 0 to 255 {
+    add false to taken
+  }
+  least = 1000000000
+  for o in ones {
+    set out = lib_guide_part(out, o, all, depth + 1) else problem {
+      fail problem
+    }
+    add length(out.kinds) - 1 to parts
+    set least = min(least, out.least[length(out.kinds) - 1])
+    begins = lib_guide_begins(out, length(out.kinds) - 1)
+    for i in 0 to 255 {
+      if begins[i] {
+        if taken[i] {
+          fail "two parts of anyOf begin the same way. If they are objects, give each a first property with a const of its own"
+        }
+        set taken[i] = true
+      }
+    }
+  }
+  first = length(out.inner)
+  for p in parts {
+    add p to out.inner
+    add 0 to out.rest
+  }
+  return lib_guide_add(out, 9, first, length(parts), least)
+}
+
+// ---- one byte after another ----
+
+fn lib_guide_push(open: list of whole, part_: whole) -> list of whole {
+  out = open
+  at = out[0] * 3 + 1
+  if at < length(out) {
+    set out[at] = part_
+    set out[at + 1] = 0
+    set out[at + 2] = 0
+  } else {
+    add part_ to out
+    add 0 to out
+    add 0 to out
+  }
+  set out[0] = out[0] + 1
+  return out
+}
+
+// What is open after this byte. An empty list if it doesn't fit.
+fn lib_guide_step(g: Guide, before: list of whole, byte: whole) -> list of whole {
+  open = before
+  while open[0] > 0 {
+    at = open[0] * 3 - 2
+    p = open[at]
+    x = open[at + 1]
+    y = open[at + 2]
+    kind = g.kinds[p]
+    if kind == 1 {
+      // Parts in a row: x of them were there.
+      if x >= g.b[p] {
+        set open[0] = open[0] - 1
+      } else {
+        set open[at + 1] = x + 1
+        set open = lib_guide_push(open, g.inner[g.a[p] + x])
+      }
+    } else if kind == 2 {
+      // One of several words: x bytes of it were there, and it is still like number y.
+      first = g.a[p]
+      like = -1
+      for i in 0 to g.b[p] - 1 {
+        if like < 0 and g.sizes[first + i] > x and g.bytes[g.starts[first + i] + min(x, g.sizes[first + i] - 1)] == byte {
+          same = true
+          for k in 0 to x - 1 {
+            if g.bytes[g.starts[first + i] + k] != g.bytes[g.starts[first + y] + k] {
+              set same = false
+            }
+          }
+          if same {
+            set like = i
+          }
+        }
+      }
+      if like < 0 {
+        return [] of whole
+      }
+      set open[at + 1] = x + 1
+      set open[at + 2] = like
+      if x + 1 == g.sizes[first + like] {
+        set open[0] = open[0] - 1
+        if g.then[first + like] >= 0 {
+          set open = lib_guide_push(open, g.then[first + like])
+        }
+      }
+      return lib_guide_tidy(g, open)
+    } else if kind == 3 {
+      // Maybe a space.
+      set open[0] = open[0] - 1
+      if byte == 32 {
+        return open
+      }
+    } else if kind == 4 {
+      // A text. y is 0 before it, 1 inside, 2 after a backslash, and in a letter of several bytes what may come next.
+      if y == 0 {
+        if byte != 34 {
+          return [] of whole
+        }
+        set open[at + 2] = 1
+      } else if y == 1 {
+        if byte == 34 {
+          set open[0] = open[0] - 1
+          return lib_guide_tidy(g, open)
+        } else if byte == 92 {
+          set open[at + 2] = 2
+        } else if byte < 32 {
+          return [] of whole
+        } else if byte > 127 {
+          lead = lib_guide_lead(byte)
+          if lead == 0 {
+            return [] of whole
+          }
+          set open[at + 1] = lead / 1000000
+          set open[at + 2] = lead mod 1000000
+        }
+      } else if y == 2 {
+        // " \ / b f n r t
+        if byte != 34 and byte != 92 and byte != 47 and byte != 98 and byte != 102 and byte != 110 and byte != 114 and byte != 116 {
+          return [] of whole
+        }
+        set open[at + 2] = 1
+      } else {
+        if byte < y / 1000 or byte > y mod 1000 {
+          return [] of whole
+        }
+        set open[at + 1] = x - 1
+        if x == 1 {
+          set open[at + 2] = 1
+        } else {
+          set open[at + 2] = 128191
+        }
+      }
+      return open
+    } else if kind == 5 or kind == 6 {
+      // A number. x digits were there. y is 0 before it, 1 after a minus, 2 in it, 3 after a zero, 4 after a point, 5 behind that.
+      digit = byte >= 48 and byte <= 57
+      most = 18
+      if kind == 6 {
+        set most = 15
+      }
+      if y < 2 {
+        if byte == 45 and y == 0 {
+          set open[at + 2] = 1
+          return open
+        } else if byte == 48 and (y == 0 or kind == 6) {
+          set open[at + 1] = 1
+          set open[at + 2] = 3
+          return open
+        } else if digit and byte > 48 {
+          set open[at + 1] = 1
+          set open[at + 2] = 2
+          return open
+        }
+        return [] of whole
+      } else if digit and (y == 2 or y >= 4) and x < most {
+        set open[at + 1] = x + 1
+        if y == 4 {
+          set open[at + 2] = 5
+        }
+        return open
+      } else if byte == 46 and kind == 6 and (y == 2 or y == 3) and x < most {
+        set open[at + 2] = 4
+        return open
+      } else if y == 4 {
+        return [] of whole
+      }
+      set open[0] = open[0] - 1
+      set open = lib_guide_tidy(g, open)
+    } else if kind == 7 {
+      // A list. x items were there. y is 0 before it, 1 after the bracket, 2 after an item.
+      here = g.a[p]
+      if y == 0 {
+        if byte != 91 {
+          return [] of whole
+        }
+        set open[at + 2] = 1
+        return open
+      } else if byte == 93 and x >= g.inner[here + 1] {
+        set open[0] = open[0] - 1
+        return lib_guide_tidy(g, open)
+      } else if x >= g.inner[here + 2] {
+        return [] of whole
+      }
+      set open[at + 1] = x + 1
+      set open[at + 2] = 2
+      set open = lib_guide_push(open, g.inner[here])
+      if y == 2 {
+        if byte != 44 {
+          return [] of whole
+        }
+        return lib_guide_push(open, lib_guide_space(g))
+      }
+    } else if kind == 8 {
+      // A table: the same, with a name for each.
+      here = g.a[p]
+      if y == 0 {
+        if byte != 123 {
+          return [] of whole
+        }
+        set open[at + 2] = 1
+        return open
+      } else if byte == 125 {
+        set open[0] = open[0] - 1
+        return lib_guide_tidy(g, open)
+      }
+      set open[at + 2] = 2
+      set open = lib_guide_push(open, g.inner[here])
+      if y == 2 {
+        if byte != 44 {
+          return [] of whole
+        }
+        return lib_guide_push(open, g.inner[here + 1])
+      }
+    } else {
+      // One of several: the first byte says which.
+      found = -1
+      for i in 0 to g.b[p] - 1 {
+        if found < 0 and length(lib_guide_step(g, [1, g.inner[g.a[p] + i], 0, 0], byte)) > 0 {
+          set found = g.inner[g.a[p] + i]
+        }
+      }
+      if found < 0 {
+        return [] of whole
+      }
+      set open[at] = found
+      set open[at + 1] = 0
+      set open[at + 2] = 0
+    }
+  }
+  return [] of whole
+}
+
+// Any part that is a space will do.
+fn lib_guide_space(g: Guide) -> whole {
+  for i in 0 to length(g.kinds) - 1 {
+    if g.kinds[i] == 3 {
+      return i
+    }
+  }
+  return 0
+}
+
+// Rows where nothing is left are over.
+fn lib_guide_tidy(g: Guide, before: list of whole) -> list of whole {
+  open = before
+  while open[0] > 0 {
+    at = open[0] * 3 - 2
+    if g.kinds[open[at]] != 1 or open[at + 1] < g.b[open[at]] {
+      return open
+    }
+    set open[0] = open[0] - 1
+  }
+  return open
+}
+
+// The fewest bytes until all of it is closed.
+fn lib_guide_left(g: Guide, open: list of whole) -> whole {
+  all = 0
+  for n in 1 to open[0] {
+    at = n * 3 - 2
+    p = open[at]
+    x = open[at + 1]
+    y = open[at + 2]
+    kind = g.kinds[p]
+    if kind == 1 {
+      set all = all + g.rest[g.a[p] + x]
+    } else if kind == 2 {
+      first = g.a[p]
+      if x == 0 {
+        set all = all + g.least[p]
+      } else {
+        best = 1000000000
+        for i in 0 to g.b[p] - 1 {
+          same = g.sizes[first + i] > x
+          for k in 0 to x - 1 {
+            if same and g.bytes[g.starts[first + i] + k] != g.bytes[g.starts[first + y] + k] {
+              set same = false
+            }
+          }
+          if same {
+            more = 0
+            if g.then[first + i] >= 0 {
+              set more = g.least[g.then[first + i]]
+            }
+            set best = min(best, g.sizes[first + i] - x + more)
+          }
+        }
+        set all = all + best
+      }
+    } else if kind == 4 {
+      if y == 0 or y == 2 {
+        set all = all + 2
+      } else {
+        set all = all + 1
+        if y > 2 {
+          set all = all + x
+        }
+      }
+    } else if kind == 5 or kind == 6 {
+      if y < 2 or y == 4 {
+        set all = all + 1
+      }
+    } else if kind == 7 {
+      fewest = g.inner[g.a[p] + 1]
+      if y == 0 {
+        set all = all + g.least[p]
+      } else {
+        missing = max(0, fewest - x)
+        set all = all + 1 + missing * (g.least[g.inner[g.a[p]]] + 1)
+        if y == 1 and missing > 0 {
+          set all = all - 1
+        }
+      }
+    } else if kind == 8 {
+      set all = all + 1
+      if y == 0 {
+        set all = all + 1
+      }
+    } else if kind == 9 {
+      set all = all + g.least[p]
+    }
+  }
+  return all
+}
+
+// ---- for the program ----
+
+fn answer_begin(g: Guide) -> Answer {
+  return Answer { over = false, open = [1, g.first, 0, 0], bytes = [] of whole }
+}
+
+// How many pieces it can still take until the answer is over, if each of them is only one byte.
+fn answer_needs(g: Guide, a: Answer) -> whole {
+  return lib_guide_left(g, a.open)
+}
+
+// The scores of a model for the next piece. Those that don't fit get such a low one that they never come. 'room' says how many pieces
+// may still come, this one included: the answer is over by then.
+fn answer_scores(g: Guide, a: Answer, scores: field of f32, room: whole) -> field of f32 {
+  count = length(g.pieces.ends)
+  if a.over {
+    fail "this answer is over"
+  }
+  if length(scores) != count {
+    fail "there are {length(scores)} scores for {count} pieces"
+  }
+  needs = lib_guide_left(g, a.open)
+  if needs > room {
+    fail "{room} more pieces may be too few: it can take {needs}"
+  }
+  out = scores
+  // Which bytes can come at all, so that most pieces need no closer look.
+  can = [] of truth
+  for byte in 0 to 255 {
+    add length(lib_guide_step(g, a.open, byte)) > 0 to can
+  }
+  top = a.open[0] * 3 - 2
+  inside = g.kinds[a.open[top]] == 4 and a.open[top + 2] == 1 and needs < room
+  from = 0
+  for i in 0 to count - 1 {
+    end = g.pieces.ends[i]
+    fits = false
+    if end > from {
+      if inside and g.plain[i] {
+        set fits = true
+      } else if can[g.pieces.bytes[from]] {
+        open = a.open
+        at = from
+        while at < end {
+          if open[0] == 0 {
+            // Something after the end.
+            set open = [] of whole
+          } else {
+            set open = lib_guide_step(g, open, g.pieces.bytes[at])
+          }
+          set at = at + 1
+          if length(open) == 0 {
+            set at = end + 1
+          }
+        }
+        if at == end {
+          set fits = lib_guide_left(g, open) < room
+          if fits and not g.letters and open[0] > 0 {
+            // Half a letter, and it can't be sure of the rest.
+            last = open[0] * 3 - 2
+            if g.kinds[open[last]] == 4 and open[last + 2] > 2 {
+              set fits = false
+            }
+          }
+        }
+      }
+    }
+    if not fits {
+      set out[i] = -1000000000000000000000000000000.0
+    }
+    set from = end
+  }
+  return out
+}
+
+fn answer_add(g: Guide, a: Answer, piece: whole) -> Answer {
+  if piece < 0 or piece >= length(g.pieces.ends) {
+    fail "there is no piece {piece}"
+  }
+  if a.over {
+    fail "this answer is over"
+  }
+  from = 0
+  if piece > 0 {
+    set from = g.pieces.ends[piece - 1]
+  }
+  out = a
+  for i in from to g.pieces.ends[piece] - 1 {
+    set out.open = lib_guide_step(g, out.open, g.pieces.bytes[i])
+    if length(out.open) == 0 {
+      fail "this piece doesn't fit here"
+    }
+    add g.pieces.bytes[i] to out.bytes
+  }
+  set out.over = out.open[0] == 0
+  return out
+}
+
+fn answer_text(a: Answer) -> text {
+  words = text_of(field of u8 from a.bytes) else ""
+  return words
+}

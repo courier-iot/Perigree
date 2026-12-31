@@ -1,0 +1,199 @@
+// The lights dock: chains of colored lights that each have a chip of their own (WS2812B, also sold as NeoPixel). One wire tells
+// all of them their colors, and it can't wait: a one is high for 800 billionths of a second, a zero for 350. The part of
+// the chip that is made for remote controls (RMT) sends that by itself. We only hand it the next half of its memory in time.
+//
+// Global 671 has the place of what is kept here: 0 how many chains, 8 whether that part is awake, 16 when the last one was told, and
+// from 32 on 48 bytes for each chain: 0 its pin, 8 how many lights, 16 where their colors are (red, green and blue, one byte
+// each), 24 where the beats are that get sent, 32 how bright, in 1024ths, 40 how many halves the beats fill.
+
+fn li_all() -> whole {
+  p = raw_load(raw_global(671))
+  if p == 0 {
+    set p = rt_alloc(416)
+    for i in 0 to 51 {
+      raw_store(p + i * 8, 0)
+    }
+    raw_store(raw_global(671), p)
+  }
+  return p
+}
+
+fn li_find(number: whole) -> whole {
+  all = li_all()
+  if number < 0 or number >= raw_load(all) {
+    rt_stop_with(raw_addr("Problem: there is no chain of lights with this number\n\nTry: use what lights.chain gave\n"))
+  }
+  return all + 32 + number * 48
+}
+
+fn li_chain(pin: whole, count: whole) -> whole {
+  if count < 1 or count > 300 {
+    rt_stop_with(raw_addr("Problem: a chain has 1 to 300 lights\n"))
+  }
+  all = li_all()
+  number = raw_load(all)
+  if number == 8 {
+    rt_stop_with(raw_addr("Problem: a chip can have at most 8 chains of lights\n"))
+  }
+  pn_turn(pin, false)
+  p = all + 32 + number * 48
+  half = li_half()
+  halves = (count * 24 + half) / half
+  colors = rt_alloc(count * 3 + 8)
+  beats = rt_alloc(halves * half * 4)
+  for i in 0 to count * 3 - 1 {
+    raw_set_byte(colors + i, 0)
+  }
+  for i in 0 to halves * half / 2 - 1 {
+    raw_store(beats + i * 8, 0)
+  }
+  raw_store(p, pin)
+  raw_store(p + 8, count)
+  raw_store(p + 16, colors)
+  raw_store(p + 24, beats)
+  raw_store(p + 32, 256)
+  raw_store(p + 40, halves)
+  raw_store(all, number + 1)
+  return number
+}
+
+fn li_part(n: whole) -> whole {
+  if n < 0 {
+    return 0
+  } else if n > 255 {
+    return 255
+  }
+  return n
+}
+
+fn li_set(p: whole, place: whole, red: whole, green: whole, blue: whole) {
+  at = raw_load(p + 16) + place * 3
+  raw_set_byte(at, li_part(red))
+  raw_set_byte(at + 1, li_part(green))
+  raw_set_byte(at + 2, li_part(blue))
+}
+
+// A place that isn't there is left out, so that a light may run in from one side and out on the other.
+fn li_color(number: whole, place: whole, red: whole, green: whole, blue: whole) {
+  p = li_find(number)
+  if place >= 0 and place < raw_load(p + 8) {
+    li_set(p, place, red, green, blue)
+  }
+}
+
+fn li_fill(number: whole, red: whole, green: whole, blue: whole) {
+  p = li_find(number)
+  for i in 0 to raw_load(p + 8) - 1 {
+    li_set(p, i, red, green, blue)
+  }
+}
+
+// How much of a color there is at this place of the wheel, 1536 steps around.
+fn li_share(step: whole) -> whole {
+  s = raw_and(step + 1536 * 4, 1048575) mod 1536
+  if s < 256 or s >= 1280 {
+    return 255
+  } else if s < 512 {
+    return 511 - s
+  } else if s >= 1024 {
+    return s - 1024
+  }
+  return 0
+}
+
+fn li_wheel(number: whole, place: whole, degrees: real, bright: real) {
+  p = li_find(number)
+  if place < 0 or place >= raw_load(p + 8) {
+    return
+  }
+  turns = degrees / 360.0
+  if not (turns > -1000000.0 and turns < 1000000.0) {
+    return
+  }
+  step = raw_trunc((turns + 1000001.0) * 1536.0) mod 1536
+  much = raw_trunc(max(0.0, min(1.0, bright)) * 256.0)
+  li_set(p, place, li_share(step) * much / 256, li_share(step - 512) * much / 256, li_share(step - 1024) * much / 256)
+}
+
+fn li_fade(number: whole, share: real) {
+  p = li_find(number)
+  much = raw_trunc(max(0.0, min(1.0, share)) * 1024.0)
+  colors = raw_load(p + 16)
+  for i in 0 to raw_load(p + 8) * 3 - 1 {
+    raw_set_byte(colors + i, raw_byte(colors + i) * much / 1024)
+  }
+}
+
+fn li_dim(number: whole, share: real) {
+  raw_store(li_find(number) + 32, raw_trunc(max(0.0, min(1.0, share)) * 1024.0))
+}
+
+// Eight beats for one color of one light. They last 25 parts of 50 billionths of a second: high for 16 and low for 9 is a one, high for 7
+// and low for 18 a zero.
+fn li_beats(at: whole, value: whole) {
+  bit = 128
+  place = at
+  while bit > 0 {
+    if raw_and(value, bit) != 0 {
+      raw_set_four(place, 32768 + 16 + 9 * 65536)
+    } else {
+      raw_set_four(place, 32768 + 7 + 18 * 65536)
+    }
+    set place = place + 4
+    set bit = bit / 2
+  }
+}
+
+fn li_show(number: whole) {
+  p = li_find(number)
+  all = li_all()
+  colors = raw_load(p + 16)
+  beats = raw_load(p + 24)
+  much = raw_load(p + 32)
+  for i in 0 to raw_load(p + 8) - 1 {
+    // They want green first.
+    li_beats(beats + i * 96, (raw_byte(colors + i * 3 + 1) * much + 512) / 1024)
+    li_beats(beats + i * 96 + 32, (raw_byte(colors + i * 3) * much + 512) / 1024)
+    li_beats(beats + i * 96 + 64, (raw_byte(colors + i * 3 + 2) * much + 512) / 1024)
+  }
+  if raw_load(all + 8) == 0 {
+    li_wake()
+    raw_store(all + 8, 1)
+  }
+  // They take over what they heard once the wire was quiet for 300 millionths of a second.
+  while ch_steps() - raw_load(all + 16) < 5600 { }
+  half = li_half()
+  halves = raw_load(p + 40)
+  li_hand(0, beats)
+  if halves > 1 {
+    li_hand(1, beats + half * 4)
+  }
+  li_joined(raw_load(p), true)
+  // It never waits for ever: if the part doesn't answer, something is wrong, and we go on.
+  tries = 2000 + raw_load(p + 8) * 600
+  next = 2
+  from = beats + half * 8
+  ch_quiet(true)
+  li_start()
+  while tries > 0 {
+    told = li_told()
+    if told == 1 {
+      set tries = 0
+    } else if told == 2 and next < halves {
+      li_hand(raw_and(next, 1), from)
+      set from = from + half * 4
+      set next = next + 1
+    }
+    set tries = tries - 1
+  }
+  li_stop()
+  ch_quiet(false)
+  li_joined(raw_load(p), false)
+  raw_store(all + 16, ch_steps())
+}
+
+// The next beats, into the first or second half of its memory.
+fn li_hand(which: whole, from: whole) {
+  half = li_half()
+  raw_copy(li_memory() + which * half * 4, from, half * 4)
+}

@@ -221,12 +221,12 @@ fn ch_beats() {
   ch_bits(1611399192, 2048, 2048)
   ch_bits(1611399192, 0, 2048)
   raw_set_four(1610715344, 2147483651)
-  ch_beat(0, 12, 2500)
+  ch_beat(0, 12, 1250)
 }
 
-// What the beats are counted with.
+// What the beats are counted with: the crystal.
 fn ch_clock() -> real {
-  return 80000000.0
+  return 40000000.0
 }
 
 // How often a beat comes: so many bits for each round, and the clock divided by this many

@@ -154,7 +154,44 @@ fn object(parts: &[Param], shapes: &HashMap<String, Vec<Param>>, open: &mut Vec<
     Ok(format!("{{\"type\": \"object\", \"properties\": {{{}}}, \"required\": [{}], \"additionalProperties\": false}}", all.join(", "), needs.join(", ")))
 }
 
+/// The same for 'dock recall', a memory that can be searched, and the docks it needs itself.
+const RECALL: &str = include_str!("recall.peri");
+const RECALL_DOCKS: [&str; 3] = ["vault", "files", "forge"];
+
+fn recall(items: &mut Vec<Item>) -> Res<()> {
+    let mut there: Vec<String> = vec![];
+    for i in items.iter() {
+        if let ItemKind::Dock(names) = &i.kind {
+            there.extend(names.iter().map(|n| n.0.clone()));
+        }
+    }
+    if !there.iter().any(|d| d == "recall") {
+        let own = items.iter().any(|i| matches!(&i.kind, ItemKind::Body(n, _) if n == "Recall"));
+        for i in items.iter() {
+            let ItemKind::Mission(block) = &i.kind else { continue };
+            for s in block {
+                if matches!(&s.kind, StmtKind::Create(_, e) if matches!(&e.kind, ExprKind::Launch(b, _) if b == "Recall")) && !own {
+                    return err_hint(s.pos, "a Recall needs its dock", "add at the top: dock recall");
+                }
+            }
+        }
+        return Ok(());
+    }
+    for i in items.iter_mut() {
+        if let ItemKind::Dock(names) = &mut i.kind {
+            if let Some(n) = names.iter().position(|n| n.0 == "recall") {
+                let pos = names.remove(n).1;
+                names.extend(RECALL_DOCKS.iter().filter(|d| !there.contains(&d.to_string())).map(|d| (d.to_string(), pos)));
+            }
+        }
+    }
+    items.retain(|i| !matches!(&i.kind, ItemKind::Dock(names) if names.is_empty()));
+    items.extend(parse_file(RECALL, remember("Perigree's recall", RECALL)).map_err(|e| e.or_kind("syntax"))?);
+    Ok(())
+}
+
 pub fn build(items: &mut Vec<Item>) -> Res<()> {
+    recall(items)?;
     let wanted = items.iter().any(|i| matches!(&i.kind, ItemKind::Dock(names) if names.iter().any(|n| n.0 == "bridge")));
     if !wanted {
         for i in items.iter() {

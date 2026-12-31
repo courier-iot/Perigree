@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.67.2)**
+**What it does now (v0.68.0)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -20,11 +20,12 @@ mission {
 - Makes Android apps: complete, signed APK files, without Android Studio, Java or Gradle
 - Makes programs for an Arduino Uno, with its 2 KB of memory: lights, buttons, knobs, buzzers and servos
 - Makes programs for small chips, the ESP32 and the ESP32-C3, that need no operating system and only a few KB with
-  lights, buttons, servos, stepper motors, sensors, microphones, small screens, cameras and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
+  lights, buttons, servos, stepper motors, colored lights, sensors, microphones, small screens, cameras and memory cards. They talk with apps over the cable or over Wi-Fi, for which a part of 640 KB
   goes along. Writes them to the board from a Linux computer or a phone
 - Builds for any of those systems from any other
 - Works on all cores of a computer at once, and calculates with fields of millions of numbers, with the same result on each system
 - Offers tools to an AI, with rules, questions to the owner and a log
+- Keeps the answers of an AI in the shape that a program asked for, and finds locked memories again by words and by meaning
 - Records a run and plays it again exactly, and repairs simple mistakes
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
@@ -129,7 +130,7 @@ computers and `fetch.peri` on Android.
 
 `fields.peri` holds fields, `forge.c` the fast math on them (in C, like `quick.c`; `tools/forge.sh` turns it into `forge.x64` and `forge.arm`, which
 are part of the source, so building Perigree doesn't need a C compiler), and `crew.peri` shares work out over the cores. `bridge.peri` speaks with an
-AI's app, `tape.peri` records and replays, and `fix.rs` repairs mistakes.
+AI's app, `guide.peri` keeps the answers of a model in shape, `recall.peri` finds memories again, `tape.peri` records and replays, and `fix.rs` repairs mistakes.
 
 `paths.peri` has gradients, curves, letters from font files and layers. Only programs that use those have it.
 

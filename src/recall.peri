@@ -1,0 +1,403 @@
+// ---- memory that can be searched ----
+//
+// 'dock recall' adds this. Each memory is a line of its own in the file, locked by the vault, so keeping one never touches the others.
+
+shape Memory {
+  name: text
+  words: text
+  // How well it fits, to compare with the others.
+  score: real
+  // How close its meaning is: 1.0 is the same, and 0.0 has nothing to do with it.
+  near: real
+}
+
+shape RecallLine {
+  number: whole
+  name: text
+  gone: truth
+  words: text
+  // Its meaning, in 100,000ths.
+  vector: list of whole
+}
+
+shape RecallPlace {
+  row: whole
+  score: real
+}
+
+body Recall {
+  path = ""
+  password = ""
+  // How many lines the file has, or -1 while it isn't open.
+  lines = -1
+  names = [] of text
+  said = [] of text
+  here = [] of truth
+  live = 0
+  // Which names there are, and what find still has to sort in.
+  known = table of text to truth
+  waits = [] of RecallLine
+  row_of = table of text to whole
+  // All meanings behind one another, with room for more, and how many numbers each has.
+  wide = 0
+  rows = field of f32 with 0
+  has_vector = [] of truth
+  // Words: the number of each, and which rows have it how often.
+  number_of = table of text to whole
+  rows_with = [] of list of whole
+  often = [] of list of whole
+  sizes = [] of whole
+  all_words = 0
+  emits found(question: text, all: list of Memory)
+  emits ready(count: whole)
+  emits trouble(what: text)
+
+  // Opens the file, or begins a new one.
+  on open(file: text, key: text) {
+    if key == "" {
+      emit trouble("a memory needs a password")
+      return
+    }
+    set path = file
+    set password = key
+    set lines = -1
+    set names = [] of text
+    set said = [] of text
+    set here = [] of truth
+    set live = 0
+    set known = table of text to truth
+    set waits = [] of RecallLine
+    set row_of = table of text to whole
+    set wide = 0
+    set rows = field of f32 with 0
+    set has_vector = [] of truth
+    set number_of = table of text to whole
+    set rows_with = [] of list of whole
+    set often = [] of list of whole
+    set sizes = [] of whole
+    set all_words = 0
+    kept = [] of RecallLine
+    at = table of text to whole
+    count = 0
+    stale = 0
+    if files.exists(file) {
+      more_ = files.more(file)
+      while more_ {
+        locked = files.line(file)
+        // Once this says no, asking again would begin from the start.
+        set more_ = files.more(file)
+        open_ = vault.unlock(locked, key) else ""
+        one = read RecallLine from open_ else RecallLine {
+          number = -1,
+          name = "",
+          gone = true,
+          words = "",
+          vector = [] of whole,
+        }
+        if one.number != count {
+          if one.number < 0 and count > 0 and not more_ {
+            // The power went while this one was written.
+            emit trouble("the last memory in {file} wasn't written to its end, so it is left out")
+            set stale = 1000000000
+          } else {
+            if more_ {
+              files.close(file)
+            }
+            if one.number < 0 {
+              emit trouble("memory {count + 1} in {file} can't be opened: the password is wrong, or somebody changed it")
+            } else {
+              emit trouble("in {file}, something is missing before memory {count + 1}")
+            }
+            return
+          }
+        } else {
+          set count = count + 1
+          if has(at, one.name) {
+            set stale = stale + 1
+            set kept[at[one.name]] = one
+          } else {
+            set at[one.name] = length(kept)
+            add one to kept
+          }
+          if one.gone {
+            set stale = stale + 1
+          }
+        }
+      }
+    }
+    set lines = count
+    for one in kept {
+      if not one.gone {
+        add one to waits
+        set known[one.name] = true
+        if wide == 0 {
+          set wide = length(one.vector)
+        }
+      }
+    }
+    if stale > length(kept) + 100 {
+      // Mostly old lines: write it anew.
+      set count = 0
+      files.save("{file}.new", "")
+      for one in kept {
+        if not one.gone {
+          fresh = one
+          set fresh.number = count
+          files.append("{file}.new", "{vault.lock(to_json(fresh), key)}\n")
+          set count = count + 1
+        }
+      }
+      files.move("{file}.new", file)
+      set lines = count
+    }
+    emit ready(length(waits))
+  }
+
+  // Remembers something under a name. What had this name before is forgotten. The vector is what a model made of the words;
+  // without one, only the words can be found.
+  on keep(name: text, words: text, vector: field of f32) {
+    if lines < 0 {
+      emit trouble("this memory isn't open")
+      return
+    } else if wide > 0 and length(vector) > 0 and length(vector) != wide {
+      emit trouble("'{name}' has {length(vector)} numbers, but the others have {wide}. All of them need the same model")
+      return
+    }
+    v = lib_recall_even(vector)
+    small = [] of whole
+    for i in 0 to length(v) - 1 {
+      add round(v[i] * 100000.0) to small
+    }
+    line = RecallLine {
+      number = lines,
+      name = name,
+      gone = false,
+      words = words,
+      vector = small,
+    }
+    files.append(path, "{vault.lock(to_json(line), password)}\n") else problem {
+      emit trouble("'{name}' can't be kept: {problem}")
+      return
+    }
+    set lines = lines + 1
+    set known[name] = true
+    if wide == 0 {
+      set wide = length(small)
+    }
+    add line to waits
+  }
+
+  on drop(name: text) {
+    if lines < 0 {
+      emit trouble("this memory isn't open")
+      return
+    } else if not (known[name] else false) {
+      return
+    }
+    line = RecallLine {
+      number = lines,
+      name = name,
+      gone = true,
+      words = "",
+      vector = [] of whole,
+    }
+    files.append(path, "{vault.lock(to_json(line), password)}\n") else problem {
+      emit trouble("'{name}' can't be dropped: {problem}")
+      return
+    }
+    set lines = lines + 1
+    set known[name] = false
+    add line to waits
+  }
+
+  // The memories that fit best: by meaning, by words, or by both if there is a vector and there are words.
+  on find(question: text, words: text, vector: field of f32, most: whole) {
+    if lines < 0 {
+      emit trouble("this memory isn't open")
+      return
+    } else if length(vector) > 0 and wide > 0 and length(vector) != wide {
+      emit trouble("this question has {length(vector)} numbers, but the memories have {wide}. All of them need the same model")
+      return
+    }
+    // First sort in what is new.
+    for one in waits {
+      if has(row_of, one.name) {
+        old = row_of[one.name]
+        if here[old] {
+          set here[old] = false
+          set live = live - 1
+          set all_words = all_words - sizes[old]
+        }
+      }
+      if not one.gone {
+        row = length(names)
+        set row_of[one.name] = row
+        add one.name to names
+        add one.words to said
+        add true to here
+        set live = live + 1
+        if wide > 0 {
+          if (row + 1) * wide > length(rows) {
+            // For those before the first one with a meaning, too.
+            more = max(length(rows), 64 * wide) + (row + 1) * wide - length(rows)
+            set rows = forge.join([rows, field of f32 with more])
+          }
+          if length(one.vector) == wide {
+            for i in 0 to wide - 1 {
+              set rows[row * wide + i] = to_real(one.vector[i]) / 100000.0
+            }
+          }
+        }
+        add length(one.vector) > 0 to has_vector
+        count = table of text to whole
+        size = 0
+        for w in lib_recall_words("{one.name} {one.words}") {
+          set count[w] = (count[w] else 0) + 1
+          set size = size + 1
+        }
+        for w in keys(count) {
+          if not has(number_of, w) {
+            set number_of[w] = length(rows_with)
+            add [] of whole to rows_with
+            add [] of whole to often
+          }
+          n = number_of[w]
+          add row to rows_with[n]
+          add count[w] to often[n]
+        }
+        add size to sizes
+        set all_words = all_words + size
+      }
+    }
+    set waits = [] of RecallLine
+    each = max(50, most)
+    near_ = field of f32 with 0
+    sums = [] of real
+    for i in 1 to length(names) {
+      add 0.0 to sums
+    }
+    marks = sums
+    if length(vector) > 0 and wide > 0 {
+      set near_ = forge.times(part(rows, 0, length(names) * wide), lib_recall_even(vector), length(names))
+      places = [] of RecallPlace
+      for i in 0 to length(names) - 1 {
+        if here[i] and has_vector[i] {
+          set places = lib_recall_place(places, i, near_[i], each)
+        }
+      }
+      for k in 0 to length(places) - 1 {
+        set sums[places[k].row] = sums[places[k].row] + 1.0 / to_real(61 + k)
+      }
+    }
+    asked = table of text to truth
+    for w in lib_recall_words(words) {
+      set asked[w] = true
+    }
+    if live > 0 {
+      typical = max(1.0, to_real(all_words) / to_real(live))
+      for w in keys(asked) {
+        if has(number_of, w) {
+          n = number_of[w]
+          with_ = 0
+          for r in rows_with[n] {
+            if here[r] {
+              set with_ = with_ + 1
+            }
+          }
+          rare = log(1.0 + (to_real(live - with_) + 0.5) / (to_real(with_) + 0.5)) else 0.0
+          for i in 0 to length(rows_with[n]) - 1 {
+            r = rows_with[n][i]
+            if here[r] {
+              often_ = to_real(often[n][i])
+              set marks[r] = marks[r] + rare * often_ * 2.2 / (often_ + 1.2 * (0.25 + 0.75 * to_real(sizes[r]) / typical))
+            }
+          }
+        }
+      }
+      places = [] of RecallPlace
+      for i in 0 to length(names) - 1 {
+        if marks[i] > 0.0 {
+          set places = lib_recall_place(places, i, marks[i], each)
+        }
+      }
+      for k in 0 to length(places) - 1 {
+        set sums[places[k].row] = sums[places[k].row] + 1.0 / to_real(61 + k)
+      }
+    }
+    best = [] of RecallPlace
+    for i in 0 to length(names) - 1 {
+      if sums[i] > 0.0 {
+        set best = lib_recall_place(best, i, sums[i], most)
+      }
+    }
+    out = [] of Memory
+    for b in best {
+      near = 0.0
+      if length(near_) > 0 {
+        set near = near_[b.row]
+      }
+      add Memory { name = names[b.row], words = said[b.row], score = b.score, near = near } to out
+    }
+    emit found(question, out)
+  }
+}
+
+// The same direction, but 1 long.
+fn lib_recall_even(v: field of f32) -> field of f32 {
+  size = sqrt(max(0.0, forge.dot(v, v)))
+  if size == 0.0 {
+    return v
+  }
+  return forge.scale(v, 1.0 / size)
+}
+
+// Keep the best few in order. Of equals, the one that was there first comes first.
+fn lib_recall_place(before: list of RecallPlace, row: whole, score: real, most: whole) -> list of RecallPlace {
+  many = length(before)
+  if many >= most {
+    if most < 1 or before[many - 1].score >= score {
+      return before
+    }
+  }
+  out = before
+  if many < most {
+    add RecallPlace { row = row, score = score } to out
+    set many = many + 1
+  }
+  at = many - 1
+  while at > 0 {
+    if out[at - 1].score < score {
+      set out[at] = out[at - 1]
+      set at = at - 1
+    } else {
+      set out[at] = RecallPlace { row = row, score = score }
+      return out
+    }
+  }
+  set out[0] = RecallPlace { row = row, score = score }
+  return out
+}
+
+// Words in small letters. Letters beyond a to z all count as parts of words.
+fn lib_recall_words(t: text) -> list of text {
+  bytes = field of u8 from lower(t)
+  out = [] of text
+  from = -1
+  for i in 0 to length(bytes) {
+    letter_ = false
+    if i < length(bytes) {
+      b = bytes[i]
+      set letter_ = b > 127 or b >= 97 and b <= 122 or b >= 48 and b <= 57
+    }
+    if letter_ and from < 0 {
+      set from = i
+    } else if not letter_ and from >= 0 {
+      word = text_of(part(bytes, from, i - from)) else ""
+      if word != "" {
+        add word to out
+      }
+      set from = -1
+    }
+  }
+  return out
+}
