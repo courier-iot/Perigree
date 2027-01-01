@@ -16,7 +16,7 @@ pub struct Fix {
 }
 
 fn problems(file: &str, source: &str) -> Vec<Error> {
-    match load::load(file, source) {
+    match load::load(file, source, true) {
         Err(e) => e,
         Ok((items, _)) => check::check(&items).err().unwrap_or_default(),
     }
@@ -255,7 +255,7 @@ pub fn facts() -> String {
         words(&["whole", "real", "text", "truth", "list of T", "table of text to T", "table of whole to T", "field of K", "a shape", "a body"]),
         words(&crate::core::NUMS.map(|n| n.0)),
         words(crate::lexer::WORDS),
-        words(&["use", "table", "remove", "fail", "read", "crew", "field", "tool"]),
+        words(&["use", "table", "remove", "fail", "read", "crew", "field", "tool", "test", "pledge"]),
         words(&["syntax", "name", "type", "rule", "running"]),
         docks.join(","),
         list(actions),

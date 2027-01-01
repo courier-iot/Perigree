@@ -16,7 +16,9 @@ const GROWTH: usize = 500;
 const LEVELS: usize = 3;
 
 pub fn improve(p: &Program) -> Program {
-    let ready: Vec<Option<Ready>> = p.fns.iter().map(Ready::from).collect();
+    // Making a secret stays a call, because a recording hides what goes into it.
+    let secret = |r: &Routine| matches!(r.ret, Type::Shape(s) if p.shapes[s].secret);
+    let ready: Vec<Option<Ready>> = p.fns.iter().map(|r| if secret(r) { None } else { Ready::from(r) }).collect();
     let mut out = p.clone();
     let mut routines: Vec<&mut Routine> = out.fns.iter_mut().collect();
     routines.extend(out.bodies.iter_mut().flat_map(|b| b.handlers.iter_mut()));
@@ -74,13 +76,26 @@ struct Ready {
 
 impl Ready {
     fn from(r: &Routine) -> Option<Ready> {
-        let value = match &r.code[..] {
+        // Those only say where steps are from, so without them it is the same function.
+        let mut code = r.code.clone();
+        without_lines(&mut code);
+        let value = match &code[..] {
             // A function that only does one thing gives nothing back.
             [St::Do(e)] if r.ret == Type::Nothing => e.clone(),
             code => as_value(code, &r.slots)?,
         };
         let size = size(&value);
         (size <= SMALL).then(|| Ready { params: r.params.len(), slots: r.slots.clone(), value, size })
+    }
+}
+
+fn without_lines(code: &mut Code) {
+    code.retain(|s| !matches!(s, St::Line(_)));
+    for s in code {
+        if let St::If(arms, last) = s {
+            arms.iter_mut().for_each(|a| without_lines(&mut a.1));
+            without_lines(last);
+        }
     }
 }
 
@@ -259,6 +274,7 @@ pub fn each_value(code: &mut Code, f: &mut dyn FnMut(&mut Ex)) {
                 args.iter_mut().for_each(&mut *f);
             }
             St::Emit(_, args) => args.iter_mut().for_each(&mut *f),
+            St::Trial(_) | St::Line(_) => {}
         }
     }
 }

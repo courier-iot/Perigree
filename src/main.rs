@@ -22,6 +22,7 @@ mod fix;
 mod native;
 mod pack;
 mod parser;
+mod profile;
 mod program;
 mod riscv;
 mod xtensa;
@@ -76,7 +77,16 @@ Usage: perigree <command> <file.peri>
   lend <address> <code>   lend the board at this computer or phone to a connector elsewhere
   decompile <program>     show the source packed in an open build
                           add -o <name> to save it as a new file
+  profile <file>          run a program and say which lines take most time and memory
+                          add --keep to compare the next version with this one, --times <n>
+                          to count the quickest of so many runs, --seconds <n> to stop it then
   check <file>            look for mistakes without running
+  test <file>             run the tests in a program and in the files it uses, with pretended
+                          files, time, dice, web and pins, so nothing real is touched
+                          add --only <words> for those with these words in their name,
+                          --tries <n> for more or fewer made-up values, --seed <n> for others
+  test --keep <flight> <file>  add a test that plays this recording, so that what went
+                          wrong in it can't come back unnoticed
   fix <file>              show simple repairs for mistakes; each was tried and helps
                           add --write to keep them
   format <file>           tidy a file in place
@@ -116,11 +126,21 @@ struct How<'a> {
     /// For apps: name, id, version, key file, icon, folder to pack in and
     /// folder with tools, and the folder that a preview stays in.
     app: [Option<&'a str>; 15],
+    tries: run::trial::Tries,
+    look: profile::How,
+}
+
+fn no_look() -> profile::How {
+    profile::How { seconds: None, times: 1, keep: false, json: false }
+}
+
+fn no_tries() -> run::trial::Tries {
+    run::trial::Tries { seed: None, count: None, only: None }
 }
 
 fn command(args: &[String]) -> ExitCode {
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), quiet: false, out: None, system: System::here(), app: [None; 15] };
+    let mut how = How { json: has("--json"), open: has("--open"), backup: has("--backup"), quiet: false, out: None, system: System::here(), app: [None; 15], tries: no_tries(), look: no_look() };
     if has("--steps") {
         steps::begin();
     }
@@ -157,6 +177,44 @@ fn command(args: &[String]) -> ExitCode {
         }
         how.app[n] = Some(args[at + 1]);
         args.drain(at..at + 2);
+    }
+    if args.first() == Some(&"profile") {
+        how.look.json = how.json;
+        if let Some(at) = args.iter().position(|a| *a == "--keep") {
+            how.look.keep = true;
+            args.remove(at);
+        }
+        for flag in ["--seconds", "--times"] {
+            let Some(at) = args.iter().position(|a| *a == flag) else { continue };
+            let number = args.get(at + 1).and_then(|n| n.parse::<f64>().ok()).filter(|n| (0.01..=86400.0).contains(n));
+            let Some(number) = number else {
+                eprintln!("Problem: {flag} needs a number after it");
+                return ExitCode::from(2);
+            };
+            if flag == "--times" {
+                how.look.times = (number as usize).clamp(1, 100);
+            } else {
+                how.look.seconds = Some(number);
+            }
+            args.drain(at..at + 2);
+        }
+    }
+    if args.first() == Some(&"test") {
+        for flag in ["--seed", "--tries", "--only"] {
+            let Some(at) = args.iter().position(|a| *a == flag) else { continue };
+            let value = args.get(at + 1).copied().unwrap_or("");
+            let number = value.parse::<u64>().ok().filter(|n| *n > 0 || flag == "--seed");
+            match flag {
+                "--only" if !value.is_empty() => how.tries.only = Some(value.into()),
+                "--seed" if number.is_some() => how.tries.seed = number,
+                "--tries" if number.is_some() => how.tries.count = number.map(|n| n.min(1_000_000) as usize),
+                _ => {
+                    eprintln!("Problem: {flag} needs {} after it", if flag == "--only" { "a part of a test's name" } else { "a number" });
+                    return ExitCode::from(2);
+                }
+            }
+            args.drain(at..at + 2);
+        }
     }
     let mut port = None;
     if let Some(at) = args.iter().position(|a| *a == "--port") {
@@ -212,7 +270,8 @@ fn command(args: &[String]) -> ExitCode {
         ["format", "--check", file] => with_file("format-check", file, &how),
         ["fix", file] => with_file("fix", file, &how),
         ["fix", "--write", file] | ["fix", file, "--write"] => with_file("fix-write", file, &how),
-        [cmd @ ("run" | "build" | "check" | "format" | "core"), file] => with_file(cmd, file, &how),
+        ["test", "--keep", flight, file] => chip_done(keep_flight(flight, file)),
+        [cmd @ ("run" | "build" | "check" | "format" | "core" | "test" | "profile"), file] => with_file(cmd, file, &how),
         _ => {
             eprintln!("I don't understand that command.\n\n{HELP}");
             ExitCode::from(2)
@@ -272,7 +331,7 @@ fn put_on_chip(file: &str, port: Option<&str>, system: Option<flash::Kind>) -> E
                 System::Uno
             }
         };
-        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system, app: [None; 15] };
+        let how = How { json: false, open: false, backup: false, quiet: true, out: made.to_str(), system, app: [None; 15], tries: no_tries(), look: no_look() };
         let code = with_file("build", file, &how);
         if code != ExitCode::SUCCESS {
             return code;
@@ -375,20 +434,39 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         return Ok(ExitCode::SUCCESS);
     }
     steps::say(2, &format!("reading {file}, {} lines", source.lines().count()));
-    let (mut items, own) = load::load(file, source)?;
+    let (mut items, own) = load::load(file, source, cmd == "check" || cmd == "test")?;
     steps::say(6, &format!("checking {} parts", items.len()));
     // A file that others use has no mission, but can still be checked.
     let useful = |i: &ast::Item| {
-        matches!(i.kind, ast::ItemKind::Fn(..) | ast::ItemKind::Shape(..) | ast::ItemKind::Body(..))
+        matches!(i.kind, ast::ItemKind::Test(_) | ast::ItemKind::Fn(..) | ast::ItemKind::Shape(..) | ast::ItemKind::Body(..))
     };
-    let part = cmd == "check"
+    let part = matches!(cmd, "check" | "test")
         && items.iter().any(useful)
         && !items.iter().any(|i| matches!(i.kind, ast::ItemKind::Mission(_)));
     if part {
         let kind = ast::ItemKind::Mission(vec![]);
         items.push(ast::Item { pos: error::Pos::default(), blank_before: true, kind, trailing: None });
     }
-    let program = check::check(&items)?;
+    if cmd == "profile" {
+        let program = check::check_lines(&items)?;
+        let done = extras(file, how).and_then(|extras| profile::profile(&program, file, source, &extras, &how.look));
+        return Ok(done.map_or_else(
+            |e| {
+                eprintln!("Problem: {e}");
+                ExitCode::from(2)
+            },
+            ExitCode::from,
+        ));
+    }
+    let mut program = check::check(&items)?;
+    if cmd == "test" {
+        return Ok(test(&program, file, source, how));
+    }
+    if !program.tests.is_empty() {
+        // What tests use isn't part of the program.
+        items.retain(|i| !matches!(i.kind, ast::ItemKind::Test(_)));
+        program = check::check(&items)?;
+    }
     let app = how.system == System::Android;
     let only_phones = ["photos", "videos", "camera"].into_iter().find(|d| program.phone.contains(d));
     if let (Some(dock), true) = (only_phones, cmd == "run" || cmd == "build" && !app && !how.system.small()) {
@@ -413,12 +491,133 @@ fn work(cmd: &str, file: &str, source: &str, how: &How) -> Result<ExitCode, Vec<
         "check" if how.json => print!("{}", error::to_json(file, source, &[])),
         "check" if part => println!("{file} looks good; it has no mission, so it's for other programs to use"),
         "check" => println!("{file} looks good"),
+        "build" if how.open => {
+            // Its tests belong to the source, though not to the program.
+            let (mut all, own) = load::load(file, source, true)?;
+            all.truncate(own);
+            return Ok(build(&program, &all, file, source, how));
+        }
         "build" => return Ok(build(&program, &items[..own], file, source, how)),
         "core" => print!("{}", program.listing()),
         _ if program.native || how.app[13].is_some() || how.app[14].is_some() => return Ok(run_built(&program, file, source, how)),
         _ => run::run(&program).map_err(|e| vec![*e.or_kind("running")])?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Run the tests of a program, and say how they went.
+fn test(program: &core::Program, file: &str, source: &str, how: &How) -> ExitCode {
+    let tries = &how.tries;
+    if program.tests.is_empty() {
+        eprintln!("Problem: {file} has no tests\n\nTry: add one like this, beside what it is about: test \"two and two\" {{ expect plus(2, 2) == 4 }}");
+        return ExitCode::from(2);
+    }
+    let replay = |t: &core::Test| {
+        let flight = t.from.as_ref()?;
+        let path = Path::new(file).parent().unwrap_or(Path::new("")).join(flight);
+        let mut out = run::trial::Outcome { name: t.name.clone(), pos: t.pos, bad: None, note: "a recording".into() };
+        if let Err(why) = replayed(program, file, source, &path) {
+            out.bad = Some((*error::err::<()>(t.pos, why).unwrap_err().or_kind("running"), vec![]));
+        }
+        Some(out)
+    };
+    let done = run::trial::all(program, tries, &mut { replay });
+    if done.is_empty() {
+        eprintln!("Problem: no test has '{}' in its name", tries.only.as_deref().unwrap_or(""));
+        return ExitCode::from(2);
+    }
+    let bad = done.iter().filter(|o| o.bad.is_some()).count();
+    if how.json {
+        let list: Vec<String> = done
+            .iter()
+            .map(|o| {
+                let (mut line, mut why, mut more): (u32, String, Vec<String>) = (o.pos.line, String::new(), vec![]);
+                if let Some((e, extra)) = &o.bad {
+                    line = if e.pos.line > 0 && e.pos.file == o.pos.file { e.pos.line } else { line };
+                    why = e.message.clone();
+                    more = extra.clone();
+                }
+                let more: Vec<String> = more.iter().map(|m| error::json_text(m)).collect();
+                format!(
+                    "\n    {{\"name\": {}, \"good\": {}, \"line\": {line}, \"why\": {}, \"more\": [{}], \"note\": {}}}",
+                    error::json_text(&o.name), o.bad.is_none(), error::json_text(&why), more.join(", "), error::json_text(&o.note)
+                )
+            })
+            .collect();
+        println!("{{\n  \"perigree\": {},\n  \"file\": {},\n  \"ok\": {},\n  \"tests\": [{}\n  ]\n}}", error::json_text(env!("CARGO_PKG_VERSION")), error::json_text(file), bad == 0, list.join(","));
+    } else {
+        for o in &done {
+            match &o.bad {
+                None if o.note.is_empty() => println!("good  {}", o.name),
+                None => println!("good  {}  ({})", o.name, o.note),
+                Some((e, more)) => {
+                    println!("BAD   {}", o.name);
+                    let mut text = e.render(file, source);
+                    for m in more {
+                        text += &format!("  {m}\n");
+                    }
+                    println!("{}", text.lines().map(|l| if l.is_empty() { String::new() } else { format!("      {l}") }).collect::<Vec<_>>().join("\n"));
+                }
+            }
+        }
+        match (done.len(), bad) {
+            (n, 0) => println!("\nall {n} good"),
+            (n, m) => println!("\n{m} of {n} BAD"),
+        }
+    }
+    if bad == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Play a recording to a program. It is well if the program gets past where it stopped then.
+fn replayed(program: &core::Program, file: &str, source: &str, flight: &Path) -> Result<(), String> {
+    if !flight.is_file() {
+        return Err(format!("there is no recording at {}", flight.display()));
+    }
+    let extras = native::Extras { title: name_of(file), files: vec![], fence: None, tape: Some((flight.to_string_lossy().into_owned(), true)) };
+    let bytes = native::build(program, System::here(), Some((file, source)), &extras);
+    let ending = if cfg!(windows) { ".exe" } else { "" };
+    let out = std::env::temp_dir().join(format!("perigree-test-{}{ending}", std::process::id()));
+    let done = save_program(&out, &bytes).and_then(|_| std::process::Command::new(&out).stdin(std::process::Stdio::null()).output());
+    let _ = std::fs::remove_file(&out);
+    let done = done.map_err(|e| format!("I can't run it: {e}"))?;
+    if done.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&done.stderr);
+    let why = said.trim().trim_start_matches("Problem: ");
+    if why.contains("does something else than in the recording") {
+        return Err(format!("the program changed too much for this recording, so it needs a new one: {why}"));
+    }
+    Err(format!("it still goes wrong like in the recording: {why}"))
+}
+
+/// Add a test to a program that plays a recording.
+fn keep_flight(flight: &str, file: &str) -> Result<(), String> {
+    let mut source = std::fs::read_to_string(file).map_err(|e| format!("I can't read {file}: {e}"))?;
+    let bytes = std::fs::read(flight).map_err(|e| format!("I can't read {flight}: {e}"))?;
+    if !bytes.starts_with(b"perigree-flight ") {
+        return Err(format!("{flight} isn't a recording; make one with: perigree run --record {flight} {file}"));
+    }
+    let name = Path::new(flight).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+    let beside = folder.join(&name);
+    if beside.canonicalize().ok() != Path::new(flight).canonicalize().ok() {
+        if beside.exists() {
+            return Err(format!("{} exists already", beside.display()));
+        }
+        std::fs::copy(flight, &beside).map_err(|e| format!("I can't copy it beside the program: {e}"))?;
+    }
+    let line = format!("test \"what happened in {}\" from \"{}\"\n", format::escape(&name_of(&name)), format::escape(&name));
+    if source.contains(&line) {
+        return Err(format!("{file} has this test already"));
+    }
+    if !source.ends_with('\n') {
+        source.push('\n');
+    }
+    std::fs::write(file, format!("{source}\n{line}")).map_err(|e| format!("I can't write {file}: {e}"))?;
+    println!("{file} has a new test at its end: {}", line.trim());
+    println!("The recording holds what the program read, so look for passwords in it before you share it.");
+    Ok(())
 }
 
 fn build(program: &core::Program, items: &[ast::Item], file: &str, source: &str, how: &How) -> ExitCode {

@@ -1,0 +1,78 @@
+// A lamp that remembers how bright it was, with everything that keeps it honest: pledges, a secret, and tests that cut
+// the power at every moment. Try it with: perigree test trust.peri
+
+dock screen, files
+
+body Lamp {
+  brightness = 0
+  // Whatever happens, this stays true. If something breaks it, the program stops at once and says who did.
+  pledge brightness >= 0 and brightness <= 100
+  emits said(words: text)
+
+  on dim(level: whole) {
+    set brightness = max(0, min(100, level))
+    save_safely("lamp.txt", "{brightness}") else problem {
+      emit said("this won't be remembered: {problem}")
+    }
+    emit said("the lamp is at {brightness}")
+  }
+}
+
+// How bright it was. Without a file that makes sense, it is off.
+fn remembered() -> whole {
+  words = files.read("lamp.txt") else "0"
+  level = to_whole(words) else 0
+  return max(0, min(100, level))
+}
+
+fn share(part_: whole, all: whole) -> whole {
+  pledge all > 0
+  return part_ * 100 / all
+}
+
+test "any level is fine" for any level: whole {
+  lamp = launch Lamp
+  send lamp.dim(level)
+  expect lamp.brightness >= 0 and lamp.brightness <= 100
+  expect remembered() == lamp.brightness
+}
+
+test "it remembers, whenever the power goes" {
+  files.save("lamp.txt", "40")
+  cut {
+    lamp = launch Lamp { brightness = remembered() }
+    send lamp.dim(70)
+  }
+  expect remembered() == 40 or remembered() == 70
+}
+
+test "any file is fine" for any words: text {
+  files.save("lamp.txt", words)
+  lamp = launch Lamp { brightness = remembered() }
+  expect lamp.brightness <= 100
+}
+
+test "a full disk" {
+  lamp = launch Lamp
+  link lamp.said -> screen.show
+  pretend files.save fails "the disk is full"
+  send lamp.dim(30)
+  expect lamp.brightness == 30
+  expect did screen.show("this won't be remembered: the disk is full")
+}
+
+test "nothing secret shows" {
+  key = secret("open sesame")
+  screen.show("the key is {key}")
+  expect did screen.show("the key is <hidden>")
+}
+
+mission {
+  lamp = launch Lamp { brightness = remembered() }
+  link lamp.said -> screen.show
+  key = secret("open sesame")
+  screen.show("the key is {key}, and it has {length(reveal(key))} letters")
+  screen.show("{share(1, 4)} %")
+  send lamp.dim(250)
+  send lamp.dim(35)
+}

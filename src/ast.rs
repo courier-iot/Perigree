@@ -98,6 +98,8 @@ pub enum ExprKind {
     /// thing.name(args): a dock call, or the address part of 'send'.
     Method(Box<Expr>, String, Vec<Expr>),
     Member(Box<Expr>, String),
+    /// Only in tests: whether an action was used, with these values if there are any.
+    Did(Box<Expr>, String, Option<Vec<Expr>>),
     Index(Box<Expr>, Box<Expr>),
 }
 
@@ -134,6 +136,17 @@ pub enum StmtKind {
     Send(Expr),
     Emit(String, Vec<Expr>),
     Expr(Expr),
+    /// Something that is always true here. If it isn't, the program stops.
+    Pledge(Expr),
+    /// Only in tests, from here on.
+    Expect(Expr),
+    /// The power goes at every moment of these steps.
+    Cut(Block),
+    /// What an action does in this test: gives these values one after the other, or fails.
+    Gives(Expr, String, Vec<Expr>),
+    Fails(Expr, String, Expr),
+    /// A signal of a dock comes now.
+    Comes(Expr, String, Vec<Expr>),
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +169,20 @@ pub enum ItemKind {
     Fn(String, Vec<Param>, Option<TypeName>, Block),
     Body(String, Vec<Member>),
     Mission(Block),
+    Test(Test),
+}
+
+/// Something to try, beside the code that it is about.
+#[derive(Clone, Debug)]
+pub struct Test {
+    pub name: String,
+    /// Values to make up.
+    pub any: Vec<Param>,
+    /// Whether to try signals in every order.
+    pub orders: bool,
+    /// A recording that has to end well.
+    pub from: Option<String>,
+    pub block: Block,
 }
 
 /// A line inside a shape or body.
@@ -176,6 +203,8 @@ pub enum MemberKind {
     On(String, Vec<Param>, Block),
     /// An 'on' that an AI may use too.
     Tool(Tool),
+    /// Something about its fields that is always true.
+    Pledge(Expr),
 }
 
 #[derive(Clone, Debug)]

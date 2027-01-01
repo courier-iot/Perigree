@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.68.5
+
+**Added**
+- `perigree test`: tests beside the code, where files, time, dice, pins and the web are only pretended. Examples: `examples/trust.peri` and `examples/race.peri`
+- Tests can make up values (`for any`) and find the simplest one that goes wrong, cut the power at every change to a file (`cut`), and try every order of signals (`in any order`)
+- `perigree test --keep` makes a test of a recorded crash
+- `pledge`: something that is always true, in a body, a function or an `on`. If it isn't, the program stops and says what broke it
+- `secret` and `reveal`: passwords and keys show as `<hidden>` and stay out of recordings
+- `save_safely` saves a file so that the power can go at any moment
+- `dock race` takes the first of several answers, and doesn't wait longer than you say
+- `perigree profile` says which lines take the time and the memory, and when a program got slower than before (Linux only)
+
+**Removed**
+- Nothing
+
+**Changed**
+- Loops over lists are faster, by up to a third. Where a loop makes sure that a position is in the list, it isn't checked again
+- A program built with `--open` has the tests of its source in it too, but only as text
+
 ## v0.68.0
 
 **If a board is an ESP32-C3 and uses `pins.servo` or `pins.tone`, build its program again with this version.** See Changed.

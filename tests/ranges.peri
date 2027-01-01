@@ -1,0 +1,166 @@
+dock screen
+
+// Loops over lists where the compiler can leave out checks, and ones that look like it but where it can't.
+
+shape Dot {
+  x: whole
+  y: real
+}
+
+body Keeper {
+  all = [5, 6, 7, 8]
+  seen = 0
+
+  on look() {
+    for i in 0 to length(all) - 1 {
+      set seen = seen + all[i] * (i + 1)
+      set all[i] = all[i] + i
+    }
+    for i in 1 to length(all) - 2 {
+      set all[i] = all[i - 1] + all[i + 1]
+    }
+    screen.show("{all} {seen}")
+    for i in 0 to length(all) - 1 {
+      if i < 2 {
+        add i to all
+      }
+      set all[i] = all[length(all) - 1]
+    }
+    screen.show("{all}")
+  }
+
+  on too_far(numbers: list of whole) {
+    for i in 0 to length(numbers) - 1 {
+      if i > 17 {
+        screen.show(numbers[i + 1])
+      }
+    }
+  }
+}
+
+fn pairs(all: list of whole) -> whole {
+  close_ = 0
+  for i in 0 to length(all) - 1 {
+    for j in i + 1 to length(all) - 1 {
+      if abs(all[i] - all[j]) < 3 {
+        set close_ = close_ + 1
+      }
+    }
+  }
+  return close_
+}
+
+fn smooth(all: list of real) -> list of real {
+  out = all
+  for i in 3 to length(all) - 9 {
+    set out[i] = (all[i - 3] + all[i + 8] + all[i]) / 3.0
+    set out[i - 3] = out[i] - all[i + 8]
+  }
+  return out
+}
+
+// So many variables that the loop's own has no register.
+fn crowded(all: list of whole) -> whole {
+  a = 1
+  b = 2
+  c = 3
+  d = 4
+  e = 5
+  f = 6
+  g = 7
+  h = 8
+  out = 0
+  for i in 0 to length(all) - 2 {
+    for k in 1 to 3 {
+      set a = a + b + k
+      set b = b + c mod 7 + k
+      set c = c + d mod 5 + k
+      set d = d + e mod 3 + k
+      set e = e + f mod 11 + k
+      set f = f + g mod 13 + k
+      set g = g + h mod 17 + k
+      set h = h + a mod 19 + k
+    }
+    set out = out + all[i] * a + all[i + 1] * h - (out + b) mod 1000
+  }
+  return out + a + b + c + d + e + f + g + h
+}
+
+fn risky(all: list of whole, how: whole) -> text {
+  out = 0
+  copy = all
+  if how == 1 {
+    for i in 0 to length(copy) - 1 {
+      if length(copy) > 3 {
+        remove copy[0]
+      }
+      if i < length(copy) {
+        set out = out * 10 + copy[i]
+      }
+    }
+  } else if how == 2 {
+    for i in 0 to length(copy) - 1 {
+      set out = out * 10 + copy[i]
+      if i == 1 {
+        set copy = [9, 9, 9, 9, 9, 9]
+      }
+    }
+  } else if how == 3 {
+    for i in 0 to length(copy) - 1 {
+      orbit {
+        inner = [i, i + 1]
+        for k in 0 to length(inner) - 1 {
+          set out = out + inner[k] * copy[i]
+        }
+      }
+    }
+  } else {
+    for i in -2 to length(copy) - 1 {
+      if i >= 0 {
+        set out = out + copy[i]
+      }
+    }
+  }
+  return "{out} {copy}"
+}
+
+mission {
+  k = launch Keeper
+  send k.look()
+  numbers = [] of whole
+  reals = [] of real
+  dots = [] of Dot
+  for i in 1 to 20 {
+    add i * i mod 13 to numbers
+    add to_real(i) / 4.0 to reals
+    add Dot { x = i, y = to_real(i) } to dots
+  }
+  screen.show(pairs(numbers))
+  screen.show(smooth(reals))
+  screen.show(reals)
+  screen.show(crowded(numbers))
+  for how in 1 to 4 {
+    screen.show(risky([1, 2, 3, 4, 5], how))
+  }
+  same_ = dots
+  rows = [] of list of whole
+  for i in 0 to length(dots) - 1 {
+    set dots[i].x = dots[i].x + dots[0].x
+    set dots[i].y = dots[i].y / 2.0
+    add [i, i * 2, i * 3] to rows
+  }
+  sum = 0
+  for r in 1 to length(rows) - 1 {
+    row = rows[r]
+    for c in 1 to length(row) - 1 {
+      set rows[r][c] = rows[r - 1][c] + row[c - 1]
+      set sum = sum + rows[r][c]
+    }
+  }
+  screen.show("{sum} {dots[19]} {same_[19]} {dots[1].x} {same_[1].x}")
+  empty = [] of whole
+  for i in 0 to length(empty) - 1 {
+    screen.show(empty[i])
+  }
+  send k.too_far(numbers)
+}

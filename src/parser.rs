@@ -17,7 +17,7 @@ pub fn parse_file(source: &str, file: u32) -> Res<Vec<Item>> {
 
 /// The tokens must finish with Tok::End.
 pub fn parse_tokens(toks: Vec<Token>) -> Res<Vec<Item>> {
-    let mut p = Parser { toks, i: 0, depth: 0 };
+    let mut p = Parser { toks, i: 0, depth: 0, test: false };
     let mut items = vec![];
     loop {
         let blank = p.skip_lines();
@@ -53,6 +53,8 @@ struct Parser {
     toks: Vec<Token>,
     i: usize,
     depth: u32,
+    /// Whether this is inside a test, where some more words mean something.
+    test: bool,
 }
 
 impl Parser {
@@ -243,13 +245,121 @@ impl Parser {
                 self.next();
                 Ok(ItemKind::Mission(self.block()?))
             }
+            Tok::Name(n) if n == "test" && matches!(self.peek_next(), Tok::Text(_)) => {
+                self.next();
+                Ok(ItemKind::Test(self.a_test()?))
+            }
             Tok::Sym("}") => err(self.pos(), "this '}' doesn't close anything"),
             _ => err_hint(
                 self.pos(),
                 format!("{} can't stand on its own here", describe(self.peek())),
-                "only dock, use, names like light = 8, shape, fn, body and mission go at the top level; steps go inside 'mission { }'",
+                "only dock, use, names like light = 8, shape, fn, body, test and mission go at the top level; steps go inside 'mission { }'",
             ),
         }
+    }
+
+    fn at_name(&self, s: &str) -> bool {
+        matches!(self.peek(), Tok::Name(x) if x == s)
+    }
+
+    /// A text without values in it.
+    fn plain_text(&mut self, example: &str) -> Res<String> {
+        let pos = self.pos();
+        match self.next() {
+            Tok::Text(parts) => match &parts[..] {
+                [Part::Lit(t)] if !t.is_empty() => Ok(t.clone()),
+                _ => err_hint(pos, "this has to be a text without values in it", example),
+            },
+            _ => err_hint(pos, "a text belongs here", example),
+        }
+    }
+
+    fn a_test(&mut self) -> Res<Test> {
+        let name = self.plain_text("write it like this: test \"it adds up\" {")?;
+        let mut test = Test { name, any: vec![], orders: false, from: None, block: vec![] };
+        if self.at_name("from") {
+            self.next();
+            test.from = Some(self.plain_text("write it like this: test \"monday's crash\" from \"monday.flight\"")?);
+            return Ok(test);
+        }
+        if self.eat_word("for") {
+            if !self.at_name("any") {
+                return self.unexpected("'any'");
+            }
+            self.next();
+            loop {
+                test.any.push(self.param()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
+        if self.eat_word("in") {
+            for w in ["any", "order"] {
+                if !self.at_name(w) {
+                    return self.unexpected("'in any order'");
+                }
+                self.next();
+            }
+            test.orders = true;
+        }
+        self.test = true;
+        let block = self.block();
+        self.test = false;
+        test.block = block?;
+        Ok(test)
+    }
+
+    /// Whether this is 'pledge' and something that is true, and not a name of the program's own.
+    fn at_pledge(&self) -> bool {
+        self.at_name("pledge")
+            && matches!(self.peek_next(), Tok::Name(_) | Tok::Word("not" | "true" | "false") | Tok::Whole(_) | Tok::Real(_) | Tok::Text(_) | Tok::Sym("-" | "("))
+    }
+
+    /// The steps that only tests have.
+    fn test_stmt(&mut self) -> Res<Option<StmtKind>> {
+        let Tok::Name(n) = self.peek().clone() else { return Ok(None) };
+        if self.peek_next() == &Tok::Sym("=") {
+            return Ok(None);
+        }
+        Ok(Some(match n.as_str() {
+            "expect" => {
+                self.next();
+                StmtKind::Expect(self.expr()?)
+            }
+            "cut" if self.peek_next() == &Tok::Sym("{") => {
+                self.next();
+                StmtKind::Cut(self.block()?)
+            }
+            "pretend" if matches!(self.peek_next(), Tok::Name(_)) => {
+                self.next();
+                let pos = self.pos();
+                let dock = Expr { pos, kind: ExprKind::Name(self.lower_name("a dock name")?) };
+                self.need_sym(".")?;
+                let what = self.name("an action or signal of this dock")?;
+                if self.eat_sym("(") {
+                    return Ok(Some(StmtKind::Comes(dock, what, self.args()?)));
+                }
+                if self.at_name("gives") {
+                    self.next();
+                    let mut all = vec![self.expr()?];
+                    while self.eat_sym(",") {
+                        all.push(self.expr()?);
+                    }
+                    return Ok(Some(StmtKind::Gives(dock, what, all)));
+                }
+                if self.at_name("fails") {
+                    self.next();
+                    return Ok(Some(StmtKind::Fails(dock, what, self.expr()?)));
+                }
+                return err_hint(
+                    self.pos(),
+                    "'pretend' needs to know what happens",
+                    "write: pretend files.read gives \"some words\", or: pretend files.read fails \"no disk\", or for a signal: pretend web.answered(\"news\", \"...\")",
+                );
+            }
+            _ => return Ok(None),
+        }))
     }
 
     fn members(&mut self, one: fn(&mut Parser) -> Res<MemberKind>) -> Res<Vec<Member>> {
@@ -318,6 +428,10 @@ impl Parser {
                 };
             }
             return Ok(MemberKind::Tool(Tool { level, anyway, name, params, what, every, block: self.block()? }));
+        }
+        if self.at_pledge() {
+            self.next();
+            return Ok(MemberKind::Pledge(self.expr()?));
         }
         if self.at_word("fn") {
             return err_hint(
@@ -437,6 +551,15 @@ impl Parser {
 
     fn stmt(&mut self) -> Res<StmtKind> {
         let pos = self.pos();
+        if self.test {
+            if let Some(s) = self.test_stmt()? {
+                return Ok(s);
+            }
+        }
+        if self.at_pledge() {
+            self.next();
+            return Ok(StmtKind::Pledge(self.expr()?));
+        }
         let Tok::Word(w) = *self.peek() else {
             if let Tok::Comment(c) = self.peek().clone() {
                 self.next();
@@ -779,6 +902,14 @@ impl Parser {
                 self.need_word("to")?;
                 ExprKind::Crew(Box::new(call), name, Box::new(first), Box::new(self.expr()?))
             }
+            Tok::Name(n) if self.test && n == "did" && matches!(self.peek_next(), Tok::Name(_)) => {
+                self.next();
+                let dock = Expr { pos: self.pos(), kind: ExprKind::Name(self.lower_name("a dock name")?) };
+                self.need_sym(".")?;
+                let what = self.name("an action of this dock")?;
+                let args = if self.eat_sym("(") { Some(self.args()?) } else { None };
+                ExprKind::Did(Box::new(dock), what, args)
+            }
             Tok::Name(n) => {
                 self.next();
                 if n == "schema_of" && self.at_sym("(") && matches!(self.peek_next(), Tok::Name(s) if starts_upper(s)) {
@@ -867,7 +998,7 @@ impl Parser {
                     if code.trim().is_empty() {
                         return err_hint(pos, "'{ }' in text is empty", "put a value inside, or write \\{ for a plain brace");
                     }
-                    let mut p = Parser { toks: lex(&code, pos)?, i: 0, depth: self.depth };
+                    let mut p = Parser { toks: lex(&code, pos)?, i: 0, depth: self.depth, test: self.test };
                     let e = p.expr()?;
                     if p.peek() != &Tok::End {
                         return p.unexpected("'}'");

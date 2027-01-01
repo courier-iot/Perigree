@@ -1,0 +1,85 @@
+// ---- the first answer wins ----
+//
+// 'dock race' adds this. It knows only names and words, so anything that answers with a name can take part:
+// web.answered and web.failed fit as they are.
+
+body Race {
+  names = [] of text
+  out = [] of text
+  running = false
+  // One of them for each start, so that the time of an older one means nothing.
+  round_ = 0
+  why = ""
+  linked = false
+  emits won(who: text, words: text)
+  emits lost(why: text)
+
+  // Begins to wait for these, for so many seconds at most. A new start forgets the one before it.
+  on start(runners: list of text, seconds: real) {
+    if not linked {
+      link clock.rang -> self.rang
+      set linked = true
+    }
+    if running {
+      clock.forget(lib_race_name(names, round_))
+    }
+    set names = runners
+    set out = [] of text
+    set why = ""
+    set round_ = round_ + 1
+    set running = length(runners) > 0
+    if running {
+      clock.ring(lib_race_name(names, round_), seconds)
+    } else {
+      emit lost("nobody took part")
+    }
+  }
+
+  on answer(who: text, words: text) {
+    if running and has(names, who) and not has(out, who) {
+      set running = false
+      clock.forget(lib_race_name(names, round_))
+      emit won(who, words)
+    }
+  }
+
+  // One of them can't answer. The others still can.
+  on failed(who: text, problem: text) {
+    if not running or not has(names, who) or has(out, who) {
+      return
+    }
+    add who to out
+    set why = "{who}: {problem}"
+    for n in names {
+      if not has(out, n) {
+        return
+      }
+    }
+    set running = false
+    clock.forget(lib_race_name(names, round_))
+    emit lost(why)
+  }
+
+  // Ends it, without a winner.
+  on give_up() {
+    if running {
+      set running = false
+      clock.forget(lib_race_name(names, round_))
+    }
+  }
+
+  on rang(name: text) {
+    if running and name == lib_race_name(names, round_) {
+      set running = false
+      if why == "" {
+        emit lost("nobody answered in time")
+      } else {
+        emit lost("nobody answered in time, and {why}")
+      }
+    }
+  }
+}
+
+fn lib_race_name(names: list of text, round_: whole) -> text {
+  return "race {round_}: {join(names, ", ")}"
+}

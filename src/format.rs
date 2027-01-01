@@ -111,6 +111,20 @@ impl Fmt {
                 self.block(&format!("fn {name}{}{ret}", params(ps)), block, t);
             }
             ItemKind::Mission(block) => self.block("mission", block, t),
+            ItemKind::Test(x) => {
+                let mut head = format!("test \"{}\"", escape(&x.name));
+                if let Some(from) = &x.from {
+                    return self.line(&format!("{head} from \"{}\"", escape(from)), t);
+                }
+                if !x.any.is_empty() {
+                    let all: Vec<String> = x.any.iter().map(|p| format!("{}: {}", p.name, type_text(&p.ty))).collect();
+                    head += &format!(" for any {}", all.join(", "));
+                }
+                if x.orders {
+                    head += " in any order";
+                }
+                self.block(&head, &x.block, t)
+            }
         }
     }
 
@@ -133,6 +147,10 @@ impl Fmt {
                 MemberKind::Field(n, e) => {
                     let v = self.value(e);
                     self.line(&format!("{n} = {v}"), t);
+                }
+                MemberKind::Pledge(e) => {
+                    let v = self.value(e);
+                    self.line(&format!("pledge {v}"), t);
                 }
                 MemberKind::Emits(n, ps) => self.line(&format!("emits {n}{}", params(ps)), t),
                 MemberKind::Tool(x) => {
@@ -222,6 +240,12 @@ impl Fmt {
             StmtKind::Send(e) => format!("send {}", self.value(e)),
             StmtKind::Emit(n, args) => format!("emit {n}({})", list(args, None)),
             StmtKind::Expr(e) => self.value(e),
+            StmtKind::Pledge(e) => format!("pledge {}", self.value(e)),
+            StmtKind::Expect(e) => format!("expect {}", self.value(e)),
+            StmtKind::Cut(b) => return self.block("cut", b, t),
+            StmtKind::Gives(d, n, all) => format!("pretend {}.{n} gives {}", self.value(d), list(all, None)),
+            StmtKind::Fails(d, n, e) => format!("pretend {}.{n} fails {}", self.value(d), self.value(e)),
+            StmtKind::Comes(d, n, all) => format!("pretend {}.{n}({})", self.value(d), list(all, None)),
         };
         self.line(&text, t);
     }
@@ -272,7 +296,7 @@ fn wrapped(e: &Expr, min: u8, wrap: Option<usize>) -> String {
     if level(e) < min { format!("({s})") } else { s }
 }
 
-fn expr(e: &Expr, wrap: Option<usize>) -> String {
+pub fn expr(e: &Expr, wrap: Option<usize>) -> String {
     match &e.kind {
         ExprKind::Whole(n) => n.to_string(),
         ExprKind::Real(n) => real_text(*n),
@@ -322,6 +346,8 @@ fn expr(e: &Expr, wrap: Option<usize>) -> String {
         }
         ExprKind::Call(n, args) => format!("{n}({})", list(args, wrap)),
         ExprKind::Method(x, n, args) => format!("{}.{n}({})", wrapped(x, 9, wrap), list(args, wrap)),
+        ExprKind::Did(x, n, None) => format!("did {}.{n}", expr(x, wrap)),
+        ExprKind::Did(x, n, Some(args)) => format!("did {}.{n}({})", expr(x, wrap), list(args, wrap)),
         ExprKind::Member(x, n) => format!("{}.{n}", wrapped(x, 9, wrap)),
         ExprKind::Index(x, i) => format!("{}[{}]", wrapped(x, 9, wrap), expr(i, wrap)),
     }

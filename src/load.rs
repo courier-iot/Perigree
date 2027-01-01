@@ -14,16 +14,20 @@ const LIBRARY: &str = concat!(include_str!("library.peri"), "\n", include_str!("
 pub const LIBRARY_NAMES: &[&str] = &[
     "floor", "power", "exp", "log", "raise", "angle", "replace", "upper", "lower", "date_of", "time_of", "read_time", "read_json", "json_at",
     "json_text", "json_number", "json_whole", "json_truth", "json_list", "json_quote", "write_json", "pieces_of", "calls_of", "guide_of", "answer_begin", "answer_needs",
-    "answer_scores", "answer_add", "answer_text",
+    "answer_scores", "answer_add", "answer_text", "secret", "reveal", "save_safely",
 ];
 
 /// All parts of a program. What a used file holds comes where it is used. The
 /// parts of the library it needs come last; the number says where they start.
-pub fn load(file: &str, source: &str) -> Result<(Vec<Item>, usize), Vec<Error>> {
+/// Tests only come along when they are wanted: they never end up in a program.
+pub fn load(file: &str, source: &str, tests: bool) -> Result<(Vec<Item>, usize), Vec<Error>> {
     let items = parse(source).map_err(|e| vec![*e.or_kind("syntax")])?;
     let mut all = Loader { seen: vec![], docks: vec![], out: vec![] };
     all.seen.extend(Path::new(file).canonicalize());
     all.take(items, Path::new(file), false).map_err(|e| vec![*e.or_kind("rule")])?;
+    if !tests {
+        all.out.retain(|i| !matches!(i.kind, ItemKind::Test(_)));
+    }
     let own = all.out.len();
     crate::bridge::build(&mut all.out).map_err(|e| vec![*e.or_kind("rule")])?;
     add_library(&mut all.out).map_err(|e| vec![*e.or_kind("name")])?;
@@ -103,7 +107,7 @@ fn add_library(items: &mut Vec<Item>) -> Res<()> {
     // The library's functions must get the library's own shapes and helpers.
     for (n, item) in library.iter().enumerate() {
         for name in own_name(item).filter(|_| needed[n]).into_iter().flat_map(|_| names_of(item)) {
-            let shape = ["Json", "Date", "Pieces", "Guide", "Answer", "json_at", "json_quote", "write_json", "read_json"].contains(&name.as_str());
+            let shape = ["Json", "Date", "Pieces", "Guide", "Answer", "Secret", "json_at", "json_quote", "write_json", "read_json"].contains(&name.as_str());
             if shape && mine.contains(&name) {
                 let pos = items.iter().find(|i| own_name(i) == Some(&name)).map(|i| i.pos).unwrap_or_default();
                 return err_hint(

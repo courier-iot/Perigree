@@ -1,0 +1,90 @@
+good  adds up
+BAD   BAD adds up
+      Problem: this isn't so: total([1, 2, 3]) == 7
+        left: 6
+        in tests.peri, line 82, column 3
+
+        82 |   expect total([1, 2, 3]) == 7
+           |   ^
+BAD   BAD sorted
+      Problem: this isn't so: bad_sort(all) == sort(all)
+        left: [0, 0, -1]
+        right: [-1, 0, 0]
+        in tests.peri, line 86, column 3
+
+        86 |   expect bad_sort(all) == sort(all)
+           |   ^
+        with all = [0, 0, -1]
+        found at try 9 of 300, seed 127365
+good  cards  (300 made-up tries)
+BAD   BAD says nothing
+      Problem: none of the 300 tries got to an 'expect', so this says nothing
+        in tests.peri, line 98, column 1
+
+        98 | test "BAD says nothing" for any n: whole {
+           | ^
+
+      Try: see whether it returns too early
+BAD   BAD half a file
+      Problem: this isn't so: load("a") == "old words" or load("a") == "new words"
+        in tests.peri, line 110, column 3
+
+        110 |   expect load("a") == "old words" or load("a") == "new words"
+            |   ^
+        the power went in the middle of files.save("a", ...)
+good  save_safely  (all 8 power cuts)
+BAD   BAD gone after a cut
+      Problem: this Lamp is gone, because all that ran is over after a 'cut'
+        in tests.peri, line 130, column 8
+
+        130 |   send other.dim(1)
+            |        ^
+
+      Try: launch it anew, as the program would after it starts again
+good  lamp ticks
+BAD   BAD lamp breaks
+      Problem: 'on tick' of Lamp broke the pledge 'brightness >= 0 and brightness <= 100': brightness is 182
+        in tests.peri, line 11, column 26
+
+        11 |   pledge brightness >= 0 and brightness <= 100
+           |                          ^
+BAD   BAD bad launch
+      Problem: this Lamp was launched in a way that breaks its pledge 'brightness >= 0 and brightness <= 100': brightness is 191
+        in tests.peri, line 11, column 26
+
+        11 |   pledge brightness >= 0 and brightness <= 100
+           |                          ^
+good  in line from one body  (all 4 orders)
+BAD   BAD in any order
+      Problem: this isn't so: ear.words == "a1a2b" or ear.words == "a1ba2" or ear.words == "ba1a2"
+        in tests.peri, line 168, column 3
+
+        168 |   expect ear.words == "a1a2b" or ear.words == "a1ba2" or ear.words == "ba1a2"
+            |   ^
+        in this order: Ear.a(2), then Ear.a(1), then Ear.b()
+BAD   BAD halve
+      Problem: 'halve' was used in a way that breaks its pledge 'n >= 0': n is -3
+        in tests.peri, line 57, column 12
+
+        57 |   pledge n >= 0
+           |            ^
+        on the screen: about to
+good  pretended docks
+BAD   BAD nobody types
+      Problem: nobody types an answer in this test
+        in tests.peri, line 207, column 11
+
+        207 |   expect (keyboard.ask("? ") else "nothing") == "nothing"
+            |           ^
+
+      Try: add before it: pretend keyboard.ask gives "yes"
+BAD   BAD never ends
+      Problem: this goes on and on, so the test never ends
+        in tests.peri, line 210, column 1
+
+        210 | test "BAD never ends" {
+            | ^
+
+      Try: look for a loop, or for bodies that keep sending each other signals
+
+11 of 17 BAD

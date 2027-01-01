@@ -26,7 +26,7 @@ pub fn built_in(pos: Pos) -> bool {
 }
 
 /// The file a place is in, given the program's own.
-fn whose(pos: Pos, file: &str, source: &str) -> (String, String) {
+pub fn whose(pos: Pos, file: &str, source: &str) -> (String, String) {
     match pos.file {
         0 => (file.into(), source.into()),
         n => USED.lock().unwrap()[n as usize - 1].clone(),

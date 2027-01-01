@@ -1,8 +1,9 @@
 //! Checks a program and turns it into Core.
 
 use crate::ast::*;
-use crate::core::{self, Builtin, Code, Dock, Ex, Num, Place, Program, Root, Routine, Signal, St, Step, Target, Type, NUMS};
+use crate::core::{self, Trial, Builtin, Code, Dock, Ex, Num, Place, Program, Root, Routine, Signal, St, Step, Target, Type, NUMS};
 use crate::error::{err, err_hint, kind, Error, Pos, Res};
+use crate::lexer::{lex, Tok};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
@@ -738,12 +739,22 @@ const SYSTEM: &[&str] = &[
     "win_GlobalAlloc", "win_GlobalLock", "win_GlobalUnlock", "win_SetFilePointerEx", "win_SHGetFolderPathW",
 ];
 
+/// The 'on' that a body with pledges has besides its own.
+const LAUNCHED: &str = "(launched)";
+
 /// Marks an error caused only by an earlier one, which isn't worth reporting.
 const ECHO: &str = "echo";
 
 /// Check the compiler's own support code, which may use the raw functions.
 pub fn check_runtime(items: &[Item]) -> Result<Program, Vec<Error>> {
     let mut c = Checker { raw: true, ..Checker::default() };
+    c.declare(items).map_err(|e| vec![*e])?;
+    c.program(items)
+}
+
+/// Check a program, and have it say which line each step is from.
+pub fn check_lines(items: &[Item]) -> Result<Program, Vec<Error>> {
+    let mut c = Checker { lines: true, ..Checker::default() };
     c.declare(items).map_err(|e| vec![*e])?;
     c.program(items)
 }
@@ -797,8 +808,12 @@ struct Ctx {
     broken: HashSet<String>,
     /// Steps that must come before the one being checked.
     before: Code,
+    /// The function or 'on' this is.
+    name: String,
     /// Whether a crew may begin here: only as the whole value of a step of its own.
     crew: bool,
+    /// Whether this is a test, which may look inside bodies and pretend things.
+    test: bool,
 }
 
 #[derive(Default)]
@@ -811,6 +826,7 @@ struct Checker {
     bodies: Vec<BodySig>,
     problems: RefCell<Vec<Error>>,
     raw: bool,
+    lines: bool,
     /// Names for the whole program, and what they stand for.
     names: HashMap<String, (Ex, Type)>,
     /// Whether something needs the program to be compiled.
@@ -964,6 +980,28 @@ fn fails(block: &Block) -> bool {
         | StmtKind::ForEach(_, _, b) => fails(b),
         _ => false,
     })
+}
+
+/// Put these steps wherever some code ends.
+fn guard(code: &mut Code, checks: &Code) {
+    fn before_returns(code: &mut Code, checks: &Code) {
+        for mut s in std::mem::take(code) {
+            match &mut s {
+                St::Return(_) => code.extend(checks.iter().cloned()),
+                St::Orbit(_, _, b) | St::Rescue(_, _, _, b) | St::While(_, b) | St::ForRange(_, _, _, b) | St::ForEach(_, _, b) => before_returns(b, checks),
+                St::If(arms, last) => {
+                    arms.iter_mut().for_each(|a| before_returns(&mut a.1, checks));
+                    before_returns(last, checks);
+                }
+                _ => {}
+            }
+            code.push(s);
+        }
+    }
+    before_returns(code, checks);
+    if !always_leaves(code) {
+        code.extend(checks.iter().cloned());
+    }
 }
 
 /// Whether the steps after this never run.
@@ -1127,7 +1165,7 @@ impl Checker {
                 }
                 ItemKind::Shape(n, _) | ItemKind::Body(n, _) => {
                     let ty = if matches!(item.kind, ItemKind::Shape(..)) {
-                        self.shapes.push(core::Shape { name: n.clone(), fields: vec![] });
+                        self.shapes.push(core::Shape { name: n.clone(), fields: vec![], secret: n == "Secret" && crate::error::built_in(item.pos) });
                         Type::Shape(self.shapes.len() - 1)
                     } else {
                         self.bodies.push(BodySig { name: n.clone(), fields: vec![], emits: vec![], handlers: vec![] });
@@ -1209,6 +1247,10 @@ impl Checker {
                             _ => {}
                         }
                     }
+                    if ms.iter().any(|m| matches!(m.kind, MemberKind::Pledge(_))) {
+                        // Looks at the pledges once a body is there. No program can send it anything by this name.
+                        self.bodies[body].handlers.push((LAUNCHED.into(), vec![]));
+                    }
                     body += 1;
                 }
                 _ => {}
@@ -1246,7 +1288,7 @@ impl Checker {
     }
 
     fn ctx(&self, place: Where, ret: Type) -> Ctx {
-        Ctx { place, ret, scopes: vec![HashMap::new()], slots: vec![], before: vec![], crew: false, loops: 0, broken: HashSet::new() }
+        Ctx { name: String::new(), place, ret, scopes: vec![HashMap::new()], slots: vec![], before: vec![], crew: false, test: false, loops: 0, broken: HashSet::new() }
     }
 
     fn program(mut self, items: &[Item]) -> Result<Program, Vec<Error>> {
@@ -1286,6 +1328,7 @@ impl Checker {
         let mut fns = vec![];
         let mut bodies: Vec<core::Body> = vec![];
         let mut mission = None;
+        let mut tests = vec![];
         let mut starts = starts.into_iter();
         for item in items {
             match &item.kind {
@@ -1326,8 +1369,21 @@ impl Checker {
                             handlers.push(self.routine(n, Where::Handler(id), ps, types, Type::Nothing, block));
                         }
                     }
+                    let pledges: Vec<&Expr> = ms.iter().filter_map(|m| if let MemberKind::Pledge(e) = &m.kind { Some(e) } else { None }).collect();
+                    if !pledges.is_empty() {
+                        for h in &mut handlers {
+                            let who = format!("'on {}' of {name} broke", h.name);
+                            guard(&mut h.code, &self.body_pledges(id, &pledges, &who, "the pledge"));
+                        }
+                        let code = self.body_pledges(id, &pledges, &format!("this {name} was launched in a way that breaks"), "its pledge");
+                        handlers.push(Routine { name: LAUNCHED.into(), params: vec![], ret: Type::Nothing, slots: vec![], code });
+                    }
                     bodies.push(core::Body { name: name.clone(), fields, emits, handlers });
                 }
+                ItemKind::Test(t) => match self.test(t, item.pos) {
+                    Ok(t) => tests.push(t),
+                    Err(e) => self.report(e),
+                },
                 ItemKind::Mission(block) => {
                     if mission.is_some() {
                         let e = err::<()>(item.pos, "a program has exactly one mission, and this is the second");
@@ -1368,7 +1424,7 @@ impl Checker {
             .collect();
         let uses = self.uses.into_inner();
         let native = self.native.get() || !phone.is_empty();
-        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, uses, native, docks: self.docks })
+        Ok(Program { shapes: self.shapes, fns, bodies, mission, canvas: phone.contains(&"canvas"), phone, uses, native, docks: self.docks, tests })
     }
 
     fn routine(
@@ -1381,6 +1437,7 @@ impl Checker {
         block: &Block,
     ) -> Routine {
         let mut ctx = self.ctx(place, ret.clone());
+        ctx.name = name.into();
         for (p, t) in ps.iter().zip(&types) {
             if let Err(e) = self.create(&mut ctx, p.pos, &p.name, t.clone(), false) {
                 self.report(e);
@@ -1389,6 +1446,131 @@ impl Checker {
         }
         let code = self.block(&mut ctx, block);
         Routine { name: name.into(), params: types, ret, slots: ctx.slots, code }
+    }
+
+    fn test(&self, t: &crate::ast::Test, pos: Pos) -> Res<core::Test> {
+        let types = self.resolve_params(&t.any)?;
+        for (p, ty) in t.any.iter().zip(&types) {
+            if let Some(what) = self.not_made_up(ty, &mut vec![]) {
+                return err_hint(p.pos, format!("a test can't make up {what}"), "ask for texts, numbers, truths, lists, tables and shapes of those, and make the rest from them");
+            }
+        }
+        let mut ctx = self.ctx(Where::Mission, Type::Nothing);
+        ctx.test = true;
+        for (p, ty) in t.any.iter().zip(&types) {
+            self.create(&mut ctx, p.pos, &p.name, ty.clone(), false)?;
+        }
+        let code = self.block(&mut ctx, &t.block);
+        if t.orders && crate::inline::any_step(&code, &|s| matches!(s, St::Trial(t) if matches!(**t, Trial::Cut(..)))) {
+            return err_hint(pos, "one test can't try every order and cut the power too", "make two tests of it");
+        }
+        let code = Routine { name: t.name.clone(), params: types, ret: Type::Nothing, slots: ctx.slots, code };
+        Ok(core::Test { name: t.name.clone(), pos, orders: t.orders, from: t.from.clone(), code })
+    }
+
+    fn not_made_up(&self, t: &Type, seen: &mut Vec<usize>) -> Option<String> {
+        match t {
+            Type::Body(_) | Type::Numbers(_) => Some(self.show(t)),
+            Type::List(i) => self.not_made_up(i, seen),
+            Type::Table(k, v) => self.not_made_up(k, seen).or_else(|| self.not_made_up(v, seen)),
+            Type::Shape(n) if !seen.contains(n) => {
+                seen.push(*n);
+                self.shapes[*n].fields.iter().find_map(|f| self.not_made_up(&f.1, seen))
+            }
+            _ => None,
+        }
+    }
+
+    /// Stop the program if this isn't true, and say what it was.
+    fn pledge(&self, ctx: &mut Ctx, e: &Expr, who: &str, whose: &str) -> Res<St> {
+        let truth = self.need(ctx, e, &Type::Truth, "a pledge")?;
+        let words = crate::format::expr(e, None);
+        let tokens: Vec<Tok> = lex(&words, Pos::default()).unwrap_or_default().into_iter().map(|t| t.tok).collect();
+        let mut say = vec![];
+        let mut seen: Vec<&str> = vec![];
+        for (i, t) in tokens.iter().enumerate() {
+            let Tok::Name(n) = t else { continue };
+            if i > 0 && tokens[i - 1] == Tok::Sym(".") || tokens.get(i + 1) == Some(&Tok::Sym("(")) || seen.contains(&n.as_str()) {
+                continue;
+            }
+            let found = self.find(ctx, n).map(|v| (Ex::Local(v.slot), v.ty)).or_else(|| self.field(ctx, n).map(|(i, t)| (Ex::Field(i), t)));
+            let Some((x, Type::Whole | Type::Real | Type::Truth)) = found else { continue };
+            say.push(Ex::Text(format!("{}{n} is ", if seen.is_empty() { ": " } else { ", " }).into()));
+            say.push(x);
+            seen.push(n);
+        }
+        let mut all = vec![Ex::Text(format!("{who} {whose} '{words}'").into())];
+        all.append(&mut say);
+        Ok(St::If(vec![(Ex::Not(Box::new(truth)), vec![St::Fail(Ex::Join(all), e.pos, false)])], vec![]))
+    }
+
+    fn body_pledges(&self, id: usize, all: &[&Expr], who: &str, whose: &str) -> Code {
+        let mut out = vec![];
+        for e in all {
+            let mut ctx = self.ctx(Where::Handler(id), Type::Nothing);
+            match self.pledge(&mut ctx, e, who, whose) {
+                Ok(s) => out.push(s),
+                // Each 'on' finds the same mistake.
+                Err(e) if !self.problems.borrow().iter().any(|p| p.pos == e.pos) => self.report(e),
+                Err(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Have a body that was just launched look at its pledges.
+    fn launched(&self, ctx: &mut Ctx, st: St, pos: Pos, out: &mut Code) {
+        let id = match &st {
+            St::Create(_, Ex::Launch(id, _)) | St::Set(_, Ex::Launch(id, _)) | St::Add(_, Ex::Launch(id, _)) | St::Do(Ex::Launch(id, _)) => *id,
+            _ => return out.push(st),
+        };
+        let Some(h) = self.bodies[id].handlers.iter().position(|h| h.0 == LAUNCHED) else { return out.push(st) };
+        let mut spare = |x: Ex, out: &mut Code| {
+            ctx.slots.push(("_".into(), Type::Body(id)));
+            out.push(St::Create(ctx.slots.len() - 1, x));
+            ctx.slots.len() - 1
+        };
+        let slot = match st {
+            St::Create(slot, _) => {
+                out.push(st);
+                slot
+            }
+            St::Set(p, x) => {
+                let slot = spare(x, out);
+                out.push(St::Set(p, Ex::Local(slot)));
+                slot
+            }
+            St::Add(p, x) => {
+                let slot = spare(x, out);
+                out.push(St::Add(p, Ex::Local(slot)));
+                slot
+            }
+            St::Do(x) => spare(x, out),
+            _ => unreachable!("seen above"),
+        };
+        out.push(St::Send(Ex::Local(slot), h, vec![], pos));
+    }
+
+    /// An action, and what it gives. The program has to have its dock.
+    fn action(&self, ctx: &Ctx, dock: &Expr, name: &str) -> Res<(core::Act, Type)> {
+        let Some(d) = self.dock_name(ctx, dock)? else {
+            return err_hint(dock.pos, "this isn't a dock", "only what docks do can be pretended");
+        };
+        let ret = |t: &Type| if (d, name) == ("files", "list") { Type::List(Box::new(Type::Text)) } else { t.clone() };
+        let found = PHONE.iter().find(|p| p.1 == d && p.2 == name).map(|p| ((d, p.2), phone_result(p.0)));
+        let found = found.or_else(|| FILES.iter().find(|f| d == "files" && f.0 == name).map(|f| ((d, f.0), ret(&f.3))));
+        let found = found.or_else(|| {
+            let few = [("screen", "show", Type::Nothing), ("screen", "write", Type::Nothing), ("keyboard", "ask", Type::Text)];
+            let more = [("clock", "now", Type::Whole), ("clock", "local", Type::Whole), ("dice", "roll", Type::Whole)];
+            few.into_iter().chain(more).find(|a| a.0 == d && a.1 == name).map(|a| ((d, a.1), a.2))
+        });
+        found.map_or_else(
+            || {
+                let can = DOCKS.iter().find(|x| x.0 == d).unwrap().1;
+                err_hint(dock.pos, format!("the {d} dock has no '{name}'"), format!("it has: {can}"))
+            },
+            Ok,
+        )
     }
 
     fn find(&self, ctx: &Ctx, name: &str) -> Option<Var> {
@@ -1434,8 +1616,11 @@ impl Checker {
         for s in block {
             match self.stmt(ctx, s) {
                 Ok(Some(st)) => {
+                    if self.lines {
+                        out.push(St::Line(s.pos));
+                    }
                     out.append(&mut ctx.before);
-                    out.push(st);
+                    self.launched(ctx, st, s.pos, &mut out);
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -1641,6 +1826,53 @@ impl Checker {
                 St::Emit(i, self.args(ctx, s.pos, name, &self.bodies[id].emits[i].1, args)?)
             }
             StmtKind::Expr(e) => St::Do(self.expr(ctx, e)?.0),
+            StmtKind::Pledge(e) => {
+                let who = match &ctx.place {
+                    Where::Fn => format!("'{}' was used in a way that breaks", ctx.name),
+                    Where::Handler(id) => format!("'on {}' of {} broke", ctx.name, self.bodies[*id].name),
+                    _ => "this broke".into(),
+                };
+                let whose = if ctx.place == Where::Fn { "its pledge" } else { "the pledge" };
+                self.pledge(ctx, e, &who, whose)?
+            }
+            StmtKind::Expect(e) => {
+                let x = self.need(ctx, e, &Type::Truth, "what you expect")?;
+                St::Trial(Box::new(Trial::Expect(x, crate::format::expr(e, None), s.pos)))
+            }
+            StmtKind::Cut(b) => {
+                let from = ctx.slots.len();
+                let code = self.block(ctx, b);
+                St::Trial(Box::new(Trial::Cut(from, ctx.slots.len(), code)))
+            }
+            StmtKind::Gives(dock, name, all) => {
+                let (act, t) = self.action(ctx, dock, name)?;
+                if t == Type::Nothing {
+                    return err_hint(dock.pos, format!("{}.{name} doesn't give anything", act.0), "in a test it does nothing anyway; see whether it was used with: expect did ...");
+                }
+                let mut out = vec![];
+                for e in all {
+                    out.push(self.need(ctx, e, &t, &format!("what {}.{name} gives", act.0))?);
+                }
+                St::Trial(Box::new(Trial::Gives(act, out)))
+            }
+            StmtKind::Fails(dock, name, e) => {
+                let (act, _) = self.action(ctx, dock, name)?;
+                if !can_fail_named(&format!("{}.{name}", act.0)) {
+                    return err(dock.pos, format!("{}.{name} never fails", act.0));
+                }
+                St::Trial(Box::new(Trial::Fails(act, self.need(ctx, e, &Type::Text, "the reason for failing")?)))
+            }
+            StmtKind::Comes(dock, name, args) => {
+                let Some(d) = self.dock_name(ctx, dock)? else {
+                    return err_hint(dock.pos, "this isn't a dock", "to send a body something, use: send lamp.dim(10)");
+                };
+                let Some(sig) = DOCK_SIGNALS.iter().position(|x| x.0 == d && x.1 == name) else {
+                    let known: Vec<&str> = DOCK_SIGNALS.iter().filter(|x| x.0 == d).map(|x| x.1).collect();
+                    let hint = if known.is_empty() { "it sends no signals".into() } else { format!("it sends: {}", known.join(", ")) };
+                    return err_hint(dock.pos, format!("the {d} dock doesn't send '{name}'"), hint);
+                };
+                St::Trial(Box::new(Trial::Comes(sig, self.args(ctx, s.pos, name, &carries(sig), args)?, s.pos)))
+            }
         }))
     }
 
@@ -1865,6 +2097,9 @@ impl Checker {
         match t {
             Type::Shape(id) => {
                 let s = &self.shapes[*id];
+                if s.secret && !crate::error::built_in(pos) {
+                    return err_hint(pos, "a secret keeps what is inside to itself", "take it out with reveal(...), only where it is needed");
+                }
                 match s.fields.iter().position(|f| f.0 == name) {
                     Some(i) => Ok((i, s.fields[i].1.clone())),
                     None => with_hint(
@@ -2112,11 +2347,25 @@ impl Checker {
                     _ => err_hint(pos, format!("{} has no actions of its own", self.show(&t)), format!("functions go in front: {n}(...)")),
                 };
             }
+            ExprKind::Did(dock, name, args) => {
+                let (act, _) = self.action(ctx, dock, name)?;
+                let Some(args) = args else { return Ok((Ex::Did(act, None), Type::Truth)) };
+                let Ex::Dock(_, args, _) = self.dock_call(ctx, pos, act.0, name, args)?.0 else { unreachable!("an action") };
+                (Ex::Did(act, Some(args)), Type::Truth)
+            }
             ExprKind::Member(x, n) => {
                 if let Some(dock) = self.dock_name(ctx, x)? {
                     return err_hint(pos, format!("{dock}.{n} needs brackets"), format!("write it like this: {dock}.{n}(...)"));
                 }
                 let (x, t) = self.value(ctx, x)?;
+                if let (true, Type::Body(id)) = (ctx.test, &t) {
+                    // A test sees everything.
+                    let fields = &self.bodies[*id].fields;
+                    return match fields.iter().position(|f| f.0 == *n) {
+                        Some(i) => Ok((Ex::Member(Box::new(x), i), fields[i].1.clone())),
+                        None => with_hint("name", pos, format!("{} has no '{n}'", self.show(&t)), closest(n, fields.iter().map(|f| f.0.as_str()))),
+                    };
+                }
                 let (i, t) = self.member(&t, n, pos)?;
                 (Ex::Member(Box::new(x), i), t)
             }

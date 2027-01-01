@@ -1064,7 +1064,7 @@ impl Gen<'_> {
                 }
             },
             Ex::Table(..) | Ex::Real(_) => {}
-            Ex::Choose(..) | Ex::With(..) => unreachable!("not made for an Uno"),
+            Ex::Choose(..) | Ex::With(..) | Ex::Did(..) => unreachable!("not made for an Uno"),
         }
     }
 
@@ -1775,6 +1775,7 @@ impl Gen<'_> {
 
     fn st(&mut self, s: &St) {
         match s {
+            St::Trial(_) | St::Line(_) => unreachable!("not made for an Uno"),
             St::Create(n, e) => {
                 let (spot, t, size) = self.slot(*n);
                 self.give(e, size);

@@ -154,24 +154,24 @@ fn object(parts: &[Param], shapes: &HashMap<String, Vec<Param>>, open: &mut Vec<
     Ok(format!("{{\"type\": \"object\", \"properties\": {{{}}}, \"required\": [{}], \"additionalProperties\": false}}", all.join(", "), needs.join(", ")))
 }
 
-/// The same for 'dock recall', a memory that can be searched, and the docks it needs itself.
-const RECALL: &str = include_str!("recall.peri");
-const RECALL_DOCKS: [&str; 3] = ["vault", "files", "forge"];
+/// Docks that are bodies written in Perigree: the dock, the body, what it is in, and the docks it needs itself.
+const WRITTEN: [(&str, &str, &str, &[&str]); 2] =
+    [("recall", "Recall", include_str!("recall.peri"), &["vault", "files", "forge"]), ("race", "Race", include_str!("race.peri"), &["clock"])];
 
-fn recall(items: &mut Vec<Item>) -> Res<()> {
+fn written(items: &mut Vec<Item>, dock: &str, body: &str, source: &str, needs: &[&str]) -> Res<()> {
     let mut there: Vec<String> = vec![];
     for i in items.iter() {
         if let ItemKind::Dock(names) = &i.kind {
             there.extend(names.iter().map(|n| n.0.clone()));
         }
     }
-    if !there.iter().any(|d| d == "recall") {
-        let own = items.iter().any(|i| matches!(&i.kind, ItemKind::Body(n, _) if n == "Recall"));
+    if !there.iter().any(|d| d == dock) {
+        let own = items.iter().any(|i| matches!(&i.kind, ItemKind::Body(n, _) if n == body));
         for i in items.iter() {
-            let ItemKind::Mission(block) = &i.kind else { continue };
+            let (ItemKind::Mission(block) | ItemKind::Test(Test { block, .. })) = &i.kind else { continue };
             for s in block {
-                if matches!(&s.kind, StmtKind::Create(_, e) if matches!(&e.kind, ExprKind::Launch(b, _) if b == "Recall")) && !own {
-                    return err_hint(s.pos, "a Recall needs its dock", "add at the top: dock recall");
+                if matches!(&s.kind, StmtKind::Create(_, e) if matches!(&e.kind, ExprKind::Launch(b, _) if b == body)) && !own {
+                    return err_hint(s.pos, format!("a {body} needs its dock"), format!("add at the top: dock {dock}"));
                 }
             }
         }
@@ -179,19 +179,21 @@ fn recall(items: &mut Vec<Item>) -> Res<()> {
     }
     for i in items.iter_mut() {
         if let ItemKind::Dock(names) = &mut i.kind {
-            if let Some(n) = names.iter().position(|n| n.0 == "recall") {
+            if let Some(n) = names.iter().position(|n| n.0 == dock) {
                 let pos = names.remove(n).1;
-                names.extend(RECALL_DOCKS.iter().filter(|d| !there.contains(&d.to_string())).map(|d| (d.to_string(), pos)));
+                names.extend(needs.iter().filter(|d| !there.contains(&d.to_string())).map(|d| (d.to_string(), pos)));
             }
         }
     }
     items.retain(|i| !matches!(&i.kind, ItemKind::Dock(names) if names.is_empty()));
-    items.extend(parse_file(RECALL, remember("Perigree's recall", RECALL)).map_err(|e| e.or_kind("syntax"))?);
+    items.extend(parse_file(source, remember(&format!("Perigree's {dock}"), source)).map_err(|e| e.or_kind("syntax"))?);
     Ok(())
 }
 
 pub fn build(items: &mut Vec<Item>) -> Res<()> {
-    recall(items)?;
+    for (dock, body, source, needs) in WRITTEN {
+        written(items, dock, body, source, needs)?;
+    }
     let wanted = items.iter().any(|i| matches!(&i.kind, ItemKind::Dock(names) if names.iter().any(|n| n.0 == "bridge")));
     if !wanted {
         for i in items.iter() {

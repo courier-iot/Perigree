@@ -77,6 +77,7 @@ for item in numbers { }
 stop                         // leave the loop
 skip                         // go to the next round
 return                       // leave; 'return value' in functions
+pledge speed > 0             // stop the program if this isn't true; see Pledges
 ```
 
 Creating a name that already exists is an error. So is setting one that doesn't.
@@ -213,6 +214,134 @@ mission {
   `emit` does nothing.
 - The program ends when the queue is empty.
 
+## Tests
+
+A test is a small part of a file that says what should happen. It lives beside what it is about, and never ends up in a finished program.
+
+```
+fn total(all: list of whole) -> whole {
+  sum = 0
+  for n in all {
+    set sum = sum + n
+  }
+  return sum
+}
+
+test "it adds up" {
+  expect total([1, 2, 3]) == 6
+}
+
+test "the order doesn't matter" for any a: whole, b: whole {
+  if abs(a) > 1000000 or abs(b) > 1000000 {
+    return
+  }
+  expect total([a, b]) == total([b, a])
+}
+```
+
+`perigree test file.peri` runs the tests of a file and of the files it uses. `perigree check` looks for mistakes in them too. A file with tests doesn't need a mission.
+
+**Nothing in a test is real.** It has files, time, dice and pins of its own, and they are new for each test. So a test can't break anything, needs no internet,
+and gives the same each time.
+
+| In a test | What it does |
+|---|---|
+| `expect total(a) == 6` | has to be true. First, all signals on their way arrive |
+| `lamp.brightness` | tests may look inside bodies |
+| `clock.wait(5.0)` | 5 seconds pass at once, and what was to ring rings |
+| `pretend files.read gives "a", "b"` | what an action gives: "a" the first time, "b" from then on |
+| `pretend files.read fails "no disk"` | the action fails, with this reason |
+| `pretend web.answered("news", "...")` | a signal of a dock comes now |
+| `did web.get("news", "https://...")` | `truth`: was this action used, with these values? `did web.get` is for any values |
+| `cut { }` | the power goes in there; see below |
+
+Actions of all docks do nothing here unless they are pretended. Those that give a value need a `pretend`, except for the clock, dice, pins, files, and
+`vault.lock`, `unlock`, `keep`, `kept` and `drop`. Tests can't work with fields yet.
+
+### Made-up values
+
+`for any` makes up 300 different values, small ones first: empty texts, letters like é and 🚀, zero, numbers below zero, and now and then the largest there are. If one goes wrong,
+it looks for the simplest one that still does, and shows that. `return` leaves out values that the test isn't about. If all of them are left out, the test counts as bad.
+
+Values can be texts, numbers, truths, lists, tables and shapes. The same test makes up the same values each time. `--seed 7` makes up others, and
+`--tries 5000` more of them.
+
+### Pulling the plug
+
+```
+test "it remembers, whenever the power goes" {
+  files.save("lamp.txt", "40")
+  cut {
+    files.save("lamp.txt", "70")
+  }
+  expect files.read("lamp.txt") == "40" or files.read("lamp.txt") == "70"
+}
+```
+
+This runs again and again. Each time the power goes at another change to a file inside `cut`: right before it, and in the middle of it, when a file is empty, half written
+or lacks its last byte. The steps after `cut` are what happens when the program starts again: all bodies are gone, and only files are left.
+
+The test above goes wrong, because `files.save` empties a file before it writes. `save_safely(path, words)` writes a new file beside the old one and then puts it in
+its place, so there is always a whole one. It needs `dock files` and can fail like `files.save`. In real life, a disk may still keep something back that it says it
+has written.
+
+### Every order
+
+`test "..." in any order { }` tries all orders in which signals can arrive, and says which one went wrong. Two signals from one body to the same other body always stay in order, as
+they do in any program. Those from docks and from the test itself come in every order. After 5,000 orders it stops, and says that there are more. The same goes for `cut`.
+
+### A crash becomes a test
+
+`perigree test --keep trip.flight file.peri` puts a recording beside the program and adds a line like this at the end of it:
+
+```
+test "what happened in trip" from "trip.flight"
+```
+
+Such a test plays the recording; see The flight recorder. It is good once the program gets past what stopped it then, so the same crash can't come back unnoticed.
+
+`--only words` runs only tests with these words in their names, and `--json` gives the results as data.
+
+## Pledges
+
+A pledge is something that is always true. If it isn't, the program stops at once and says what broke it, instead of going on with something wrong.
+
+```
+body Lamp {
+  brightness = 0
+  pledge brightness >= 0 and brightness <= 100
+
+  on dim(level: whole) {
+    set brightness = level
+  }
+}
+
+fn share(piece: whole, all: whole) -> whole {
+  pledge all > 0
+  return piece * 100 / all
+}
+```
+
+A pledge in a body holds after each `on`, and when it is launched on a line of its own. Inside an `on` it may be broken for a while. A pledge among the steps of a function or an `on` is
+looked at right there. After `dim(140)`, this program says: `'on dim' of Lamp broke the pledge 'brightness >= 0 and brightness <= 100': brightness is 140`.
+
+Pledges work in every program and on small chips, not only in tests. An `else` can't catch them: a broken pledge is a mistake in the program and not something that can happen. For
+what people type, or what comes from outside, use `if` and `fail`.
+
+## Secrets
+
+`secret(text)` puts a password or key in a `Secret`. Wherever a program shows it, also inside a list or a shape, it says `<hidden>`. Only `reveal(secret)` gives what is inside,
+so it is easy to find all places where that happens.
+
+```
+key = secret(files.read("key.txt") else "")
+screen.show("The key is {key}")          // The key is <hidden>
+web.ask("a", "GET", address, ["Authorization" to "Bearer {reveal(key)}"], "")
+```
+
+A `Secret` has no JSON. What is read inside the brackets of `secret(...)`, as above, also stays out of recordings: they have stars in its place, as many as it had bytes. What was read before
+and only then put in a secret is in the recording. This keeps secrets out of sight. It doesn't lock them: that is what the vault is for.
+
 ## Orbits
 
 ```
@@ -264,6 +393,7 @@ A dock gives access to a device feature. List the ones the program uses at the t
 | `forge` | see The forge |
 | `bridge` | see The bridge |
 | `recall` | see Memory that can be searched |
+| `race` | see The first answer wins, with the web |
 | `harbor` | see The harbor |
 | `tools` | see Running other programs |
 | `portal` | see Portals |
@@ -963,6 +1093,35 @@ mission {
 - On a computer, this runs the program `curl`. Windows 10 and later have it, and so do most Linux
   systems; if not, install it. Headers and content are never visible to other programs.
 - Never put a password or key into a program that you give to others.
+
+### The first answer wins
+
+`dock race` gives a body `Race`. It waits for several things at once, takes the first answer, and doesn't wait longer than you say. It knows only names, so
+anything that answers with a name can take part.
+
+```
+dock race, web, screen
+
+mission {
+  race = launch Race
+  link web.answered -> race.answer
+  link web.failed -> race.failed
+  link race.lost -> screen.show
+  send race.start(["one", "two"], 2.0)
+  web.get("one", "https://one.example.com/")
+  web.get("two", "https://two.example.com/")
+}
+```
+
+| Send it | What it does |
+|---|---|
+| `start(names, seconds)` | waits for these, for so long at most. A new start forgets the one before it |
+| `answer(name, words)` | one of them has answered. The first one wins |
+| `failed(name, problem)` | one of them can't. The others still can |
+| `give_up()` | ends it, and nothing more comes |
+
+`won(name, words)` comes once at most, and otherwise `lost(why)`: when the time is up, or when all have failed. Answers after that are ignored, also those of
+names that aren't in the race. For a second race, use new names, so that a late answer to the first can't win it. Example: `examples/race.peri`
 
 ## The harbor
 
@@ -2023,6 +2182,8 @@ When you know what is coming, `read Shape from text` is shorter; see Saving shap
 | `sin(degrees)`, `cos(degrees)` | `real` from `real` |
 | `angle(x, y)` | `real`: the direction of a point, in degrees from 0.0 to 360.0 |
 | `abs(n)`, `min(a, b)`, `max(a, b)` | same number type as given |
+| `secret(text)`, `reveal(secret)` | see Secrets |
+| `save_safely(path, text)` | saves a file so that the power can go at any time; see Pulling the plug. Can fail |
 
 ### Dates
 
@@ -2035,7 +2196,7 @@ now = date_of(clock.local())
 screen.show("{now.day}.{now.month}.{now.year}")
 ```
 
-`Date`, `Json` and the functions from `floor` to `write_json` that you don't use take no space, and
+`Date`, `Json`, `Secret` and the functions from `floor` to `write_json` that you don't use take no space, and
 your own functions and shapes can have those names instead.
 
 ## Fields
@@ -2168,11 +2329,12 @@ The steps after it wait until all are there. The result is always the same as wi
 `dock shape fn body emits on mission launch link send emit set add to if else while for
 in return stop skip true false and or not mod list of self orbit`
 
-`use`, `table`, `remove`, `fail`, `read`, `field`, `crew` and `tool` are only special where they start something.
+`use`, `table`, `remove`, `fail`, `read`, `field`, `crew`, `tool`, `test` and `pledge` are only special where they start something. In a test, so are `expect`,
+`pretend`, `cut` and `did`.
 
 ## Commands
 
-`perigree run`, `build`, `check`, `format` and `core` each take a file. `perigree spec` prints
+`perigree run`, `build`, `check`, `test`, `profile`, `format` and `core` each take a file. `perigree spec` prints
 this reference.
 
 `perigree build file.peri` makes a program for the kind of computer you are using. To choose
@@ -2204,7 +2366,29 @@ also when the program crashed, and nothing outside gets touched: no file is writ
 Repair the program, and replay it: it says when the program got past the problem that stopped it. If the program now does something else than
 in the recording, it says where. A program that records or replays is always compiled first.
 
-**A recording holds everything the program read, also passwords and keys.** Look after it as you would after those.
+**A recording holds everything the program read, also passwords and keys**, except for what goes straight into a `secret(...)`. Look after it as you would after those.
+
+To keep a crash from coming back, make a test of it: `perigree test --keep trip.flight file.peri`.
+
+### What takes the time
+
+`perigree profile file.peri` runs a program and looks 1,000 times a second where it is. Then it says which lines took most of the time, and which asked for most memory:
+
+```
+stars.peri ran for 2.31 seconds and worked for 2.10 of them. It had at most 48 MB of memory at once.
+
+  time    line
+ 41.2 %     37 | set sums[row] = sums[row] + weight
+ 22.0 %     52 | add "star {i}" to names   (making text)
+```
+
+The program itself isn't changed for this, so it is as fast as always. For the memory it runs a second time, without showing anything, unless it had to wait for something outside. **So a
+program that changes files does that twice.**
+
+`--keep` writes the result to `stars.speed` beside the program. From then on, `profile` compares with that, and says when the program got more than 15 % slower. It then also ends with the
+result 1. `--times 5` runs it five times and counts the quickest, which is more exact. `--seconds 10` stops it after that time, for programs that don't end by themselves. `--json` gives all of it as data.
+
+This only works on Linux. The part about memory needs an Intel or AMD chip.
 
 ### Repairs, and the language as data
 

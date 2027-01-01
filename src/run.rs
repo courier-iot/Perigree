@@ -8,6 +8,9 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::rc::Rc;
 
+#[path = "trial.rs"]
+pub mod trial;
+
 /// The program runs on a thread with this much room; see main.rs.
 pub const STACK_BYTES: usize = 512 << 20;
 const MAX_CALLS: usize = 100_000;
@@ -142,7 +145,8 @@ struct Live {
 #[derive(Default)]
 struct Orbit {
     bodies: Vec<usize>,
-    queue: VecDeque<(usize, usize, Vec<Value>)>,
+    /// The body, its 'on', the values, and who sent them.
+    queue: VecDeque<(usize, usize, Vec<Value>, usize)>,
 }
 
 struct Machine<'p> {
@@ -164,27 +168,13 @@ struct Machine<'p> {
     dice: i64,
     /// Why the function that just ended failed, if it did.
     failed: Option<Rc<str>>,
+    /// What is around the program if this is a test.
+    world: Option<Box<trial::World>>,
 }
 
 pub fn run(program: &Program) -> Res<()> {
     let marker = 0u8;
-    let mut m = Machine {
-        program,
-        stack: vec![],
-        base: 0,
-        calls: 0,
-        stack_start: &marker as *const u8 as usize,
-        bodies: vec![],
-        free: vec![],
-        launched: 0,
-        current: usize::MAX,
-        orbits: vec![Orbit::default()],
-        orbit: 0,
-        out: io::BufWriter::new(io::stdout()),
-        live_screen: io::stdout().is_terminal(),
-        dice: 0,
-        failed: None,
-    };
+    let mut m = Machine::new(program, &marker as *const u8 as usize);
     let result = m.main();
     let _ = m.out.flush();
     result
@@ -246,6 +236,27 @@ fn position(i: i64, len: usize, pos: Pos) -> Res<usize> {
 }
 
 impl<'p> Machine<'p> {
+    fn new(program: &'p Program, stack_start: usize) -> Machine<'p> {
+    Machine {
+            program,
+            stack: vec![],
+            base: 0,
+            calls: 0,
+            stack_start,
+            bodies: vec![],
+            free: vec![],
+            launched: 0,
+            current: usize::MAX,
+            orbits: vec![Orbit::default()],
+            orbit: 0,
+            out: io::BufWriter::new(io::stdout()),
+            live_screen: io::stdout().is_terminal(),
+            dice: 0,
+            failed: None,
+            world: None,
+        }
+    }
+
     fn main(&mut self) -> Res<()> {
         let p = self.program;
         self.enter(&p.mission, 0, Pos::default())?;
@@ -257,7 +268,13 @@ impl<'p> Machine<'p> {
         let p = self.program;
         let id = self.orbits.len() - 1;
         let before = (self.current, self.orbit);
-        while let Some((b, h, args)) = self.orbits[id].queue.pop_front() {
+        while !self.orbits[id].queue.is_empty() {
+            let next = if self.world.is_some() { self.choose(id) } else { 0 };
+            let (b, h, args, _) = self.orbits[id].queue.remove(next).unwrap();
+            if self.world.is_some() {
+                self.came(b, h, &args);
+                self.step(Pos::default())?;
+            }
             self.current = b;
             self.orbit = id;
             let handler = &p.bodies[self.bodies[b].kind].handlers[h];
@@ -308,6 +325,9 @@ impl<'p> Machine<'p> {
             return Ok(h);
         }
         let name = &self.program.bodies[h.kind as usize].name;
+        if self.gone_dark() {
+            return err_hint(pos, format!("this {name} is gone, because all that ran is over after a 'cut'"), "launch it anew, as the program would after it starts again");
+        }
         err_hint(
             pos,
             format!("this {name} is gone, because the orbit it was launched in has ended"),
@@ -315,10 +335,10 @@ impl<'p> Machine<'p> {
         )
     }
 
-    fn post(&mut self, to: Handle, handler: usize, args: Vec<Value>) {
+    fn post(&mut self, to: Handle, handler: usize, args: Vec<Value>, from: usize) {
         let spot = to.spot as usize;
         let orbit = self.bodies[spot].orbit;
-        self.orbits[orbit].queue.push_back((spot, handler, args));
+        self.orbits[orbit].queue.push_back((spot, handler, args, from));
     }
 
     /// Run a routine whose arguments are already on the stack, starting at `base`.
@@ -333,6 +353,9 @@ impl<'p> Machine<'p> {
             );
         }
         self.calls += 1;
+        if self.world.is_some() {
+            self.step(pos)?;
+        }
         let old = self.base;
         self.base = base;
         self.stack.resize(base + r.slots.len(), Value::Nothing);
@@ -410,6 +433,7 @@ impl<'p> Machine<'p> {
             }
             St::While(c, code) => {
                 while self.truth(c)? {
+                    self.step(Pos::default())?;
                     match self.code(code)? {
                         Flow::Stop => break,
                         r @ (Flow::Return(_) | Flow::Fail(_)) => return Ok(r),
@@ -464,11 +488,17 @@ impl<'p> Machine<'p> {
                 }
                 self.bodies[from].links[*signal].push(dest);
             }
-            St::LinkDock(..) => unreachable!("checked before running"),
+            St::LinkDock(signal, to, h, pos) => {
+                let to = self.body(to, *pos)?;
+                self.link_dock(*signal, to, *h);
+            }
+            St::Trial(t) => self.trial(t)?,
+            St::Line(_) => {}
             St::Send(to, h, args, pos) => {
                 let to = self.body(to, *pos)?;
                 let args = self.all(args)?;
-                self.post(to, *h, args);
+                let from = self.sender();
+                self.post(to, *h, args, from);
             }
             St::Emit(signal, args) => {
                 let args = self.all(args)?;
@@ -480,8 +510,13 @@ impl<'p> Machine<'p> {
                             self.tidy(self.current, *signal);
                             continue;
                         }
-                        Dest::Handler(b, h) => self.post(b, h, args.clone()),
-                        Dest::Screen(kind) => self.print(&args[0], kind == Dock::ScreenShow),
+                        Dest::Handler(b, h) => self.post(b, h, args.clone(), self.current),
+                        Dest::Screen(kind) => {
+                            if self.world.is_some() {
+                                self.showed(kind, &args[0]);
+                            }
+                            self.print(&args[0], kind == Dock::ScreenShow)
+                        }
                     }
                     i += 1;
                 }
@@ -588,6 +623,10 @@ impl<'p> Machine<'p> {
             }
             Ex::Member(x, n) => return Ok(self.attempt(x)?.map(|v| items(v)[*n].clone())),
             Ex::Builtin(b, args, pos) => builtin(*b, self.all(args)?, *pos),
+            Ex::Dock(kind, args, pos) if self.world.is_some() => {
+                let args = self.all(args)?;
+                self.pretend(*kind, args, *pos)
+            }
             Ex::Dock(Dock::KeyboardAsk, args, pos) => {
                 let args = self.all(args)?;
                 self.ask(args, *pos)
@@ -595,7 +634,11 @@ impl<'p> Machine<'p> {
             Ex::Dock(kind, args, pos) => files(*kind, self.all(args)?, *pos),
             _ => unreachable!("checked: can fail"),
         };
-        Ok(done.map_err(|e| e.message))
+        match done {
+            // The power goes, or the test is wrong: the program has no say in that.
+            Err(e) if self.world.is_some() && trial::loud(&e) => Err(e),
+            done => Ok(done.map_err(|e| e.message)),
+        }
     }
 
     fn handle(&self, spot: usize) -> Value {
@@ -715,6 +758,13 @@ impl<'p> Machine<'p> {
                 v
             }
             Ex::Choose(..) | Ex::With(..) => unreachable!("only for compiled programs"),
+            Ex::Did(act, args) => {
+                let args = match args {
+                    Some(args) => Some(self.all(args)?),
+                    None => None,
+                };
+                Value::Truth(self.did(*act, args.as_deref()))
+            }
             Ex::Else(x, other) => match self.attempt(x)? {
                 Ok(v) => v,
                 Err(_) => return self.ex(other),
@@ -757,7 +807,12 @@ impl<'p> Machine<'p> {
                 let a = self.ex(a)?;
                 Value::Truth((a == self.ex(b)?) == *yes)
             }
-            Ex::Member(x, i) => items(self.ex(x)?)[*i].clone(),
+            Ex::Member(x, i) => match self.ex(x)? {
+                // Only in tests.
+                Value::Body(h) if self.alive(h) => self.bodies[h.spot as usize].fields[*i].clone(),
+                Value::Body(_) => return err(Pos::default(), "this body is gone"),
+                v => items(v)[*i].clone(),
+            },
             Ex::Index(x, i, pos) => {
                 let from = self.ex(x)?;
                 let i = self.ex(i)?;
@@ -769,6 +824,9 @@ impl<'p> Machine<'p> {
             }
             Ex::Dock(kind, args, pos) => {
                 let args = self.all(args)?;
+                if self.world.is_some() {
+                    return self.pretend(*kind, args, *pos);
+                }
                 match kind {
                     Dock::Phone("tm_wait", _) => {
                         let Value::Real(seconds) = args[0] else { unreachable!() };
@@ -860,6 +918,10 @@ impl<'p> Machine<'p> {
         if end_line {
             s.push('\n');
         }
+        if let Some(w) = &mut self.world {
+            w.screen += &s;
+            return;
+        }
         let ok = self.out.write_all(s.as_bytes()).and_then(|_| {
             if self.live_screen { self.out.flush() } else { Ok(()) }
         });
@@ -901,6 +963,7 @@ impl<'p> Machine<'p> {
                 }
                 s.push(']');
             }
+            Value::Shape(id, _) if self.program.shapes[*id].secret => *s += "<hidden>",
             Value::Shape(id, l) => {
                 let shape = &self.program.shapes[*id];
                 *s += &format!("{} {{ ", shape.name);

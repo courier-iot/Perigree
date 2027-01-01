@@ -3185,3 +3185,119 @@ fn simple_mistakes_get_repaired() {
 const LIGHTS: &str = "dock lights, wifi\nmission {\na = lights.chain(4, 50)\nlights.dim(a, 0.5)\nlights.color(a, 0, 255, 0, 9)\nlights.wheel(a, 1, 90.0, 1.0)\nlights.fade(a, 0.9)\nlights.show(a)\nlights.fill(a, 0, 0, 0)\nlights.show(a)\n}\n";
 
 const MOTORS: &str = "dock motors, screen, wifi\nmission {\na = motors.driver(4, 5)\nb = motors.coils(0, 1, 2, 3)\nmotors.speed(a, 2000, 8000)\nmotors.guard(18, false)\nmotors.home(a, 19, false, -500) else problem {\nscreen.show(problem)\n}\nmotors.plan(a, 10)\nmotors.plan(b, -4)\nmotors.go()\nmotors.move(b, 3) else { }\nmotors.ignore(18)\nmotors.rest(b)\nscreen.show(motors.place(a))\n}\n";
+
+/// Every test in tests.peri whose name begins with BAD has to go wrong, and the others may not.
+#[test]
+fn tests_beside_the_code() {
+    let file = temp(".peri");
+    std::fs::write(&file, include_str!("tests.peri")).unwrap();
+    let path = file.to_str().unwrap();
+    let (code, out, errors) = perigree(&["test", path], "");
+    assert_eq!((code, errors.as_str()), (1, ""));
+    assert_eq!(out.replace(path, "tests.peri"), include_str!("tests.txt"));
+    let (code, out, _) = perigree(&["test", path, "--only", "lamp ticks"], "");
+    assert_eq!((code, out.as_str()), (0, "good  lamp ticks\n\nall 1 good\n"));
+    let (_, out, _) = perigree(&["test", path, "--only", "sorted", "--json", "--seed", "5"], "");
+    assert!(out.contains("\"ok\": false") && out.contains("\"with all = [") && out.contains("seed 5"), "{out}");
+    // Tests don't come along in a program, and it keeps its pledges by itself.
+    same_when_built(path, b"");
+    let (code, out, errors) = perigree(&["run", path], "");
+    assert_eq!((code, out.as_str()), (1, "key <hidden> 2\n"));
+    assert!(errors.starts_with("Problem: 'on dim' of Lamp broke the pledge 'brightness >= 0 and brightness <= 100': brightness is 101"), "{errors}");
+    std::fs::remove_file(file).unwrap();
+    for (source, what) in [
+        ("test \"a\" {\n  expect 3\n}\n", "what you expect must be truth"),
+        ("dock files\ntest \"a\" {\n  pretend files.save gives 3\n}\n", "files.save doesn't give anything"),
+        ("dock files\ntest \"a\" {\n  pretend files.exists fails \"x\"\n}\n", "files.exists never fails"),
+        ("dock web\ntest \"a\" {\n  pretend web.answers(\"a\")\n}\n", "the web dock doesn't send 'answers'"),
+        ("body B {\n  a = 1\n}\ntest \"a\" for any b: B {\n  expect true\n}\n", "a test can't make up B"),
+        ("fn f() {\n  pledge 3\n}\n", "a pledge must be truth"),
+        ("fn f(s: Secret) -> text {\n  t = secret(\"a\")\n  return s.inside\n}\n", "a secret keeps what is inside to itself"),
+        ("fn f() -> text {\n  t = secret(\"a\")\n  return to_json(t)\n}\n", "'to_json' can't write out Secret"),
+        ("dock files\ntest \"a\" in any order {\n  cut {\n    files.save(\"a\", \"b\")\n  }\n}\n", "can't try every order and cut the power too"),
+        ("mission {\n  r = launch Race\n}\n", "a Race needs its dock"),
+        ("test \"a {3}\" {\n  expect true\n}\n", "a text without values in it"),
+    ] {
+        let (code, _, errors) = command("check", source);
+        assert!(code == 1 && errors.contains(what), "{source}\n{errors}");
+    }
+    // Those are still ordinary names everywhere else.
+    program("dock screen\n\nmission {\n  test = 1\n  expect = 2\n  pledge = 3\n  cut = 4\n  did = 5\n  pretend = 6\n  screen.show(test + expect + pledge + cut + did + pretend)\n}\n", "21");
+}
+
+/// The first answer wins, in every order that answers can come in.
+#[test]
+fn races() {
+    let (code, out, errors) = command("test", include_str!("../examples/race.peri"));
+    assert_eq!((code, errors.as_str()), (0, ""), "{out}");
+    assert!(out.contains(" orders)") && out.ends_with("good\n"), "{out}");
+}
+
+/// The example that is made of all of this, tested and run.
+#[test]
+fn trust() {
+    let source = include_str!("../examples/trust.peri");
+    let (code, out, errors) = command("test", source);
+    assert_eq!((code, errors.as_str()), (0, ""), "{out}");
+    assert!(out.contains("(all 5 power cuts)") && out.ends_with("all 5 good\n"), "{out}");
+    let (code, out, errors) = with_files(source, &|_| {});
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(out, "the key is <hidden>, and it has 11 letters\n25 %\nthe lamp is at 100\nthe lamp is at 35\n");
+}
+
+/// A crash that was recorded becomes a test, without what is secret.
+#[test]
+fn flights_become_tests() {
+    if !can_build() || system() != "linux" {
+        return;
+    }
+    let folder = temp("");
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let at = |n: &str| folder.join(n).to_str().unwrap().replace('\\', "/");
+    std::fs::write(at("key"), "hunter2").unwrap();
+    std::fs::write(at("n"), "x12").unwrap();
+    let source = "dock screen, files\n\nmission {\n  k = secret(files.read(\"KEY\") else \"\")\n  n = to_whole(files.read(\"N\"))\n  screen.show(\"{k} {n}\")\n}\n";
+    std::fs::write(at("p.peri"), source.replace("KEY", &at("key")).replace("N\"", &format!("{}\"", at("n")))).unwrap();
+    let (code, _, errors) = perigree(&["run", "--record", &at("a.flight"), &at("p.peri")], "");
+    assert!(code == 1 && errors.contains("isn't a whole number"), "{errors}");
+    let flight = std::fs::read_to_string(at("a.flight")).unwrap();
+    assert!(flight.contains("t 7 *******") && flight.contains("x12") && !flight.contains("hunter2"), "{flight}");
+    assert_eq!(perigree(&["test", "--keep", &at("a.flight"), &at("p.peri")], "").0, 0);
+    let (code, out, _) = perigree(&["test", &at("p.peri")], "");
+    assert!(code == 1 && out.contains("it still goes wrong like in the recording"), "{out}");
+    let better = std::fs::read_to_string(at("p.peri")).unwrap().replace("to_whole(files", "to_whole((files").replace("n\"))", "n\"))) else 0");
+    std::fs::write(at("p.peri"), better).unwrap();
+    let (code, out, errors) = perigree(&["test", &at("p.peri")], "");
+    assert!(code == 0 && out.contains("(a recording)"), "{out}{errors}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Looking at a program from outside needs a system that allows it, so this only looks at what it says.
+#[test]
+fn profiles() {
+    if system() != "linux" || !cfg!(target_os = "linux") {
+        return;
+    }
+    let source = "dock screen\n\nfn work(n: whole) -> whole {\n  out = 0\n  for i in 1 to n {\n    set out = (out * 31 + i) mod 1000003\n  }\n  return out\n}\n\nmission {\n  screen.show(work(60000000))\n}\n";
+    let (code, out, errors) = command("profile", source);
+    if errors.contains("can't watch a program here") {
+        return;
+    }
+    assert_eq!((code, errors.as_str()), (0, ""));
+    let first = out.lines().skip_while(|l| !l.contains("time    line")).nth(1).unwrap_or("");
+    assert!(first.contains("6 | set out = (out * 31 + i) mod 1000003"), "{out}");
+}
+
+/// Checks that are left out where a loop makes them needless, and only there.
+#[test]
+fn lists_in_loops() {
+    let file = temp(".peri");
+    std::fs::write(&file, include_str!("ranges.peri")).unwrap();
+    let path = file.to_str().unwrap();
+    let (code, out, errors) = perigree(&["run", path], "");
+    assert_eq!((code, out.as_str()), (1, include_str!("ranges.txt")));
+    assert!(errors.contains("position 20") || errors.contains("20"), "{errors}");
+    same_when_built(path, b"");
+    std::fs::remove_file(file).unwrap();
+}

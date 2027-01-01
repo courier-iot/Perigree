@@ -120,6 +120,10 @@ The Core runs everything on one computer. A second one, on another computer, mak
   - Proof: 1,000 tool calls in a row, all of them valid.
     Shown in December 2026: 1,000 calls for 1,000 different lists of tools, from a pretend model that wanted to write anything at all, checked by another
     program. The search found the same ten memories in the same order as a second program, for 200 questions.
+- [x] **v0.68.5, trust.** Tests beside the code that make up values, cut the power at every moment and try every order of signals. Pledges that stop a program
+  before it does harm, secrets that never show, and a look at where the time goes. *(Goalposts 4 and 8, and what v0.73.0 needs to try out a repair)*
+  - Proof: a test finds a file that a power cut leaves half written, and shows none for `save_safely`, at any moment.
+    Shown in December 2026, and 7,000 made-up programs with loops over lists did the same when compiled as in the interpreter.
 - [ ] **v0.69.0, small ears.** Small chips recognize a word or a sound by themselves, and only then wake the rest. The ESP32-S3
   joins the chips, because it is much faster at this. *(Goalposts 3 and 8)*
   - Proof: a chip that knows its word, with less than one false alarm a day.
@@ -140,6 +144,12 @@ The Core runs everything on one computer. A second one, on another computer, mak
 
 With all of these shown, goalpost 8 is mostly a matter of putting them together. The star chart and the navigator, goalposts 6 and 7,
 fit in between, as soon as fields and fast math are there.
+
+**Far away, maybe**
+
+- [ ] **Perigree and Blood together.** Blood is another young language with tests and proofs at its heart. Programs of both could work side by side, each doing what it is best at: first behind
+  a portal or over the bridge, and later, once programs can use libraries (v0.70.0), directly. Perigree never needs it to work, and nothing of it is inside.
+  - It is at a very early stage, so this waits until it has settled down.
 
 ## How the AI and the guardian work together
 

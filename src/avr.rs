@@ -950,6 +950,7 @@ impl<'p> Gen<'p> {
                 self.scan_ex(c);
                 self.scan_code(code);
             }
+            St::Trial(_) | St::Line(_) => unreachable!("not made for an Uno"),
             St::Crew(_) => self.cannot("an Uno has only one core and little memory, so it can't use a crew\n\nTry: do the work in a 'for' loop"),
             St::Orbit(..) => self.cannot("an Uno has too little memory for orbits\n\nTry: launch what is needed at the beginning, and keep it"),
             St::ForRange(slot, first, last, code) => {
@@ -1365,7 +1366,7 @@ impl<'p> Gen<'p> {
                 Dock::FilesList => Type::List(Box::new(Type::Text)),
                 _ => Type::Nothing,
             },
-            Ex::Choose(..) | Ex::With(..) => unreachable!("not made for an Uno"),
+            Ex::Choose(..) | Ex::With(..) | Ex::Did(..) => unreachable!("not made for an Uno"),
         }
     }
 }

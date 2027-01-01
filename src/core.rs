@@ -147,6 +147,34 @@ pub enum Ex {
     Choose(Box<Ex>, Box<Ex>, Box<Ex>),
     /// Only made by inline.rs: fill some variables, then work out a value.
     With(Vec<(usize, Ex)>, Box<Ex>),
+    /// Only in tests: whether an action was used, with these values if there are any.
+    Did(Act, Option<Vec<Ex>>),
+}
+
+/// An action or a signal: its dock and its name.
+pub type Act = (&'static str, &'static str);
+
+/// Steps that only tests have.
+#[derive(Clone, Debug)]
+pub enum Trial {
+    /// What should be true, and how it is written.
+    Expect(Ex, String, Pos),
+    /// The slots made inside, as for an orbit, then the steps.
+    Cut(usize, usize, Code),
+    Gives(Act, Vec<Ex>),
+    Fails(Act, Ex),
+    /// The number of a dock's signal, and what it brings.
+    Comes(usize, Vec<Ex>, Pos),
+}
+
+#[derive(Clone, Debug)]
+pub struct Test {
+    pub name: String,
+    pub pos: Pos,
+    pub orders: bool,
+    pub from: Option<String>,
+    /// The values to make up are its parameters.
+    pub code: Routine,
 }
 
 /// Whether values of a type count how many uses they have.
@@ -159,6 +187,11 @@ macro_rules! visit_parts {
         match $e {
             Ex::Whole(_) | Ex::Real(_) | Ex::Truth(_) | Ex::Text(_) => {}
             Ex::Local(_) | Ex::Field(_) | Ex::SelfBody => {}
+            Ex::Did(_, args) => {
+                for x in args.$iter().flatten() {
+                    $f(x);
+                }
+            }
             Ex::Join(es) | Ex::List(_, es) | Ex::Call(_, es, ..) | Ex::Builtin(_, es, _) | Ex::Dock(_, es, _) => {
                 es.$iter().for_each($f)
             }
@@ -284,6 +317,9 @@ pub enum St {
     Send(Ex, usize, Vec<Ex>, Pos),
     Emit(usize, Vec<Ex>),
     Do(Ex),
+    Trial(Box<Trial>),
+    /// Only for profiling: the next steps are from here.
+    Line(Pos),
 }
 
 #[derive(Clone, Debug)]
@@ -316,6 +352,8 @@ pub struct Routine {
 pub struct Shape {
     pub name: String,
     pub fields: Vec<(String, Type)>,
+    /// Whether it is the library's Secret, which never shows what is inside.
+    pub secret: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -356,6 +394,7 @@ pub struct Program {
     pub native: bool,
     /// Every dock it names.
     pub docks: Vec<String>,
+    pub tests: Vec<Test>,
 }
 
 // ---- readable listing ----
@@ -483,6 +522,7 @@ impl Program {
             St::Send(e, h, args, _) => *o += &format!("send {} {h}{}\n", self.ex(e), self.all(args)),
             St::Emit(sig, args) => *o += &format!("emit {sig}{}\n", self.all(args)),
             St::Do(e) => *o += &format!("do {}\n", self.ex(e)),
+            St::Trial(_) | St::Line(_) => unreachable!("only in tests and for profiling"),
         }
     }
 
@@ -540,7 +580,7 @@ impl Program {
                 let all: String = all.iter().map(|(k, v)| format!(" {} {}", self.ex(k), self.ex(v))).collect();
                 format!("(table of {} to {}{all})", self.type_name(k), self.type_name(v))
             }
-            Ex::Choose(..) | Ex::With(..) => unreachable!("made after this"),
+            Ex::Choose(..) | Ex::With(..) | Ex::Did(..) => unreachable!("made after this, or only in tests"),
         }
     }
 }

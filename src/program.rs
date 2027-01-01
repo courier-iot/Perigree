@@ -7,7 +7,7 @@ use crate::riscv;
 use crate::xtensa;
 use sha2::{Digest, Sha256};
 
-const CODE_AT: u64 = 0x400000;
+pub const CODE_AT: u64 = 0x400000;
 const PAGE: u64 = 0x1000;
 /// ARM systems may use pages of up to 64 KB.
 const ARM_PAGE: u64 = 0x10000;

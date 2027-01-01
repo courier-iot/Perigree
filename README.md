@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.68.0)**
+**What it does now (v0.68.5)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -27,6 +27,9 @@ mission {
 - Offers tools to an AI, with rules, questions to the owner and a log
 - Keeps the answers of an AI in the shape that a program asked for, and finds locked memories again by words and by meaning
 - Records a run and plays it again exactly, and repairs simple mistakes
+- Has tests beside the code, which make up values, cut the power at every moment and try every order of signals, without touching anything real
+- Stops at once when something that is pledged to be true isn't, and keeps secrets out of sight
+- Says which lines of a program take the time and the memory
 - Runs programs directly with an interpreter on Linux and Windows
 - Gets the source back from a finished program, if it was built to allow that
 - Reads, saves and lists files, and deals with problems where they happen
@@ -51,8 +54,8 @@ mission {
 
 **What it doesn't do yet**
 
-- Match optimized C++ or Rust: in our tests, calculations and small functions take 1 to 3
-  times as long as optimized C, and very large lists and deep recursion take 5 to 12 times
+- Match optimized C++ or Rust: in our tests, calculations, small functions and loops over lists of numbers take 1 to 3
+  times as long as optimized C, and lists of shapes, lists in lists and deep recursion take 4 to 6 times
 - Run on other small chips than the ESP32, the ESP32-C3 and an Arduino Uno's, or open websites from a chip
 - Run on web pages
 - Play videos or use the camera on Linux or Windows
@@ -131,6 +134,8 @@ computers and `fetch.peri` on Android.
 `fields.peri` holds fields, `forge.c` the fast math on them (in C, like `quick.c`; `tools/forge.sh` turns it into `forge.x64` and `forge.arm`, which
 are part of the source, so building Perigree doesn't need a C compiler), and `crew.peri` shares work out over the cores. `bridge.peri` speaks with an
 AI's app, `guide.peri` keeps the answers of a model in shape, `recall.peri` finds memories again, `tape.peri` records and replays, and `fix.rs` repairs mistakes.
+
+`trial.rs` runs tests, in a world that it only pretends, and `profile.rs` watches a program from outside to see where it spends its time. `race.peri` takes the first of several answers.
 
 `paths.peri` has gradients, curves, letters from font files and layers. Only programs that use those have it.
 

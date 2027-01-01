@@ -871,11 +871,6 @@ impl Asm {
         self.rv_load_pair((T3, T4), GP, Self::real_at(real));
         self.rv_store_pair((T3, T4), pair(base).0, at);
     }
-    pub fn r_real_load_item(&mut self, real: u8, fixed: i32) {
-        self.r_item();
-        self.rv_load_pair((T3, T4), T0, fixed);
-        self.rv_store_pair((T3, T4), GP, Self::real_at(real));
-    }
     pub fn r_real_zero(&mut self, real: u8) {
         self.rv_store_pair((ZERO, ZERO), GP, Self::real_at(real));
     }

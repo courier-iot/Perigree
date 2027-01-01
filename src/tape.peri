@@ -8,7 +8,7 @@
 //   n field (kind and how many bytes, then those)
 //
 // Globals: 241 the file, 242 where the recording is in memory, 243 its end, 244 how far we are, 245 how many lines so far,
-//   246 whether we are recording (1) or playing (2), 247 what is being tried
+//   246 whether we are recording (1) or playing (2), 247 what is being tried, 248 whether what comes in is a secret
 
 fn tp_begin(path: whole, how: whole) {
   raw_store(raw_global(246), how)
@@ -106,9 +106,20 @@ fn tp_note_text(t: whole) {
   rt_put(raw_addr("t "))
   rt_put_whole(raw_load(t + 8))
   rt_put_byte(32)
-  rt_put(t)
+  if raw_load(raw_global(248)) == 1 {
+    // It goes into a secret. As many stars, so that the rest is as it was.
+    for i in 1 to raw_load(t + 8) {
+      rt_put_byte(42)
+    }
+  } else {
+    rt_put(t)
+  }
   rt_put_byte(10)
   tp_out(mark)
+}
+
+fn tp_hide(hidden: whole) {
+  raw_store(raw_global(248), hidden)
 }
 
 // What is tried now. If the program stops before that worked, the recording says at what.

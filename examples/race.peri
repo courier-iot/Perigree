@@ -1,0 +1,81 @@
+// Asks two places for the weather at once, takes the answer that comes first, and doesn't wait longer than 3 seconds.
+// Its tests pretend the web, so they work without one: perigree test race.peri
+
+dock race, web, screen
+
+body Weather {
+  best = ""
+  gone = ""
+
+  on won(who: text, words: text) {
+    set best = "{best}{who} was first. {part(words, 0, 60)}"
+    screen.show(best)
+  }
+
+  on lost(why: text) {
+    set gone = why
+    screen.show("No weather: {why}")
+  }
+}
+
+test "only one wins, whatever comes first" in any order {
+  weather = launch Weather
+  race = launch Race
+  link race.won -> weather.won
+  link race.lost -> weather.lost
+  link web.answered -> race.answer
+  link web.failed -> race.failed
+  send race.start(["wttr", "meteo", "spare"], 3.0)
+  // It has to run before anything can answer.
+  expect weather.best == ""
+  pretend web.answered("wttr", "sun")
+  pretend web.failed("meteo", "no way there")
+  pretend web.answered("spare", "rain")
+  expect weather.best == "wttr was first. sun" or weather.best == "spare was first. rain"
+  clock.wait(9.0)
+  expect weather.gone == ""
+}
+
+test "the time is up" {
+  weather = launch Weather
+  race = launch Race
+  link race.won -> weather.won
+  link race.lost -> weather.lost
+  link web.answered -> race.answer
+  link web.failed -> race.failed
+  send race.start(["wttr", "meteo"], 3.0)
+  clock.wait(2.0)
+  pretend web.failed("meteo", "no way there")
+  clock.wait(0.9)
+  expect weather.gone == ""
+  clock.wait(0.2)
+  expect weather.gone == "nobody answered in time, and meteo: no way there"
+  pretend web.answered("wttr", "too late")
+  expect weather.best == ""
+}
+
+test "all of them fail" {
+  weather = launch Weather
+  race = launch Race
+  link race.lost -> weather.lost
+  // A new start forgets the one before it.
+  send race.start(["wttr"], 3.0)
+  send race.start(["wttr", "meteo"], 3.0)
+  send race.failed("wttr", "one")
+  send race.failed("wttr", "one again")
+  expect weather.gone == ""
+  send race.failed("meteo", "two")
+  expect weather.gone == "meteo: two"
+}
+
+mission {
+  weather = launch Weather
+  race = launch Race
+  link race.won -> weather.won
+  link race.lost -> weather.lost
+  link web.answered -> race.answer
+  link web.failed -> race.failed
+  send race.start(["wttr", "meteo"], 3.0)
+  web.get("wttr", "https://wttr.in/London?format=3")
+  web.get("meteo", "https://api.open-meteo.com/v1/forecast?latitude=51.51&longitude=-0.13&current=temperature_2m")
+}

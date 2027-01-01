@@ -1,0 +1,222 @@
+dock screen, files, clock, dice, keyboard, vault
+
+shape Card {
+  name: text
+  marks: list of whole
+}
+
+body Lamp {
+  brightness = 0
+  // The most that is good for its eyes.
+  pledge brightness >= 0 and brightness <= 100
+  emits changed(level: whole)
+
+  on dim(level: whole) {
+    set brightness = level
+    emit changed(level)
+  }
+
+  on tick(name: text) {
+    if brightness > 90 {
+      set brightness = brightness * 2
+      return
+    }
+    set brightness = brightness + 1
+    clock.ring("tick", 1.0)
+  }
+}
+
+body Ear {
+  words = ""
+
+  on a(n: whole) {
+    set words = "{words}a{n}"
+  }
+
+  on b() {
+    set words = "{words}b"
+  }
+}
+
+body Mouth {
+  on speak(ear: Ear) {
+    send ear.a(1)
+    send ear.a(2)
+  }
+}
+
+fn total(all: list of whole) -> whole {
+  sum = 0
+  for n in all {
+    set sum = sum + n
+  }
+  return sum
+}
+
+fn halve(n: whole) -> whole {
+  pledge n >= 0
+  return n / 2
+}
+
+fn load(path: text) -> text {
+  words = files.read(path) else problem {
+    return problem
+  }
+  return words
+}
+
+fn bad_sort(all: list of whole) -> list of whole {
+  out = all
+  if length(all) > 1 and out[0] > out[1] {
+    set out[0] = all[1]
+    set out[1] = all[0]
+  }
+  return out
+}
+
+test "adds up" {
+  expect total([1, 2, 3]) == 6
+}
+
+test "BAD adds up" {
+  expect total([1, 2, 3]) == 7
+}
+
+test "BAD sorted" for any all: list of whole {
+  expect bad_sort(all) == sort(all)
+}
+
+test "cards" for any c: Card, t: table of text to whole, yes: truth, r: real {
+  expect length("{c.name}ab") == length(c.name) + 2
+  for k in keys(t) {
+    expect has(t, k)
+  }
+  expect yes or not yes
+  expect r - r == 0.0
+}
+
+test "BAD says nothing" for any n: whole {
+  if n * 0 == 0 {
+    return
+  }
+  expect false
+}
+
+test "BAD half a file" {
+  files.save("a", "old words")
+  cut {
+    files.save("a", "new words")
+  }
+  expect load("a") == "old words" or load("a") == "new words"
+}
+
+test "save_safely" {
+  save_safely("a", "old words")
+  cut {
+    save_safely("a", "new words")
+    files.append("log", "saved")
+  }
+  expect load("a") == "old words" or load("a") == "new words"
+}
+
+test "BAD gone after a cut" {
+  cut {
+    lamp = launch Lamp
+  }
+  other = launch Lamp
+  cut {
+    files.save("a", "")
+  }
+  send other.dim(1)
+}
+
+test "lamp ticks" {
+  lamp = launch Lamp
+  link clock.rang -> lamp.tick
+  send lamp.tick("tick")
+  before = clock.now()
+  clock.wait(9.5)
+  expect lamp.brightness == 10
+  expect clock.now() - before == 9500
+  expect did clock.ring("tick", 1.0)
+  expect not did clock.ring("tick", 2.0)
+  expect not did clock.forget
+}
+
+test "BAD lamp breaks" {
+  lamp = launch Lamp { brightness = 91 }
+  send lamp.tick("x")
+}
+
+test "BAD bad launch" {
+  lamp = launch Lamp { brightness = 191 }
+}
+
+test "in line from one body" in any order {
+  ear = launch Ear
+  mouth = launch Mouth
+  send mouth.speak(ear)
+  send ear.b()
+  expect ear.words == "a1a2b" or ear.words == "a1ba2" or ear.words == "ba1a2"
+}
+
+test "BAD in any order" in any order {
+  ear = launch Ear
+  send ear.a(1)
+  send ear.a(2)
+  send ear.b()
+  expect ear.words == "a1a2b" or ear.words == "a1ba2" or ear.words == "ba1a2"
+}
+
+test "BAD halve" {
+  expect halve(4) == 2
+  screen.show("about to")
+  screen.show(halve(-3))
+}
+
+test "pretended docks" {
+  pretend keyboard.ask gives "a", "b"
+  expect keyboard.ask("? ") == "a"
+  expect keyboard.ask("? ") == "b"
+  expect keyboard.ask("? ") == "b"
+  files.make_folder("box")
+  files.save("box/one", "1\n2\n")
+  files.append("box/one", "3")
+  expect files.list("box") == ["one"]
+  lines = [] of text
+  while files.more("box/one") {
+    add files.line("box/one") to lines
+  }
+  expect lines == ["1", "2", "3"]
+  files.move("box", "bag")
+  expect files.exists("bag/one") and not files.exists("box/one")
+  expect load("no") == "\"no\" can't be read: it doesn't exist"
+  expect load("nowhere/x") == "\"nowhere/x\" can't be read: it doesn't exist"
+  pretend files.read fails "no disk"
+  expect load("bag/one") == "no disk"
+  k = secret("hello")
+  screen.show(k)
+  expect did screen.show("<hidden>")
+  expect "{k} {[k]}" == "<hidden> [<hidden>]"
+  expect reveal(k) == "hello"
+  expect vault.unlock(vault.lock("x", "y"), "y") == "x"
+  expect (vault.unlock(vault.lock("x", "y"), "z") else "no") == "no"
+}
+
+test "BAD nobody types" {
+  expect (keyboard.ask("? ") else "nothing") == "nothing"
+}
+
+test "BAD never ends" {
+  while true {
+    clock.wait(1.0)
+  }
+}
+
+mission {
+  lamp = launch Lamp { brightness = 95 }
+  k = secret("abc")
+  screen.show("key {k} {halve(5)}")
+  send lamp.dim(100)
+  send lamp.dim(101)
+}

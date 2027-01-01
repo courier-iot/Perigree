@@ -154,6 +154,12 @@ pub struct Asm {
     pub(crate) compared: Compared,
     pub(crate) sum: Option<Sum>,
     pub(crate) pieces: Vec<(Shared, Label)>,
+    /// Whether this is inside a loop, where it pays to put jumps where they are quick.
+    pub hot: bool,
+    /// Where the code begins in memory, beyond a multiple of 32.
+    pub begins: usize,
+    /// The last comparison, from where to where. It counts as one with a jump right after it.
+    pair: (usize, usize),
 }
 
 impl Asm {
@@ -171,6 +177,9 @@ impl Asm {
             compared: Compared::Nothing,
             sum: None,
             pieces: vec![],
+            hot: false,
+            begins: 0,
+            pair: (0, 0),
         }
     }
 
@@ -180,6 +189,38 @@ impl Asm {
 
     fn put(&mut self, bytes: &[u8]) {
         self.code.extend(bytes);
+    }
+
+    /// Many Intel processors are slow with jumps that cross a multiple of 32 bytes or end there. So inside loops, such
+    /// a jump of so many bytes moves up a little, and a comparison right before it comes along.
+    fn make_quick(&mut self, bytes: usize) {
+        if !self.hot || !self.x64() {
+            return;
+        }
+        let from = if self.pair.1 == self.code.len() { self.pair.0 } else { self.code.len() };
+        let at = (from + self.begins) % 32;
+        if at + (self.code.len() - from) + bytes < 32 {
+            return;
+        }
+        const NOTHING: [&[u8]; 9] = [
+            &[0x90],
+            &[0x66, 0x90],
+            &[0x0F, 0x1F, 0x00],
+            &[0x0F, 0x1F, 0x40, 0x00],
+            &[0x0F, 0x1F, 0x44, 0x00, 0x00],
+            &[0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00],
+            &[0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00],
+            &[0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+            &[0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+        ];
+        let compare = self.code.split_off(from);
+        let mut left = 32 - at;
+        while left > 0 {
+            let n = left.min(9);
+            self.put(NOTHING[n - 1]);
+            left -= n;
+        }
+        self.code.extend(compare);
     }
 
     /// One ARM instruction; they are all 4 bytes.
@@ -209,6 +250,7 @@ impl Asm {
     /// The same in the middle of something, where nothing jumps to from elsewhere.
     pub(crate) fn place(&mut self, l: Label) {
         assert!(self.labels[l].is_none());
+        self.pair = (0, 0);
         self.labels[l] = Some(self.code.len());
     }
 
@@ -237,6 +279,7 @@ impl Asm {
             return self.r_jump(l);
         }
         if self.x64() {
+            self.make_quick(5);
             self.put(&[0xE9]);
             self.later(Goal::Label(l));
         } else {
@@ -250,6 +293,7 @@ impl Asm {
             return self.r_jump_if(cc, l);
         }
         if self.x64() {
+            self.make_quick(6);
             self.put(&[0x0F, 0x80 + cc]);
             self.later(Goal::Label(l));
         } else {
@@ -273,6 +317,7 @@ impl Asm {
             return self.r_jump_overflow(l);
         }
         if self.x64() {
+            self.make_quick(6);
             self.put(&[0x0F, 0x80]);
             self.later(Goal::Label(l));
         } else {
@@ -848,7 +893,9 @@ impl Asm {
             return self.r_math_reg(op, reg, other);
         }
         if self.x64() {
+            let from = self.code.len();
             self.put(&[0x48 | (reg >> 3) << 2 | other >> 3, op.x64(), 0xC0 | (reg & 7) << 3 | other & 7]);
+            self.compares(op, from);
         } else {
             self.a64_math(op, arm(reg), arm(reg), arm(other));
         }
@@ -859,7 +906,9 @@ impl Asm {
             return self.r_math_mem(op, reg, base, at);
         }
         if self.x64() {
+            let from = self.code.len();
             self.mem(&[op.x64()], reg, base, at);
+            self.compares(op, from);
         } else {
             self.a64_mem(true, T1, arm(base), at);
             self.a64_math(op, arm(reg), arm(reg), T1);
@@ -883,12 +932,20 @@ impl Asm {
             Math::Compare => 0xF8,
             Math::Move => unreachable!("use set"),
         } | reg & 7;
+        let from = self.code.len();
         self.put(&[0x48 | reg >> 3]);
         if let Ok(n) = i8::try_from(n) {
             self.put(&[0x83, form, n as u8]);
         } else {
             self.put(&[0x81, form]);
             self.put(&n.to_le_bytes());
+        }
+        self.compares(op, from);
+    }
+
+    fn compares(&mut self, op: Math, from: usize) {
+        if matches!(op, Math::Compare) {
+            self.pair = (from, self.code.len());
         }
     }
 
@@ -905,8 +962,14 @@ impl Asm {
             Math::Compare => 0xF8,
             Math::Move => unreachable!("use set"),
         };
-        self.put(&[0x48, 0x81, number_form]);
-        self.put(&n.to_le_bytes());
+        let from = self.code.len();
+        if let Ok(n) = i8::try_from(n) {
+            self.put(&[0x48, 0x83, number_form, n as u8]);
+        } else {
+            self.put(&[0x48, 0x81, number_form]);
+            self.put(&n.to_le_bytes());
+        }
+        self.compares(op, from);
     }
 
     /// VALUE = VALUE with SECOND added, taken away or multiplied
@@ -1260,23 +1323,6 @@ impl Asm {
             self.sse_mem(0x11, real, base, at);
         } else {
             self.a64_real_mem(false, real as u32, arm(base), at);
-        }
-    }
-
-    /// A real register = the item of the list at VALUE, at position SECOND
-    pub fn real_load_item(&mut self, real: u8, fixed: i32) {
-        if self.riscv() {
-            return self.r_real_load_item(real, fixed);
-        }
-        if self.x64() {
-            self.put(&[0xF2]);
-            if real >= 8 {
-                self.put(&[0x44]);
-            }
-            self.put(&[0x0F, 0x10, 0x44 | (real & 7) << 3, 0xC8, fixed as u8]);
-        } else {
-            self.a64_item();
-            self.a64_real_mem(true, real as u32, T1, fixed);
         }
     }
 

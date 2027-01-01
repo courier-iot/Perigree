@@ -2,6 +2,33 @@
 // only those that a program mentions. A program may define its own with the same
 // name, so the ones in here only count on each other by names with 'lib_'.
 
+// ---- secrets ----
+
+// A password or a key. It shows as <hidden> wherever it is shown, and only reveal gives what is inside.
+shape Secret {
+  inside: text
+}
+
+fn secret(words: text) -> Secret {
+  return Secret { inside = words }
+}
+
+fn reveal(s: Secret) -> text {
+  return s.inside
+}
+
+// ---- files ----
+
+// Saves so that the power can go at any moment: afterwards there is either the old file or the new one, never half of one.
+fn save_safely(path: text, words: text) {
+  files.save("{path}.new", words) else problem {
+    fail problem
+  }
+  files.move("{path}.new", path) else problem {
+    fail problem
+  }
+}
+
 // ---- numbers ----
 
 fn floor(n: real) -> whole {
