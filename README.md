@@ -12,7 +12,7 @@ mission {
 }
 ```
 
-**What it does now (v0.68.5)**
+**What it does now (v0.68.6)**
 
 - Checks types and names before a program runs
 - Compiles programs to machine code for 64-bit Linux (Intel, AMD and ARM chips) and
@@ -55,7 +55,7 @@ mission {
 **What it doesn't do yet**
 
 - Match optimized C++ or Rust: in our tests, calculations, small functions and loops over lists of numbers take 1 to 3
-  times as long as optimized C, and lists of shapes, lists in lists and deep recursion take 4 to 6 times
+  times as long as optimized C, and lists of shapes, lists in lists and functions that call themselves take 2 to 7 times
 - Run on other small chips than the ESP32, the ESP32-C3 and an Arduino Uno's, or open websites from a chip
 - Run on web pages
 - Play videos or use the camera on Linux or Windows
@@ -115,6 +115,7 @@ been released yet, GitHub Actions also publishes both programs as a release.
 source → `lexer.rs` → `parser.rs` → `load.rs`, which adds the other files → `check.rs` → Core (`core.rs`), and then either:
 
 - `run.rs` runs the Core directly, or
+- `holds.rs` decides what a loop keeps in registers.
 - `inline.rs` writes small functions out where they are used, and `native.rs` turns the
   result into machine code. `asm.rs` writes each instruction for Intel and
   AMD (x86-64) or ARM chips, with `riscv.rs` for small ones, and `program.rs` writes the program file: ELF for Linux and

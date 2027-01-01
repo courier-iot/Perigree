@@ -3301,3 +3301,24 @@ fn lists_in_loops() {
     same_when_built(path, b"");
     std::fs::remove_file(file).unwrap();
 }
+
+/// Loops hold rows and shapes in registers. That must never show, whatever else happens to those.
+#[test]
+fn what_loops_hold() {
+    for source in [include_str!("holds_mission.peri"), include_str!("holds_body.peri"), include_str!("holds_function.peri")] {
+        let file = temp(".peri");
+        std::fs::write(&file, source).unwrap();
+        let path = file.to_str().unwrap();
+        assert_eq!(perigree(&["run", path], "").0, 0);
+        same_when_built(path, b"");
+        std::fs::remove_file(file).unwrap();
+    }
+    // A row that is too short for the last round, and one that isn't there.
+    for (rows, what) in [("[[1, 2, 3, 4], [1, 2]]", "there is no item 2 in this list"), ("[[1, 2, 3, 4]]", "there is no item 1 in this list")] {
+        let source = format!("dock screen\n\nmission {{\n  rows = {rows}\n  sum = 0\n  for x in 0 to 3 {{\n    screen.show(x)\n    set sum = sum + rows[0][x] + rows[1][x]\n  }}\n}}\n");
+        fails(&source, what);
+        let file = temp(&source);
+        same_when_built(file.to_str().unwrap(), b"");
+        std::fs::remove_file(file).unwrap();
+    }
+}

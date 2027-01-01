@@ -124,6 +124,8 @@ The Core runs everything on one computer. A second one, on another computer, mak
   before it does harm, secrets that never show, and a look at where the time goes. *(Goalposts 4 and 8, and what v0.73.0 needs to try out a repair)*
   - Proof: a test finds a file that a power cut leaves half written, and shows none for `save_safely`, at any moment.
     Shown in December 2026, and 7,000 made-up programs with loops over lists did the same when compiled as in the interpreter.
+- [x] **v0.68.6, quicker loops.** What a loop works on stays at hand: rows of lists in lists, and shapes in lists. *(Goalpost 4)*
+  - Proof: a speed test, with every answer also worked out by a program in C. In December 2026, lists in lists took 2.2 times as long as C (before: 4.9), and lists of shapes 3.4 times (before: 6.4).
 - [ ] **v0.69.0, small ears.** Small chips recognize a word or a sound by themselves, and only then wake the rest. The ESP32-S3
   joins the chips, because it is much faster at this. *(Goalposts 3 and 8)*
   - Proof: a chip that knows its word, with less than one false alarm a day.

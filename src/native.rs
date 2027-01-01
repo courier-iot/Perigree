@@ -15,6 +15,7 @@
 use crate::ast::BinOp;
 use crate::check::{carries, check_runtime, phone_result, DOCK_SIGNALS, GIVES_REASON};
 use crate::core::*;
+use crate::holds::{self, counted_from, List, Wish, REACH};
 use crate::error::{err_hint, err, location, Error, Pos, Res};
 use crate::inline::{improve, only_used};
 use crate::kept;
@@ -255,6 +256,8 @@ fn attempt(
         tape_at: 0,
         line: Pos::default(),
         ranges: vec![],
+        holds: vec![],
+        hold_places: vec![],
     };
     SPOTS.with(|s| s.borrow_mut().iter_mut().for_each(|s| s.clear()));
     g.a.begins = if system == System::Windows { 0 } else { HEADERS };
@@ -581,9 +584,40 @@ enum Stub {
     Read(usize),
     /// The problem is in VALUE, and the path this far up the stack.
     File(i32, usize, usize),
+    /// The list or shape in VALUE is used elsewhere too, and its place is in THIRD. Copy it, then go on.
+    Copy(Type, Label, Pos),
+    /// What is held isn't known yet. Find it, then go on.
+    /// It may be for a position in it, which then has to be there too.
+    Hold(Box<Hold>, Pos, Option<(Ex, Pos)>, Label, Pos),
+}
+
+/// A row or shape that stays in a register while a loop runs; see holds.rs.
+#[derive(Clone)]
+struct Hold {
+    wish: Wish,
+    place: Simple,
+    /// What the list is, and what is held.
+    list: Type,
+    held: Type,
+    known: Known,
+    /// The last round of the loop, if a row is only held when it reaches that far.
+    last: Option<(usize, Simple)>,
+}
+
+/// Whether what is held is there at this point of the code.
+#[derive(Clone, Copy, PartialEq)]
+enum Known {
+    /// Its register still has something else.
+    Not,
+    /// It is there, or 0.
+    Maybe,
+    Yes,
 }
 
 struct Gen<'p> {
+    /// What the loop around this holds, and where such things can go.
+    holds: Vec<Hold>,
+    hold_places: Vec<Simple>,
     /// The same for the bold letters.
     bold: usize,
     /// Where the font is in the data, for apps.
@@ -898,18 +932,6 @@ fn whole_list(x: &Ex) -> Option<(bool, usize)> {
     match x {
         Ex::Local(n) => Some((false, *n)),
         Ex::Field(n) => Some((true, *n)),
-        _ => None,
-    }
-}
-
-/// A variable, and a number on top of it.
-fn counted_from(i: &Ex) -> Option<(usize, i64)> {
-    match i {
-        Ex::Local(n) => Some((*n, 0)),
-        Ex::WholeOp(op @ (BinOp::Add | BinOp::Sub), a, b, _) => match (&**a, &**b) {
-            (Ex::Local(n), Ex::Whole(m)) if (0..1000).contains(m) => Some((*n, if *op == BinOp::Add { *m } else { -m })),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -1533,14 +1555,19 @@ set i = i + 2
             Chip::Arm64 => free.extend(KEPT_ARM),
             Chip::Riscv | Chip::Xtensa => free.extend(KEPT_RISCV),
         }
-        let used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
+        let mut used: Vec<u8> = free[..order.len().min(free.len())].to_vec();
+        let (items, lists) = if self.in_runtime || self.system.small() { (0, 0) } else { self.most_holds(&r.code) };
+        let spare = &free[used.len()..];
+        let spare = &spare[..spare.len().min(items + lists)];
+        self.hold_places = spare.iter().map(|r| Simple::Reg(*r)).collect();
+        let registers = used.len();
         let params = r.params.len();
         self.places = vec![];
         // Those with something to free come first; see routine_with.
         let clear = (0..self.slots.len()).filter(|n| *n >= params && counted(&self.slots[*n])).count();
         let (mut cleared, mut plain) = (0, clear);
         for n in 0..self.slots.len() {
-            self.places.push(if let Some(i) = order.iter().take(used.len()).position(|x| *x == n) {
+            self.places.push(if let Some(i) = order.iter().take(registers).position(|x| *x == n) {
                 Simple::Reg(used[i])
             } else if let Some(i) = reals.iter().position(|x| *x == n) {
                 Simple::Float(KEPT_REALS[i])
@@ -1552,6 +1579,11 @@ set i = i + 2
                 Simple::Slot(FRAME, -8 * *next as i32)
             });
         }
+        for _ in spare.len()..items {
+            plain += 1;
+            self.hold_places.push(Simple::Slot(FRAME, -8 * plain as i32));
+        }
+        used.extend(spare);
         self.in_frame = plain;
         (used, reals.len(), clear)
     }
@@ -1563,6 +1595,7 @@ set i = i + 2
     fn routine_with(&mut self, name: &str, r: &Routine, body: Option<usize>, runtime: Option<&Program>) {
         self.body = body;
         self.slots = r.slots.iter().map(|s| s.1.clone()).collect();
+        self.in_runtime = runtime.is_some();
         let (used, reals, clear) = self.arrange(r);
         self.hidden = 0;
         self.drops = vec![];
@@ -1604,7 +1637,6 @@ set i = i + 2
                 _ => {}
             }
         }
-        self.in_runtime = runtime.is_some();
         match r.code.split_last() {
             // Nothing is left to jump over then.
             Some((St::Return(e), rest)) => {
@@ -1635,6 +1667,8 @@ set i = i + 2
             self.a.real_load(*real, FRAME, -8 * (frame + used.len() + n + 1) as i32);
         }
         self.a.leave();
+        // Some of them need others.
+        while !self.stubs.is_empty() {
         for (l, stub) in std::mem::take(&mut self.stubs) {
             self.a.here(l);
             match stub {
@@ -1675,7 +1709,40 @@ set i = i + 2
                     self.a.push(VALUE);
                     self.call("rt_bad_text", 2);
                 }
+                Stub::Copy(t, back, line) => {
+                    self.line = line;
+                    self.mark(None);
+                    let reals = if self.system.small() { 1 } else { REAL_TEMPS };
+                    self.a.push(THIRD);
+                    self.a.push(SECOND);
+                    for r in 0..reals {
+                        self.a.real_to(THIRD, r);
+                        self.a.push(THIRD);
+                    }
+                    self.a.push(VALUE);
+                    let copy = format!("t{}_copy", self.type_id(&t));
+                    self.call(&copy, 1);
+                    for r in (0..reals).rev() {
+                        self.a.pop(THIRD);
+                        self.a.real_from(r, THIRD);
+                    }
+                    self.a.pop(SECOND);
+                    self.a.pop(THIRD);
+                    self.a.store(THIRD, 0, VALUE);
+                    self.a.jump(back);
+                }
+                Stub::Hold(hold, pos, inside, back, line) => {
+                    self.line = line;
+                    self.mark(None);
+                    self.find_held(&hold, pos);
+                    if let Some((i, pos)) = inside {
+                        self.ex_beside(&i);
+                        self.check_index(pos);
+                    }
+                    self.a.jump(back);
+                }
             }
+        }
         }
     }
 
@@ -2019,12 +2086,61 @@ set i = i + 2
             self.ex(b, rt);
             self.a.move_reg(SECOND, VALUE);
             self.set_simple(VALUE, s);
+        } else if rt.is_none() && !self.system.small() && self.leaves_third(b) {
+            self.ex(a, rt);
+            self.a.move_reg(THIRD, VALUE);
+            self.ex(b, rt);
+            self.a.move_reg(SECOND, VALUE);
+            self.a.move_reg(VALUE, THIRD);
         } else {
             self.push_value(a, rt);
             self.ex(b, rt);
             self.a.move_reg(SECOND, VALUE);
             self.a.pop(VALUE);
         }
+    }
+
+    /// Whether working this out only needs VALUE and SECOND.
+    fn leaves_third(&self, e: &Ex) -> bool {
+        if self.simple(e).is_some() {
+            return true;
+        }
+        match e {
+            Ex::Local(_) | Ex::Field(_) => true,
+            Ex::Member(x, _) => self.steady(x) && self.leaves_third(x),
+            Ex::Index(x, i, _) => {
+                // What is ours may have to be copied first.
+                self.steady(x) && matches!(self.type_of(x), Type::List(_)) && !self.holds.iter().any(|h| h.wish.ours) && self.leaves_third(x) && self.leaves_third(i)
+            }
+            Ex::WholeOp(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b, _) => {
+                (self.simple(a).is_some() && self.leaves_third(b)) || (self.simple(b).is_some() && self.leaves_third(a))
+            }
+            _ => false,
+        }
+    }
+
+    /// The numbers that are added to a variable or taken away from it, if it is that and the variable isn't in them.
+    fn added<'e>(&self, e: &'e Ex, to: u8, out: &mut Vec<(Math, &'e Ex, Pos)>) -> bool {
+        match e {
+            Ex::WholeOp(op @ (BinOp::Add | BinOp::Sub), a, b, pos) => {
+                let first = matches!(self.simple(a), Some(Simple::Reg(from)) if from == to);
+                if !first && !self.added(a, to, out) || self.mentions(b, to) {
+                    return false;
+                }
+                out.push((if *op == BinOp::Add { Math::Add } else { Math::Subtract }, b, *pos));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn mentions(&self, e: &Ex, reg: u8) -> bool {
+        let mut found = matches!(e, Ex::Local(_)) && matches!(self.simple(e), Some(Simple::Reg(r)) if r == reg);
+        if let Ex::With(first, _) = e {
+            found |= first.iter().any(|f| matches!(self.places[f.0], Simple::Reg(r) if r == reg));
+        }
+        e.parts(&mut |x| found |= self.mentions(x, reg));
+        found
     }
 
     /// Compare two whole numbers, setting the processor's flags.
@@ -2058,14 +2174,18 @@ set i = i + 2
             }
             Ex::And(a, b) => {
                 self.jump_unless(a, to, rt);
+                let known = self.known();
                 self.jump_unless(b, to, rt);
+                self.know(&known);
             }
             Ex::Or(a, b) => {
                 let (second, yes) = (self.a.label(), self.a.label());
                 self.jump_unless(a, second, rt);
                 self.a.jump(yes);
                 self.a.here(second);
+                let known = self.known();
                 self.jump_unless(b, to, rt);
+                self.know(&known);
                 self.a.here(yes);
             }
             Ex::Not(x) => {
@@ -2095,12 +2215,16 @@ set i = i + 2
             Ex::And(a, b) => {
                 let no = self.a.label();
                 self.jump_unless(a, no, rt);
+                let known = self.known();
                 self.jump_when(b, to, rt);
+                self.know(&known);
                 self.a.here(no);
             }
             Ex::Or(a, b) => {
                 self.jump_when(a, to, rt);
+                let known = self.known();
                 self.jump_when(b, to, rt);
+                self.know(&known);
             }
             Ex::Not(x) => self.jump_unless(x, to, rt),
             _ => {
@@ -2116,6 +2240,15 @@ set i = i + 2
         if let Some(s) = self.simple(e) {
             self.set_simple(VALUE, s);
             return false;
+        }
+        if !self.holds.is_empty() && rt.is_none() {
+            let held = match e {
+                Ex::Index(x, i, pos) => holds::list_of(x).is_some_and(|l| self.held(l, Some(i), *pos)),
+                _ => holds::list_of(e).is_some_and(|l| self.held(l, None, Pos::default())),
+            };
+            if held {
+                return false;
+            }
         }
         match e {
             Ex::Local(n) => {
@@ -2198,6 +2331,11 @@ set i = i + 2
             };
             return Spot { base: VALUE, eights: Some(reg), at: LIST + more * 8 };
         }
+        if let (Ex::Index(list, row, at), None) = (x, rt) {
+            if let Some(spot) = self.reached(list, row, *at, i, pos) {
+                return spot;
+            }
+        }
         if self.simple(i).is_none() && self.quiet(i) && matches!(x, Ex::Local(_) | Ex::Field(_)) {
             // Working out the position can't change the list, so that can wait.
             self.ex(i, rt);
@@ -2217,7 +2355,7 @@ set i = i + 2
         let (var, more) = counted_from(i)?;
         let range = self.ranges.iter().rev().find(|r| r.var == var)?;
         let (of, below) = range.list?;
-        (of == list && range.first + more >= 0 && more < below && (-3..=8).contains(&more)).then_some((var, more as i32))
+        (of == list && range.first + more >= 0 && more < below && REACH.contains(&more)).then_some((var, more as i32))
     }
 
     /// What is known about a loop's variable while its steps run.
@@ -2431,20 +2569,26 @@ set i = i + 2
             Ex::Else(x, other) => {
                 let (failed, end) = (self.a.label(), self.a.label());
                 let tell = std::mem::replace(&mut self.tell, false);
+                let known = self.known();
                 self.attempt(x, failed);
                 self.tell = tell;
                 self.a.jump(end);
                 self.a.here(failed);
+                self.know(&known);
                 self.ex(other, rt);
+                self.know(&known);
                 self.a.here(end);
             }
             Ex::Choose(c, a, b) => {
                 let (other, end) = (self.a.label(), self.a.label());
                 self.jump_unless(c, other, rt);
+                let known = self.known();
                 self.ex(a, rt);
                 self.a.jump(end);
                 self.a.here(other);
+                self.know(&known);
                 self.ex(b, rt);
+                self.know(&known);
                 self.a.here(end);
             }
             Ex::With(first, x) => {
@@ -2767,6 +2911,7 @@ set i = i + 2
         }
         match e {
             Ex::Real(n) if n.to_bits() == 0 => self.a.real_zero(r),
+            Ex::Real(n) if self.a.real_number(r, *n) => {}
             Ex::RealOp(op, a, b, pos) if *op != BinOp::Mod => {
                 let fits = |n: Option<u8>| n.is_some_and(|n| r + 1 + n <= REAL_TEMPS);
                 if matches!(self.simple(b), Some(Simple::Float(_) | Simple::Slot(..))) || fits(self.needs(b)) {
@@ -2845,10 +2990,13 @@ set i = i + 2
             Ex::Choose(c, a, b) => {
                 let (other, end) = (self.a.label(), self.a.label());
                 self.jump_unless(c, other, rt);
+                let known = self.known();
                 self.real(a, r, rt);
                 self.a.jump(end);
                 self.a.here(other);
+                self.know(&known);
                 self.real(b, r, rt);
+                self.know(&known);
                 self.a.here(end);
             }
             _ => {
@@ -2942,9 +3090,13 @@ set i = i + 2
                 self.real_nonzero(*op, 0, b, *pos);
                 self.a.real_op(*op, to, 0);
             }
+            (Simple::Float(to), _) if matches!(self.simple(e), Some(Simple::Float(_))) => {
+                let Some(Simple::Float(from)) = self.simple(e) else { unreachable!() };
+                self.a.real_move(to, from);
+            }
             (Simple::Float(to), _) => {
                 self.real(e, 0, rt);
-                self.a.real_move(to, 0);
+                self.a.real_give(to, 0);
             }
             (Simple::Reg(to), Ex::WholeOp(op @ (BinOp::Add | BinOp::Sub), a, b, pos))
                 if matches!(self.simple(a), Some(Simple::Reg(from)) if from == to) && self.simple(b).is_some() =>
@@ -2964,6 +3116,21 @@ set i = i + 2
                 self.a.math_reg(if *op == BinOp::Add { Math::Add } else { Math::Subtract }, to, VALUE);
                 let big = self.too_big(*pos);
                 self.a.jump_overflow(big);
+            }
+            // The program ends if it gets too large on the way, so nobody sees it halfway.
+            (Simple::Reg(to), _) if !self.in_runtime && !self.system.small() && self.added(e, to, &mut vec![]) => {
+                let mut all = vec![];
+                self.added(e, to, &mut all);
+                for (math, b, pos) in all {
+                    if let Some(s) = self.simple(b) {
+                        self.reg_with_simple(math, to, s);
+                    } else {
+                        self.ex(b, rt);
+                        self.a.math_reg(math, to, VALUE);
+                    }
+                    let big = self.too_big(pos);
+                    self.a.jump_overflow(big);
+                }
             }
             (Simple::Slot(base, at), _) if Self::in_reals(e) => {
                 self.real(e, 0, rt);
@@ -3004,42 +3171,45 @@ set i = i + 2
         true
     }
 
-    /// Follow a plain place: VALUE = its address. With 'holding', real register 0
-    /// has something that must stay.
-    fn find_plain(&mut self, p: &Place, holding: bool, rt: Option<&Program>) {
+    /// Follow a plain place: VALUE = its address. What is in the real registers stays there.
+    fn find_plain(&mut self, p: &Place, rt: Option<&Program>) {
         let (Simple::Slot(base, at), mut t) = self.root(&p.root) else { unreachable!("has parts") };
-        self.a.address(VALUE, base, at);
-        for (n, s) in p.path.iter().enumerate() {
-            let ours = self.a.label();
-            self.a.move_reg(THIRD, VALUE);
-            self.a.load(VALUE, VALUE, 0);
-            self.a.compare_uses();
-            self.a.jump_if(E, ours);
-            self.a.push(THIRD);
-            if holding {
-                self.a.real_to(THIRD, 0);
-                self.a.push(THIRD);
+        let list = match p.root {
+            Root::Local(n) => (false, n),
+            Root::Field(n) => (true, n),
+        };
+        let mut from = 0;
+        if let (Some(Step::Index(i, pos)), true) = (p.path.first(), p.path.len() > 1 && !self.holds.is_empty()) {
+            if let (Some(Step::Index(j, to)), 2, Type::List(row)) = (p.path.get(1), p.path.len(), &t) {
+                let of = if list.0 { Ex::Field(list.1) } else { Ex::Local(list.1) };
+                if let (Type::List(_), Some(spot)) = (&**row, self.reached(&of, i, *pos, j, *to)) {
+                    let Some(reg) = spot.eights else { unreachable!("has a position") };
+                    self.a.math_reg(Math::Move, SECOND, reg);
+                    return self.a.item_address(spot.at);
+                }
             }
-            self.a.push(VALUE);
-            let copy = format!("t{}_copy", self.type_id(&t));
-            self.call(&copy, 1);
-            if holding {
-                self.a.pop(THIRD);
-                self.a.real_from(0, THIRD);
+            if self.held(list, Some(i), *pos) {
+                let Type::List(inner) = t else { unreachable!("a list is held") };
+                t = *inner;
+                from = 1;
             }
-            self.a.pop(THIRD);
-            self.a.store(THIRD, 0, VALUE);
-            self.a.here(ours);
+        }
+        if from == 0 {
+            self.a.address(VALUE, base, at);
+        }
+        for (n, s) in p.path.iter().enumerate().skip(from) {
+            // What is held is ours already.
+            if n > 0 && n == from {
+            } else {
+                self.make_ours(&t);
+            }
             t = match (s, t) {
                 (Step::Member(i), Type::Shape(id)) => {
                     self.a.address(VALUE, VALUE, 8 + *i as i32 * 8);
                     self.p.shapes[id].fields[*i].1.clone()
                 }
                 (Step::Index(i, pos), Type::List(inner)) => {
-                    let list = match p.root {
-                        Root::Local(n) => Ex::Local(n),
-                        Root::Field(n) => Ex::Field(n),
-                    };
+                    let list = if list.0 { Ex::Field(list.1) } else { Ex::Local(list.1) };
                     match self.proven(&list, i).filter(|_| n == 0) {
                         Some((var, more)) => {
                             self.set_simple(SECOND, self.places[var]);
@@ -3735,9 +3905,11 @@ set i = i + 2
 
     fn code_in(&mut self, code: &Code, rt: Option<&Program>) {
         let line = self.line;
+        let known = self.known();
         for s in code {
             self.st(s, rt);
         }
+        self.know(&known);
         if self.line != line {
             // What comes next belongs to what these steps are inside of.
             self.line = line;
@@ -3780,18 +3952,247 @@ set i = i + 2
     /// VALUE holds the address of a list or shape's slot. Copy the list or shape
     /// if anything else uses it, then put its own address in VALUE.
     fn make_ours(&mut self, t: &Type) {
-        let ours = self.a.label();
         self.a.move_reg(THIRD, VALUE);
         self.a.load(VALUE, VALUE, 0);
         self.a.compare_uses();
-        self.a.jump_if(E, ours);
-        self.a.push(THIRD);
-        self.a.push(VALUE);
-        let copy = format!("t{}_copy", self.type_id(t));
-        self.call(&copy, 1);
-        self.a.pop(THIRD);
-        self.a.store(THIRD, 0, VALUE);
-        self.a.here(ours);
+        // Hardly ever, so that is out of the way.
+        let back = self.a.label();
+        let copy = self.stub(Stub::Copy(t.clone(), back, self.line));
+        self.a.jump_if(NE, copy);
+        self.a.here(back);
+    }
+
+    // ---- what loops hold; see holds.rs ----
+
+    /// What a loop without loops in it can hold.
+    fn wishes(&self, code: &Code, condition: Option<&Ex>, var: Option<usize>) -> Vec<Wish> {
+        if self.in_runtime || self.system.small() {
+            return vec![];
+        }
+        let kind = |l: List| match self.list_type(l) {
+            Type::List(i) => Some(matches!(*i, Type::List(_) | Type::Shape(_))),
+            Type::Shape(_) => Some(false),
+            _ => None,
+        };
+        holds::wishes(code, condition, var, &kind, &|e| counted(&self.type_of(e)))
+    }
+
+    fn list_type(&self, l: List) -> Type {
+        if l.0 { self.p.bodies[self.body.unwrap()].fields[l.1].ty.clone() } else { self.slots[l.1].clone() }
+    }
+
+    /// The most items and lists that any loop holds at a time.
+    fn most_holds(&self, code: &Code) -> (usize, usize) {
+        let mut most = (0, 0);
+        let mut more = |new: (usize, usize)| most = (most.0.max(new.0), most.1.max(new.1));
+        for s in code {
+            let (inner, condition, var) = match s {
+                St::While(c, code) => (code, Some(c), None),
+                St::ForRange(n, _, _, code) | St::ForEach(n, _, code) => (code, None, Some(*n)),
+                St::If(arms, last) => {
+                    arms.iter().for_each(|a| more(self.most_holds(&a.1)));
+                    more(self.most_holds(last));
+                    continue;
+                }
+                St::Orbit(_, _, code) | St::Rescue(_, _, _, code) => {
+                    more(self.most_holds(code));
+                    continue;
+                }
+                St::Crew(c) => {
+                    more(self.most_holds(&c.prepare));
+                    more(self.most_holds(&c.alone));
+                    continue;
+                }
+                _ => continue,
+            };
+            more(self.most_holds(inner));
+            let all = self.wishes(inner, condition, var);
+            let items = all.iter().filter(|w| w.index.is_some()).count();
+            more((items, all.len() - items));
+        }
+        most
+    }
+
+    /// Before a loop: decide what it holds, and find what is the same in all of its rounds.
+    fn begin_holds(&mut self, code: &Code, condition: Option<&Ex>, var: Option<usize>, last: Option<(i64, Simple)>) {
+        let all = self.wishes(code, condition, var);
+        let mut places = self.hold_places.clone().into_iter();
+        for wish in all {
+            let list = self.list_type(wish.list);
+            let held = match (&wish.index, &list) {
+                (Some(_), Type::List(i)) => (**i).clone(),
+                _ => list.clone(),
+            };
+            let place = match places.next() {
+                Some(place) if wish.index.is_some() || matches!(place, Simple::Reg(_)) => place,
+                _ => continue,
+            };
+            let known = if wish.index.is_none() {
+                self.load_list(wish.list);
+                Known::Yes
+            } else if !wish.each {
+                self.a.set(VALUE, 0);
+                Known::Maybe
+            } else {
+                Known::Not
+            };
+            if known != Known::Not {
+                self.keep_held(place);
+            }
+            let last = wish.reach.zip(last).filter(|((least, _), (first, _))| first + least >= 0).map(|(_, (_, end))| (var.unwrap(), end));
+            self.holds.push(Hold { wish, place, list, held, known, last });
+        }
+    }
+
+    /// At the start of each round. Here, nothing is known of the round before.
+    fn round_holds(&mut self) {
+        for n in 0..self.holds.len() {
+            let h = &self.holds[n];
+            let place = h.place;
+            if h.wish.index.is_none() {
+                continue;
+            }
+            self.holds[n].known = if !h.wish.each {
+                Known::Maybe
+            } else if h.wish.direct {
+                Known::Not
+            } else {
+                self.a.set(VALUE, 0);
+                self.keep_held(place);
+                Known::Maybe
+            };
+        }
+    }
+
+    fn keep_held(&mut self, place: Simple) {
+        match place {
+            Simple::Reg(r) => self.a.math_reg(Math::Move, r, VALUE),
+            Simple::Slot(base, at) => self.a.store(base, at, VALUE),
+            _ => unreachable!("a register or a slot"),
+        }
+    }
+
+    fn load_list(&mut self, l: List) {
+        let (Simple::Slot(base, at), _) = self.root(&if l.0 { Root::Field(l.1) } else { Root::Local(l.1) }) else { unreachable!("a list") };
+        self.a.load(VALUE, base, at);
+    }
+
+    /// What is known, to go back to after steps that may not have run.
+    fn known(&self) -> Vec<Known> {
+        self.holds.iter().map(|h| h.known).collect()
+    }
+
+    fn know(&mut self, all: &[Known]) {
+        self.holds.iter_mut().zip(all).for_each(|(h, k)| h.known = *k);
+    }
+
+    /// The register that holds this, if it is there for sure or can be: VALUE then has the same.
+    fn held(&mut self, list: List, index: Option<&Ex>, pos: Pos) -> bool {
+        self.held_for(list, index, pos, None)
+    }
+
+    fn held_for(&mut self, list: List, index: Option<&Ex>, pos: Pos, inside: Option<(Ex, Pos)>) -> bool {
+        let fits = |h: &Hold| {
+            h.wish.list == list
+                && match (&h.wish.index, index) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => holds::same_index(a, b),
+                    _ => false,
+                }
+        };
+        let Some(n) = self.holds.iter().position(fits) else { return false };
+        let place = self.holds[n].place;
+        match self.holds[n].known {
+            Known::Yes => self.set_simple(VALUE, place),
+            Known::Not => {
+                let h = self.holds[n].clone();
+                self.find_held(&h, pos);
+            }
+            Known::Maybe => {
+                let back = self.a.label();
+                let find = self.stub(Stub::Hold(Box::new(self.holds[n].clone()), pos, inside, back, self.line));
+                self.set_simple(VALUE, place);
+                self.a.test(VALUE);
+                self.a.jump_if(E, find);
+                self.a.here(back);
+            }
+        }
+        if self.holds[n].last.is_none() {
+            self.holds[n].known = Known::Yes;
+        }
+        true
+    }
+
+    /// Find what is to be held, and hold it. VALUE has it too.
+    fn find_held(&mut self, h: &Hold, pos: Pos) {
+        let index = h.wish.index.as_ref().expect("lists are there from the start");
+        let list = if h.wish.list.0 { Ex::Field(h.wish.list.1) } else { Ex::Local(h.wish.list.1) };
+        let proven = self.proven(&list, index);
+        if proven.is_none() {
+            self.ex(index, None);
+            self.a.move_reg(SECOND, VALUE);
+        }
+        if h.wish.ours {
+            let (Simple::Slot(base, at), _) = self.root(&if h.wish.list.0 { Root::Field(h.wish.list.1) } else { Root::Local(h.wish.list.1) }) else {
+                unreachable!("a list")
+            };
+            self.a.address(VALUE, base, at);
+            self.make_ours(&h.list);
+        } else {
+            self.load_list(h.wish.list);
+        }
+        let mut at = LIST;
+        match proven {
+            Some((var, more)) => {
+                self.set_simple(SECOND, self.places[var]);
+                at += more * 8;
+            }
+            None => self.check_index(pos),
+        }
+        if h.wish.ours {
+            self.a.item_address(at);
+            self.make_ours(&h.held);
+        } else {
+            self.a.load_spot(8, VALUE, Spot { base: VALUE, eights: Some(SECOND), at });
+        }
+        let short = self.a.label();
+        if let (Some((_, last)), Some((_, most))) = (h.last, h.wish.reach) {
+            // One that is too short for the last round isn't held, so that each position is checked.
+            self.a.load(SECOND, VALUE, 8);
+            self.a.math_reg_number(Math::Subtract, SECOND, most as i32 + 1);
+            self.reg_with_simple(Math::Compare, SECOND, last);
+            self.a.jump_if(L, short);
+        }
+        self.keep_held(h.place);
+        self.a.here(short);
+    }
+
+    /// SECOND = a position that is easy to work out, while VALUE stays.
+    fn ex_beside(&mut self, i: &Ex) {
+        let (var, more) = counted_from(i).expect("looked at before");
+        self.set_simple(SECOND, self.places[var]);
+        if more != 0 {
+            self.a.math_reg_number(Math::Add, SECOND, more as i32);
+        }
+    }
+
+    /// An item of a row that is held, if one look at the row's length is enough for the whole loop. VALUE = the row.
+    fn reached(&mut self, list: &Ex, row: &Ex, at: Pos, i: &Ex, pos: Pos) -> Option<Spot> {
+        let (list, (var, more)) = (holds::list_of(list)?, counted_from(i)?);
+        let h = self.holds.iter().find(|h| h.wish.list == list && h.wish.index.as_ref().is_some_and(|x| holds::same_index(x, row)))?;
+        let (least, most) = h.wish.reach?;
+        if h.last?.0 != var || !(least..=most).contains(&more) {
+            return None;
+        }
+        self.held_for(list, Some(row), at, Some((i.clone(), pos)));
+        let reg = match self.places[var] {
+            Simple::Reg(reg) => reg,
+            place => {
+                self.set_simple(SECOND, place);
+                SECOND
+            }
+        };
+        Some(Spot { base: VALUE, eights: Some(reg), at: LIST + more as i32 * 8 })
     }
 
     /// Follow the first 'steps' steps to a place: VALUE = its address. All its
@@ -3961,6 +4362,7 @@ set i = i + 2
             St::Rescue(slot, e, problem, code) => {
                 let (failed, end) = (self.a.label(), self.a.label());
                 let tell = std::mem::replace(&mut self.tell, problem.is_some());
+                let known = self.known();
                 self.attempt(e, failed);
                 self.tell = tell;
                 let t = self.type_of(e);
@@ -3970,6 +4372,7 @@ set i = i + 2
                 }
                 self.a.jump(end);
                 self.a.here(failed);
+                self.know(&known);
                 if let Some(n) = problem {
                     self.call("rt_said", 0);
                     self.replace(self.places[*n], &Type::Text);
@@ -3980,17 +4383,17 @@ set i = i + 2
             St::Set(p, e) if self.plain(p) && !counted(&self.type_of_in(e, rt)) => {
                 // Most often it is a number at hand, or a real to work out.
                 if let Some(s) = self.simple(e).filter(|s| !matches!(s, Simple::Float(_))) {
-                    self.find_plain(p, false, rt);
+                    self.find_plain(p, rt);
                     self.set_simple(SECOND, s);
                     self.a.store(VALUE, 0, SECOND);
                 } else if self.type_of_in(e, rt) == Type::Real {
                     self.real(e, 0, rt);
-                    self.find_plain(p, true, rt);
+                    self.find_plain(p, rt);
                     self.a.real_store(VALUE, 0, 0);
                 } else {
                     self.ex(e, rt);
                     self.a.push(VALUE);
-                    self.find_plain(p, false, rt);
+                    self.find_plain(p, rt);
                     self.a.pop(SECOND);
                     self.a.store(VALUE, 0, SECOND);
                 }
@@ -4043,25 +4446,35 @@ set i = i + 2
             }
             St::If(arms, last) => {
                 let end = self.a.label();
-                for (c, code) in arms {
+                let mut known = self.known();
+                for (n, (c, code)) in arms.iter().enumerate() {
                     let next = self.a.label();
                     self.jump_unless(c, next, rt);
+                    if n == 0 {
+                        known = self.known();
+                    }
                     self.code_in(code, rt);
                     self.a.jump(end);
                     self.a.here(next);
                 }
                 self.code_in(last, rt);
+                self.know(&known);
                 self.a.here(end);
             }
             St::While(c, code) => {
                 // Test once before the loop and again at its end, to jump less.
                 let (top, again, out) = (self.a.label(), self.a.label(), self.a.label());
+                let holds = std::mem::take(&mut self.holds);
+                self.begin_holds(code, Some(c), None, None);
                 self.jump_unless(c, out, rt);
                 self.a.here(top);
+                self.round_holds();
                 self.looped(again, out, code, rt);
                 self.a.here(again);
+                self.round_holds();
                 self.jump_when(c, top, rt);
                 self.a.here(out);
+                self.holds = holds;
             }
             St::ForRange(slot, first, last, code) => {
                 let end_at = self.hidden_at(self.hidden);
@@ -4084,6 +4497,9 @@ set i = i + 2
                 self.replace(place, &Type::Whole);
                 self.with_simple(Math::Compare, end);
                 self.a.jump_if(G, out);
+                let holds = std::mem::take(&mut self.holds);
+                let range = self.range(*slot, first, last, code);
+                self.begin_holds(code, None, Some(*slot), Some((range.first, end)));
                 // Counting comes first, and the first time jumps over it, so each round after that has only one jump.
                 let body = self.a.label();
                 self.a.jump(body);
@@ -4097,10 +4513,11 @@ set i = i + 2
                     self.replace(place, &Type::Whole);
                 }
                 self.a.here(body);
-                let range = self.range(*slot, first, last, code);
                 self.ranges.push(range);
+                self.round_holds();
                 self.looped(again, out, code, rt);
                 self.ranges.pop();
+                self.holds = holds;
                 self.a.here(again);
                 if let Simple::Reg(reg) = place {
                     self.reg_with_simple(Math::Compare, reg, end);
@@ -4123,6 +4540,8 @@ set i = i + 2
                 self.a.store(FRAME, list_at, VALUE);
                 self.a.set(VALUE, 0);
                 self.a.store(FRAME, count_at, VALUE);
+                let holds = std::mem::take(&mut self.holds);
+                self.begin_holds(code, None, Some(*slot), None);
                 self.a.here(again);
                 self.a.load(VALUE, FRAME, list_at);
                 self.a.load(SECOND, FRAME, count_at);
@@ -4134,7 +4553,9 @@ set i = i + 2
                     self.keep_rax();
                 }
                 self.replace(place, &item);
+                self.round_holds();
                 self.looped(again, out, code, rt);
+                self.holds = holds;
                 self.a.jump(again);
                 self.a.here(out);
                 self.a.set(VALUE, 0);

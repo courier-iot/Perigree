@@ -12,6 +12,7 @@ mod dex;
 mod error;
 mod flash;
 mod format;
+mod holds;
 mod inline;
 mod kept;
 mod keyfile;

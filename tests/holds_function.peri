@@ -1,0 +1,104 @@
+// Made up by chance, to see that what loops hold in registers is never out of date.
+dock screen
+
+shape T {
+  n: whole
+  x: real
+  y: real
+  words: text
+  l: list of whole
+}
+
+fn new(n: whole, w: text) -> T {
+  return T { n = n, x = to_real(n) * 0.5, y = 1.0, words = w, l = [n, 2] }
+}
+
+fn pick(a: whole, b: whole) -> whole {
+  if a > b {
+    return a - b
+  }
+  return b mod 100
+}
+
+fn run_(g_: list of list of whole, a_: list of T) -> whole {
+  g = g_
+  h = g_
+  a = a_
+  b = a_
+  keep = a_
+  keepg = g_
+  s = 1
+  q = 1.5
+  for i1 in 2 to length(g) - 3 {
+    set s = (s + (a[i1].n - (h[i1][i1 - 2] else 3)) mod 1000) mod 100000
+    for i2 in 2 to 6 - 3 {
+      if a[i2 - 1].n > 2 or g[i1][i1 + 1] < 50 {
+        set s = (s + g[i2][i2]) mod 100000
+      }
+      set s = (s + i1) mod 100000
+    }
+  }
+  screen.show("{s} {q} {g} {h} {a} {b}")
+  for i3 in 3 to length(b) - 3 {
+    set a[i3].x = 3.25 * b[i3].x
+    set a[i3].n = (a[i3].n + length(b[i3].words)) mod 1000
+    for i4 in 2 to length(b) - 3 {
+      set a[i3].y = a[i4].x - 3.25
+      for i5 in 2 to length(a) - 3 {
+        set a[i4 - 1].n = g[i4 + 1][i3]
+        if s mod 2 == 1 {
+          skip
+        }
+        set b[i5].x = a[i5 + 1].y
+        set s = (s + h[i5][i4 - 1]) mod 100000
+        set s = (s + g[0][i5 + 2]) mod 100000
+      }
+      for i6 in 2 to 6 - 3 {
+        set s = (s + i3) mod 100000
+        if s mod 2 == 0 and a[i6].n > 3 {
+          set g[i6 - 1][i3] = h[0][(i4 + i4) / 2]
+          set h[i3 - 1][i6] = pick(h[i6 - 1][i3 + 2], s)
+        } else {
+          if h[i6][i6] > h[i6][i3] {
+            set a[i3].y = 0.5 + 2.0 + b[i4].y
+          }
+        }
+        set b[i6].x = b[i4 - 1].x
+        set b[i6 - 1].n = a[i4].n
+        set g[i3][(i3 + i6) / 2] = g[i3][i3]
+      }
+      set a[i4].n = ((7 + h[i4 - 1][i3 - 1]) mod 1000 + a[i4].n) mod 1000
+    }
+    set a[i3 - 2].n = (g[i3 - 2][i3] + (h[i3][i3] - length(b[i3].words)) mod 1000) mod 1000
+    set g[i3][i3] = a[i3 + 1].n
+  }
+  screen.show("{s} {q} {g} {h} {a} {b}")
+  for i7 in 0 to 6 - 3 {
+    set b[i7 + 2].y = 3.25
+    set q = a[i7 + 1].x * 0.125 + 1.0
+    if q > 1000.0 or q < -1000.0 {
+      set q = 1.0
+    }
+    set s = s + g[i7 + 1][i7] - (h[i7][i7] else 3) + h[i7][i7]
+    set s = s mod 99991
+    set a[i7] = a[i7]
+  }
+  screen.show("{s} {q} {g} {h} {a} {b}")
+  screen.show("{keep} {keepg}")
+  return s
+}
+
+mission {
+  g = [
+    [8, 60, 3, 43, 37, 38],
+    [52, 53, 36, 13, 29, 12],
+    [35, 7, 33, 27, 20, 30],
+    [20, 22, 34, 0, 52, 3],
+    [15, 43, 44, 22, 11, 11],
+    [33, 16, 7, 19, 39, 53],
+  ]
+  a = [new(0, "t0"), new(1, "t1"), new(2, "t2"), new(3, "t3"), new(4, "t4"), new(5, "t5")]
+  screen.show(run_(g, a))
+  screen.show(run_(g, a))
+  screen.show("{g} {a}")
+}

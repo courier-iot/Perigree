@@ -160,6 +160,13 @@ pub struct Asm {
     pub begins: usize,
     /// The last comparison, from where to where. It counts as one with a jump right after it.
     pair: (usize, usize),
+    /// A place in the frame that has the same as VALUE, and the end of the code for which that is so.
+    same: (i32, usize),
+    /// Where code ends that never goes on, so that nothing can come right after it.
+    dead: usize,
+    /// For ARM: the last copy of a real (its end, to, from), and the last sum of reals (its end, where it is).
+    copied: (usize, u32, u32),
+    summed: (usize, u32),
 }
 
 impl Asm {
@@ -180,6 +187,10 @@ impl Asm {
             hot: false,
             begins: 0,
             pair: (0, 0),
+            same: (0, usize::MAX),
+            dead: usize::MAX,
+            copied: (usize::MAX, 0, 0),
+            summed: (usize::MAX, 0),
         }
     }
 
@@ -251,6 +262,10 @@ impl Asm {
     pub(crate) fn place(&mut self, l: Label) {
         assert!(self.labels[l].is_none());
         self.pair = (0, 0);
+        self.same.1 = usize::MAX;
+        self.dead = usize::MAX;
+        self.copied.0 = usize::MAX;
+        self.summed.0 = usize::MAX;
         self.labels[l] = Some(self.code.len());
     }
 
@@ -278,6 +293,9 @@ impl Asm {
         if self.riscv() {
             return self.r_jump(l);
         }
+        if self.dead == self.code.len() {
+            return;
+        }
         if self.x64() {
             self.make_quick(5);
             self.put(&[0xE9]);
@@ -286,12 +304,14 @@ impl Asm {
             self.fixes.push((self.code.len(), Goal::Label(l)));
             self.a64(0x14000000);
         }
+        self.dead = self.code.len();
     }
 
     pub fn jump_if(&mut self, cc: u8, l: Label) {
         if self.riscv() {
             return self.r_jump_if(cc, l);
         }
+        let same = self.same.1 == self.code.len();
         if self.x64() {
             self.make_quick(6);
             self.put(&[0x0F, 0x80 + cc]);
@@ -299,13 +319,19 @@ impl Asm {
         } else {
             self.a64_jump_if(arm_condition(cc), l);
         }
+        if same {
+            self.same.1 = self.code.len();
+        }
     }
 
     fn a64_jump_if(&mut self, condition: u32, l: Label) {
         if self.far {
             // Skip an ordinary jump when the condition doesn't hold.
             self.a64(0x54000000 | 2 << 5 | condition ^ 1);
-            return self.jump(l);
+            self.jump(l);
+            // The code goes on when the condition doesn't hold.
+            self.dead = usize::MAX;
+            return;
         }
         self.fixes.push((self.code.len(), Goal::Label(l)));
         self.a64(0x54000000 | condition);
@@ -461,6 +487,9 @@ impl Asm {
         if self.riscv() {
             return self.r_load(reg, base, at);
         }
+        if (reg, base) == (VALUE, FRAME) && self.same == (at, self.code.len()) {
+            return; // it was stored there just now
+        }
         if self.x64() {
             self.mem(&[0x8B], reg, base, at);
         } else {
@@ -476,6 +505,9 @@ impl Asm {
             self.mem(&[0x89], reg, base, at);
         } else {
             self.a64_mem(false, arm(reg), arm(base), at);
+        }
+        if (reg, base) == (VALUE, FRAME) {
+            self.same = (at, self.code.len());
         }
     }
 
@@ -953,6 +985,14 @@ impl Asm {
         if self.riscv() {
             return self.r_math_number(op, VALUE, n);
         }
+        let same = matches!(op, Math::Compare) && self.same.1 == self.code.len();
+        self.math_value(op, n);
+        if same {
+            self.same.1 = self.code.len();
+        }
+    }
+
+    fn math_value(&mut self, op: Math, n: i32) {
         if !self.x64() {
             return self.a64_math_number(op, 0, n);
         }
@@ -1277,7 +1317,30 @@ impl Asm {
             self.sse(0x66, 0x28, to, from);
         } else {
             self.a64(0x1E604000 | (from as u32) << 5 | to as u32);
+            self.copied = (self.code.len(), to as u32, from as u32);
         }
+    }
+
+    /// Copy a real that nothing needs afterwards, so that it can also be worked out where it goes.
+    pub fn real_give(&mut self, to: u8, from: u8) {
+        if self.chip == Chip::Arm64 && self.summed == (self.code.len(), from as u32) {
+            let at = self.code.len() - 4;
+            self.code[at] = self.code[at] & !31 | to;
+            return;
+        }
+        self.real_move(to, from);
+    }
+
+    /// A number that fits in an instruction, which only ARM has.
+    pub fn real_number(&mut self, to: u8, n: f64) -> bool {
+        let bits = n.to_bits();
+        let power = (bits >> 52 & 0x7FF) as i64 - 1023;
+        if self.chip != Chip::Arm64 || bits << 16 != 0 || !(-3..=4).contains(&power) {
+            return false;
+        }
+        let short = (bits >> 56 & 0x80) | ((power + 7) as u64 & 7) << 4 | (bits >> 48 & 15);
+        self.a64(0x1E601000 | (short as u32) << 13 | to as u32);
+        true
     }
 
     /// Bring the bits of a real from an ordinary register.
@@ -1351,7 +1414,17 @@ impl Asm {
             BinOp::Mul => 0x1E600800,
             _ => 0x1E601800,
         };
-        self.a64_regs(code, to as u32, to as u32, other as u32);
+        let (to, mut first, mut other) = (to as u32, to as u32, other as u32);
+        if self.copied.0 == self.code.len() && self.copied.1 == to {
+            // Those need no copy before them.
+            self.code.truncate(self.code.len() - 4);
+            first = self.copied.2;
+            other = if other == to { first } else { other };
+            // The sum ends where the copy did, so it must not be taken for one.
+            self.copied.0 = usize::MAX;
+        }
+        self.a64_regs(code, to, first, other);
+        self.summed = (self.code.len(), to);
     }
 
     /// The same with a real in memory.

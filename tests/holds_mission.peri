@@ -1,0 +1,98 @@
+// Made up by chance, to see that what loops hold in registers is never out of date.
+dock screen
+
+shape T {
+  n: whole
+  x: real
+  y: real
+  words: text
+  l: list of whole
+}
+
+fn new(n: whole, w: text) -> T {
+  return T { n = n, x = to_real(n) * 0.5, y = 1.0, words = w, l = [n, 2] }
+}
+
+fn pick(a: whole, b: whole) -> whole {
+  if a > b {
+    return a - b
+  }
+  return b mod 100
+}
+
+mission {
+  g = [
+    [33, 1, 36, 19, 51, 58, 10],
+    [59, 17, 1, 17, 8, 50, 39],
+    [37, 16, 31, 33, 5, 4],
+    [9, 26, 13, 24, 21, 37],
+    [37, 6, 52, 59, 54, 50],
+    [30, 56, 45, 25, 42, 8, 30],
+  ]
+  h = [
+    [33, 1, 36, 19, 51, 58, 10],
+    [59, 17, 1, 17, 8, 50, 39],
+    [37, 16, 31, 33, 5, 4],
+    [9, 26, 13, 24, 21, 37],
+    [37, 6, 52, 59, 54, 50],
+    [30, 56, 45, 25, 42, 8, 30],
+  ]
+  s = 1
+  q = 1.5
+  keepg = g
+  a = [new(0, "t0"), new(1, "t1"), new(2, "t2"), new(3, "t3"), new(4, "t4"), new(5, "t5")]
+  b = [new(3, "t3"), new(4, "t4"), new(5, "t5"), new(6, "t6"), new(7, "t7"), new(8, "t8")]
+  keep = b
+  for i1 in 2 to length(b) - 3 {
+    set a[i1].n = h[i1][i1]
+  }
+  screen.show("{s} {q} {g} {h} {a} {b}")
+  for i2 in [2, 3, 2, 2] {
+    set s = s + g[i2 - 1][i2 - 1] - length(g[i2 + 2]) + b[i2].n
+    set s = s mod 99991
+    set a[i2 - 1].x = 0.5 * a[(i2 + i2) / 2].y
+    for i3 in 2 to 6 - 3 {
+      set s = (s + h[i2 - 2][i2]) mod 100000
+      set b[i2 - 1].n = i3
+      set a[i3].x = a[i3].x - 3.25
+      if s mod 2 == 0 and g[i2][i2] > 3 {
+        set h[i3][i3] = h[i3 - 1][i2 - 1]
+        for i4 in 2 to length(a) - 3 {
+          set b[i3].n = a[i3].n
+          set s = (s + (length(a[2].words) + i4) mod 1000) mod 100000
+          if s mod 2 == 1 {
+            set h[i2][i2] = h[i4][i3 - 2]
+            set q = b[i2].y * 0.125 + 1.0
+            if q > 1000.0 or q < -1000.0 {
+              set q = 1.0
+            }
+          }
+        }
+      } else {
+        set a[0].y = a[i3 - 1].y
+      }
+    }
+  }
+  screen.show("{s} {q} {g} {h} {a} {b}")
+  for i5 in 2 to 6 - 3 {
+    set b[i5].n = h[i5 - 1][(i5 + i5) / 2]
+    set a[i5] = b[i5 - 1]
+    for i6 in 2 to 6 - 3 {
+      for i7 in 2 to length(b) - 3 {
+        for i8 in 2 to 6 - 2 {
+          set s = (s + ((g[i6 + 2][i6 + 1] - 7) mod 1000 - length(a[i7].words)) mod 1000) mod 100000
+          set s = (s + h[i6][2]) mod 100000
+          set s = (s + (pick(b[i6].n, i6) - b[i8].n) mod 1000) mod 100000
+        }
+      }
+      set s = s + a[i5].n - g[i5][i5 - 1] + a[i5 + 1].n
+      set s = s mod 99991
+      set h[i6][i6] = pick(h[i5][i6 + 1], i5)
+      set a[i5].n = (s + (pick(g[i5][1], s) + 7) mod 1000) mod 1000
+    }
+    set s = s + i5 - h[1][i5] + a[i5 + 1].l[1]
+    set s = s mod 99991
+  }
+  screen.show("{s} {q} {g} {h} {a} {b}")
+  screen.show("{keep} {keepg}")
+}

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.68.6
+
+**Added**
+- Loops hold the row or the shape that they work on in a register, instead of finding it again at every step
+
+**Removed**
+- Nothing
+
+**Changed**
+- Lists in lists and lists of shapes are about twice as fast as in v0.68.5 in the Speed test, and 25 to 30 percent faster in a second test of ours
+- Small functions that call themselves are about a seventh faster. Very deep calls are as fast as before
+- Loops with real numbers need fewer instructions on phones and other ARM devices
+- Copying a list or shape before changing it is out of the way of the usual case, where nothing else uses it
+
 ## v0.68.5
 
 **Added**

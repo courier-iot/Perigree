@@ -1,0 +1,115 @@
+// Made up by chance, to see that what loops hold in registers is never out of date.
+dock screen
+
+shape T {
+  n: whole
+  x: real
+  y: real
+  words: text
+  l: list of whole
+}
+
+fn new(n: whole, w: text) -> T {
+  return T { n = n, x = to_real(n) * 0.5, y = 1.0, words = w, l = [n, 2] }
+}
+
+fn pick(a: whole, b: whole) -> whole {
+  if a > b {
+    return a - b
+  }
+  return b mod 100
+}
+
+body K {
+  g = [] of list of whole
+  h = [] of list of whole
+  a = [] of T
+  b = [] of T
+  keep = [] of T
+  keepg = [] of list of whole
+  s = 1
+  q = 1.5
+
+  on go(g_: list of list of whole, a_: list of T) {
+    set g = g_
+    set h = g_
+    set a = a_
+    set b = a_
+    for i1_ in a {
+      set s = (s + i1_.n) mod 9999
+      for i2 in 2 to 7 - 3 {
+        set b[(i2 + i2) / 2].y = 0.5
+        if g[i2][i2] > 2 or h[i2 + 2][i2] < 50 {
+          skip
+        }
+      }
+      if s mod 5 == 1 {
+        stop
+      }
+      set b[1].y = b[0].x
+    }
+    screen.show("{s} {q} {g} {h} {a} {b}")
+    for i3 in 2 to length(b) - 3 {
+      set q = a[i3 + 1].y * 0.125 + 1.0
+      if q > 1000.0 or q < -1000.0 {
+        set q = 1.0
+      }
+      for i4 in 2 to 7 - 2 {
+        for i5 in 2 to length(b) - 3 {
+          set g[i4][i5 - 1] = h[i3][i4]
+          set h[0][i5 - 2] = h[i4][i3 + 2]
+        }
+        set s = s + ((h[i3][i3] else 3) + i3) mod 1000 - ((g[i3][i4] + a[i4].n) mod 1000 + g[i4][i3]) mod 1000 + g[i4 - 1][i4 - 2]
+        set s = s mod 99991
+        set b[i3 + 1] = b[i3]
+      }
+      set s = (s + b[i3].l[0]) mod 100000
+      set s = s + h[1][i3] - a[i3].n + a[i3 + 2].n
+      set s = s mod 99991
+    }
+    screen.show("{s} {q} {g} {h} {a} {b}")
+    for i6 in 2 to 7 - 3 {
+      if s mod 2 == 0 and (a[0].n else 4) > 3 {
+        set s = s + ((a[i6 - 1].n - g[i6 + 2][(i6 + i6) / 2]) mod 1000 - b[i6].l[1]) mod 1000 - i6 + b[i6].n
+        set s = s mod 99991
+        if b[i6].n > s {
+          set s = (s + g[i6 + 2][i6]) mod 100000
+          set b[2].x = q
+        } else {
+          set s = (s + a[i6].n) mod 100000
+        }
+      } else {
+        set b[i6].n = i6
+      }
+      set a[i6 - 1].l[1] = pick(b[i6 - 1].n, i6)
+      set s = (s + h[i6][i6 - 1]) mod 100000
+      set b[i6].n = i6
+    }
+    screen.show("{s} {q} {g} {h} {a} {b}")
+    screen.show("{keep} {keepg}")
+  }
+}
+
+mission {
+  k = launch K
+  g = [
+    [43, 17, 29, 25, 23, 0, 52],
+    [55, 58, 42, 4, 11, 6, 11],
+    [12, 7, 58, 14, 30, 29, 19],
+    [36, 44, 32, 8, 4, 7, 39, 19],
+    [48, 24, 18, 30, 22, 51, 8],
+    [58, 12, 13, 8, 2, 10, 5, 59],
+    [15, 34, 18, 38, 22, 13, 58, 36],
+  ]
+  a = [
+    new(0, "t0"),
+    new(1, "t1"),
+    new(2, "t2"),
+    new(3, "t3"),
+    new(4, "t4"),
+    new(5, "t5"),
+    new(6, "t6"),
+  ]
+  send k.go(g, a)
+  send k.go(g, a)
+}

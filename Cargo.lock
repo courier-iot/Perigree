@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "perigree"
-version = "0.68.5"
+version = "0.68.6"
 dependencies = [
  "aes",
  "cbc",
